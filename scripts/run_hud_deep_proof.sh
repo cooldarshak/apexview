@@ -25,7 +25,7 @@ case "${HUD_KIND:?}:$blocks" in
 esac
 for block in $blocks; do
   echo "HUD START profile=$HUD_PROFILE kind=$HUD_KIND block=$block $(date -u +%FT%TZ)"
-  adb_bounded shell am force-stop app.apexview_custom
+  adb_bounded shell am force-stop app.pitlane_custom
   adb_bounded logcat -c
   adb logcat -v brief -s PitwallOverlayTrial:I '*:S' > "$out/block-$block.log" 2>&1 &
   logger=$!
@@ -33,10 +33,10 @@ for block in $blocks; do
   limit=300
   if [[ "$HUD_KIND" == thermal ]]; then limit=1500; elif [[ "$HUD_KIND" == endurance ]]; then limit=1200; fi
   rc=0
-  timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w -e class app.apexview.OverlayProductionComparisonAndroidTest \
+  timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w -e class app.pitlane.OverlayProductionComparisonAndroidTest \
     -e overlayScope "$HUD_SCOPE" -e overlayProof "$HUD_FAMILY" -e overlayRunKind "$HUD_KIND" \
     -e overlayCandidate "$HUD_CHOSEN" -e overlayBlock "$block" \
-    app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner > "$out/block-$block.txt" 2>&1 || rc=$?
+    app.pitlane_custom.test/app.pitlane.tiled.MinifiedNativeProofRunner > "$out/block-$block.txt" 2>&1 || rc=$?
   kill "$logger" 2>/dev/null || true
   wait "$logger" 2>/dev/null || true
   trap - EXIT

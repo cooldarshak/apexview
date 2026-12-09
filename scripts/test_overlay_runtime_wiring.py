@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "app/src/main/java/app/apexview"
+APP = ROOT / "app/src/main/java/app/pitlane"
 
 def source(relative):
     return (APP / relative).read_text(encoding="utf-8")

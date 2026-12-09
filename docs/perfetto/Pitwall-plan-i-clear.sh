@@ -21,7 +21,7 @@ root="/sdcard/Download/Pitwall/Plan-I/clear-$label"
 mkdir -p "$root"
 snap() {
   suffix=$1
-  for pkg in app.apexview_custom app.apexview_custom.test; do
+  for pkg in app.pitlane_custom app.pitlane_custom.test; do
     paths=$(pm path "$pkg")
     [ "$(printf '%s\n' "$paths" | grep -c '^package:')" -eq 1 ] || exit 2
     path=$(printf '%s\n' "$paths" | sed 's/^package://')
@@ -32,22 +32,22 @@ snap() {
   done
   dumpsys display > "$root/display-$suffix.txt"
   dumpsys thermalservice > "$root/thermal-$suffix.txt" 2>&1 || true
-  dumpsys meminfo app.apexview_custom > "$root/meminfo-$suffix.txt" 2>&1 || true
+  dumpsys meminfo app.pitlane_custom > "$root/meminfo-$suffix.txt" 2>&1 || true
 }
 snap before
 printf 'quality=%s\nfps=%s\nfeeds=%s\nscope=%s\nvariant=%s\nhz=%s\nspeed=1\n' "$quality" "$fps" "$feeds" "$scope" "$variant" "$hz" > "$root/workload.txt"
 # Clear synthetic benchmark replaces foreground app playback; user invokes it
 # only while normal viewing is stopped. No logcat clearing or account access.
 start=$(date '+%m-%d %H:%M:%S.000')
-logcat -T "$start" -v threadtime -s PitwallFeedBench:I PitwallOverlayTrial:I ApexviewSingleDecoder:I PitwallOverlayPerf:I PitwallPlanI:I PitwallHudPresent:I AndroidRuntime:E '*:S' > "$root/b0-$variant.log" &
+logcat -T "$start" -v threadtime -s PitwallFeedBench:I PitwallOverlayTrial:I PitlaneSingleDecoder:I PitwallOverlayPerf:I PitwallPlanI:I PitwallHudPresent:I AndroidRuntime:E '*:S' > "$root/b0-$variant.log" &
 logger=$!
 trap 'kill "$logger" 2>/dev/null || true' EXIT HUP INT TERM
 rc=0
-timeout 240 am instrument -w -e class 'app.apexview.OverlayProductionComparisonAndroidTest#pairedProductionMapAndTowerTrialsWithClearVideo' \
+timeout 240 am instrument -w -e class 'app.pitlane.OverlayProductionComparisonAndroidTest#pairedProductionMapAndTowerTrialsWithClearVideo' \
   -e overlayScope "$scope" -e overlayProof "feeds$fps" -e overlayRunKind screen \
   -e feedCount "$feeds" -e feedQuality "$quality" -e feedCase "$variant" \
   -e planIHudMetrics true -e planIShortProtocol true -e planIIndependentBlock 0 -e overlayExpectedHz "$hz" \
-  app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner > "$root/b0-$variant.txt" 2>&1 || rc=$?
+  app.pitlane_custom.test/app.pitlane.tiled.MinifiedNativeProofRunner > "$root/b0-$variant.txt" 2>&1 || rc=$?
 sleep 1
 kill "$logger" 2>/dev/null || true
 wait "$logger" 2>/dev/null || true

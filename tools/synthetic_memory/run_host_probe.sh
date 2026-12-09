@@ -5,7 +5,7 @@ repo=$(cd "$here/../.." && pwd)
 out=$(mkdir -p "${1:?Usage: run_host_probe.sh OUTPUT_DIRECTORY}" && cd "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-src="$repo/app/src/main/java/app/apexview"
+src="$repo/app/src/main/java/app/pitlane"
 files=("$src/tiled/HevcArchiveAtlasPlan.kt" "$src/ArchiveForwardBufferPolicy.kt" "$src/ArchiveBufferHold.kt" "$src/SteadyArchiveFreeTrimPolicy.kt")
 expected=(59ce75749a2618d31845b6c0e4839762b5b3da67 31072de555ab8f94b54bb07b7467194cf1b42f6d 9d41e82e3bcc93c96ac1a482cad2c759b732938f 9bd52dac0bbde03d824b823c280853db25fd1303)
 for i in "${!files[@]}"; do

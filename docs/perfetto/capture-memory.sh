@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Phone shell only. Start before selecting the replay; collect after 90 seconds.
 set -eu
-pkg=app.apexview_custom
+pkg=app.pitlane_custom
 action=${1:-}
 engine=${2:-}
 case "$engine" in rust|kotlin) ;; *) echo "Usage: sh capture-memory.sh start|collect rust|kotlin"; exit 2;; esac
@@ -36,7 +36,7 @@ data_sources {
     name: "android.heapprofd"
     target_buffer: 0
     heapprofd_config {
-      process_cmdline: "app.apexview_custom"
+      process_cmdline: "app.pitlane_custom"
       sampling_interval_bytes: 8192
       continuous_dump_config { dump_interval_ms: 10000 }
     }
@@ -52,7 +52,7 @@ data_sources {
       atrace_categories: "gfx"
       atrace_categories: "video"
       atrace_categories: "dalvik"
-      atrace_apps: "app.apexview_custom"
+      atrace_apps: "app.pitlane_custom"
     }
   }
 }

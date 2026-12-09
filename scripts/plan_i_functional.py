@@ -72,7 +72,7 @@ def recover_units(repo,run,source):
     if not job or job.get("head_sha")!=source:raise ValueError("no successful exact-source APK build")
     step=[s for s in job.get("steps",[]) if s["name"]=="Run unit tests, including Kotlin analysis of real synthetic feeds"]
     if len(step)!=1 or step[0].get("conclusion")!="success":raise ValueError("unit test step not green")
-    art=ci_resume.artifact_catalog(ci_resume.list_all(repo,run,"artifacts"))["apexview-custom-unit-test-reports"]
+    art=ci_resume.artifact_catalog(ci_resume.list_all(repo,run,"artifacts"))["pitlane-custom-unit-test-reports"]
     origin=dict(run=run,job=job["id"],source=source,artifact={k:art[k] for k in ("id","name","digest","size_in_bytes")})
     with tempfile.TemporaryDirectory(prefix="plan-i-units-") as tmp:
         dest=Path(tmp)/"units"

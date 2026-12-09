@@ -7,5 +7,5 @@ adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 cases="$(python3 scripts/plan_v_phone_instrumentation.py --list)"
-adb shell am instrument -w -r -e class "$cases" app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner | tee "$report"
+adb shell am instrument -w -r -e class "$cases" app.pitlane_custom.test/app.pitlane.tiled.MinifiedNativeProofRunner | tee "$report"
 python3 scripts/plan_v_phone_instrumentation.py --verify "$report"

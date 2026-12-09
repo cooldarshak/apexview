@@ -61,7 +61,7 @@ def scan_text(path, source):
     return hits
 
 # Reviewed conditions on supported API31+; exact anchors retain vendor fallbacks.
-MAIN_PREFIX = "app/src/main/java/app/apexview/"
+MAIN_PREFIX = "app/src/main/java/app/pitlane/"
 REVIEWED_GUARDS = {
     "FeedPlayer.kt": [("SDK_INT == 31", "API31 TCL G09-specific codec workaround")],
     "Calendar.kt": [("SDK_INT >= 33", "notification permission API33")],

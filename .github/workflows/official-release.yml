@@ -117,8 +117,8 @@ jobs:
           test "$(jq -r .conclusion <<< "$baseline_json")" = "success"
           test "$(jq -r .head_sha <<< "$baseline_json")" = "$baseline_sha"
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > "$memory_dir/evidence.zip"
-          gh run download "$baseline_run" --name apexview-custom-debug-apk --dir "$memory_dir/baseline"
-          gh run download "$ACCEPTED_RUN_ID" --name apexview-custom-debug-apk --dir "$memory_dir/candidate"
+          gh run download "$baseline_run" --name pitlane-custom-debug-apk --dir "$memory_dir/baseline"
+          gh run download "$ACCEPTED_RUN_ID" --name pitlane-custom-debug-apk --dir "$memory_dir/candidate"
           python3 scripts/validate_pitwall_memory_release.py verify \
             --metadata "$memory_dir/metadata.json" --bundle "$memory_dir/evidence.zip" \
             --baseline-dir "$memory_dir/baseline" --candidate-dir "$memory_dir/candidate" \
@@ -170,14 +170,14 @@ jobs:
           apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
           test -n "$apk" && test -s "$apk"
           mkdir -p "$RUNNER_TEMP/pitwall-candidate"
-          dest="$RUNNER_TEMP/pitwall-candidate/pitwall-tv-$PITWALL_VERSION.apk"
+          dest="$RUNNER_TEMP/pitwall-candidate/pitlane-tv-$PITWALL_VERSION.apk"
           cp "$apk" "$dest"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$dest" > "$RUNNER_TEMP/pitwall-signature.txt"
           actual="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([a-fA-F0-9]+)/\1/p' "$RUNNER_TEMP/pitwall-signature.txt" | head -1)"
           [[ "$actual" =~ ^[a-fA-F0-9]{64}$ ]] || exit 1
           expected="$(tr -d ':' <<< "$SIGNER_SHA256" | tr '[:upper:]' '[:lower:]')"
           test "$actual" = "$expected" || { echo "::error::Release signer differs from installed Pitwall signer"; exit 1; }
-          (cd "$RUNNER_TEMP/pitwall-candidate" && sha256sum "pitwall-tv-$PITWALL_VERSION.apk" > SHA256SUMS)
+          (cd "$RUNNER_TEMP/pitwall-candidate" && sha256sum "pitlane-tv-$PITWALL_VERSION.apk" > SHA256SUMS)
           echo "Verified signed release candidate $PITWALL_VERSION from accepted debug workflow." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed verified release candidate
@@ -198,8 +198,8 @@ jobs:
             echo "::error::Release tag exists; refusing to replace signed APK"; exit 1;
           }
           gh release create "v$version" \
-            "$RUNNER_TEMP/pitwall-candidate/pitwall-tv-$version.apk" \
+            "$RUNNER_TEMP/pitwall-candidate/pitlane-tv-$version.apk" \
             "$RUNNER_TEMP/pitwall-candidate/SHA256SUMS" \
             --repo "$GITHUB_REPOSITORY" --target "$ACCEPTED_SHA" \
-            --title "Pitwall TV $version" \
+            --title "Pitlane TV $version" \
             --notes "Device acceptance: issue #$ACCEPTANCE_ISSUE. CI: run $ACCEPTED_RUN_ID. Commit: $ACCEPTED_SHA."

@@ -1,12 +1,12 @@
-# Free local Pitwall TV receiver
+# Free local Pitlane TV receiver
 
 **Current checkpoint (24 November 2026):** [Build 839 GREEN](https://github.com/cooldarshak/apexview/actions/runs/45391665766), source `5090df55`. Native multifeed, map/tower and caption appearance have been observed on phone and TV; TV three-feed stability, Pitwall TLS and baked Google Cast buffering remain open. Physical/release acceptance is not implied by CI. See the [master plan](PITWALL_PERFORMANCE_AUDIT_PLAN.md).
 
-**Current transport:** matching pairing codes and mutual TLS with pinned peer identities are mandatory for Pitwall-to-Pitwall connections. The native receiver currently fails during the TLS handshake on the tested Samsung/TCL pair; do not bypass validation or switch to insecure HTTP. The older FCast implementation details below are historical where they conflict with this policy.
+**Current transport:** matching pairing codes and mutual TLS with pinned peer identities are mandatory for Pitlane-to-Pitlane connections. The native receiver currently fails during the TLS handshake on the tested Samsung/TCL pair; do not bypass validation or switch to insecure HTTP. The older FCast implementation details below are historical where they conflict with this policy.
 
-Install the same signed Pitwall TV APK on phone and Android/Google TV. Open **Settings → TV casting → Receive from phone** on the TV. A receiver button is also available before sign-in: clear media is authorized and prepared by the signed-in phone, without copying its account tokens to the TV. Keep the receiver screen open.
+Install the same signed Pitlane TV APK on phone and Android/Google TV. Open **Settings → TV casting → Receive from phone** on the TV. A receiver button is also available before sign-in: clear media is authorized and prepared by the signed-in phone, without copying its account tokens to the TV. Keep the receiver screen open.
 
-On the phone, open compatible archive feeds, choose the desired layout, tap the player **Cast** button and choose the discovered **Pitwall TV** device. Compare and confirm the matching pairing code on both devices. No paid developer account, hosted receiver or manual IP entry is required. Both devices must be on a LAN permitting multicast discovery and device-to-device traffic. Guest-network isolation can prevent discovery/playback.
+On the phone, open compatible archive feeds, choose the desired layout, tap the player **Cast** button and choose the discovered **Pitlane TV** device. Compare and confirm the matching pairing code on both devices. No paid developer account, hosted receiver or manual IP entry is required. Both devices must be on a LAN permitting multicast discovery and device-to-device traffic. Guest-network isolation can prevent discovery/playback.
 
 ## Playback and quality
 

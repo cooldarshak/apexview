@@ -63,10 +63,10 @@ def collect(processor, window, trace_origin_ns):
     low = trace_origin_ns + int(window.start * 1e9)
     high = trace_origin_ns + int(window.end * 1e9)
     # The process name is a fixed project constant, never an untrusted CLI SQL identifier.
-    process = scalar(processor, "SELECT upid FROM process WHERE name='app.apexview_custom' "
+    process = scalar(processor, "SELECT upid FROM process WHERE name='app.pitlane_custom' "
                      "ORDER BY start_ts DESC LIMIT 1")
     if not process.get("upid"):
-        raise ValueError("app.apexview_custom process is missing from the trace")
+        raise ValueError("app.pitlane_custom process is missing from the trace")
     upid = int(process["upid"])
     timeline = scalar(processor, f"""
         SELECT COUNT(*) frames,
@@ -76,7 +76,7 @@ def collect(processor, window, trace_origin_ns):
                ROUND(AVG(dur) / 1e6, 2) mean_duration_ms
           FROM actual_frame_timeline_slice
          WHERE upid={upid} AND ts >= {low} AND ts < {high}
-           AND layer_name LIKE '%app.apexview.MainActivity%'
+           AND layer_name LIKE '%app.pitlane.MainActivity%'
     """)
     overlap = overlap_sql("s.ts", "s.dur", low, high)
     cpu = scalar(processor, f"""

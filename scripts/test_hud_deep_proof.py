@@ -39,7 +39,7 @@ def trial_line(fps, block, trial, *, fixture_fps=None):
 class DeepProofTest(unittest.TestCase):
     def test_endurance_phase_duration_and_seek_count_preserved(self):
         root = Path(__file__).resolve().parents[1]
-        kotlin = (root / "app/src/androidTest/java/app/apexview/OverlayProductionComparisonAndroidTest.kt").read_text()
+        kotlin = (root / "app/src/androidTest/java/app/pitlane/OverlayProductionComparisonAndroidTest.kt").read_text()
         parser = (root / "scripts/hud_deep_proof.py").read_text()
         self.assertIn('"endurance"->300_000L',kotlin)
         self.assertIn('"endurance":300000',parser)

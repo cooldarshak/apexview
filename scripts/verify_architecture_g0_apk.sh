@@ -28,7 +28,14 @@ def identity(name):
     return m[1], int(m[2])
 old, old_version = identity("baseline")
 new, new_version = identity("candidate")
-assert old == new == "app.apexview_custom" and new_version > old_version, (old,new,old_version,new_version)
+assert new == "app.pitlane_custom", new
+if old == new:
+    assert new_version > old_version, (old_version,new_version)
+    install_mode = "same-package-upgrade"
+else:
+    assert old == "app.apexview_custom", old
+    install_mode = "separate-install"
+(directory / "install-mode.txt").write_text(install_mode + "\n")
 abis = {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}
 with zipfile.ZipFile(baseline) as previous, zipfile.ZipFile(apk) as current:
     def libraries(z):
@@ -41,7 +48,7 @@ with zipfile.ZipFile(baseline) as previous, zipfile.ZipFile(apk) as current:
         dest = directory/"packaged"/abi
         dest.mkdir(parents=True, exist_ok=True)
         (dest/"libpitwall_g0.so").write_bytes(current.read(name))
-print("G0 APK identity, monotonic upgrade, existing libs and four diagnostic ABIs PASS")
+print("G0 APK identity, " + install_mode + ", existing libs and four diagnostic ABIs PASS")
 PY
 for abi in armeabi-v7a arm64-v8a x86 x86_64; do
     full="$report/abi/$abi/libpitwall_g0.so"
@@ -54,14 +61,14 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
         | tee "$report/$abi-build-id.txt"
     "$ndk/llvm-nm" --defined-only --dynamic "$full" > "$report/$abi-symbols.txt"
     for symbol in nativeAbi nativeOpen nativeBridge nativeSubmit nativeSubmitClearAtlas nativeAcquire nativeAwait nativeCopy nativeRelease nativeSeek nativeClose nativeProtectedHeader nativeProtectedPlan nativeFragmentAllocate nativeFragmentView nativeFragmentRelease nativeFragmentTrim nativeOpenAtlas nativeSubmitAtlasParts nativeSubmitAtlasOwnedParts nativeAdoptAtlasFragment nativeReadAtlasArray nativeFragmentAllocateBounded; do
-        grep -Eq "[[:space:]]Java_app_apexview_tiled_NativeStitchingEngine_$symbol$" "$report/$abi-symbols.txt"
+        grep -Eq "[[:space:]]Java_app_pitlane_tiled_NativeStitchingEngine_$symbol$" "$report/$abi-symbols.txt"
     done
     # Verify every declared NativeHotPath JNI method, not a stale hand-written list.
     "$ndk/llvm-nm" --defined-only --dynamic "$packed" > "$report/$abi-packaged-symbols.txt"
     python3 scripts/verify_native_hot_path_symbols.py \
-        app/src/main/java/app/apexview/tiled/NativeHotPath.java \
+        app/src/main/java/app/pitlane/tiled/NativeHotPath.java \
         "$report/$abi-symbols.txt" "$report/$abi-packaged-symbols.txt"
-    address="$(awk '$3=="Java_app_apexview_tiled_ArchitectureG0Probe_nativeConvert"{print $1}' "$report/$abi-symbols.txt")"
+    address="$(awk '$3=="Java_app_pitlane_tiled_ArchitectureG0Probe_nativeConvert"{print $1}' "$report/$abi-symbols.txt")"
     if [[ ! "$address" =~ ^[0-9a-fA-F]+$ ]]; then
         echo "G0 $abi: missing or ambiguous nativeConvert symbol" >&2
         exit 1

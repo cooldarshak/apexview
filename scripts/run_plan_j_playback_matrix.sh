@@ -22,7 +22,7 @@ adb logcat -v threadtime -s PitwallPlanJ:I > "$out/plan-j-playback.log" &
 logpid=$!
 trap 'kill "$logpid" 2>/dev/null || true; wait "$logpid" 2>/dev/null || true' EXIT
 set +e
-timeout --kill-after=15s 1500s adb shell am instrument -w -r -e class app.apexview.PlanJPlaybackMatrixAndroidTest -e planJFeeds "$n" -e planJDevice "$device" -e pitwallClearEmulatorCodecProof true app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner > "$out/instrumentation.txt" 2>&1
+timeout --kill-after=15s 1500s adb shell am instrument -w -r -e class app.pitlane.PlanJPlaybackMatrixAndroidTest -e planJFeeds "$n" -e planJDevice "$device" -e pitwallClearEmulatorCodecProof true app.pitlane_custom.test/app.pitlane.tiled.MinifiedNativeProofRunner > "$out/instrumentation.txt" 2>&1
 rc=$?
 set -e
 sleep 1
@@ -41,8 +41,8 @@ python3 scripts/plan_j_playback_coverage.py "$n" "$out/plan-j-playback.log" "$ou
 # profile matrix/footer and the short phone-candidate build.
 if [[ ( "$device" == phone && "$n" == 5 ) || ( "$device" == tv && "$n" == 4 ) ]]; then
   timeout --kill-after=15s 180s adb shell am instrument -w -r \
-    -e class app.apexview.A1ComposedRelayoutAndroidTest#fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture \
-    -e pitwallClearEmulatorCodecProof true app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner \
+    -e class app.pitlane.A1ComposedRelayoutAndroidTest#fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture \
+    -e pitwallClearEmulatorCodecProof true app.pitlane_custom.test/app.pitlane.tiled.MinifiedNativeProofRunner \
     > "$out/a1-composed-relayout.txt" 2>&1
   cat "$out/a1-composed-relayout.txt"
   python3 -c 'import sys;sys.path.insert(0,"scripts");from plan_j_release_gate import verify_a1_relayout;from pathlib import Path;verify_a1_relayout(Path(sys.argv[1]).read_text(errors="replace"))' "$out/a1-composed-relayout.txt"

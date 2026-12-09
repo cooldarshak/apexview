@@ -92,7 +92,7 @@ async function poll(){
   }
   const r=await fetch('overlay.png?t='+Math.round(video.currentTime*1000),{cache:'no-store'});
   if(r.ok){const u=URL.createObjectURL(await r.blob());const old=overlayUrl;overlayUrl=u;ui.src=u;if(old)URL.revokeObjectURL(old);}
- }catch{misses++;if(started&&misses>=3){video.pause();hls?.destroy();hls=null;started=false;ready=false;loadEpoch++;message('Casting stopped or the phone disconnected.');}else if(!started)message('Waiting for the phone layout. Keep ApexView open on the phone.');}
+ }catch{misses++;if(started&&misses>=3){video.pause();hls?.destroy();hls=null;started=false;ready=false;loadEpoch++;message('Casting stopped or the phone disconnected.');}else if(!started)message('Waiting for the phone layout. Keep Pitlane open on the phone.');}
  finally{loading=false;}
 }
 setInterval(poll,500);poll();

@@ -91,7 +91,7 @@ def verify_capture_binding(run, root):
         require(sep and key and key not in fields, "Malformed or duplicate shell capture field")
         fields[key] = value
     pid = str(run["pid"])
-    required = {"mode": "memory", "package": "app.apexview_custom",
+    required = {"mode": "memory", "package": "app.pitlane_custom",
                 "pid": pid, "end_pid": pid, "start_status": "UNPROFILED",
                 "stop_status": "UNPROFILED", "export_status": "0"}
     require(all(fields.get(k) == v for k, v in required.items()),

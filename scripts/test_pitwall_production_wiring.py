@@ -16,7 +16,7 @@ def contents(path):
 
 class ProductionWiringTests(unittest.TestCase):
     def test_catalogue_reads_are_capped_and_disconnected_by_caller_cancellation(self):
-        api=contents("app/src/main/java/app/apexview/F1TvApi.kt")
+        api=contents("app/src/main/java/app/pitlane/F1TvApi.kt")
         self.assertIn("private val openConnection: (URL) -> HttpURLConnection",api)
         self.assertIn("CoroutineStart.UNDISPATCHED",api)
         self.assertIn("fun disconnectOwned()",api)
@@ -27,14 +27,14 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("declared > MAX_RESPONSE_BYTES",api)
         self.assertIn("count > MAX_RESPONSE_BYTES - out.size()",api)
         self.assertNotIn("readText()",api)
-        fault=contents("app/src/test/java/app/apexview/F1TvApiConnectionOwnershipTest.kt")
+        fault=contents("app/src/test/java/app/pitlane/F1TvApiConnectionOwnershipTest.kt")
         for case in ("cancellingOwningCoroutineDisconnectsTheBlockingRequest",
                      "declaredOversizeBodyIsRejectedBeforeReadingAndConnectionCloses",
                      "unknownLengthBodyStillStopsAtExactResponseCap"):
             self.assertIn(case,fault)
 
     def test_optional_playback_trim_keeps_cast_and_new_owner_generations(self):
-        activity=contents("app/src/main/java/app/apexview/MainActivity.kt")
+        activity=contents("app/src/main/java/app/pitlane/MainActivity.kt")
         start=activity.split("override fun onStart()",1)[1].split("override fun onStop()",1)[0]
         trim=activity.split("private fun trimOptionalPlaybackMemory()",1)[1].split("override fun onTrimMemory",1)[0]
         memory=activity.split("override fun onTrimMemory",1)[1].split("/** Back in front",1)[0]
@@ -45,7 +45,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)",memory)
 
     def test_local_progressive_delivery_is_generation_fenced_and_native_packaged(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         stream = contents(base + "ProgressiveCmafLocalRead.kt")
         session = contents(base + "HevcArchiveVodSession.kt")
         capture = contents(base + "ProgressiveNetworkCapture.kt")
@@ -74,10 +74,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('PreparedTransfer.QUEUED_NATIVE_UNIT -> "COLD_QUEUED_NATIVE_UNIT_TRANSFER"',session)
         self.assertIn('PreparedTransfer.VALIDATED_PARENT -> "COLD_VALIDATED_PARENT_TRANSFER"',session)
         self.assertNotIn('"COLD_NATIVE_PREFIX_TRANSFER"',session)
-        self.assertIn("noteProgressiveFirstRenderedFrame(renderTimeMs, eventTime.eventPlaybackPositionMs)",contents("app/src/main/java/app/apexview/FeedPlayer.kt"))
+        self.assertIn("noteProgressiveFirstRenderedFrame(renderTimeMs, eventTime.eventPlaybackPositionMs)",contents("app/src/main/java/app/pitlane/FeedPlayer.kt"))
         self.assertIn("match_timing(&metadata(a)", native)
     def test_screenshot_independent_native_prefix_unit_never_publishes_incomplete_parent(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         atlas = contents("native/architecture-g/src/clear_atlas.rs")
         prefix = atlas.split("pub(crate) fn first_independent_unit(",1)[1].split("pub fn finish(",1)[0]
         self.assertIn("!layout.terminal_mdat",prefix)
@@ -96,7 +96,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("progressive?.declaredBuffer(exact,",reader)
 
     def test_screenshot_production_composition_api_has_no_reference_callback(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         bridge = contents(base + "NativeClearArchiveBridge.kt")
         production = bridge.split("fun composeProduction(",1)[1].split("private fun nativeGeometry(",1)[0]
         self.assertNotIn("reference:",production)
@@ -111,7 +111,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (productionNative) nativeClear.composeProduction",rolling)
     def test_screenshot_progressive_direct_input_and_observed_fallback(self):
         jni=contents("native/architecture-g/src/jni_bridge.rs")
-        push=jni.split("fn Java_app_apexview_tiled_NativeProgressiveDownload_push(",1)[1].split("fn Java_app_apexview_tiled_NativeProgressiveDownload_finish(",1)[0]
+        push=jni.split("fn Java_app_pitlane_tiled_NativeProgressiveDownload_push(",1)[1].split("fn Java_app_pitlane_tiled_NativeProgressiveDownload_finish(",1)[0]
         self.assertIn("stream.push_with",push)
         self.assertIn("get_byte_array_region(&data,offset,dst)",push)
         self.assertNotIn("vec![0u8;count as usize]",push)
@@ -119,16 +119,16 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("self.bytes.truncate(start)",atlas)
         self.assertIn("if end>self.total || end>self.bytes.capacity()",atlas)
         self.assertIn("input.append_with(count,fill)?",atlas)
-        transport=contents("app/src/main/java/app/apexview/PlanRMediaTransport.kt")
+        transport=contents("app/src/main/java/app/pitlane/PlanRMediaTransport.kt")
         self.assertIn('marker.fallback=true;request?.fallback="INELIGIBLE_NATIVE";observedOrdinary()',transport)
         self.assertIn('marker.fallback=true;request?.fallback="CRONET_UNAVAILABLE";observedOrdinary()',transport)
         self.assertIn("check(selected is NativePlanRMediaSource && PlanRProduction.canUseNativeAdmissionFallback(admission.code))",transport)
         self.assertIn("fallbackRoute=${marker.fallback}",transport)
-        profile=contents("app/src/main/java/app/apexview/PlanRProductionProfile.kt")
+        profile=contents("app/src/main/java/app/pitlane/PlanRProductionProfile.kt")
         self.assertIn("!usedFallback&&actual==expected",profile)
 
     def test_strict_progressive_rejection_recovers_using_complete_rust(self):
-        bridge = contents("app/src/main/java/app/apexview/tiled/NativeClearArchiveBridge.kt")
+        bridge = contents("app/src/main/java/app/pitlane/tiled/NativeClearArchiveBridge.kt")
         strict = bridge.split("private fun composeNativeOnly(",1)[1].split("private fun detachEngineForReplacement()",1)[0]
         self.assertIn("fun validateOutput(out: NativeClearArchiveJob.WindowOutput)", strict)
         self.assertIn("fragment.sampleTimings.size == fragment.sampleCount", strict)
@@ -147,12 +147,12 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("reference()", recovery)
 
     def test_progressive_owned_finish_does_not_copy_full_media_through_jni(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         stream = contents(base + "ProgressiveNetworkCapture.kt")
         lease = contents(base + "NativeFragmentLease.kt")
         jni = contents("native/architecture-g/src/jni_bridge.rs")
         arena = contents("native/architecture-g/src/fragment_storage.rs")
-        owned = jni.split("fn Java_app_apexview_tiled_NativeProgressiveDownload_finishOwned(",1)[1].split("fn Java_app_apexview_tiled_NativeProgressiveDownload_close(",1)[0]
+        owned = jni.split("fn Java_app_pitlane_tiled_NativeProgressiveDownload_finishOwned(",1)[1].split("fn Java_app_pitlane_tiled_NativeProgressiveDownload_close(",1)[0]
         self.assertIn("stream.finish()",owned)
         self.assertIn("adopt_progressive(packet,offset",owned)
         self.assertIn("incremental.saturating_sub(committed)",owned)
@@ -172,12 +172,12 @@ class ProductionWiringTests(unittest.TestCase):
         main = ROOT / "app/src/main/java"
         allowed = {
             "HevcClearCmafGridComposer.compose": {
-                "app/apexview/tiled/HevcArchiveVodSession.kt",
-                "app/apexview/tiled/ClearCmafArchiveComposition.kt",
+                "app/pitlane/tiled/HevcArchiveVodSession.kt",
+                "app/pitlane/tiled/ClearCmafArchiveComposition.kt",
             },
             "HevcOutputParameterSetWriter.generate": {
-                "app/apexview/tiled/HevcTizenGridComposer.kt",
-                "app/apexview/tiled/ProtectedHevcLiveComposition.kt",
+                "app/pitlane/tiled/HevcTizenGridComposer.kt",
+                "app/pitlane/tiled/ProtectedHevcLiveComposition.kt",
             },
             "ProtectedHevcLiveComposition.selectFeeds": set(),
         }
@@ -193,7 +193,7 @@ class ProductionWiringTests(unittest.TestCase):
                     self.assertIn(relative, files, msg=f"Unexpected stitching entry: {entry} in {relative}")
 
     def test_plan_s_completed_progressive_reuse_requires_exact_source_and_periodic_proof(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         bridge = contents(base + "NativeClearArchiveBridge.kt")
         stream = contents(base + "ProgressiveNetworkCapture.kt")
         gate = contents(base + "ProgressiveReuseGate.kt")
@@ -215,7 +215,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("require(!requireNativeOutput || direct)",contents(base + "NativeProtectedPlan.kt"))
 
     def test_revised_scope_strict_entry_points_and_batched_scene(self):
-        b = "app/src/main/java/app/apexview/"
+        b = "app/src/main/java/app/pitlane/"
         state = contents(b + "AppState.kt")
         cast = contents(b + "cast/NativeComposedCastSession.kt")
         capture = contents(b + "tiled/F1ArchiveFeedCapture.kt")
@@ -233,7 +233,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("result.fill(0);Ok(packet)", progressive)
 
     def test_plan_s_independent_parts_are_native_and_authorized(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         session = contents(base + "tiled/HevcArchiveVodSession.kt")
         rolling = contents(base + "tiled/ClearCmafArchiveComposition.kt")
         bridge = contents(base + "tiled/NativeClearArchiveBridge.kt")
@@ -246,7 +246,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (requireNativeOutput) return", bridge.split("fun disable(",1)[1].split("fun invalidateForSeek",1)[0])
 
     def test_plan_s_actual_position_cache_and_first_read_fast_path(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         session = contents(base + "tiled/HevcArchiveVodSession.kt")
         state = contents(base + "AppState.kt")
         player = contents(base + "FeedPlayer.kt")
@@ -266,7 +266,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (!responseRecorded)", transport)
 
     def test_plan_s_progressive_rolling_storage_and_compatible_host(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         archive = contents(base + "tiled/HevcArchiveVodSession.kt")
         capture = contents(base + "tiled/ProgressiveNetworkCapture.kt")
         rolling = contents(base + "tiled/ClearCmafArchiveComposition.kt")
@@ -295,7 +295,7 @@ class ProductionWiringTests(unittest.TestCase):
                     self.assertIn("builder.buildExoPlayer(ExoPlayer.Builder(context))", source)
                     self.assertIn("PRELOAD_STATUS_SOURCE_PREPARED", source)
                     self.assertNotIn("specifiedRangeLoaded", source)
-                    self.assertIn("PitwallPlayerMemoryPolicy.loadControl(", contents("app/src/main/java/app/apexview/FeedPlayer.kt"))
+                    self.assertIn("PitwallPlayerMemoryPolicy.loadControl(", contents("app/src/main/java/app/pitlane/FeedPlayer.kt"))
                 else:
                     self.assertEqual(source.count("ExoPlayer.Builder("),
                                      source.count("PitwallPlayerMemoryPolicy.build("), path.name)
@@ -306,7 +306,7 @@ class ProductionWiringTests(unittest.TestCase):
                 self.assertNotIn("DefaultLoadControl.Builder()", path.read_text(encoding="utf-8"), path.name)
 
     def test_m51_m52_unknown_driver_retirement_and_adaptive_envelope_are_explicit(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         factory = contents(base + "ComposedCodecBufferFactory.kt")
         self.assertIn("configured(MediaFormat.KEY_MAX_WIDTH)", factory)
         self.assertIn("configured(MediaFormat.KEY_MAX_HEIGHT)", factory)
@@ -316,7 +316,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("sceneUnverifiedRetirements", contents(base + "scene/SceneGraphicsOwners.kt"))
 
     def test_receiver_surface_and_independent_tower_generation_wiring(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         receiver = contents(base + "cast/local/PitwallReceiverActivity.kt")
         self.assertIn("PlayerView.switchTargetView(next, old, replacement)", receiver)
         self.assertIn("standardLifecycle.acknowledge(output, renderTimeMs)", receiver)
@@ -331,7 +331,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("state.towerGeometry?.takeIf", layer)
 
     def test_archive_native_publication_and_user_thermal_override(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         archive = contents(base + "tiled/HevcArchiveVodSession.kt")
         job = contents(base + "tiled/NativeClearArchiveJob.kt")
         lease = contents(base + "tiled/NativeFragmentLease.kt")
@@ -356,9 +356,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('name: "android.heapprofd"', contents("docs/perfetto/pitwall-memory.cfg"))
 
     def test_gc_shared_forecast_and_unique_owner_accounting(self):
-        archive = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
-        relay = contents("app/src/main/java/app/apexview/cast/RelayResourceStore.kt")
-        diagnostic = contents("app/src/main/java/app/apexview/ProcessMemoryDiagnostic.kt")
+        archive = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
+        relay = contents("app/src/main/java/app/pitlane/cast/RelayResourceStore.kt")
+        diagnostic = contents("app/src/main/java/app/pitlane/ProcessMemoryDiagnostic.kt")
         fixture = contents("native/architecture-g/src/bin/gb_clear_grid.rs")
         self.assertEqual(archive.count("SpeculativeMemoryAdmission.process.tryReserve("), 3)
         self.assertIn("SpeculativeMemoryAdmission.limit(fresh)", archive)
@@ -373,18 +373,18 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("engine.allocated_payload_bytes(), pair", fixture)
 
     def test_gc_memory_ownership_diagnostics_and_speculative_gate(self):
-        diagnostics = contents("app/src/main/java/app/apexview/DiagnosticLogs.kt")
-        memory = contents("app/src/main/java/app/apexview/ProcessMemoryDiagnostic.kt")
-        feed = contents("app/src/main/java/app/apexview/FeedPlayer.kt")
-        receiver = contents("app/src/main/java/app/apexview/cast/local/PitwallReceiverActivity.kt")
-        archive = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
+        diagnostics = contents("app/src/main/java/app/pitlane/DiagnosticLogs.kt")
+        memory = contents("app/src/main/java/app/pitlane/ProcessMemoryDiagnostic.kt")
+        feed = contents("app/src/main/java/app/pitlane/FeedPlayer.kt")
+        receiver = contents("app/src/main/java/app/pitlane/cast/local/PitwallReceiverActivity.kt")
+        archive = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
         arena = contents("native/architecture-g/src/fragment_storage.rs")
         engine = contents("native/architecture-g/src/engine.rs")
         self.assertIn("ProcessMemoryDiagnostic.sample(context)", diagnostics)
         self.assertIn("if (token == generation) runCatching", diagnostics)
         self.assertIn("memory.totalPss", memory)
         self.assertIn("nativeFragmentArena=UNAVAILABLE", memory)
-        factory = contents("app/src/main/java/app/apexview/PitwallPlayerMemoryPolicy.kt")
+        factory = contents("app/src/main/java/app/pitlane/PitwallPlayerMemoryPolicy.kt")
         self.assertIn("playbackAllocator, PitwallPlayerMemoryPolicy.Role.FEED, archiveForwardBuffers", feed)
         self.assertIn("receiverAllocator, PitwallPlayerMemoryPolicy.Role.RECEIVER", receiver)
         self.assertIn("DefaultLoadControl.Builder().setAllocator(allocator)", factory)
@@ -410,9 +410,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("slot.stage==Stage::Running", engine)
 
     def test_active_composition_generation_owns_diagnostics_and_remove_revokes_old_state(self):
-        app = contents("app/src/main/java/app/apexview/AppState.kt")
-        viewer = contents("app/src/main/java/app/apexview/Viewer.kt")
-        owner = contents("app/src/main/java/app/apexview/CompositionDiagnosticOwner.kt")
+        app = contents("app/src/main/java/app/pitlane/AppState.kt")
+        viewer = contents("app/src/main/java/app/pitlane/Viewer.kt")
+        owner = contents("app/src/main/java/app/pitlane/CompositionDiagnosticOwner.kt")
         self.assertIn("private val compositionDiagnosticOwner = CompositionDiagnosticOwner()", app)
         finite = app.split("private fun startArchiveSingleDecoderComposition(", 1)[1].split("private fun startRollingArchiveSingleDecoderComposition(", 1)[0]
         rolling = app.split("private fun startRollingArchiveSingleDecoderComposition(", 1)[1].split("private fun startTvLiveCompositionIfEligible(", 1)[0]
@@ -433,7 +433,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("fun isOwner(generation: Long)", owner)
 
     def test_m51_m52_m56_codec_and_graphics_ownership(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         policy = contents(base + "ComposedCodecBufferPolicy.kt")
         factory = contents(base + "ComposedCodecBufferFactory.kt")
         renderer = contents(base + "FrameThinning.kt")
@@ -472,12 +472,12 @@ class ProductionWiringTests(unittest.TestCase):
 
     def test_batch1_media3_upgrade_and_clear_ab_are_production_wired(self):
         gradle = contents("app/build.gradle.kts")
-        viewer = contents("app/src/main/java/app/apexview/Viewer.kt")
-        settings = contents("app/src/main/java/app/apexview/Settings.kt")
-        sheets = contents("app/src/main/java/app/apexview/Sheets.kt")
-        policy = contents("app/src/main/java/app/apexview/ClearSceneOutputPolicy.kt")
-        scene = contents("app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt")
-        texture = contents("app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt")
+        viewer = contents("app/src/main/java/app/pitlane/Viewer.kt")
+        settings = contents("app/src/main/java/app/pitlane/Settings.kt")
+        sheets = contents("app/src/main/java/app/pitlane/Sheets.kt")
+        policy = contents("app/src/main/java/app/pitlane/ClearSceneOutputPolicy.kt")
+        scene = contents("app/src/main/java/app/pitlane/scene/ProtectedDecoderSceneView.kt")
+        texture = contents("app/src/main/java/app/pitlane/scene/SingleDecoderSceneView.kt")
         self.assertIn('val media3 = "1.11.1"', gradle)
         self.assertEqual(6, gradle.count('"androidx.media3:media3-'))
         self.assertIn("androidx.media3:media3-datasource-cronet", gradle)
@@ -501,7 +501,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('"PitwallClearSurfaceScene"', scene)
         self.assertIn('Trace.setCounter("PitwallSurfaceSceneLatched5s"', scene)
         self.assertIn('Trace.setCounter("PitwallTextureSceneLatched5s"', texture)
-        frame_thinning = contents("app/src/main/java/app/apexview/FrameThinning.kt")
+        frame_thinning = contents("app/src/main/java/app/pitlane/FrameThinning.kt")
         self.assertIn("isAdaptiveFormatChange: Boolean", frame_thinning)
         self.assertIn("super.canReuseCodec(codecInfo, oldFormat, newFormat, isAdaptiveFormatChange)",
                       frame_thinning)
@@ -511,7 +511,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("metrics.latched.coerceAtLeast(0L)", scene)
         self.assertIn("metrics.latched.coerceAtLeast(0L)", texture)
         android_renderer_test = contents(
-            "app/src/androidTest/java/app/apexview/scene/SingleDecoderSceneInstrumentationTest.kt"
+            "app/src/androidTest/java/app/pitlane/scene/SingleDecoderSceneInstrumentationTest.kt"
         )
         self.assertIn("codec!!.isHardwareAccelerated || (isEmulator && !offersHardwareHevc)",
                       android_renderer_test)
@@ -519,9 +519,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("maxActive.get()", android_renderer_test)
         self.assertIn("captureUntil { moved ->", android_renderer_test)
         instrumentation = contents("scripts/run_rendernode_instrumentation.sh")
-        self.assertIn("app.apexview.scene.SurfaceDecoderSceneInstrumentationTest", instrumentation)
-        self.assertIn("app.apexview.scene.SingleDecoderSceneInstrumentationTest", instrumentation)
-        tests = contents("app/src/test/java/app/apexview/ClearSceneOutputPolicyTest.kt")
+        self.assertIn("app.pitlane.scene.SurfaceDecoderSceneInstrumentationTest", instrumentation)
+        self.assertIn("app.pitlane.scene.SingleDecoderSceneInstrumentationTest", instrumentation)
+        tests = contents("app/src/test/java/app/pitlane/ClearSceneOutputPolicyTest.kt")
         for test in ("productionDefaultIsTextureView", "optedInClearCompositionUsesIndependentSurfaceView",
                      "protectedVideoIsNeverChangedByClearExperiment",
                      "castAndReplayRequireOriginalCaptureCompatibleOutput",
@@ -529,7 +529,7 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn(test, tests)
 
     def test_batch2_output_epoch_seek_capture_and_measurement_wiring(self):
-        prefix = "app/src/main/java/app/apexview/"
+        prefix = "app/src/main/java/app/pitlane/"
         for name in ("SingleDecoderSceneView", "ProtectedDecoderSceneView"):
             renderer = contents(prefix + "scene/" + name + ".kt")
             self.assertIn("val surfaceEpoch = renderEpoch", renderer)
@@ -551,7 +551,7 @@ class ProductionWiringTests(unittest.TestCase):
         state = contents(prefix + "AppState.kt")
         self.assertIn("playbackWork.coalesceSeek(scope, targetMs, canCommit = {", state)
         self.assertIn("onTimeout = {", state)
-        self.assertIn("pendingSeek.offer(targetMs)", contents("app/src/main/java/app/apexview/PlaybackWorkCoordinator.kt"))
+        self.assertIn("pendingSeek.offer(targetMs)", contents("app/src/main/java/app/pitlane/PlaybackWorkCoordinator.kt"))
         self.assertIn("seekToNow(latest)", state)
         stop = state.split("private fun stopAllInternal(cancelOffer: Boolean) {", 1)[1].split("fun showChrome()", 1)[0]
         self.assertIn("cancelControlSeek()", stop)
@@ -575,7 +575,7 @@ class ProductionWiringTests(unittest.TestCase):
         # Kotlin executes property initializers and init blocks in source order.
         # Merely compiling a delegated property does not catch an early setter
         # dereferencing its not-yet-initialized delegate when startup is warm.
-        app = contents("app/src/main/java/app/apexview/AppState.kt")
+        app = contents("app/src/main/java/app/pitlane/AppState.kt")
         self.assertLess(app.index("var message by mutableStateOf<String?>(null)"),
                         app.index("power?.addThermalStatusListener(context.mainExecutor, thermalListener)"))
         self.assertLess(app.index("var message by mutableStateOf<String?>(null)"),
@@ -584,9 +584,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertEqual(app.count("var message by mutableStateOf<String?>(null)"), 1)
 
     def test_mixed_atlas_checks_real_decoder_support_before_publishing(self):
-        session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
-        atlas = contents("app/src/main/java/app/apexview/tiled/HevcMixedArchiveAtlasPlan.kt")
-        probe = contents("app/src/main/java/app/apexview/tiled/HevcArchiveDecoderCapability.kt")
+        session = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
+        atlas = contents("app/src/main/java/app/pitlane/tiled/HevcMixedArchiveAtlasPlan.kt")
+        probe = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveDecoderCapability.kt")
         self.assertIn("outputEligible = { width, height ->", session)
         self.assertIn("HevcArchiveDecoderCapability.supportsClearAtlas(width, height, sourceRate)", session)
         self.assertIn("atlasDecoderCandidatesRejected=", session)
@@ -594,12 +594,12 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("capabilities.videoCapabilities?.areSizeAndRateSupported(", probe)
         self.assertIn("FEATURE_SecurePlayback", probe)
         self.assertIn("allDeviceRejectedCandidatesFailClosedRatherThanSwitchingDecoders",
-                      contents("app/src/test/java/app/apexview/tiled/HevcMixedArchiveAtlasPlanTest.kt"))
+                      contents("app/src/test/java/app/pitlane/tiled/HevcMixedArchiveAtlasPlanTest.kt"))
 
     def test_main_and_cast_receiver_use_real_expressive_theme(self):
-        activity = contents("app/src/main/java/app/apexview/MainActivity.kt")
-        receiver = contents("app/src/main/java/app/apexview/cast/local/PitwallReceiverActivity.kt")
-        design = contents("app/src/main/java/app/apexview/Design.kt")
+        activity = contents("app/src/main/java/app/pitlane/MainActivity.kt")
+        receiver = contents("app/src/main/java/app/pitlane/cast/local/PitwallReceiverActivity.kt")
+        design = contents("app/src/main/java/app/pitlane/Design.kt")
         dependencies = contents("app/build.gradle.kts")
         self.assertIn("setContent { AppTheme { Root(app) } }", activity)
         self.assertIn("setContent { AppTheme { ReceiverScreen() } }", receiver)
@@ -608,10 +608,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('implementation("androidx.compose.material3:material3:1.5.0")', dependencies)
 
     def test_player_browser_and_remote_path_apply_reduce_motion(self):
-        activity = contents("app/src/main/java/app/apexview/MainActivity.kt")
-        viewer = contents("app/src/main/java/app/apexview/Viewer.kt")
-        motion = contents("app/src/main/java/app/apexview/Motion.kt")
-        chrome = contents("app/src/main/java/app/apexview/ChromeLayoutPolicy.kt")
+        activity = contents("app/src/main/java/app/pitlane/MainActivity.kt")
+        viewer = contents("app/src/main/java/app/pitlane/Viewer.kt")
+        motion = contents("app/src/main/java/app/pitlane/Motion.kt")
+        chrome = contents("app/src/main/java/app/pitlane/ChromeLayoutPolicy.kt")
         self.assertGreaterEqual(activity.count("val reducedMotion = LocalReduceMotion.current"), 2)
         self.assertIn("delayMillis = if (reducedMotion) 0 else 60", activity)
         self.assertIn("if (reducedMotion) 0 else Motion.SCREEN_MS", activity)
@@ -626,9 +626,9 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn(name, viewer)
 
     def test_portrait_browse_is_wired_into_real_shelf_and_hero(self):
-        browse = contents("app/src/main/java/app/apexview/BrowseScreens.kt")
-        policy = contents("app/src/main/java/app/apexview/BrowseLayoutPolicy.kt")
-        unit = contents("app/src/test/java/app/apexview/BrowseLayoutPolicyTest.kt")
+        browse = contents("app/src/main/java/app/pitlane/BrowseScreens.kt")
+        policy = contents("app/src/main/java/app/pitlane/BrowseLayoutPolicy.kt")
+        unit = contents("app/src/test/java/app/pitlane/BrowseLayoutPolicyTest.kt")
         self.assertIn("portrait = compactPortrait", browse)
         self.assertIn("Type.title1.copy(fontSize = 30.sp, lineHeight = 36.sp) else Type.largeTitle", browse)
         self.assertIn("BrowseSectionGap()", browse)
@@ -642,9 +642,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn(".crossfade(if (reducedMotion) 0 else Motion.BROWSE_FADE_MS)", browse)
 
     def test_source_archive_cleanup_and_error_classification_are_wired(self):
-        session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
-        ownership = contents("app/src/main/java/app/apexview/tiled/ArchiveInitializationBacking.kt")
-        delivery = contents("app/src/main/java/app/apexview/tiled/ArchiveSegmentDelivery.kt")
+        session = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
+        ownership = contents("app/src/main/java/app/pitlane/tiled/ArchiveInitializationBacking.kt")
+        delivery = contents("app/src/main/java/app/pitlane/tiled/ArchiveSegmentDelivery.kt")
         self.assertIn("ArchiveInitializationBacking(inputs.map { it.initialization })", session)
         self.assertIn("sourceInitialization.read { inits ->", session)
         self.assertIn("retirement.run { sourceInitialization.close() }", session)
@@ -653,10 +653,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("root !is java.net.SocketTimeoutException", session)
         self.assertIn("it is java.net.SocketTimeoutException", delivery)
         self.assertIn("fun foregroundJoinerRecoversFromCancelledPrefetchWithoutDuplicatingProduction()",
-                      contents("app/src/test/java/app/apexview/tiled/ArchiveSegmentDeliveryTest.kt"))
+                      contents("app/src/test/java/app/pitlane/tiled/ArchiveSegmentDeliveryTest.kt"))
 
     def test_real_window_metrics_include_frame_stage_p95_and_heap_snapshots(self):
-        diagnostics = contents("app/src/main/java/app/apexview/WindowFrameDiagnostics.kt")
+        diagnostics = contents("app/src/main/java/app/pitlane/WindowFrameDiagnostics.kt")
         self.assertIn("jvmHeapUsedMiB=$heapUsedMiB", diagnostics)
         self.assertIn("nativeHeapAllocatedMiB=$nativeHeapMiB", diagnostics)
         for stage in ("layout", "draw", "sync", "command", "swap", "gpu"):
@@ -664,9 +664,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("window.addOnFrameMetricsAvailableListener(listener", diagnostics)
 
     def test_archive_policy_reaches_real_datasource_without_extra_warm_copy(self):
-        session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
-        policy = contents("app/src/main/java/app/apexview/tiled/ArchiveBufferPolicy.kt")
-        delivery = contents("app/src/main/java/app/apexview/tiled/ArchiveSegmentDelivery.kt")
+        session = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
+        policy = contents("app/src/main/java/app/pitlane/tiled/ArchiveBufferPolicy.kt")
+        delivery = contents("app/src/main/java/app/pitlane/tiled/ArchiveSegmentDelivery.kt")
         self.assertIn("private val cache = BoundedArchiveFragmentCache()", session)
         self.assertIn("private val production = ArchiveSegmentSingleFlight()", session)
         self.assertIn("production.run(number, owner)", delivery)
@@ -683,9 +683,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("onEvictionRace = { number, attempt ->", session)
         self.assertNotIn("composeOrRead(candidate).fill(0)", session)
         self.assertIn("cache.readCopy(number)", delivery)
-        composer = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")
-        grid = contents("app/src/main/java/app/apexview/tiled/HevcTizenGridComposer.kt")
-        rewriter = contents("app/src/main/java/app/apexview/tiled/HevcSliceHeaderRewriter.kt")
+        composer = contents("app/src/main/java/app/pitlane/tiled/HevcClearCmafGridComposer.kt")
+        grid = contents("app/src/main/java/app/pitlane/tiled/HevcTizenGridComposer.kt")
+        rewriter = contents("app/src/main/java/app/pitlane/tiled/HevcSliceHeaderRewriter.kt")
         self.assertIn("HevcTizenGridComposer.composeNalSpans(", composer)
         self.assertIn("HevcBitstream.NalSpan(bytes, offset, nalLength)", composer)
         self.assertIn("HevcSliceHeaderRewriter.rewriteClearParts(", grid)
@@ -726,12 +726,12 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("pending.forEach { it.finished.completeExceptionally", policy)
 
     def test_protected_resource_retirement_and_idempotent_archive_audio_are_wired(self):
-        source = contents("app/src/main/java/app/apexview/tiled/ProtectedHevcLiveDashSource.kt")
+        source = contents("app/src/main/java/app/pitlane/tiled/ProtectedHevcLiveDashSource.kt")
         self.assertIn("previous.values.forEach(::retire)", source)
         self.assertIn("retired.remove(resource)", source)
         self.assertIn("PROTECTED_DASH_RESOURCE_BYTES", source)
         self.assertIn("resources.replace(next)", source)
-        host = contents("app/src/main/java/app/apexview/FeedPlayer.kt")
+        host = contents("app/src/main/java/app/pitlane/FeedPlayer.kt")
         audio = host.split("internal fun selectArchiveAudio(", 1)[1].split("internal fun releaseArchiveOwnership", 1)[0]
         self.assertLess(audio.index("archiveProgrammeLabel == label"), audio.index("startArchiveVodPlayback("))
         self.assertIn("archiveSelectedAudioUri = previousAudio", host)
@@ -739,7 +739,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("archiveSelectedAudioUri = null", host)
 
     def test_production_cadence_audio_seek_thermal_and_async_log_wiring(self):
-        prefix = "app/src/main/java/app/apexview/"
+        prefix = "app/src/main/java/app/pitlane/"
         player = contents(prefix + "FeedPlayer.kt")
         receiver = contents(prefix + "cast/local/PitwallReceiverActivity.kt")
         self.assertIn("AdaptivePlaybackCadenceObserver(context, sceneCodecCorrelation)", player)
@@ -779,7 +779,7 @@ class ProductionWiringTests(unittest.TestCase):
         # M19 combines the thermal cap with fresh local playback demand before
         # applying memory admission. Shared Cast owners retain the original cap.
         self.assertRegex(session, r"val localLimit = ArchiveBufferPolicy\.localWarmLimit\(warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
-        self.assertRegex(session, r"val memoryWarmLimit = if \(constrained\s*\|\|\s*!app\.apexview\.PlanRProduction\.prefetch\) 0 else\s+ArchiveBufferPolicy\.memoryWarmLimit\(localLimit, headroom, observed\.input, observed\.output\)")
+        self.assertRegex(session, r"val memoryWarmLimit = if \(constrained\s*\|\|\s*!app\.pitlane\.PlanRProduction\.prefetch\) 0 else\s+ArchiveBufferPolicy\.memoryWarmLimit\(localLimit, headroom, observed\.input, observed\.output\)")
         self.assertIn("NativeStitchingDeviceBudget.observePressure(headroom)", session)
         self.assertIn("if (NativeStitchingDeviceBudget.observePressure(currentMemory)) break", session)
         self.assertRegex(session, r"delivery\.obtain\(candidate, copyForCaller = false, owner = receipt\)\s*\{\s*!closed && requestEpoch == productionEpoch\s*\}")
@@ -793,7 +793,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit) break", worker)
         owner_delivery="delivery.obtain(candidate, copyForCaller = false, owner = receipt)"
         self.assertLess(worker.index("candidate - number > currentLimit"), worker.index(owner_delivery))
-        self.assertLess(worker.index("if (!app.apexview.PlanRProduction.prefetch) break"), worker.index(owner_delivery))
+        self.assertLess(worker.index("if (!app.pitlane.PlanRProduction.prefetch) break"), worker.index(owner_delivery))
         self.assertRegex(session, r"if \(candidate - number > ArchiveBufferPolicy\.memoryWarmLimit\(warmLimit, currentMemory,\s*currentSizes\.input, currentSizes\.output\)\) break")
         policy = contents(prefix + "tiled/ArchiveBufferPolicy.kt")
         self.assertIn("if (headroom == null) return thermalLimit", policy)
@@ -807,7 +807,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (token == generation) status = value", logs)
 
     def test_plan_r_transport_retirement_and_benchmark_window_wiring(self):
-        prefix = "app/src/main/java/app/apexview/"
+        prefix = "app/src/main/java/app/pitlane/"
         transport = contents(prefix + "PlanRMediaTransport.kt")
         self.assertIn("@Synchronized fun prepareNative(", transport)
         self.assertIn("@Synchronized fun retireNative()", transport)
@@ -823,14 +823,14 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('put("startupToSteadyCompletionDelta",steadyDelta)', benchmark)
 
     def test_baked_capture_observes_the_full_tile_header_fade(self):
-        viewer = contents("app/src/main/java/app/apexview/Viewer.kt")
+        viewer = contents("app/src/main/java/app/pitlane/Viewer.kt")
         header = viewer.split("private fun TileHeader(", 1)[1].split("private fun ChannelRow(", 1)[0]
         self.assertLess(header.index("(slot?.w ?: tile.w).toDp()"), header.index("AnimatedVisibility(app.chromeVisible"))
         self.assertIn("if(transition.isRunning)BakedUnknownLayer()", header)
         self.assertNotIn("visibility.isIdle) return", header)
 
     def test_plan_r_rendered_source_and_clock_handoffs(self):
-        state = contents("app/src/main/java/app/apexview/AppState.kt")
+        state = contents("app/src/main/java/app/pitlane/AppState.kt")
         add = state.split("private fun addFeeds(", 1)[1].split("private fun newFeed(", 1)[0]
         self.assertIn("observedActiveVideoDecoders == 1", add)
         self.assertIn("renderedDirectSurvivor(tiles.filter { it.contentId == contentId })", add)
@@ -896,7 +896,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("feed.player.playerError?.let{throw IOException",switch)
         self.assertLess(switch.index("awaitPreparedTimelines(listOf(feed),8_000L"),switch.index("stopProtectedCompositionPresentation("))
         self.assertLess(switch.index('if(!ready)throw IOException("Replacement timeline is not ready; previous playback retained")'),switch.index("stopProtectedCompositionPresentation("))
-        ingress=contents("app/src/main/java/app/apexview/scene/SceneDecoderIngress.kt")
+        ingress=contents("app/src/main/java/app/pitlane/scene/SceneDecoderIngress.kt")
         drain=ingress.split("private val drain = Runnable",1)[1].split("fun hasQueuedFrame",1)[0]
         snapshot=drain.split("synchronized(lock) {",1)[1].split("if (batchCount != 0L)",1)[0]
         for assignment in ("batchCount = count","batchFirst = first","batchLast = last","count = 0L","dispatching = true"):
@@ -907,7 +907,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("synchronized(lock) { dispatching = false }", drain)
         self.assertNotIn("Triple(", drain)
         self.assertIn("count>0L||dispatching",ingress)
-        latch=contents("app/src/main/java/app/apexview/scene/SceneAsyncTextureLatch.kt")
+        latch=contents("app/src/main/java/app/pitlane/scene/SceneAsyncTextureLatch.kt")
         discard=latch.split("fun discard()",1)[1].split("override fun close()",1)[0]
         self.assertNotIn("renderAccess",discard)
         self.assertIn("discardedAtNs=System.nanoTime()",discard)
@@ -917,11 +917,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("if (last <= discardedAtNs)",latch)
         self.assertIn("frames.updateTexImage()",latch)
         for name in ("SingleDecoderSceneView.kt","ProtectedDecoderSceneView.kt"):
-            renderer=contents("app/src/main/java/app/apexview/scene/"+name)
+            renderer=contents("app/src/main/java/app/pitlane/scene/"+name)
             self.assertIn("syncDiscardedAtNs=System.nanoTime()",renderer)
             target="withOutput" if name=="ProtectedDecoderSceneView.kt" else "guarded"
             self.assertLess(renderer.index("frames.updateTexImage()"),renderer.index("if(lastNs<=syncDiscardedAtNs)return@"+target))
-        instrumentation=contents("app/src/androidTest/java/app/apexview/scene/SceneAsyncTextureLatchAndroidTest.kt")
+        instrumentation=contents("app/src/androidTest/java/app/pitlane/scene/SceneAsyncTextureLatchAndroidTest.kt")
         self.assertIn("Obsolete producer image was not drained",instrumentation)
         self.assertIn("Obsolete atlas was drawn",instrumentation)
         tv = state.split("private fun replaceTvFeed(", 1)[1].split("// Track map.", 1)[0]
@@ -938,7 +938,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(live.index("host.feed.installPreparedProtectedPlayback"), live.index("planRHostGeneration++"))
 
     def test_plan_r_cast_candidate_and_matched_evidence(self):
-        prefix = "app/src/main/java/app/apexview/"
+        prefix = "app/src/main/java/app/pitlane/"
         state = contents(prefix + "AppState.kt")
         cast = state.split("private fun prepareNativeComposedCast(", 1)[1].split("private suspend fun awaitCastLayout(", 1)[0]
         self.assertIn("selection != tiles.map { it.id to it.feed }", cast)
@@ -966,7 +966,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if(start>=0&&end>=start)end-start else -1", benchmark)
 
     def test_plan_r_layout_and_actual_overlay_evidence(self):
-        prefix = "app/src/main/java/app/apexview/"
+        prefix = "app/src/main/java/app/pitlane/"
         state = contents(prefix + "AppState.kt")
         layout = state.split("fun chooseLayout(", 1)[1].split("fun savedLayout(", 1)[0]
         self.assertIn("!singleDecoderSceneActive && !protectedRollingSceneActive && !archiveCompositionStarting", layout)
@@ -990,7 +990,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('put("overlayWork",overlays)', benchmark)
 
     def test_plan_r_batch_picker_and_rolling_controls(self):
-        state = contents("app/src/main/java/app/apexview/AppState.kt")
+        state = contents("app/src/main/java/app/pitlane/AppState.kt")
         picker = state.split("fun watchPicked(",1)[1].split("fun applyPickedFeedBatch(",1)[0]
         self.assertNotIn("while (freed.isNotEmpty()", picker)
         self.assertIn("traceSelection(sheet.contentId",picker)
@@ -1015,7 +1015,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("seekTo(target)",live)
 
     def test_plan_r_real_window_evidence_and_picker_generation(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         state=contents(prefix+"AppState.kt")
         self.assertIn("if (picker !== sheet) return@launch",state)
         scheduler=contents(prefix+"OverlayHudScheduler.kt")
@@ -1030,11 +1030,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(benchmark.index("val steady=trial.snapshot()"),benchmark.index("val lastSample=sample(context,true)"))
         self.assertIn("deviceSampleIntervalMs",benchmark)
         workflow=contents(".github/workflows/android-debug-apk.yml")
-        self.assertIn("--tests app.apexview.FeedSelectionBatchTest",workflow)
-        self.assertIn("--tests app.apexview.PlanRWindowFrameAccumulatorTest",workflow)
+        self.assertIn("--tests app.pitlane.FeedSelectionBatchTest",workflow)
+        self.assertIn("--tests app.pitlane.PlanRWindowFrameAccumulatorTest",workflow)
 
     def test_plan_r_profile_restart_and_cleanup_block_indentation(self):
-        benchmark = contents("app/src/main/java/app/apexview/PlanRProductionBenchmark.kt")
+        benchmark = contents("app/src/main/java/app/pitlane/PlanRProductionBenchmark.kt")
         preparation = benchmark.split("var overlayWindow:PlanROverlayEvidence.Window?=null", 1)[1].split("app.chromeVisible=false", 1)[0]
         # A profile's preparation, timer and restart are sibling statements.
         for statement in (
@@ -1050,7 +1050,7 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn(" " * indent + statement, preparation.splitlines())
 
     def test_plan_r_rolling_inspection_and_qualified_comparison(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         reader=contents(prefix+"tiled/CmafHttpReader.kt")
         self.assertIn("validateClearFraming||validateContainerFraming",reader)
         self.assertIn("if(validateClearFraming&&!speculative&&planRTrial!=null && !trackClearMemory)",reader)
@@ -1066,7 +1066,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("PlanRBenchmarkQualification.playbackStatus(",benchmark)
         self.assertIn("PlanRBenchmarkQualification.progressiveStatus(",benchmark)
         self.assertIn('{key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)}',benchmark)
-        qualification=contents("app/src/main/java/app/apexview/PlanRBenchmarkQualification.kt")
+        qualification=contents("app/src/main/java/app/pitlane/PlanRBenchmarkQualification.kt")
         for key in ("protectedColdProgressivePictures","protectedColdProgressiveFragments"):
             self.assertIn(key,qualification)
             self.assertIn(key,benchmark)
@@ -1076,7 +1076,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('steadyDelta.optLong("rollingGroups")',benchmark)
 
     def test_plan_r_physical_1118_regression_contract(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         benchmark=contents(prefix+"PlanRProductionBenchmark.kt")
         self.assertIn('put("profileExecutionResult",result)',benchmark)
         self.assertIn('put("matchedNetwork",networkMatch=="MATCHED_TRANSPORT")',benchmark)
@@ -1132,7 +1132,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('progressiveDeclined("COMPLETE_PREFIX_REJECTED")',bridge)
 
     def test_plan_r_real_scenario_matrix_uses_production_owners(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         state=contents(prefix+"AppState.kt")
         scenario=state.split("internal fun planRScenarioAdmission(",1)[1].split("internal val planRPreparationActive",1)[0]
         self.assertIn("traceSelection(contentId,channels,\"SCRIPTED_SELECTION\")",scenario)
@@ -1161,7 +1161,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("startScenarios(app)",contents(prefix+"Viewer.kt"))
 
     def test_plan_r_protected_group_commit_and_transient_quality(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
         batch=protected.split("fun recordAlignedMediaGroup(",1)[1].split("fun status(",1)[0]
         self.assertEqual(batch.count("tryCompose(session,isCurrent=isCurrent)"),1)
@@ -1186,7 +1186,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}",runner)
 
     def test_plan_r_rolling_rollback_and_programme_fallback(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         state=contents(prefix+"AppState.kt")
         rolling=state.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
         self.assertIn("if(!rollingReleaseStarted&&!replacedHost)",rolling)
@@ -1202,10 +1202,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("protectedRollingSceneActive&&tile===protectedCompositionHost",audio)
         self.assertIn("resumeLocalSingleFallback(selected,tile)",audio)
         self.assertIn("if(!isLive&&(restartRollingComposition||restartPreflightComposition))target",state)
-        self.assertIn("--tests app.apexview.PlanRNativeFallbackPolicyTest",contents(".github/workflows/android-debug-apk.yml"))
+        self.assertIn("--tests app.pitlane.PlanRNativeFallbackPolicyTest",contents(".github/workflows/android-debug-apk.yml"))
 
     def test_plan_r_detached_protected_retirement_and_surface_watchdog(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
         retire=protected.split("fun retireExcept(",1)[1].split("fun selectProductionFeeds(",1)[0]
         self.assertIn("it.retired=true",retire)
@@ -1223,7 +1223,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("firstIntervals<3",contents(prefix+"DirectSurfaceRecovery.kt"))
 
     def test_plan_r_clear_frozen_proof_preserves_owner_and_exact_tv_quality(self):
-        state=contents("app/src/main/java/app/apexview/AppState.kt")
+        state=contents("app/src/main/java/app/pitlane/AppState.kt")
         finite=state.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]
         restore=finite.split("fun restore() {",1)[1].split("fun recoverAfterRollback()",1)[0]
         self.assertIn("if(!clearHandoff.decoderReleaseStarted)",restore)
@@ -1239,7 +1239,7 @@ class ProductionWiringTests(unittest.TestCase):
         restart=state.split("internal fun restartPlanRPlayback(",1)[1].split("private fun seekToNow(",1)[0]
         self.assertIn("PlanVTransportAnchor.exact(targetMs,session.durationUs) ?: return false",restart)
         self.assertNotIn("targetMs.coerceIn(0L,durationMs",restart)
-        comparison=contents("app/src/main/java/app/apexview/PlanVTransportComparison.kt")
+        comparison=contents("app/src/main/java/app/pitlane/PlanVTransportComparison.kt")
         self.assertIn('if(app.benchmarkSeekTargetMs!=target)return failed("ANCHOR_DISPATCH_MISMATCH")',comparison)
         self.assertNotIn("throw Stop(",comparison)
         self.assertNotIn("throw Failure(",comparison)
@@ -1249,7 +1249,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn('outcome="PENDING_PREVIOUS_PROVIDER_READERS"',comparison)
         self.assertIn("attempt.seal()",comparison)
         self.assertIn('attempt.startWarmSource()',comparison)
-        transport=contents("app/src/main/java/app/apexview/PlanRMediaTransport.kt")
+        transport=contents("app/src/main/java/app/pitlane/PlanRMediaTransport.kt")
         self.assertIn("issueIfCurrent(session.epoch",transport)
         self.assertIn("allowRetainedDiagnosticFailure=true",comparison)
         handoff=handoff.split("// The old source (including a replaced composed scene)",1)[1]
@@ -1270,21 +1270,21 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("runInterruptible(",handoff[freeze:release])
         self.assertNotIn("playWhenReady = false",handoff[:freeze])
         self.assertIn("observedActiveVideoDecoders != 0",handoff[release:])
-        session=contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
+        session=contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
         gate=session.split("internal fun hasRetainedHandoffAt(",1)[1].split("private val firstMedia3FragmentOpened",1)[0]
         self.assertIn("owners.get() == 1",gate)
         self.assertIn("!baseReleased.get()",gate)
         self.assertIn("preparedHandoff.matches(segmentAt(ArchiveTimelineSearch.msToUs(positionMs)), productionEpoch)",gate)
-        lease=contents("app/src/main/java/app/apexview/tiled/ArchivePreparedHandoff.kt")
+        lease=contents("app/src/main/java/app/pitlane/tiled/ArchivePreparedHandoff.kt")
         self.assertIn("it.number == number && it.epoch == epoch && nowMs() < it.expires",lease)
         self.assertIn("selected.associate{it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight}==desired",finite)
         rolling=state.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
         self.assertIn("composedQuality.targetHeight.takeIf { it > 0 }\n                ?: if (selectedTiles.size > 4) 540 else 720",rolling)
         self.assertNotIn("minOf(composedQuality.targetHeight.takeIf",rolling)
-        self.assertIn("--tests app.apexview.tiled.ClearHandoffBoundaryTest",contents(".github/workflows/android-debug-apk.yml"))
+        self.assertIn("--tests app.pitlane.tiled.ClearHandoffBoundaryTest",contents(".github/workflows/android-debug-apk.yml"))
 
     def test_plan_r_cast_return_and_retired_protected_owner(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         state=contents(prefix+"AppState.kt")
         handback=state.split("private fun returnCastPlayback()",1)[1].split("fun showGoogleCastStatus()",1)[0]
         self.assertIn("PlanRNativeFallbackPolicy.choose",handback)
@@ -1304,7 +1304,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('unpublished = ownedFragment\n            check(!session.retired)',protected)
 
     def test_plan_r_live_replacement_retains_exact_owner_and_recovers_failed_install(self):
-        state=contents("app/src/main/java/app/apexview/AppState.kt")
+        state=contents("app/src/main/java/app/pitlane/AppState.kt")
         policy=state.split("private fun canRetainLiveHost(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
         self.assertIn("protectedRollingScene?.sourceLabels==labels",policy)
         self.assertIn("audio.feed.player.isCurrentMediaItemLive",policy)
@@ -1321,7 +1321,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("recoverLiveOwner()",live)
 
     def test_plan_r_receiver_authorizes_before_retiring_existing_decoder(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         receiver=contents(prefix+"cast/local/PitwallReceiverActivity.kt")
         play=receiver.split("private fun play(body: JSONObject)",1)[1].split("private fun selectNativeAudio(",1)[0]
         self.assertIn("val retainPrevious=active&&player!=null&&renderingReported",play)
@@ -1361,7 +1361,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('.put("buffering",true)',status)
 
     def test_plan_r_finite_to_rolling_preflight_keeps_exact_fixed_clock(self):
-        app=contents("app/src/main/java/app/apexview/AppState.kt")
+        app=contents("app/src/main/java/app/pitlane/AppState.kt")
         rolling=app.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
         self.assertIn("candidate.feed.archiveSceneSession?.sourceLabels == labels",rolling)
         self.assertIn("feeds.all { ManifestProtocol.fromUrl(it.manifestUrl) == ManifestProtocol.DASH }",rolling)
@@ -1385,7 +1385,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("Selected programme playback failed",rolling)
 
     def test_plan_r_rolling_to_finite_preflight_retains_exact_programme(self):
-        app=contents("app/src/main/java/app/apexview/AppState.kt")
+        app=contents("app/src/main/java/app/pitlane/AppState.kt")
         finite=app.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]
         self.assertIn("backendConfirmed = knownRolling || retainForFiniteProbe",finite)
         self.assertIn("protectedRollingScene?.sourceLabels == selected.map",finite)
@@ -1395,13 +1395,13 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("restorePositionOverride=preparedHandoffPosition.takeIf { retainingRollingForClear }",finite)
         self.assertLess(finite.index("clearHandoff.beginDecoderRelease()"),finite.index("protectedRollingScene = null"))
         self.assertIn("previous rolling scene retained",finite)
-        player=contents("app/src/main/java/app/apexview/FeedPlayer.kt")
+        player=contents("app/src/main/java/app/pitlane/FeedPlayer.kt")
         install=player.split("internal fun startArchiveVodPlayback(",1)[1].split("private fun applyArchiveAudioTrack(",1)[0]
         self.assertIn("protectedLiveDashSource = previousProtected",install)
         self.assertLess(install.index("player.prepare()"),install.index("previousProtected?.release()"))
 
     def test_plan_r_progressive_aligned_picture_plans_require_full_proof(self):
-        prefix="app/src/main/java/app/apexview/tiled/"
+        prefix="app/src/main/java/app/pitlane/tiled/"
         cache=contents(prefix+"ProtectedProgressivePictureCache.kt")
         self.assertIn("entry.match!=match||entry.offsets!=proof.offsetsByFeed",cache)
         self.assertIn("owners.indices.any{owners[it]!==entry.owners[it]}",cache)
@@ -1424,7 +1424,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("earlyTrial?.protectedProgressive(nativePlan.earlyMatchedSlices+earlyPictureSlices,earlyPictureCount)",protected)
 
     def test_plan_r_protected_prefix_candidates_require_exact_complete_group(self):
-        prefix="app/src/main/java/app/apexview/tiled/"
+        prefix="app/src/main/java/app/pitlane/tiled/"
         extractor=contents(prefix+"ProtectedHevcCmafSampleExtractor.kt")
         self.assertIn("range.offset + range.size <= committed",extractor)
         self.assertIn("this.bytes === bytes && lastCommitted == bytes.size",extractor)
@@ -1442,7 +1442,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("earlySlices?.takeReference",contents(prefix+"NativeProtectedPlan.kt"))
         self.assertIn("rewritten.parts.adoptVerifiedNativePrefix(staged.prefix,staged.input.tail)",contents(prefix+"NativeProtectedPlan.kt"))
         self.assertIn("(committedByLabel[label]?:bytes.size)<bytes.size",protected)
-        self.assertIn("app.apexview.PlanRProduction.current===earlyTrial",protected)
+        self.assertIn("app.pitlane.PlanRProduction.current===earlyTrial",protected)
         plan=contents(prefix+"NativeProtectedPlan.kt")
         self.assertIn("earlySlices?.take(sources,outputSets,inputs)",plan)
         self.assertIn("inputs.any{it !in pending}",plan)
@@ -1452,8 +1452,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("protectedPrefix?.invoke(exact,readAt)",reader)
         for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
             self.assertIn("tx.prefix(",contents(prefix+name))
-        benchmark=contents("app/src/main/java/app/apexview/PlanRProductionBenchmark.kt")
-        qualification=contents("app/src/main/java/app/apexview/PlanRBenchmarkQualification.kt")
+        benchmark=contents("app/src/main/java/app/pitlane/PlanRProductionBenchmark.kt")
+        qualification=contents("app/src/main/java/app/pitlane/PlanRBenchmarkQualification.kt")
         self.assertIn('"protectedProgressiveFragments" to "MEASURED_PROTECTED_NATIVE_PREFIX"',qualification)
         self.assertIn("for((key,label) in evidence)if(steady(key)>0L)return if(startupFallbacks>0L)",qualification)
         self.assertIn('{key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)}',benchmark)
@@ -1464,7 +1464,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(reader.index("if(!provisionalTransferred)progressive?.decline()"),reader.index("active?.let(::release)"))
 
     def test_plan_r_early_protected_feed_preparation_is_transactional(self):
-        prefix="app/src/main/java/app/apexview/tiled/"
+        prefix="app/src/main/java/app/pitlane/tiled/"
         protected=contents(prefix+"ProtectedHevcLiveComposition.kt")
         early=protected.split("fun beginAlignedPreparation(",1)[1].split("fun status(",1)[0]
         self.assertIn("state.initializationReport !== initializations[i]",early)
@@ -1515,13 +1515,13 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(hls.index("commitTransaction.commit(alignedMedia)"),hls.index("inits[index].verifiedInband=if(coldCommit!=null)"))
 
     def test_plan_r_exact_rolling_route_hint_and_remote_replay_clock(self):
-        state=contents("app/src/main/java/app/apexview/AppState.kt")
-        policy=contents("app/src/main/java/app/apexview/ArchiveCompositionSourcePolicy.kt")
+        state=contents("app/src/main/java/app/pitlane/AppState.kt")
+        policy=contents("app/src/main/java/app/pitlane/ArchiveCompositionSourcePolicy.kt")
         self.assertIn("previous.owners[it] === owners[it]",policy)
         self.assertIn("heights.any { it <= 0 }",policy)
         self.assertIn("nowMs - previous.observedMs < ttlMs",policy)
         self.assertIn("val allowRouteHint = PlanRProduction.reuse",state)
-        self.assertIn("backend is app.apexview.tiled.ProtectedArchiveBackendRequired",state)
+        self.assertIn("backend is app.pitlane.tiled.ProtectedArchiveBackendRequired",state)
         self.assertIn("backendConfirmed = knownRolling",state)
         self.assertIn("if (singleDecoderSceneActive && previousFiniteHost == null)",state)
         sign_in=state.split("private fun signIn(token: String) {",1)[1].split("val hasVideoPlan",1)[0]
@@ -1537,7 +1537,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertGreaterEqual(state.count("if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)"),2)
 
     def test_plan_r_exact_cast_load_admission_and_extraction_cancellation(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         state=contents(prefix+"AppState.kt")
         for begin,end in [
             ("private fun loadLocalCastMedia(","private fun handOffCastPlayback("),
@@ -1558,7 +1558,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("validatedConfiguration = hevc,\n                isCurrent = isCurrent",protected)
 
     def test_plan_r_cancelled_writers_and_versioned_rolling_publication(self):
-        prefix="app/src/main/java/app/apexview/"
+        prefix="app/src/main/java/app/pitlane/"
         writer=contents(prefix+"tiled/ProtectedHevcCmafFragmentWriter.kt")
         self.assertIn("if (failure is kotlinx.coroutines.CancellationException) throw failure",writer)
         self.assertGreaterEqual(writer.count("checkCurrent()"),8)
@@ -1587,11 +1587,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(cast.index("publication.publish(relay)"),cast.index("videoPublication.published("))
 
     def test_clear_and_protected_writers_remain_real_player_sources(self):
-        session = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
-        clear = contents("app/src/main/java/app/apexview/tiled/HevcClearCmafGridComposer.kt")
-        protected = contents("app/src/main/java/app/apexview/tiled/ProtectedHevcLiveComposition.kt")
-        source = contents("app/src/main/java/app/apexview/tiled/ProtectedHevcLiveDashSource.kt")
-        viewer = contents("app/src/main/java/app/apexview/Viewer.kt")
+        session = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
+        clear = contents("app/src/main/java/app/pitlane/tiled/HevcClearCmafGridComposer.kt")
+        protected = contents("app/src/main/java/app/pitlane/tiled/ProtectedHevcLiveComposition.kt")
+        source = contents("app/src/main/java/app/pitlane/tiled/ProtectedHevcLiveDashSource.kt")
+        viewer = contents("app/src/main/java/app/pitlane/Viewer.kt")
         self.assertIn("HevcClearCmafGridComposer.compose(", session)
         self.assertIn("HevcClearCmafFragmentWriter.writeNalParts(", clear)
         self.assertIn("emitNalParts = true", clear)
@@ -1601,7 +1601,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("SingleDecoderSceneView(", viewer)
 
     def test_accessible_pickers_and_settings_share_live_callbacks(self):
-        sheets = contents("app/src/main/java/app/apexview/Sheets.kt")
+        sheets = contents("app/src/main/java/app/pitlane/Sheets.kt")
         self.assertIn("app.togglePick(channel)", sheets)
         self.assertIn("role = Role.Checkbox", sheets)
         self.assertIn("Role.RadioButton", sheets)
@@ -1616,7 +1616,7 @@ class ProductionWiringTests(unittest.TestCase):
         # Build 811 failed late because the JUnit4 Rule was imported from the
         # wrong AndroidX package; Build 812 lacked an updated regression test.
         benchmark = contents(
-            "macrobenchmark/src/main/java/app/apexview/macrobenchmark/"
+            "macrobenchmark/src/main/java/app/pitlane/macrobenchmark/"
             "PitwallFrameTimingBenchmark.kt"
         )
         module = contents("macrobenchmark/build.gradle.kts")
@@ -1644,7 +1644,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("name: pitwall-macrobenchmark-instrumentation", workflow)
 
     def test_m75_trial_is_opt_in_exact_codec_and_retries_baseline(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         settings = contents(base + "Settings.kt")
         sender = contents(base + "AppState.kt")
         archive = contents(base + "tiled/HevcArchiveVodSession.kt")
@@ -1667,7 +1667,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("ClearCompactAtlasTrial.retire(atlasDiagnosticSession)", archive)
 
     def test_settings_categories_and_diagnostic_visibility(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         sheets = contents(base + "Sheets.kt")
         screen = sheets.split("fun SettingsScreen(app: AppState)", 1)[1].split("fun PlanPrompt", 1)[0]
         for key in ("account", "decoder", "playback", "onboards", "live", "map", "advanced", "diagnostics", "updates", "help"):
@@ -1702,14 +1702,14 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('if (protectedOutput) setSecure(true)', contents(base + "scene/ProtectedDecoderSceneView.kt"))
 
     def test_fresh_install_playback_defaults(self):
-        settings=contents("app/src/main/java/app/apexview/Settings.kt")
+        settings=contents("app/src/main/java/app/pitlane/Settings.kt")
         self.assertIn('DecoderMode.entries.firstOrNull { it.name == prefs.getString("decoderMode", null) } ?: DecoderMode.SINGLE',settings)
         self.assertIn('prefs.getBoolean("softwareDrm", true)',settings)
         self.assertIn('prefs.getBoolean("thermalPlaybackAdaptation", true)',settings)
         self.assertIn('putString("decoderMode", value.name)',settings)
 
     def test_mobile_production_renderer_and_rust_preference(self):
-        base="app/src/main/java/app/apexview/"
+        base="app/src/main/java/app/pitlane/"
         settings=contents(base+"Settings.kt")
         selection=contents(base+"PlanJSelection.kt")
         sheets=contents(base+"Sheets.kt")
@@ -1739,7 +1739,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('val tv = listOf(',contents(base+"PlanJProfileRegistry.kt"))
 
     def test_f1_reserved_map_and_no_apk_preflight(self):
-        layout = contents("app/src/main/java/app/apexview/Layouts.kt")
+        layout = contents("app/src/main/java/app/pitlane/Layouts.kt")
         workflow = contents(".github/workflows/android-debug-apk.yml")
         self.assertIn("if (mode.isF1Style) return reservedF1Map(", layout)
         self.assertIn("val reserved = reservedF1Map(mode, n, feeds.w, feeds.h, landscape)", layout)
@@ -1748,11 +1748,11 @@ class ProductionWiringTests(unittest.TestCase):
         isolated = workflow.split("  android_unit_proof:", 1)[1].split("  build:", 1)[0]
         for name in ("LayoutsTest", "F1StyleLayoutTest", "ChromeLayoutPolicyTest",
                      "FeedPickerLayoutPolicyTest", "NamedLayoutPresetsTest", "ExpressiveUiAccessibilityTest"):
-            self.assertIn("--tests app.apexview." + name, isolated)
+            self.assertIn("--tests app.pitlane." + name, isolated)
         self.assertIn("test -z", isolated)
 
     def test_player_ui_audit_no_invalid_formats_or_eager_radio_history(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         viewer = contents(base + "Viewer.kt")
         sheets = contents(base + "Sheets.kt")
         radio = contents(base + "Radio.kt")
@@ -1768,7 +1768,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("RadioUiPolicy.nearestEligible(", app)
 
     def test_retired_diagnostics_trials_cannot_reactivate_on_upgrade(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         settings = contents(base + "Settings.kt")
         sheets = contents(base + "Sheets.kt")
         for key, declaration in (
@@ -1851,8 +1851,8 @@ class ProductionWiringTests(unittest.TestCase):
         restore = publish.split("- name: Restore verified APKs only after all gates", 1)[1].split("- name:", 1)[0]
         self.assertIn(gate, restore)
         self.assertIn("architecture_g0_stage.py unpack", restore)
-        names = ("apexview-custom-debug-apk", "pitwall-benchmark-target-apk",
-                 "pitwall-macrobenchmark-instrumentation", "apexview-hevc-single-decoder-instrumentation")
+        names = ("pitlane-custom-debug-apk", "pitwall-benchmark-target-apk",
+                 "pitwall-macrobenchmark-instrumentation", "pitlane-hevc-single-decoder-instrumentation")
         def uploads(job, artifact):
             return [step for step in job.split("      - name: ")
                     if "uses: actions/upload-artifact@" in step
@@ -1869,7 +1869,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("g0-stage.gpg", stage)
         self.assertNotIn(".apk", stage)
         instrumentation = contents("scripts/run_rendernode_instrumentation.sh")
-        self.assertIn("app.apexview.tiled.ArchiveSegmentDeliveryAndroidTest", instrumentation)
+        self.assertIn("app.pitlane.tiled.ArchiveSegmentDeliveryAndroidTest", instrumentation)
         self.assertIn("'OK (2 tests)'", instrumentation)
         self.assertIn("ArchitectureG0AndroidTest", instrumentation)
         self.assertIn("'OK (4 tests)'", instrumentation)
@@ -1878,9 +1878,9 @@ class ProductionWiringTests(unittest.TestCase):
     def test_batch2_decoder_producer_detaches_before_texture_consumer_replacement(self):
         # Real production callsites, not standalone sample/test-only policy.
         for path, created, destroyed in (
-            ("app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt",
+            ("app/src/main/java/app/pitlane/scene/SingleDecoderSceneView.kt",
              "override fun onSurfaceTextureAvailable", "override fun onSurfaceTextureDestroyed"),
-            ("app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt",
+            ("app/src/main/java/app/pitlane/scene/ProtectedDecoderSceneView.kt",
              "override fun surfaceCreated", "override fun surfaceDestroyed"),
         ):
             source = contents(path)
@@ -1895,18 +1895,18 @@ class ProductionWiringTests(unittest.TestCase):
                             creation.index("val lifetime = surfaceLifetime.advance()"))
             self.assertIn("detachDecoderInput(", source.split(destroyed, 1)[1])
             self.assertIn("SceneFrameRatePolicy.composedOutputHint(", source)
-        stage = contents("app/src/main/java/app/apexview/scene/SceneBufferQueueEvidence.kt")
+        stage = contents("app/src/main/java/app/pitlane/scene/SceneBufferQueueEvidence.kt")
         self.assertIn("mDequeueTimeout=0", stage)
         self.assertNotIn("NETWORK_STARVATION", stage)
-        cadence = contents("app/src/main/java/app/apexview/scene/SceneFrameCadenceGate.kt")
+        cadence = contents("app/src/main/java/app/pitlane/scene/SceneFrameCadenceGate.kt")
         self.assertIn("SceneFrameRatePolicy.composedOutputHint", cadence)
 
 
 
     def test_batch2_strict_codec_surface_lease_and_adaptive_output_are_production_wired(self):
         for path in (
-            "app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt",
-            "app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt",
+            "app/src/main/java/app/pitlane/scene/SingleDecoderSceneView.kt",
+            "app/src/main/java/app/pitlane/scene/ProtectedDecoderSceneView.kt",
         ):
             source = contents(path)
             self.assertIn("attachedCodecPlayer: ExoPlayer?", source)
@@ -1926,9 +1926,9 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn("thermalForOutput()", source)
             self.assertIn("outputPower?.currentThermalStatus", source)
             self.assertIn("SceneFrameRatePolicy.composedOutputHint(", source)
-        video = contents("app/src/main/java/app/apexview/FrameThinning.kt")
-        player = contents("app/src/main/java/app/apexview/FeedPlayer.kt")
-        policy = contents("app/src/main/java/app/apexview/AdaptivePlaybackCadence.kt")
+        video = contents("app/src/main/java/app/pitlane/FrameThinning.kt")
+        player = contents("app/src/main/java/app/pitlane/FeedPlayer.kt")
+        policy = contents("app/src/main/java/app/pitlane/AdaptivePlaybackCadence.kt")
         self.assertIn("outputCadence.outputFps(thinner.estimatedSourceFps(), playbackSpeed)", video)
         self.assertIn("AdaptivePlaybackCadenceObserver(context)", video)
         self.assertIn("ThinningRenderersFactory(context, outputCadence)", player)
@@ -1940,7 +1940,7 @@ class ProductionWiringTests(unittest.TestCase):
         # might still be reading; no DRM bypass or per-tile extra player.
         release = player.split("    fun release() {", 1)[1].split("    private fun explain(", 1)[0]
         self.assertLess(release.index("player.release()"), release.index("archive?.close()"))
-        archive = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
+        archive = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
         self.assertIn("private val uniformAtlasPlan:", archive)
         self.assertIn("private val uniformCells:", archive)
         self.assertIn("val mixedInputs = sourceTiles", archive)
@@ -1948,7 +1948,7 @@ class ProductionWiringTests(unittest.TestCase):
 
 
     def test_batch12_hardening_media3_source_ownership_is_transactional(self):
-        player = contents("app/src/main/java/app/apexview/FeedPlayer.kt")
+        player = contents("app/src/main/java/app/pitlane/FeedPlayer.kt")
         protected = player.split("    internal fun installPreparedProtectedPlayback(", 1)[1].split(
             "    internal suspend fun startProtectedComposedPlayback(", 1)[0]
         self.assertIn("val previous = protectedLiveDashSource", protected)
@@ -1973,9 +1973,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(release.index("player.release()"), release.index("protectedSource?.release()"))
 
     def test_batch12_hardening_decoder_follows_real_scene_display_not_default_display(self):
-        player = contents("app/src/main/java/app/apexview/FeedPlayer.kt")
-        observer = contents("app/src/main/java/app/apexview/AdaptivePlaybackCadence.kt")
-        viewer = contents("app/src/main/java/app/apexview/Viewer.kt")
+        player = contents("app/src/main/java/app/pitlane/FeedPlayer.kt")
+        observer = contents("app/src/main/java/app/pitlane/AdaptivePlaybackCadence.kt")
+        viewer = contents("app/src/main/java/app/pitlane/Viewer.kt")
         self.assertIn("@Volatile var activeDisplayId: Int = -1", observer)
         self.assertIn("displayManager.getDisplay(requestedDisplay)?.refreshRate", observer)
         self.assertNotIn("Display.DEFAULT_DISPLAY", observer)
@@ -1986,8 +1986,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (displayId == null || currentOwner()) host.setComposedOutputDisplay(target, displayId)",viewer)
         self.assertIn("app.isInstalledClearSceneOwner(host, atlas)",viewer)
         for scene in (
-            "app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt",
-            "app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt",
+            "app/src/main/java/app/pitlane/scene/SingleDecoderSceneView.kt",
+            "app/src/main/java/app/pitlane/scene/ProtectedDecoderSceneView.kt",
         ):
             source = contents(scene)
             self.assertIn("var onDisplaySelected: (Int?) -> Unit", source)
@@ -1995,22 +1995,22 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn("onDisplaySelected(", source)
 
     def test_batch12_archive_datasource_rejects_malformed_ranges_without_overflow(self):
-        source = contents("app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt")
+        source = contents("app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt")
         self.assertIn("spec.length < 0L && spec.length != C.LENGTH_UNSET.toLong()", source)
         self.assertIn("val available = body.size.toLong() - spec.position", source)
         self.assertIn("offset > buffer.size - length", source)
         self.assertIn("if (cursor >= end) return C.RESULT_END_OF_INPUT", source)
 
     def test_batch12_hardening_all_error_surface_messages_redact_tokens(self):
-        feed = contents("app/src/main/java/app/apexview/FeedPlayer.kt")
-        app = contents("app/src/main/java/app/apexview/AppState.kt")
+        feed = contents("app/src/main/java/app/pitlane/FeedPlayer.kt")
+        app = contents("app/src/main/java/app/pitlane/AppState.kt")
         self.assertIn("return DiagnosticRedaction.redact(", feed)
         self.assertIn("Composed source initialization failed: ${DiagnosticRedaction.redact(", app)
         self.assertIn("terminalReason = DiagnosticRedaction.redact(", app)
         self.assertIn("castStatus = DiagnosticRedaction.redact(", app)
 
     def test_post833_cast_leases_caption_source_and_control_ownership(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         cast = contents(base + "cast/ComposedCmafRelay.kt")
         archive = contents(base + "cast/SceneCastRelay.kt")
         native = contents(base + "cast/NativeComposedCastSession.kt")
@@ -2033,7 +2033,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("ClearCaptionPlaylist.isWebVtt(bytes)", archive)
 
     def test_post834_protected_payload_written_directly_to_final_fragment(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         live = contents(base + "ProtectedHevcLiveComposition.kt")
         picture = contents(base + "ProtectedHevcPictureComposer.kt")
         rewriter = contents(base + "ProtectedHevcSliceHeaderRewriter.kt")
@@ -2054,11 +2054,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("sample.copyOfRange(mapped.nalOffset, sourceNalEnd)", rewriter)
 
     def test_gb_rolling_clear_dispatch_uses_existing_validated_native_engine(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         rolling = contents(base + "ClearCmafArchiveComposition.kt")
         capture = contents(base + "F1HlsFeedCapture.kt")
         archive = contents(base + "F1ArchiveFeedCapture.kt")
-        app = contents("app/src/main/java/app/apexview/AppState.kt")
+        app = contents("app/src/main/java/app/pitlane/AppState.kt")
         self.assertIn("nativeClear.composeProduction(validated", rolling)
         self.assertIn("nativeClear.publish(produced.nativeEpoch)", rolling)
         self.assertIn("independentlyDecodable && previous == 0", rolling)
@@ -2082,8 +2082,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("nativeContext = context, nativeRequested = { settings.nativeRustStitching", app)
 
     def test_gc_compact_atlas_and_cast_native_ownership(self):
-        base = "app/src/main/java/app/apexview/tiled/"
-        cast = "app/src/main/java/app/apexview/cast/"
+        base = "app/src/main/java/app/pitlane/tiled/"
+        cast = "app/src/main/java/app/pitlane/cast/"
         java = contents(base + "NativeStitchingEngine.java")
         jni = contents("native/architecture-g/src/jni_bridge.rs")
         engine = contents("native/architecture-g/src/engine.rs")
@@ -2141,7 +2141,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("memoryWarmLimit", session)
 
     def test_gc_dashed_capture_slab_and_measured_bandwidth_are_wired(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         tiled = base + "tiled/"
         rust = "native/architecture-g/src/"
         dash = contents(tiled + "F1DashFeedCapture.kt")
@@ -2209,7 +2209,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('NativeTrace::begin(c"PitwallNativePictures")', atlas)
 
     def test_gc_reuse_and_auto_preparation_are_wired(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         tiled = base + "tiled/"
         app = contents(base + "AppState.kt")
         quality = contents(base + "PerFeedQualityPolicy.kt")
@@ -2240,7 +2240,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("readyAt - started", job)
 
     def test_gb_native_profile_and_protected_chunk_admission_remain_wired(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         bridge = contents(base + "NativeClearArchiveBridge.kt")
         job = contents(base + "NativeClearArchiveJob.kt")
         native = contents("native/architecture-g/src/clear_atlas.rs")
@@ -2265,7 +2265,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (!transferred) prepared.forEach { it.prefix.fill(0) }", protected)
 
     def test_gb_atlas_admission_uses_headroom_and_bounded_capacity_retry(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         rust = "native/architecture-g/src/"
         java = contents(base + "NativeStitchingEngine.java")
         bridge = contents(base + "NativeClearArchiveBridge.kt")
@@ -2295,7 +2295,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("length, crate::bmff::MAX_ATLAS_BYTES", jni)
 
     def test_gb_semantic_parameter_equivalence_and_protected_output_setup(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         rust = "native/architecture-g/src/"
         atlas = contents(rust + "clear_atlas.rs")
         keys = contents(rust + "hevc_output.rs")
@@ -2333,7 +2333,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("listOf(nativeParameters.vps, nativeParameters.sps, nativeParameters.pps)", production)
 
     def test_gb_frame_rate_reduction_is_api29_compatible_and_checked(self):
-        base = "app/src/main/java/app/apexview/tiled/"
+        base = "app/src/main/java/app/pitlane/tiled/"
         rolling = contents(base + "ClearCmafArchiveComposition.kt")
         protected = contents(base + "ProtectedHevcLiveComposition.kt")
         helper = contents(base + "HevcFrameRate.kt")
@@ -2356,7 +2356,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("writeHevcConfiguration(output, sps, request.nalLengthSize)", init)
 
     def test_post834_pitwall_control_and_media_use_paired_tls(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         sender = contents(base + "AppState.kt")
         receiver = contents(base + "cast/local/PitwallReceiverActivity.kt")
         tls = contents(base + "cast/local/PitwallTls.kt")
@@ -2376,7 +2376,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("castResources.retainedCompositionGroups()", sender)
 
     def test_post834_native_audio_and_declared_text_use_actual_receiver_tracks(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         native = contents(base + "cast/NativeComposedCastSession.kt")
         audio = contents(base + "cast/CmafCastAudio.kt")
         text = contents(base + "cast/CmafCastText.kt")
@@ -2391,7 +2391,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("NativeAudioControl.acknowledgment(playbackId(), requested, selected)", receiver)
 
     def test_post835_timing_capture_and_tls_regressions(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         state = contents(base + "AppState.kt")
         worker = contents(base + "scene/BakedCastCaptureWorker.kt")
         timing = contents(base + "TimingWorkCoordinator.kt")
@@ -2420,7 +2420,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn('jvmArgs("--add-opens=java.base/java.net=ALL-UNNAMED")', contents("app/build.gradle.kts"))
 
     def test_programme_captions_and_buffer_ownership_reach_actual_playback(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         sender = contents(base + "AppState.kt")
         receiver = contents(base + "cast/local/PitwallReceiverActivity.kt")
         capture = contents(base + "tiled/F1HlsFeedCapture.kt")
@@ -2448,7 +2448,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("playbackWork.capture?.reset()", sender)
 
     def test_baked_cast_encodes_the_live_clear_viewer_layers_on_the_media_clock(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         viewer = contents(base + "Viewer.kt")
         scene = contents(base + "scene/SingleDecoderSceneView.kt")
         worker = contents(base + "scene/BakedCastCaptureWorker.kt")
@@ -2477,7 +2477,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("BakedCastCaptureAndroidTest", contents("scripts/run_rendernode_instrumentation.sh"))
 
     def test_consolidated_memory_ownership_and_regression_paths(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         self.assertIn("MediaMemoryAccounting", contents(base + "ProcessMemoryDiagnostic.kt"))
         self.assertIn("Media3MemoryOwners", contents(base + "ProcessMemoryDiagnostic.kt"))
         self.assertIn("Media3MemoryOwners.register", contents(base + "FeedPlayer.kt"))
@@ -2492,7 +2492,7 @@ class ProductionWiringTests(unittest.TestCase):
 
 
     def test_build892_quality_replacement_and_pressure_retirement_wiring(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         app = contents(base + "AppState.kt")
         viewer = contents(base + "Viewer.kt")
         publisher = contents(base + "cast/CastTimingPublisher.kt")
@@ -2515,7 +2515,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("a.trim_pressure()", arena)
 
     def test_direct_receiver_quality_uses_load_owned_default_selector(self):
-        receiver = contents("app/src/main/java/app/apexview/cast/local/PitwallReceiverActivity.kt")
+        receiver = contents("app/src/main/java/app/pitlane/cast/local/PitwallReceiverActivity.kt")
         quality = receiver.split("private fun applyDirectQuality(", 1)[1].split("private fun startPlayer(", 1)[0]
         self.assertIn("player !== current", quality)
         self.assertIn("val selector = receiverTrackSelector ?: return", quality)
@@ -2527,16 +2527,16 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("receiverTrackSelector = null", receiver)
 
     def test_build896_tv_admission_transport_and_generation_fences(self):
-        base = "app/src/main/java/app/apexview/"
+        base = "app/src/main/java/app/pitlane/"
         capture = contents(base + "tiled/F1HlsFeedCapture.kt")
         publisher = contents(base + "cast/CastTimingPublisher.kt")
         receiver = contents(base + "cast/CastTimingReceiver.kt")
         app = contents(base + "AppState.kt")
         workflow = contents(".github/workflows/android-debug-apk.yml")
-        android = contents("app/src/androidTest/java/app/apexview/tiled/ArchitectureGBAndroidTest.kt")
+        android = contents("app/src/androidTest/java/app/pitlane/tiled/ArchitectureGBAndroidTest.kt")
         self.assertIn("verifyBuild896TvAdmission(input, expected)", android)
         self.assertIn("NativeStitchingEngine.open(budget).use", android)
-        foundation = contents("app/src/test/java/app/apexview/NativeStitchingFoundationTest.kt")
+        foundation = contents("app/src/test/java/app/pitlane/NativeStitchingFoundationTest.kt")
         engine = contents("native/architecture-g/src/engine.rs")
         vectors = [
             (5474084, 7002945, 621977600, 150994944, 303428224),
@@ -2574,9 +2574,9 @@ class ProductionWiringTests(unittest.TestCase):
     def test_mandatory_instrumentation_footer_matches_each_junit_class(self):
         runner = contents("scripts/run_rendernode_instrumentation.sh")
         classes = re.findall(
-            r"^\s+(app\.apexview\.[\w.]+)\s+\\\s*\n\s+'OK \((\d+) (tests?)\)'",
+            r"^\s+(app\.pitlane\.[\w.]+)\s+\\\s*\n\s+'OK \((\d+) (tests?)\)'",
             runner, re.MULTILINE)
-        self.assertIn("app.apexview.tiled.MinifiedNativeRuntimeAndroidTest", runner)
+        self.assertIn("app.pitlane.tiled.MinifiedNativeRuntimeAndroidTest", runner)
         self.assertIn("MINIFIED_NATIVE_RUNTIME_OK", runner)
         from emulator_shards import expected_gates
         inventory = expected_gates("full", True)
@@ -2588,7 +2588,7 @@ class ProductionWiringTests(unittest.TestCase):
         # Plan J has a dedicated feed-indexed exact-source matrix instead of
         # duplicating it in each legacy G0 shard. Verify the actual runner.
         matrix=contents("scripts/run_plan_j_playback_matrix.sh")
-        self.assertIn("app.apexview.PlanJPlaybackMatrixAndroidTest",matrix)
+        self.assertIn("app.pitlane.PlanJPlaybackMatrixAndroidTest",matrix)
         self.assertIn("OK (1 test)",matrix)
         self.assertIn("plan_j_playback_coverage.py",matrix)
         self.assertIn("plan_j_playback_matrix:",contents(".github/workflows/android-debug-apk.yml"))
@@ -2596,7 +2596,7 @@ class ProductionWiringTests(unittest.TestCase):
         counts["A1ComposedRelayoutAndroidTest"]=("1","test")
         self.assertIn('"$device" == phone && "$n" == 5',matrix)
         self.assertIn('"$device" == tv && "$n" == 4',matrix)
-        self.assertIn("app.apexview.A1ComposedRelayoutAndroidTest#fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture",matrix)
+        self.assertIn("app.pitlane.A1ComposedRelayoutAndroidTest#fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture",matrix)
         self.assertIn("verify_a1_relayout",matrix)
         # Include single-line/helper-driven gates; all AndroidTest classes
         # must appear in the actual full mandatory inventory.
@@ -2608,9 +2608,9 @@ class ProductionWiringTests(unittest.TestCase):
             count,noun = counts[p.stem]
             by_name[p.stem] = (package + "." + p.stem, count, noun)
         classes = list(by_name.values())
-        self.assertIn("app.apexview.OverlaySpriteRendererAndroidTest", {name for name, _, _ in classes})
-        self.assertIn("app.apexview.OverlayProductionComparisonAndroidTest", {name for name, _, _ in classes})
-        self.assertIn("app.apexview.scene.SceneAsyncTextureLatchAndroidTest", {name for name, _, _ in classes})
+        self.assertIn("app.pitlane.OverlaySpriteRendererAndroidTest", {name for name, _, _ in classes})
+        self.assertIn("app.pitlane.OverlayProductionComparisonAndroidTest", {name for name, _, _ in classes})
+        self.assertIn("app.pitlane.scene.SceneAsyncTextureLatchAndroidTest", {name for name, _, _ in classes})
         for name, count, noun in classes:
             with self.subTest(class_name=name):
                 source = contents("app/src/androidTest/java/" + name.replace(".", "/") + ".kt")

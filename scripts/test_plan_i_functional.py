@@ -18,7 +18,7 @@ class FunctionalTests(unittest.TestCase):
     def test_junit_individual_case_status_and_duplicate_rejection(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
-            xml='<testsuite><testcase classname="app.apexview.MapTest" name="works"/><testcase classname="app.apexview.MapTest" name="skip"><skipped/></testcase></testsuite>'
+            xml='<testsuite><testcase classname="app.pitlane.MapTest" name="works"/><testcase classname="app.pitlane.MapTest" name="skip"><skipped/></testcase></testsuite>'
             (root/"TEST-Map.xml").write_text(xml)
             rows=f.unit_classes(root,{"run":123})["MapTest"]
             self.assertEqual(["PASS","SKIPPED"],[r["status"] for r in rows])

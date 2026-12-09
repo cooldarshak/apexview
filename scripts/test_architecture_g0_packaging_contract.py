@@ -39,11 +39,11 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
 
     def test_hot_path_exports_follow_java_declarations_and_fail_loudly(self):
         from verify_native_hot_path_symbols import required, verify
-        java = (ROOT/"app/src/main/java/app/apexview/tiled/NativeHotPath.java").read_text()
+        java = (ROOT/"app/src/main/java/app/pitlane/tiled/NativeHotPath.java").read_text()
         symbols = required(java)
-        self.assertIn("Java_app_apexview_tiled_NativeHotPath_nativeSamplePositionsPacked", symbols)
-        self.assertNotIn("Java_app_apexview_tiled_NativeHotPath_nativeSamplePositions", symbols)
-        self.assertIn("Java_app_apexview_tiled_NativeHotPath_nativeCreateCompactTelemetry", symbols)
+        self.assertIn("Java_app_pitlane_tiled_NativeHotPath_nativeSamplePositionsPacked", symbols)
+        self.assertNotIn("Java_app_pitlane_tiled_NativeHotPath_nativeSamplePositions", symbols)
+        self.assertIn("Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactTelemetry", symbols)
         verify(java, "\n".join("000000 T " + symbol for symbol in symbols))
         with self.assertRaisesRegex(ValueError, "nativeSamplePositionsPacked"):
             verify(java, "\n".join(symbol for symbol in symbols if not symbol.endswith("nativeSamplePositionsPacked")))
@@ -177,7 +177,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("needs: [resume_prepare, resume_screen, resume_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]",jobs["resume_final"])
         self.assertIn('test "$status" = success',jobs["resume_final"])
         for name in ("resume_prepare","resume_screen","resume_report","resume_final"):
-            for artifact in ("apexview-custom-debug-apk","pitwall-benchmark-target-apk","pitwall-macrobenchmark-instrumentation","apexview-hevc-single-decoder-instrumentation"):
+            for artifact in ("pitlane-custom-debug-apk","pitwall-benchmark-target-apk","pitwall-macrobenchmark-instrumentation","pitlane-hevc-single-decoder-instrumentation"):
                 self.assertNotIn("name: "+artifact+"\n",jobs[name])
 
     def test_repair_dispatch_skips_research_workers_and_research_gate(self):
@@ -193,7 +193,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
     def test_archive_budget_reuses_verified_fragment_without_duplicate_local(self):
         # Regression for Build 855: duplicate ByteArray/Long outputBytes locals.
         import re
-        source=(ROOT/"app/src/main/java/app/apexview/tiled/HevcArchiveVodSession.kt").read_text()
+        source=(ROOT/"app/src/main/java/app/pitlane/tiled/HevcArchiveVodSession.kt").read_text()
         producer=source.split("private fun composeAndPublishAdmitted(",1)[1]
         producer=producer.split("private fun ",1)[0]
         self.assertEqual(len(re.findall(r"\bval\s+outputBytes\b",producer)),1)

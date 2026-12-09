@@ -1,0 +1,344 @@
+package app.pitlane
+
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import java.io.FileNotFoundException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicLong
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33, 36])
+class OriginRecoveryDataSourceTest {
+    private val uri = Uri.parse("https://fixture/media.m4s")
+    private val spec = DataSpec.Builder().setUri(uri).setPosition(3).setLength(2).build()
+    private val sequence = AtomicLong()
+    private val key = "https://fixture:443"
+    private fun observe() = OriginRecoveryGate.Observation(sequence.incrementAndGet(), 1L)
+    private class Source(private val uri: Uri, private val failure: Exception? = null,
+                         var onRead: Exception? = null) : DataSource {
+        var opened: DataSpec? = null
+        var reads = 0
+        var closes = 0
+        override fun open(dataSpec: DataSpec): Long {
+            opened = dataSpec
+            failure?.let { throw it }
+            return 2L
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            onRead?.let { throw it }
+            if (reads++ != 0) return C.RESULT_END_OF_INPUT
+            buffer[offset] = 17
+            buffer[offset + 1] = 18
+            return 2
+        }
+        override fun getUri(): Uri = uri
+        override fun addTransferListener(transferListener: TransferListener) = Unit
+        var closeFailure: Exception? = null
+        override fun close() { closes++; closeFailure?.let { throw it } }
+    }
+    private fun wrap(source: Source, gate: OriginRecoveryGate, speculative: Boolean = false) =
+        OriginRecoveryDataSource(source, gate, ::observe, speculative)
+
+    @Test fun actualOpenCarriesMandatoryOrSpeculativeRoleOnlyForItsCall() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        val observed = mutableListOf<PlanVRequestRole>()
+        fun wrapped(speculative: Boolean): OriginRecoveryDataSource {
+            val upstream = object : DataSource {
+                override fun open(dataSpec: DataSpec): Long { observed += MediaRequestRole.current(); return 0L }
+                override fun read(buffer: ByteArray, offset: Int, length: Int) = C.RESULT_END_OF_INPUT
+                override fun getUri(): Uri = uri
+                override fun addTransferListener(transferListener: TransferListener) = Unit
+                override fun close() = Unit
+            }
+            return OriginRecoveryDataSource(upstream, gate, ::observe, speculative)
+        }
+        for (speculative in listOf(false, true)) {
+            val source = wrapped(speculative)
+            source.open(spec)
+            source.close()
+            assertEquals(PlanVRequestRole.UNCLASSIFIED, MediaRequestRole.current())
+        }
+        assertEquals(listOf(PlanVRequestRole.MANDATORY, PlanVRequestRole.SPECULATIVE), observed)
+    }
+
+    @Test fun transportFailureEntersOutageAndProbeUsesOriginalSpecAndBytes() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        val timeout = SocketTimeoutException("fixture")
+        val failure = Source(uri, onRead = timeout)
+        val first = wrap(failure, gate)
+        first.open(spec)
+        assertSame(timeout, assertThrows(SocketTimeoutException::class.java) { first.read(ByteArray(2), 0, 2) })
+        first.close()
+        val warm = Source(uri)
+        val deferred = wrap(warm, gate, true)
+        assertThrows(ConnectException::class.java) { deferred.open(spec) }
+        deferred.close()
+        assertNull(warm.opened)
+        val upstream = Source(uri)
+        val probe = wrap(upstream, gate)
+        assertEquals(2L, probe.open(spec))
+        assertSame(spec, upstream.opened)
+        val bytes = ByteArray(2)
+        assertEquals(2, probe.read(bytes, 0, 2))
+        assertArrayEquals(byteArrayOf(17,18), bytes)
+        probe.close()
+        assertEquals(1, upstream.closes)
+        assertFalse(gate.acquire(key, ::observe).probe)
+    }
+
+    @Test fun fatalAndCancelledOpenDoNotManufactureTransportOutages() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        for (failure in listOf(FileNotFoundException("fixture"), InterruptedIOException("fixture"))) {
+            val source = Source(uri, failure)
+            val wrapped = wrap(source, gate)
+            assertSame(failure, assertThrows(java.io.IOException::class.java) { wrapped.open(spec) })
+            wrapped.close()
+            assertFalse(gate.acquire(key, ::observe).probe)
+        }
+    }
+
+    @Test fun postRequestsNeverParticipateInMediaRecoveryAdmission() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val source = Source(uri)
+        val wrapped = wrap(source, gate, true)
+        val post = DataSpec.Builder().setUri(uri).setHttpMethod(DataSpec.HTTP_METHOD_POST).build()
+        assertEquals(2L, wrapped.open(post))
+        wrapped.close()
+        assertSame(post, source.opened)
+        assertTrue(gate.acquire(key, ::observe).probe)
+    }
+    @Test fun failedCloseWithoutProgressKeepsProbeUntilCloseAndNewRecovery() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val source = Source(uri)
+        val probe = wrap(source, gate)
+        probe.open(spec)
+        source.closeFailure = java.io.IOException("fixture close failure")
+        assertThrows(java.io.IOException::class.java) { probe.close() }
+        assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
+        source.closeFailure = null
+        probe.close()
+        assertEquals(2, source.closes)
+        // A verified close without a body byte does not establish reachability.
+        assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
+        val retry = wrap(Source(uri), gate)
+        retry.open(spec)
+        assertEquals(2, retry.read(ByteArray(2), 0, 2))
+        retry.close()
+        assertFalse(gate.acquire(key, ::observe).probe)
+    }
+
+    @Test fun firstByteReleasesAdmissionAndLaterFailureStartsNewRecovery() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val upstream = Source(uri)
+        val probe = wrap(upstream, gate)
+        probe.open(spec)
+        assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
+        assertEquals(2, probe.read(ByteArray(2), 0, 2))
+        assertFalse(gate.acquire(key, ::observe).probe)
+        val timeout = SocketTimeoutException("later failure")
+        upstream.onRead = timeout
+        assertSame(timeout, assertThrows(SocketTimeoutException::class.java) { probe.read(ByteArray(2), 0, 2) })
+        assertEquals(1, upstream.closes)
+        assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
+        assertTrue(gate.acquire(key, ::observe).probe)
+    }
+
+    @Test fun mandatoryWaiterProceedsOnBodyProgressBeforeProbeClose() {
+        val gate = OriginRecoveryGate(waitMs = 4_000, cooldownMs = 0)
+        gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val upstream = Source(uri)
+        val probe = wrap(upstream, gate)
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            probe.open(spec)
+            val waiter = pool.submit<OriginRecoveryGate.Permit> { gate.acquire(key, ::observe) }
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
+            while (gate.waitingCount(key) == 0 && System.nanoTime() < deadline) Thread.sleep(5)
+            assertEquals(1, gate.waitingCount(key))
+            assertFalse(waiter.isDone)
+            assertEquals(2, probe.read(ByteArray(2), 0, 2))
+            assertFalse(waiter.get(2, java.util.concurrent.TimeUnit.SECONDS).probe)
+            assertEquals(0, upstream.closes)
+        } finally {
+            probe.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun staleProbeProgressCannotClearNewNetworkOutage() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        var seq = 0L
+        fun observation(network: Long) = OriginRecoveryGate.Observation(++seq, network)
+        gate.complete(gate.acquire(key, { observation(1) }), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observation(1))
+        val old = gate.acquire(key, { observation(1) })
+        gate.complete(gate.acquire(key, { observation(2) }), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observation(2))
+        gate.progressed(old, observation(2))
+        assertThrows(ConnectException::class.java) { gate.acquire(key, { observation(2) }, speculative = true) }
+        assertTrue(gate.acquire(key, { observation(2) }).probe)
+    }
+
+    @Test fun realMedia3RedirectKeepsLogicalOriginProbeUntilBodyProgress() {
+        // Two loopback origins, actual DefaultHttpDataSource redirect, no F1 credentials.
+        val loopback = java.net.InetAddress.getByName("127.0.0.1")
+        val destination = java.net.ServerSocket(0, 1, loopback)
+        val redirect = java.net.ServerSocket(0, 1, loopback)
+        val workers = java.util.concurrent.Executors.newFixedThreadPool(2)
+        fun respond(server: java.net.ServerSocket, response: String) =
+            workers.submit {
+                server.accept().use { socket ->
+                    socket.soTimeout = 3000
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) { val line = reader.readLine() ?: break; if (line.isEmpty()) break }
+                    socket.getOutputStream().apply { write(response.toByteArray(Charsets.US_ASCII)); flush() }
+                }
+            }
+        val target = "http://127.0.0.1:${destination.localPort}/media"
+        val source = "http://127.0.0.1:${redirect.localPort}/redirect"
+        val originalKey = "http://127.0.0.1:${redirect.localPort}"
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        gate.complete(gate.acquire(originalKey, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val initial = respond(redirect, "HTTP/1.1 302 Found\r\nLocation: $target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        val final = respond(destination, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nAB")
+        val upstream = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(3000).setReadTimeoutMs(3000).createDataSource()
+        val probe = OriginRecoveryDataSource(upstream, gate, ::observe)
+        try {
+            val request = DataSpec.Builder().setUri(Uri.parse(source)).build()
+            assertEquals(2L, probe.open(request))
+            assertEquals(target, probe.uri.toString())
+            val replacement = OriginRecoveryDataSource(
+                androidx.media3.datasource.DefaultHttpDataSource.Factory().createDataSource(), gate, ::observe, true)
+            try { assertThrows(ConnectException::class.java) { replacement.open(request) } }
+            finally { replacement.close() }
+            val bytes = ByteArray(2)
+            var count = 0
+            while (count < bytes.size) {
+                val n = probe.read(bytes, count, bytes.size - count)
+                assertTrue(n > 0)
+                count += n
+            }
+            assertArrayEquals(byteArrayOf(65, 66), bytes)
+            assertFalse(gate.acquire(originalKey, ::observe, speculative = true).probe)
+            probe.close()
+            assertFalse(gate.acquire(originalKey, ::observe).probe)
+            initial.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            final.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            probe.close()
+            redirect.close(); destination.close(); workers.shutdownNow()
+        }
+    }
+
+    @Test fun eightRealMedia3RequestsRecoverAfterSharedOriginTimeoutWithoutProbeHerd() {
+        val loopback=java.net.InetAddress.getByName("127.0.0.1")
+        val gate=OriginRecoveryGate(waitMs=10_000,cooldownMs=0)
+        val pool=java.util.concurrent.Executors.newFixedThreadPool(8)
+        val serverPool=java.util.concurrent.Executors.newFixedThreadPool(9)
+        val firstAccepted=java.util.concurrent.CountDownLatch(1)
+        val releaseFirst=java.util.concurrent.CountDownLatch(1)
+        val accepted=java.util.concurrent.atomic.AtomicInteger()
+        java.net.ServerSocket(0,16,loopback).use { server->
+            server.soTimeout=12_000
+            val address="http://127.0.0.1:${server.localPort}"
+            val request=DataSpec.Builder().setUri(Uri.parse("$address/media")).build()
+            fun source(timeout:Int=5_000)=OriginRecoveryDataSource(
+                androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setConnectTimeoutMs(timeout).setReadTimeoutMs(timeout).createDataSource(),gate,::observe)
+            fun readHeaders(socket:java.net.Socket){
+                socket.soTimeout=5_000
+                val reader=socket.getInputStream().bufferedReader()
+                while(true){val line=reader.readLine()?:break;if(line.isEmpty())break}
+            }
+            fun response(socket:java.net.Socket,body:String,code:String="200 OK"){
+                socket.getOutputStream().apply {
+                    write(("HTTP/1.1 $code\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n"+body).toByteArray(Charsets.US_ASCII))
+                    flush()
+                }
+            }
+            try {
+                // Establish the outage through an actual read timeout, not
+                // by manually putting a fabricated failure into the gate.
+                val timeout=serverPool.submit {
+                    server.accept().use { socket->readHeaders(socket);Thread.sleep(700) }
+                }
+                val failed=source(200)
+                try {
+                    val error=assertThrows(java.io.IOException::class.java){failed.open(request)}
+                    assertTrue("real transport timeout classified transient",NetworkRetryBudget.isTransient(error))
+                } finally { failed.close() }
+                timeout.get(3,java.util.concurrent.TimeUnit.SECONDS)
+                // While the first real recovery socket has no response,
+                // all other foreground requests must remain at admission.
+                val acceptor=serverPool.submit {
+                    val handlers=(1..8).map {
+                        val socket=server.accept()
+                        val index=accepted.incrementAndGet()
+                        serverPool.submit {
+                            socket.use {
+                                readHeaders(it)
+                                if(index==1){
+                                    firstAccepted.countDown()
+                                    check(releaseFirst.await(4,java.util.concurrent.TimeUnit.SECONDS))
+                                }
+                                response(it,"AB")
+                            }
+                        }
+                    }
+                    handlers.forEach{it.get(6,java.util.concurrent.TimeUnit.SECONDS)}
+                }
+                val futures=(1..8).map {
+                    pool.submit {
+                        val ds=source()
+                        try {
+                            assertEquals(2L,ds.open(request))
+                            val bytes=ByteArray(2);var offset=0
+                            while(offset<bytes.size){
+                                val n=ds.read(bytes,offset,bytes.size-offset)
+                                assertTrue(n>0);offset+=n
+                            }
+                            assertArrayEquals(byteArrayOf(65,66),bytes)
+                        } finally { ds.close() }
+                    }
+                }
+                assertTrue(firstAccepted.await(3,java.util.concurrent.TimeUnit.SECONDS))
+                val end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
+                while(gate.waitingCount(address)<7&&System.nanoTime()<end)Thread.sleep(5)
+                assertEquals(7,gate.waitingCount(address))
+                assertEquals("one real socket during recovery",1,accepted.get())
+                releaseFirst.countDown()
+                futures.forEach{it.get(10,java.util.concurrent.TimeUnit.SECONDS)}
+                acceptor.get(10,java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals(8,accepted.get())
+                assertEquals(0,gate.waitingCount(address))
+                // An explicit authorization response must retain the real
+                // HTTP error and cannot create a transport-outage probe.
+                val auth=serverPool.submit{server.accept().use{readHeaders(it);response(it,"","401 Unauthorized")}}
+                val denied=source()
+                try{
+                    val error=assertThrows(androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException::class.java){denied.open(request)}
+                    assertEquals(401,error.responseCode)
+                    assertFalse(NetworkRetryBudget.isTransient(error))
+                }finally{denied.close()}
+                auth.get(5,java.util.concurrent.TimeUnit.SECONDS)
+                assertFalse(gate.acquire(address,::observe).probe)
+            } finally {
+                releaseFirst.countDown()
+                pool.shutdownNow();serverPool.shutdownNow()
+            }
+        }
+    }
+
+}

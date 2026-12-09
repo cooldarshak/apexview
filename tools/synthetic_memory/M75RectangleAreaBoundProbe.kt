@@ -1,4 +1,4 @@
-package app.apexview.tiled
+package app.pitlane.tiled
 
 /** Exhaustive pixel-position oracle, independent of the GCD bound. */
 private fun exact(rectangles: List<Pair<Int, Int>>, maxW: Int, maxH: Int): Long? {

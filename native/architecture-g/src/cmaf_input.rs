@@ -553,7 +553,7 @@ mod tests {
             timescale: 90_000,
             width: 1920,
             height: 1080,
-            handler_name: "ApexView HEVC",
+            handler_name: "Pitlane HEVC",
             configuration: HevcConfiguration::parse(&record).unwrap(),
         };
         let size = request.size().unwrap();

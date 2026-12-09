@@ -1,4 +1,4 @@
-package app.apexview.scene
+package app.pitlane.scene
 
 /** Shared host/JUnit cases. No Android surface or GPU claims. */
 internal fun verifyLocalPreviewBufferState(): Int {

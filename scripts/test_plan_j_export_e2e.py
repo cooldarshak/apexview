@@ -12,7 +12,7 @@ APK="b"*64
 CID="1-0-J1"
 def bundle(root, tv=False):
     b=root/"bundle";b.mkdir()
-    values={"package":"app.apexview_custom","pid":"1","end_pid":"1","export_status":"0","start_epoch":"100","end_epoch":"300","mode":"memory","start_status":"UNPROFILED","stop_status":"UNPROFILED","start_uptime_ms":"0","end_uptime_ms":"200000"}
+    values={"package":"app.pitlane_custom","pid":"1","end_pid":"1","export_status":"0","start_epoch":"100","end_epoch":"300","mode":"memory","start_status":"UNPROFILED","stop_status":"UNPROFILED","start_uptime_ms":"0","end_uptime_ms":"200000"}
     (b/"manifest.txt").write_text("\n".join(f"{k}={v}" for k,v in values.items()))
     for phase in ("start","end"):
         (b/f"apk-{phase}.sha256").write_text(APK+"  app.apk\n")

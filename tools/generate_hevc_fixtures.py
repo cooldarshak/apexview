@@ -96,7 +96,7 @@ def main():
         output.mkdir(parents=True, exist_ok=True)
         temporary = False
     else:
-        output = Path(tempfile.mkdtemp(prefix="apexview-hevc-poc-"))
+        output = Path(tempfile.mkdtemp(prefix="pitlane-hevc-poc-"))
         temporary = not args.keep
 
     sources = {
@@ -104,7 +104,7 @@ def main():
         "feed_b.hevc": "testsrc=size=960x540:rate=25",
     }
     metadata = {}
-    with tempfile.TemporaryDirectory(prefix="apexview-motion-constrained-") as temporary_dir:
+    with tempfile.TemporaryDirectory(prefix="pitlane-motion-constrained-") as temporary_dir:
         temp = Path(temporary_dir)
         for filename, source in sources.items():
             raw_yuv = temp / (filename + ".yuv")

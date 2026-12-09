@@ -28,7 +28,7 @@ class CombinedApkTest(unittest.TestCase):
                 native_inventory(apk)
 
     def test_native_dependency_and_compiler_changes_require_full_build(self):
-        validate_inputs(["app/src/main/java/app/apexview/Viewer.kt", ci.WORKFLOW], WORKFLOW,
+        validate_inputs(["app/src/main/java/app/pitlane/Viewer.kt", ci.WORKFLOW], WORKFLOW,
                         WORKFLOW.replace("run: assemble", "run: phone-tests"))
         for path in ("native/src/lib.rs", "gradle.properties", "app/build.gradle.kts",
                      "app/src/main/jniLibs/lib.so", "scripts/ci_compile_cache.gradle"):

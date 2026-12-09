@@ -28,7 +28,7 @@ class Android12AuditTest(unittest.TestCase):
         self.assertIn("interactive->HudRawIneligibility.INTERACTIVE", (root / "HudPanelEligibility.kt").read_text())
 
     def test_reviewed_production_paths_have_no_obsolete_guards(self):
-        root = Path(__file__).resolve().parents[1] / "app/src/main/java/app/apexview"
+        root = Path(__file__).resolve().parents[1] / "app/src/main/java/app/pitlane"
         for name in ("MainActivity.kt", "Reminders.kt", "scene/SingleDecoderSceneView.kt",
                      "scene/ProtectedDecoderSceneView.kt", "LiveRecorder.kt", "Viewer.kt", "ComposedCodecBufferFactory.kt"):
             source = (root / name).read_text()

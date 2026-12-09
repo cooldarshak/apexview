@@ -8,7 +8,7 @@ from emulator_shards import matrix, expected_gates, expected_trials, shards, sea
 class ShardsTest(unittest.TestCase):
     def test_gles_instrumentation_count_matches_runner_and_source(self):
         root=Path(__file__).resolve().parents[1]
-        source=(root/"app/src/androidTest/java/app/apexview/OverlaySpriteRendererAndroidTest.kt").read_text()
+        source=(root/"app/src/androidTest/java/app/pitlane/OverlaySpriteRendererAndroidTest.kt").read_text()
         import re
         count=len(re.findall(r"@Test\s+fun\s+",source))
         self.assertEqual(count,19)

@@ -1,3 +1,4 @@
+from rename_compatibility import require_current_namespace
 """Focused phone candidate with an optional exact-input retry of successful prerequisite jobs."""
 import argparse
 import hashlib
@@ -35,36 +36,36 @@ FIXTURE_INPUTS = ("tools/generate_hevc_fixtures.py", "tools/generate_hevc_tile_f
                   "tools/generate_hevc_tile_2x2_fixtures.py", "tools/validate_hevc_tizen_grid_composer.py",
                   "tools/validate_hevc_cmaf_grid.py", "tools/validate_hevc_output_parameters.py")
 REQUIRED_CLASSES = {
-    "app.apexview.CastHandoffTest",
-    "app.apexview.DefaultNetworkEpochTest",
-    "app.apexview.DeferredFeedPlayerTest",
-    "app.apexview.MediaRequestRoleTest",
-    "app.apexview.OriginRecoveryDataSourceTest",
-    "app.apexview.OriginRecoveryGateTest",
-    "app.apexview.PlanAActionTraceTest",
-    "app.apexview.PlanAPhysicalGateMatrixTest",
-    "app.apexview.PlanAThreadCpuSamplerTest",
-    "app.apexview.PlanJWorkloadKeyTest",
-    "app.apexview.PlanVExportWorkerTest",
-    "app.apexview.PlanVTransportSealedAttemptTest",
-    "app.apexview.PlanVTransportAttemptExportTest",
-    "app.apexview.PlanVTransportPendingExportsTest",
-    "app.apexview.SelectionTransitionCoordinatorTest",
-    "app.apexview.OverlayMotionAdmissionTest",
-    "app.apexview.OverlayRetiredSnapshotCacheTest",
-    "app.apexview.tiled.CodecInventoryCacheTest",
-    "app.apexview.tiled.OptionalGroupReceiptTest",
-    "app.apexview.tiled.ProgressiveReuseGateTest",
+    "app.pitlane.CastHandoffTest",
+    "app.pitlane.DefaultNetworkEpochTest",
+    "app.pitlane.DeferredFeedPlayerTest",
+    "app.pitlane.MediaRequestRoleTest",
+    "app.pitlane.OriginRecoveryDataSourceTest",
+    "app.pitlane.OriginRecoveryGateTest",
+    "app.pitlane.PlanAActionTraceTest",
+    "app.pitlane.PlanAPhysicalGateMatrixTest",
+    "app.pitlane.PlanAThreadCpuSamplerTest",
+    "app.pitlane.PlanJWorkloadKeyTest",
+    "app.pitlane.PlanVExportWorkerTest",
+    "app.pitlane.PlanVTransportSealedAttemptTest",
+    "app.pitlane.PlanVTransportAttemptExportTest",
+    "app.pitlane.PlanVTransportPendingExportsTest",
+    "app.pitlane.SelectionTransitionCoordinatorTest",
+    "app.pitlane.OverlayMotionAdmissionTest",
+    "app.pitlane.OverlayRetiredSnapshotCacheTest",
+    "app.pitlane.tiled.CodecInventoryCacheTest",
+    "app.pitlane.tiled.OptionalGroupReceiptTest",
+    "app.pitlane.tiled.ProgressiveReuseGateTest",
 
-    "app.apexview.SelectionPresentationTraceTest", "app.apexview.HudPresentationProbeTest",
-    "app.apexview.PlanROverlayEvidenceTest", "app.apexview.PlanVOverlayComparisonTest","app.apexview.OverlayPerformanceProbeTest",
-    "app.apexview.ViewerOutputTest", "app.apexview.PlanVTransportComparisonTest",
-    "app.apexview.scene.ClearSceneOwnerReusePolicyTest", "app.apexview.scene.SceneAtlasFrameFenceTest",
-    "app.apexview.scene.SceneCodecTimestampCorrelationTest", "app.apexview.tiled.NativePlanVGeometryTest",
-    "app.apexview.cast.CastSidecarMetadataTest", "app.apexview.cast.BakedCastSegmentQueueTest",
-    "app.apexview.F1TvApiConnectionOwnershipTest",
-    "app.apexview.CatalogueGenerationOwnerTest",
-    "app.apexview.tiled.PreparedArchivePlaylistStoreTest", "app.apexview.MediaMemoryAccountingTest",
+    "app.pitlane.SelectionPresentationTraceTest", "app.pitlane.HudPresentationProbeTest",
+    "app.pitlane.PlanROverlayEvidenceTest", "app.pitlane.PlanVOverlayComparisonTest","app.pitlane.OverlayPerformanceProbeTest",
+    "app.pitlane.ViewerOutputTest", "app.pitlane.PlanVTransportComparisonTest",
+    "app.pitlane.scene.ClearSceneOwnerReusePolicyTest", "app.pitlane.scene.SceneAtlasFrameFenceTest",
+    "app.pitlane.scene.SceneCodecTimestampCorrelationTest", "app.pitlane.tiled.NativePlanVGeometryTest",
+    "app.pitlane.cast.CastSidecarMetadataTest", "app.pitlane.cast.BakedCastSegmentQueueTest",
+    "app.pitlane.F1TvApiConnectionOwnershipTest",
+    "app.pitlane.CatalogueGenerationOwnerTest",
+    "app.pitlane.tiled.PreparedArchivePlaylistStoreTest", "app.pitlane.MediaMemoryAccountingTest",
 }
 
 
@@ -159,15 +160,16 @@ def prepare(root, run_id):
     run = ci.api(f"repos/{repo}/actions/runs/{run_id}")
     validate_run(run, repo)
     base = run["head_sha"]
+    require_current_namespace(base)
     subprocess.run(["git", "merge-base", "--is-ancestor", base, head], check=True)
     unchanged(base, head, SWAPPY_INPUTS)
     unchanged(base, head, FIXTURE_INPUTS)
     artifacts = ci.artifact_catalog(ci.list_all(repo, run_id, "artifacts"))
     root.mkdir(parents=True, exist_ok=False)
     evidence = {}
-    for name, folder in (("apexview-hevc-output-parameter-validation", "media"),
+    for name, folder in (("pitlane-hevc-output-parameter-validation", "media"),
                          ("plan-j-release-provenance", "release"),
-                         ("apexview-custom-debug-apk", "prior"),
+                         ("pitlane-custom-debug-apk", "prior"),
                          ("pitwall-apk-footprint-audit", "footprint")):
         evidence[name] = ci.download(repo, artifacts[name], root / folder)
     proof = ci.read(unique(root / "release", "plan-j-release.json"))
@@ -259,6 +261,7 @@ def retry(root, kind, value):
     repo, head = os.environ["GITHUB_REPOSITORY"], checkout()
     run = ci.api(f"repos/{repo}/actions/runs/{prior}")
     sha = run["head_sha"]
+    require_current_namespace(sha)
     require(run["id"] == int(prior) and run["event"] == "workflow_dispatch" and run["status"] == "completed"
             and run["head_branch"] == ci.BRANCH and run["path"] == ci.WORKFLOW
             and run["head_repository"]["full_name"] == repo and re.fullmatch(r"[0-9a-f]{40}", sha),
@@ -299,6 +302,7 @@ def retry(root, kind, value):
         release = ci.api(f"repos/{repo}/actions/runs/{baseline}")
         validate_run(release, repo)
         base = release["head_sha"]
+        require_current_namespace(base)
         subprocess.run(["git", "merge-base", "--is-ancestor", base, sha], check=True)
         unchanged(base, head, SWAPPY_INPUTS + FIXTURE_INPUTS)
         proof = ci.read(root/"candidate.json")
@@ -309,8 +313,8 @@ def retry(root, kind, value):
         for name, original in proof["reusedArtifacts"].items():
             require(original["digest"] == manifest[name]["digest"] and original["id"] == manifest[name]["id"],
                     "Baseline evidence identity changed")
-        require({"plan-j-release-provenance", "pitwall-apk-footprint-audit", "apexview-custom-debug-apk",
-                 "apexview-hevc-output-parameter-validation",
+        require({"plan-j-release-provenance", "pitwall-apk-footprint-audit", "pitlane-custom-debug-apk",
+                 "pitlane-hevc-output-parameter-validation",
                  f"g0-encrypted-stage-{baseline}-{release['run_attempt']}"} == set(proof["reusedArtifacts"]),
                 "Baseline evidence incomplete")
         apk = root/"prior"/"app-debug.apk"
@@ -396,7 +400,7 @@ def verify(root, native):
             require(fingerprint(apk.read("lib/" + name)) == expected, "Reused Swappy bytes drifted")
     package, code = version(APK)
     old_package, old_code = version(prior)
-    require(certificates(APK) == certificates(prior) and package == old_package == "app.apexview_custom"
+    require(certificates(APK) == certificates(prior) and package == old_package == "app.pitlane_custom"
             and code > old_code and code == 100000 + 2 * int(os.environ["GITHUB_RUN_NUMBER"]),
             "Invalid signed upgrade")
     test_apk = Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")

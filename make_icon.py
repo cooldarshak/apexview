@@ -1,13 +1,13 @@
-"""Draws the Apexview launcher icon: a white F1 car in side profile on a red circle.
+"""Draws the Pitlane launcher icon: a white F1 car in side profile on a red circle.
 
 Writes Android adaptive-icon layers (108dp foreground PNGs per density; the red background is a
-color resource) and legacy square/round icons, plus a preview.
+color resource) and legacy square/round icons, the Android TV banner, plus a preview.
 Usage: python make_icon.py <res dir> <preview.png>
 """
 import os
 import sys
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 RES, PREVIEW = sys.argv[1], sys.argv[2]
 S = 1728                      # 108dp at 16x, downscaled later for smooth edges
@@ -84,4 +84,18 @@ ImageDraw.Draw(circle).ellipse((C - r, C - r, C + r, C + r), fill=255)
 out = Image.new("RGBA", (S, S), (240, 240, 240, 255))
 out.paste(full, (0, 0), circle)
 out.resize((512, 512), Image.LANCZOS).save(PREVIEW)
+# Android TV banner is generated from the same icon artwork, with the current
+# display name. Render at double size for crisp text and circle edges.
+scale = 2
+banner = Image.new("RGB", (640 * scale, 360 * scale), (0, 0, 0))
+logo = legacy.copy()
+logo.putalpha(round_mask)
+logo = logo.resize((170 * scale, 170 * scale), Image.LANCZOS)
+banner.paste(logo, (47 * scale, 95 * scale), logo)
+font = ImageFont.truetype("DejaVuSans-Bold.ttf", 58 * scale)
+draw = ImageDraw.Draw(banner)
+draw.text((245 * scale, 180 * scale), "Pitlane TV", anchor="lm", font=font, fill=WHITE)
+path = os.path.join(RES, "drawable-xhdpi", "tv_banner.png")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+banner.resize((640, 360), Image.LANCZOS).save(path)
 print("ok")

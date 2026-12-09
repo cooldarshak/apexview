@@ -82,8 +82,8 @@ class RustFeedBenchmarkTest(unittest.TestCase):
             self.assertEqual(len(b.matrix()["include"]),result["planned_shards"])
     def test_actual_device_path_and_guard_not_precomposed(self):
         root=b.ROOT
-        fixture=(root/"app/src/androidTest/java/app/apexview/RustFeedBenchmarkFixture.kt").read_text()
-        bench=(root/"app/src/androidTest/java/app/apexview/OverlayProductionComparisonAndroidTest.kt").read_text()
+        fixture=(root/"app/src/androidTest/java/app/pitlane/RustFeedBenchmarkFixture.kt").read_text()
+        bench=(root/"app/src/androidTest/java/app/pitlane/OverlayProductionComparisonAndroidTest.kt").read_text()
         self.assertIn("HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()),inputs",fixture)
         self.assertIn("session.enableColdProbe",fixture)
         self.assertIn("session.nativeStitchingDecision.actual==NativeStitchingSelection.Route.RUST",fixture)
@@ -94,7 +94,7 @@ class RustFeedBenchmarkTest(unittest.TestCase):
         self.assertIn("if (historyProof && scope.tower)",bench)
         self.assertIn("assertEquals(100,seeks)",bench)
         self.assertIn('"endurance"->300_000L',bench)
-        self.assertIn("swappyActivity=swappyActivity", (root/"app/src/main/java/app/apexview/OverlayRawMarkerView.kt").read_text())
+        self.assertIn("swappyActivity=swappyActivity", (root/"app/src/main/java/app/pitlane/OverlayRawMarkerView.kt").read_text())
 
     def test_valid_raw_evidence_and_reject_fallback(self):
         job=next(j for j in b.matrix()["include"] if j["kind"]=="screen" and j["feeds"]==2 and j["scope"]=="BOTH")

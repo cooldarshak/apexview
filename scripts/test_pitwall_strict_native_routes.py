@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = ROOT / "app/src/main/java/app/apexview"
+MAIN = ROOT / "app/src/main/java/app/pitlane"
 TILED = MAIN / "tiled"
 
 def compact(path):

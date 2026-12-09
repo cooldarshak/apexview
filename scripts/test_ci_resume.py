@@ -10,7 +10,8 @@ import rust_feed_benchmark as rust
 
 
 class ResumeTests(unittest.TestCase):
-    def test_source_diff_blocks_application_or_fixture_changes(self):
+    @patch("ci_resume.require_current_namespace")
+    def test_source_diff_blocks_application_or_fixture_changes(self, namespace_guard):
         src="a"*40;head="b"*40
         with patch.object(c,"git",side_effect=[head,"scripts/ci_workers.py\ndocs/handovers/test.md"]),patch.object(c.subprocess,"run"):
             self.assertEqual(2,len(c.check_source(src,head)))

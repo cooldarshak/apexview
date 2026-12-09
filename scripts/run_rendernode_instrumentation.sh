@@ -85,7 +85,7 @@ run_required_instrumentation() {
   local expected_footer="$2"
   local output="$3"
   local -a extra=()
-  local runner=app.apexview.tiled.MinifiedNativeProofRunner
+  local runner=app.pitlane.tiled.MinifiedNativeProofRunner
   if [[ $# -ge 4 ]]; then extra+=(-e overlayScope "$4"); fi
   if [[ $# -ge 5 ]]; then extra+=(-e overlayProof "$5"); fi
   if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
@@ -111,7 +111,7 @@ run_required_instrumentation() {
     rc=0
     timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w \
         -e class "$class_name" "${extra[@]}" \
-        "app.apexview_custom.test/$runner" \
+        "app.pitlane_custom.test/$runner" \
         > "$output" 2>&1 || rc=$?
     if [[ "$rc" == 0 ]]; then
       if [[ "$(grep -Fxc "$expected_footer" < <(tr -d '\r' < "$output") || true)" == 1 ]] &&
@@ -140,8 +140,8 @@ run_required_instrumentation() {
         timeout 15s adb shell ps -A || true
         timeout 15s adb logcat -d -t 1000 || true
       } > "$diagnostic" 2>&1
-      timeout 15s adb shell am force-stop app.apexview_custom.test || true
-      timeout 15s adb shell am force-stop app.apexview_custom || true
+      timeout 15s adb shell am force-stop app.pitlane_custom.test || true
+      timeout 15s adb shell am force-stop app.pitlane_custom || true
       services_verified=0
       printf '%s\t%s\t%s\t%s\tTIMEOUT\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
       return 1
@@ -158,9 +158,9 @@ run_required_instrumentation() {
     {
       timeout 15s adb logcat -b crash -d -v threadtime || true
       timeout 15s adb logcat -d -t 1500 -v threadtime || true
-      timeout 15s adb shell dumpsys activity exit-info app.apexview_custom || true
-      timeout 15s adb shell dumpsys activity exit-info app.apexview_custom.test || true
-      timeout 15s adb shell dumpsys meminfo app.apexview_custom || true
+      timeout 15s adb shell dumpsys activity exit-info app.pitlane_custom || true
+      timeout 15s adb shell dumpsys activity exit-info app.pitlane_custom.test || true
+      timeout 15s adb shell dumpsys meminfo app.pitlane_custom || true
     } > "$diagnostic" 2>&1
     printf '%s\t%s\t%s\t%s\tFAIL\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
     echo "Mandatory instrumentation $class_name did not pass." >&2
@@ -175,7 +175,7 @@ run_tls_gate() {
   [[ "$sdk" =~ ^[0-9]+$ ]]
   tls_report="${RUNNER_TEMP:?}/pitwall-tls-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
-    app.apexview.cast.local.PitwallTlsAndroidTest \
+    app.pitlane.cast.local.PitwallTlsAndroidTest \
     'OK (2 tests)' "$tls_report"; then
     adb logcat -d -s PitwallTls:I '*:S' >> "$tls_report" || true
     failed_gates+=("PitwallTlsAndroidTest")
@@ -189,7 +189,7 @@ run_g0_gate() {
   [[ "$sdk" =~ ^[0-9]+$ ]]
   g0_report="${RUNNER_TEMP:?}/pitwall-g0-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
-    app.apexview.tiled.ArchitectureG0AndroidTest \
+    app.pitlane.tiled.ArchitectureG0AndroidTest \
     'OK (4 tests)' "$g0_report"; then
     adb logcat -d -s PitwallG0:I '*:S' >> "$g0_report" || true
     failed_gates+=("ArchitectureG0AndroidTest")
@@ -199,7 +199,7 @@ run_g0_gate() {
   local ga_report
   ga_report="${RUNNER_TEMP:?}/pitwall-ga-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
-    app.apexview.tiled.ArchitectureGAAndroidTest \
+    app.pitlane.tiled.ArchitectureGAAndroidTest \
     'OK (2 tests)' "$ga_report"; then
     adb logcat -d -s PitwallGA:I '*:S' >> "$ga_report" || true
     failed_gates+=("ArchitectureGAAndroidTest")
@@ -209,7 +209,7 @@ run_g0_gate() {
   cat "$ga_report"
   local gb_report="${RUNNER_TEMP:?}/pitwall-gb-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
-    app.apexview.tiled.ArchitectureGBAndroidTest \
+    app.pitlane.tiled.ArchitectureGBAndroidTest \
     'OK (15 tests)' "$gb_report"; then
     adb logcat -d -s PitwallGB:I '*:S' >> "$gb_report" || true
     failed_gates+=("ArchitectureGBAndroidTest")
@@ -219,7 +219,7 @@ run_g0_gate() {
   cat "$gb_report"
   local v_timing_report="${RUNNER_TEMP:?}/pitwall-v-timing-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
-    app.apexview.tiled.NativePlanVTimingAndroidTest \
+    app.pitlane.tiled.NativePlanVTimingAndroidTest \
     'OK (2 tests)' "$v_timing_report"; then
     failed_gates+=("NativePlanVTimingAndroidTest")
   fi
@@ -227,7 +227,7 @@ run_g0_gate() {
   cat "$v_timing_report"
   local v_digest_report="${RUNNER_TEMP:?}/pitwall-v-prefix-digest-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
-    app.apexview.tiled.NativePlanVPrefixDigestAndroidTest \
+    app.pitlane.tiled.NativePlanVPrefixDigestAndroidTest \
     'OK (1 test)' "$v_digest_report"; then
     failed_gates+=("NativePlanVPrefixDigestAndroidTest")
   fi
@@ -268,17 +268,37 @@ if [[ -n "${PITWALL_GATE_LEDGER:-}" ]]; then
   mem="$(adb shell cat /proc/meminfo | awk '/^MemTotal:/ {print $2; exit}' | tr -d '\r')"
   printf '%s|%s|%s|%s|%s\n' "${PITWALL_TEST_PROFILE:?}" "$sdk" "$abi" "$cpu" "$mem" > "${RUNNER_TEMP:?}/pitwall-guest-identity.txt"
 fi
+baseline_package=""
 if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
-  # Fresh hosted emulator only; verify actual signed upgrade and data retention.
+  sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+  aapt="$sdk/build-tools/36.0.0/aapt"
+  baseline_package="$("$aapt" dump badging "$PITWALL_G0_BASELINE_APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+  candidate_package="$("$aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+  [[ "$candidate_package" == app.pitlane_custom ]]
+  [[ "$baseline_package" == app.pitlane_custom || "$baseline_package" == app.apexview_custom ]]
+  # A new-package qualification requires an actually fresh target install.
+  if [[ "$baseline_package" != "$candidate_package" ]]; then
+    [[ -z "$(adb shell pm path "$candidate_package" | tr -d '\r')" ]]
+  fi
   timeout --kill-after=15s 120s adb install -r "$PITWALL_G0_BASELINE_APK"
-  adb shell "run-as app.apexview_custom sh -c 'mkdir -p files && printf g0-baseline > files/g0-upgrade-marker'"
+  adb shell "run-as $baseline_package sh -c 'mkdir -p files && printf g0-baseline > files/g0-upgrade-marker'"
 fi
 timeout --kill-after=15s 120s adb install -r "$apk"
 timeout --kill-after=15s 120s adb install -r "$tests"
-if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
-  [[ "$(adb shell run-as app.apexview_custom cat files/g0-upgrade-marker | tr -d '\r')" == "g0-baseline" ]]
-  adb shell run-as app.apexview_custom rm files/g0-upgrade-marker
-  echo "G0 signed upgrade/data retention PASS"
+if [[ -n "$baseline_package" ]]; then
+  [[ "$(adb shell run-as "$baseline_package" cat files/g0-upgrade-marker | tr -d '\r')" == "g0-baseline" ]]
+  if [[ "$baseline_package" == app.pitlane_custom ]]; then
+    echo "G0 signed upgrade/data retention PASS"
+  else
+    [[ -n "$(adb shell pm path app.apexview_custom | tr -d '\r')" ]]
+    [[ -n "$(adb shell pm path app.pitlane_custom | tr -d '\r')" ]]
+    adb shell run-as app.pitlane_custom test ! -e files/g0-upgrade-marker
+    old_uid="$(adb shell pm list packages -U --user 0 app.apexview_custom | sed -n 's/^package:app\.apexview_custom uid:\([0-9][0-9]*\)[[:space:]]*$/\1/p' | tr -d '\r')"
+    new_uid="$(adb shell pm list packages -U --user 0 app.pitlane_custom | sed -n 's/^package:app\.pitlane_custom uid:\([0-9][0-9]*\)[[:space:]]*$/\1/p' | tr -d '\r')"
+    [[ "$old_uid" =~ ^[0-9]+$ && "$new_uid" =~ ^[0-9]+$ && "$old_uid" != "$new_uid" ]]
+    echo "G0 separate install/package data isolation PASS (not an upgrade)"
+  fi
+  adb shell run-as "$baseline_package" rm files/g0-upgrade-marker
   if [[ "$mode" == full || "$mode" == integration || "$mode" == tls-only ]]; then run_g0_gate; fi
 fi
 
@@ -287,7 +307,7 @@ run_overlay_comparison_gate() {
   sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
   overlay_comparison_report="${RUNNER_TEMP:?}/pitwall-overlay-comparison-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
-    app.apexview.OverlaySpriteRendererAndroidTest \
+    app.pitlane.OverlaySpriteRendererAndroidTest \
     'OK (19 tests)' "$overlay_comparison_report"; then
     failed_gates+=("OverlaySpriteRendererAndroidTest")
   fi
@@ -296,7 +316,7 @@ run_overlay_comparison_gate() {
 
 run_plan_j_production_gate() {
   local output="${RUNNER_TEMP:?}/pitwall-plan-j-production-${PITWALL_TEST_PROFILE:-default}.txt"
-  run_required_instrumentation app.apexview.PlanJProductionAndroidTest 'OK (7 tests)' "$output" || failed_gates+=("PlanJProductionAndroidTest")
+  run_required_instrumentation app.pitlane.PlanJProductionAndroidTest 'OK (7 tests)' "$output" || failed_gates+=("PlanJProductionAndroidTest")
   cat "$output" >> "$report"
 }
 
@@ -310,7 +330,7 @@ fi
 
 if [[ "$mode" == full || "$mode" == integration ]]; then
 run_required_instrumentation \
-  app.apexview.OverlayRetainedRenderNodeAndroidTest \
+  app.pitlane.OverlayRetainedRenderNodeAndroidTest \
   'OK (2 tests)' "$report" || failed_gates+=("OverlayRetainedRenderNodeAndroidTest")
 
 run_overlay_comparison_gate
@@ -327,9 +347,9 @@ run_production_scope() {
   local production_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}$suffix.txt"
   adb logcat -c
   run_required_instrumentation \
-    app.apexview.OverlayProductionComparisonAndroidTest \
+    app.pitlane.OverlayProductionComparisonAndroidTest \
     'OK (1 test)' "$production_report" "$scope" || failed_gates+=("OverlayProductionComparisonAndroidTest-$scope")
-  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallAnr:I ApexviewSingleDecoder:I MediaCodecVideoRenderer:I ExoPlayerImplInternal:W '*:S' >> "$production_report" || true
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallAnr:I PitlaneSingleDecoder:I MediaCodecVideoRenderer:I ExoPlayerImplInternal:W '*:S' >> "$production_report" || true
   local map_mode
   for map_mode in "$@"; do
     if [[ "$(grep -c "map=$map_mode fixture=22drivers_22rows_clear2tile scope=$scope" "$production_report" || true)" -ne "$expected" ]]; then
@@ -358,9 +378,9 @@ run_long50_scope() {
   local scope="$1" expected="$2"
   local output="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-50FPS-$scope.txt"
   adb logcat -c
-  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+  run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
     'OK (1 test)' "$output" "$scope" long50 || failed_gates+=("OverlayProductionLong50-$scope")
-  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$output" || true
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$output" || true
   if [[ "$(grep -c "fixture=22drivers_22rows_clear_atlas50 scope=$scope" "$output" || true)" -ne "$expected" ]]; then
     failed_gates+=("OverlayProductionLong50Evidence-$scope")
   fi
@@ -387,9 +407,9 @@ if [[ "$mode" == full || "$mode" == history-cadence || "$mode" == history50 ]]; 
 # draw-time trigonometry or synthetic preformatted tower rows.
 history_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-HISTORY50-BOTH.txt"
 adb logcat -c
-run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
   'OK (1 test)' "$history_report" BOTH history50 || failed_gates+=("OverlayProductionHistory50")
-adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallNativeHotPath:I ApexviewSingleDecoder:I '*:S' >> "$history_report" || true
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallNativeHotPath:I PitlaneSingleDecoder:I '*:S' >> "$history_report" || true
 for pair in "FULL true" "RETAINED false"; do
   read -r foreground offscreen <<< "$pair"
   if [[ "$(grep -c "scope=BOTH .*foreground=$foreground rowOffscreen=$offscreen .*proof=history50" "$history_report" || true)" -ne 1 ]]; then
@@ -401,9 +421,9 @@ fi
 if [[ "$mode" == full || "$mode" == history-cadence || "$mode" == cadence50 || "$mode" == cadence50-release ]]; then
 cadence_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-CADENCE50-BOTH.txt"
 adb logcat -c
-run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
   'OK (1 test)' "$cadence_report" BOTH cadence50 || failed_gates+=("OverlayProductionCadence50")
-adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallNativeHotPath:I ApexviewSingleDecoder:I '*:S' >> "$cadence_report" || true
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitwallNativeHotPath:I PitlaneSingleDecoder:I '*:S' >> "$cadence_report" || true
 for entry in "FULL 15000000 false" "FULL 30000000 false" "FULL 45000000 false" "SAMPLE_ONLY 15000000 false" "FULL 15000000 true"; do
   read -r foreground interval frozen <<< "$entry"
   if [[ "$(grep -c "scope=BOTH .*foreground=$foreground .*intervalNs=$interval frozen=$frozen proof=cadence50" "$cadence_report" || true)" -ne 1 ]]; then
@@ -421,9 +441,9 @@ if [[ "$mode" == hud-tower50 ]]; then scopes=(TOWER); fi
 for scope in "${scopes[@]}"; do
   atlas_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-ATLAS50-$scope.txt"
   adb logcat -c
-  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+  run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
     'OK (1 test)' "$atlas_report" "$scope" atlas50 || failed_gates+=("OverlayProductionAtlas50-$scope")
-  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$atlas_report" || true
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$atlas_report" || true
   max=7
   if [[ "$scope" == TOWER ]]; then max=8; fi
   for ordinal in $(seq 1 "$max"); do
@@ -437,9 +457,9 @@ fi
 if [[ "$mode" == full || "$mode" == hud50 || "$mode" == hud-combined50 ]]; then
 coord_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-COORD50-BOTH.txt"
 adb logcat -c
-run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
   'OK (1 test)' "$coord_report" BOTH coord50 || failed_gates+=("OverlayProductionCoordinator50")
-adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$coord_report" || true
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$coord_report" || true
 for trial in 1 2 3 4; do
   if [[ "$(grep -c "trial=$trial .*scope=BOTH .*proof=coord50 " "$coord_report" || true)" -ne 1 ]]; then
     failed_gates+=("OverlayProductionCoordinator50Evidence-$trial")
@@ -451,9 +471,9 @@ if [[ "$mode" == full || "$mode" == surface50 || "$mode" == hud-combined50 ]]; t
 for scope in MAP TOWER BOTH; do
   panel_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-SURFACE50-$scope.txt"
   adb logcat -c
-  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+  run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
     'OK (1 test)' "$panel_report" "$scope" surface50 || failed_gates+=("OverlayProductionSurface50-$scope")
-  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$panel_report" || true
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$panel_report" || true
   max=1
   if [[ "$scope" == BOTH ]]; then max=2; fi
   for strategy in $(seq 0 "$max"); do
@@ -473,9 +493,9 @@ if [[ "$mode" == hud-tower25 ]]; then scopes=(TOWER); fi
 for scope in "${scopes[@]}"; do
   atlas_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-ATLAS25-$scope.txt"
   adb logcat -c
-  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+  run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
     'OK (1 test)' "$atlas_report" "$scope" atlas25 || failed_gates+=("OverlayProductionAtlas25-$scope")
-  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$atlas_report" || true
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$atlas_report" || true
   max=7
   if [[ "$scope" == TOWER ]]; then max=8; fi
   for ordinal in $(seq 1 "$max"); do
@@ -489,9 +509,9 @@ fi
 if [[ "$mode" == full || "$mode" == hud25 || "$mode" == hud-combined25 ]]; then
 coord_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-COORD25-BOTH.txt"
 adb logcat -c
-run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
   'OK (1 test)' "$coord_report" BOTH coord25 || failed_gates+=("OverlayProductionCoordinator25")
-adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$coord_report" || true
+adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$coord_report" || true
 for trial in 1 2 3 4; do
   if [[ "$(grep -c "trial=$trial .*scope=BOTH .*proof=coord25 " "$coord_report" || true)" -ne 1 ]]; then
     failed_gates+=("OverlayProductionCoordinator25Evidence-$trial")
@@ -503,9 +523,9 @@ if [[ "$mode" == full || "$mode" == surface25 || "$mode" == hud-combined25 ]]; t
 for scope in MAP TOWER BOTH; do
   panel_report="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-SURFACE25-$scope.txt"
   adb logcat -c
-  run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+  run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
     'OK (1 test)' "$panel_report" "$scope" surface25 || failed_gates+=("OverlayProductionSurface25-$scope")
-  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$panel_report" || true
+  adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$panel_report" || true
   max=1
   if [[ "$scope" == BOTH ]]; then max=2; fi
   for strategy in $(seq 0 "$max"); do
@@ -524,8 +544,8 @@ if [[ "$mode" == full || "$mode" == full25-* || "$mode" == full50-* ]]; then
       if [[ "$mode" != full && "$mode" != "$family-${scope,,}" ]]; then continue; fi
       output="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-$family-$scope.txt"
       adb logcat -c
-      run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest 'OK (1 test)' "$output" "$scope" "$family" || failed_gates+=("FullRendererMatrix-$family-$scope")
-      adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$output" || true
+      run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest 'OK (1 test)' "$output" "$scope" "$family" || failed_gates+=("FullRendererMatrix-$family-$scope")
+      adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$output" || true
       expected=9
       if [[ "$scope" == BOTH ]]; then expected=15; elif [[ "$scope" == OFF ]]; then expected=1; fi
       if [[ "$(grep -c "fixture=22drivers_22rows_clear_atlas${family:4} scope=$scope .*proof=$family " "$output" || true)" -ne "$expected" ]]; then
@@ -544,9 +564,9 @@ if [[ "$mode" == full || "$mode" == raw50 || "$mode" == raw25 ]]; then
     for scope in MAP TOWER BOTH; do
       output="${RUNNER_TEMP:?}/pitwall-overlay-production-${PITWALL_TEST_PROFILE:-default}-$family-$scope.txt"
       adb logcat -c
-      run_required_instrumentation app.apexview.OverlayProductionComparisonAndroidTest \
+      run_required_instrumentation app.pitlane.OverlayProductionComparisonAndroidTest \
         'OK (1 test)' "$output" "$scope" "$family" || failed_gates+=("OverlayProductionCompleteRaw-$family-$scope")
-      adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I ApexviewSingleDecoder:I '*:S' >> "$output" || true
+      adb logcat -d -s PitwallOverlayTrial:I PitwallOverlayPerf:I PitlaneSingleDecoder:I '*:S' >> "$output" || true
       max=2
       if [[ "$scope" == BOTH ]]; then max=3; fi
       for ordinal in $(seq 1 "$max"); do
@@ -562,7 +582,7 @@ fi
 if [[ "$mode" == full || "$mode" == integration ]]; then
 surface_report="${RUNNER_TEMP:?}/pitwall-surface-scene-instrumentation.txt"
 run_required_instrumentation \
-  app.apexview.scene.SurfaceDecoderSceneInstrumentationTest \
+  app.pitlane.scene.SurfaceDecoderSceneInstrumentationTest \
   'OK (2 tests)' "$surface_report" || failed_gates+=("SurfaceDecoderSceneInstrumentationTest")
 cat "$surface_report" >> "$report"
 
@@ -571,13 +591,13 @@ cat "$surface_report" >> "$report"
 # Never mark the A/B code verified when only its optional renderer passed.
 texture_report="${RUNNER_TEMP:?}/pitwall-texture-scene-instrumentation.txt"
 run_required_instrumentation \
-  app.apexview.scene.SingleDecoderSceneInstrumentationTest \
+  app.pitlane.scene.SingleDecoderSceneInstrumentationTest \
   'OK (1 test)' "$texture_report" || failed_gates+=("SingleDecoderSceneInstrumentationTest")
 cat "$texture_report" >> "$report"
 
 five_source_report="${RUNNER_TEMP:?}/pitwall-five-source-scene-instrumentation.txt"
 run_required_instrumentation \
-  app.apexview.scene.FiveSourceSceneRelayoutAndroidTest \
+  app.pitlane.scene.FiveSourceSceneRelayoutAndroidTest \
   'OK (1 test)' "$five_source_report" || failed_gates+=("FiveSourceSceneRelayoutAndroidTest")
 cat "$five_source_report" >> "$report"
 
@@ -586,7 +606,7 @@ cat "$five_source_report" >> "$report"
 async_report="${RUNNER_TEMP:?}/pitwall-async-latch-instrumentation.txt"
 adb logcat -c
 run_required_instrumentation \
-  app.apexview.scene.SceneAsyncTextureLatchAndroidTest \
+  app.pitlane.scene.SceneAsyncTextureLatchAndroidTest \
   'OK (1 test)' "$async_report" || failed_gates+=("SceneAsyncTextureLatchAndroidTest")
 adb logcat -d -s PitwallLatchProof:I '*:S' >> "$async_report"
 if ! grep -Eq "LATCH_PROOF_(ACTIVE|UNSUPPORTED)" "$async_report"; then failed_gates+=("SceneAsyncTextureLatchEvidence"); fi
@@ -594,14 +614,14 @@ cat "$async_report" >> "$report"
 
 cast_report="${RUNNER_TEMP:?}/pitwall-baked-cast-instrumentation.txt"
 run_required_instrumentation \
-  app.apexview.scene.BakedCastCaptureAndroidTest \
+  app.pitlane.scene.BakedCastCaptureAndroidTest \
   'OK (4 tests)' "$cast_report" || failed_gates+=("BakedCastCaptureAndroidTest")
 adb logcat -d -s PitwallCast:V AndroidRuntime:E '*:S' >> "$cast_report" || true
 cat "$cast_report" >> "$report"
 
 panel_report="${RUNNER_TEMP:?}/pitwall-hud-panel-parity-instrumentation.txt"
 run_required_instrumentation \
-  app.apexview.HudPanelParityAndroidTest \
+  app.pitlane.HudPanelParityAndroidTest \
   'OK (3 tests)' "$panel_report" || failed_gates+=("HudPanelParityAndroidTest")
 cat "$panel_report" >> "$report"
 
@@ -609,7 +629,7 @@ cat "$panel_report" >> "$report"
 # No synthetic hardware codec can substitute for physical F1/Widevine device evidence.
 delivery_report="${RUNNER_TEMP:?}/pitwall-archive-delivery-instrumentation.txt"
 run_required_instrumentation \
-  app.apexview.tiled.ArchiveSegmentDeliveryAndroidTest \
+  app.pitlane.tiled.ArchiveSegmentDeliveryAndroidTest \
   'OK (2 tests)' "$delivery_report" || failed_gates+=("ArchiveSegmentDeliveryAndroidTest")
 cat "$delivery_report" >> "$report"
 
@@ -623,7 +643,7 @@ run_extra_integration_gate() {
       failed_gates+=("${class_name##*.}")
   case "$class_name" in
     *HevcSingleDecoderInstrumentationTest)
-      adb logcat -d -s ApexviewHevcProof:I '*:S' >> "$output"
+      adb logcat -d -s PitlaneHevcProof:I '*:S' >> "$output"
       for asset in reassembled.mp4 reassembled_2x2.mp4; do
         pattern="SYNTHETIC_SINGLE_HARDWARE_DECODER_PASS asset=$asset decoder=.*hardwareAccelerated=true hardwareProof=PASS"
         if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
@@ -632,7 +652,7 @@ run_extra_integration_gate() {
         [[ "$(grep -Ec "$pattern" "$output" || true)" == 1 ]] || failed_gates+=("SingleDecoderEvidence")
       done ;;
     *HevcComposedPlaybackInstrumentationTest)
-      adb logcat -d -s ApexviewHevcMedia3:I '*:S' >> "$output"
+      adb logcat -d -s PitlaneHevcMedia3:I '*:S' >> "$output"
       pattern='MEDIA3_COMPOSED_CMAF_PASS decoder=.*hardwareAccelerated=true hardwareProof=PASS'
       if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]; then
         pattern="$pattern|MEDIA3_COMPOSED_CMAF_EMULATOR_PASS decoder=.*hardwareAccelerated=false hardwareProof=NOT_TESTED"
@@ -649,12 +669,12 @@ run_extra_integration_gate() {
   esac
   cat "$output" >> "$report"
 }
-run_extra_integration_gate app.apexview.tiled.HevcSingleDecoderInstrumentationTest 'OK (2 tests)'
-run_extra_integration_gate app.apexview.tiled.HevcComposedPlaybackInstrumentationTest 'OK (1 test)'
-run_extra_integration_gate app.apexview.tiled.ArchiveStartupPlaybackAndroidTest 'OK (4 tests)'
-run_extra_integration_gate app.apexview.scene.BakedCastEncodedAvAndroidTest 'OK (1 test)'
-run_extra_integration_gate app.apexview.cast.CastLifecycleAndroidTest 'OK (1 test)'
-run_extra_integration_gate app.apexview.SingleFeedRelayoutAndroidTest 'OK (3 tests)'
+run_extra_integration_gate app.pitlane.tiled.HevcSingleDecoderInstrumentationTest 'OK (2 tests)'
+run_extra_integration_gate app.pitlane.tiled.HevcComposedPlaybackInstrumentationTest 'OK (1 test)'
+run_extra_integration_gate app.pitlane.tiled.ArchiveStartupPlaybackAndroidTest 'OK (4 tests)'
+run_extra_integration_gate app.pitlane.scene.BakedCastEncodedAvAndroidTest 'OK (1 test)'
+run_extra_integration_gate app.pitlane.cast.CastLifecycleAndroidTest 'OK (1 test)'
+run_extra_integration_gate app.pitlane.SingleFeedRelayoutAndroidTest 'OK (3 tests)'
 
 run_tls_gate
 fi
@@ -671,7 +691,7 @@ if [[ ( "$mode" == full || "$mode" == route-soak || "$mode" == route-smoke ) && 
   adb logcat -b crash -b main -b system -v threadtime -s AndroidRuntime:E libc:F DEBUG:V ActivityManager:I lmkd:I lowmemorykiller:I MediaCodec:W SurfaceFlinger:W PitwallR4Stage:I '*:S' > "$RUNNER_TEMP/pitwall-route-soak-crashes.log" 2>&1 &
   crash_logger=$!
   active_loggers+=("$crash_logger")
-  run_required_instrumentation app.apexview.R4RouteOwnershipSoakAndroidTest 'OK (1 test)' "$route_report" || failed_gates+=("R4RouteOwnershipSoakAndroidTest")
+  run_required_instrumentation app.pitlane.R4RouteOwnershipSoakAndroidTest 'OK (1 test)' "$route_report" || failed_gates+=("R4RouteOwnershipSoakAndroidTest")
   stop_active_loggers
   cat "$route_log" >> "$route_report"
   if ! grep -q R4_ROUTE_SOAK_COMPLETE "$route_report"; then
@@ -690,23 +710,23 @@ if [[ ( "$mode" == full || "$mode" == minified ) && "${PITWALL_MINIFIED_NATIVE_P
   minified_report="${RUNNER_TEMP:?}/pitwall-minified-native-runtime.txt"
   benchmark="app/build/outputs/apk/benchmark/app-benchmark.apk"
   # Ensure no prior debug instrumentation or target process survives replacement.
-  timeout 15s adb shell am force-stop app.apexview_custom.test
-  timeout 15s adb shell am force-stop app.apexview_custom
+  timeout 15s adb shell am force-stop app.pitlane_custom.test
+  timeout 15s adb shell am force-stop app.pitlane_custom
   # Exercise production preferences/serialization before signed replacement.
   seed_report="$RUNNER_TEMP/pitwall-extra-R4UpgradeSeedAndroidTest.txt"
-  run_required_instrumentation app.apexview.tiled.R4UpgradeSeedAndroidTest 'OK (1 test)' "$seed_report" || failed_gates+=("MinifiedUpgradeSeed")
+  run_required_instrumentation app.pitlane.tiled.R4UpgradeSeedAndroidTest 'OK (1 test)' "$seed_report" || failed_gates+=("MinifiedUpgradeSeed")
   cat "$seed_report" >> "$report"
-  timeout 15s adb shell am force-stop app.apexview_custom.test
-  timeout 15s adb shell am force-stop app.apexview_custom
+  timeout 15s adb shell am force-stop app.pitlane_custom.test
+  timeout 15s adb shell am force-stop app.pitlane_custom
   if [[ ! -s "$benchmark" ]] ||
      ! timeout --kill-after=15s 120s adb install -r "$benchmark" >> "$report" 2>&1; then
     failed_gates+=("MinifiedNativeRuntimeInstall")
   else
     # Fresh process after installing same-signature non-debuggable benchmark.
-    timeout 15s adb shell am force-stop app.apexview_custom.test
-    timeout 15s adb shell am force-stop app.apexview_custom
+    timeout 15s adb shell am force-stop app.pitlane_custom.test
+    timeout 15s adb shell am force-stop app.pitlane_custom
     adb logcat -c
-    run_required_instrumentation app.apexview.tiled.MinifiedNativeRuntimeAndroidTest \
+    run_required_instrumentation app.pitlane.tiled.MinifiedNativeRuntimeAndroidTest \
       'OK (1 test)' "$minified_report" || failed_gates+=("MinifiedNativeRuntimeAndroidTest")
     adb logcat -d -s PitwallMinifiedProof:I PitwallHudSwappy:I AndroidRuntime:E '*:S' >> "$minified_report" || true
     if ! grep -q 'MINIFIED_NATIVE_RUNTIME_OK' "$minified_report"; then

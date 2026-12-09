@@ -12,6 +12,6 @@ def classes(raw):
 def verify(path):
     with zipfile.ZipFile(path) as z:
         actual=set().union(*(classes(z.read(n)) for n in z.namelist() if re.fullmatch(r"classes[0-9]*\.dex",n)))
-    wanted={"Lapp/apexview/R4UpgradeProof;","Landroidx/tracing/Trace;","Lapp/apexview/scene/SingleDecoderSceneTestActivity;","Lapp/apexview/BuildConfig;","Lapp/apexview/tiled/NativeHotPath;","Lapp/apexview/tiled/NativeStitchingEngine;","Lapp/apexview/HudSwappy;"}
+    wanted={"Lapp/pitlane/R4UpgradeProof;","Landroidx/tracing/Trace;","Lapp/pitlane/scene/SingleDecoderSceneTestActivity;","Lapp/pitlane/BuildConfig;","Lapp/pitlane/tiled/NativeHotPath;","Lapp/pitlane/tiled/NativeStitchingEngine;","Lapp/pitlane/HudSwappy;"}
     if wanted-actual:raise ValueError("Minified proof DEX missing definitions: "+str(sorted(wanted-actual)))
 if __name__=="__main__":verify(sys.argv[1])

@@ -1,3 +1,4 @@
+from rename_compatibility import require_current_namespace
 #!/usr/bin/env python3
 """Fail-closed, same-APK continuation of completed focused research runs.
 
@@ -36,7 +37,7 @@ SAFE_CHANGES={
     "scripts/test_architecture_g0_packaging_contract.py","scripts/test_pitwall_production_wiring.py",
 }
 HOST_JOBS={
-    "Test and build debug APK":"apexview-custom-unit-test-reports",
+    "Test and build debug APK":"pitlane-custom-unit-test-reports",
     "Native kernel, host regression and browser validation":"pitwall-native-kernel-checks",
     "M66 exact Media3 allocator proof (no APK)":"m66-media3-host-proof",
     "M75 isolated native stitching proof (no APK)":"m75-native-host-proof",
@@ -57,6 +58,7 @@ def git(*args):
 
 
 def check_source(source,tooling):
+    require_current_namespace(source)
     require(bool(re.fullmatch("[0-9a-f]{40}",source)) and
             bool(re.fullmatch("[0-9a-f]{40}",tooling)),"invalid source/tooling SHA")
     require(git("rev-parse","HEAD")==tooling,"unexpected CI checkout")

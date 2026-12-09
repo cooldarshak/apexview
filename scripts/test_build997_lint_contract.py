@@ -4,7 +4,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / "app/src/main/java/app/apexview"
+JAVA = ROOT / "app/src/main/java/app/pitlane"
 
 class Build997LintContract(unittest.TestCase):
     def test_surface_package_guard_and_pending_ownership(self):
@@ -31,7 +31,7 @@ class Build997LintContract(unittest.TestCase):
         self.assertIn('Build.VERSION.SDK_INT < 33) throw IOException', source)
 
     def test_instrumentation_uses_public_settings_mutator(self):
-        source = (ROOT / "app/src/androidTest/java/app/apexview/scene/BakedCastCaptureAndroidTest.kt").read_text()
+        source = (ROOT / "app/src/androidTest/java/app/pitlane/scene/BakedCastCaptureAndroidTest.kt").read_text()
         self.assertIn("settings.updateShowStats(true)", source)
         self.assertNotIn("settings.showStats=true", source)
 

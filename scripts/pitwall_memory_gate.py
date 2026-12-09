@@ -240,12 +240,12 @@ def inspect_atlas_log(paths, pid):
                 stamp, line_pid, tag, message = match.groups()
                 kind = message.split(" ", 1)[0]
                 allowed = {
-                    ("ApexviewSingleDecoder", "ARCHIVE_VOD_ATLAS"): ATLAS_KEYS,
-                    ("ApexviewSingleDecoder", "ARCHIVE_ATLAS_FILLER"): ATLAS_FILLER_KEYS,
+                    ("PitlaneSingleDecoder", "ARCHIVE_VOD_ATLAS"): ATLAS_KEYS,
+                    ("PitlaneSingleDecoder", "ARCHIVE_ATLAS_FILLER"): ATLAS_FILLER_KEYS,
                     ("PitwallGraphics", "CODEC_ATLAS_CONFIGURED"): CODEC_ATLAS_KEYS,
                     ("PitwallGraphics", "CODEC_BUFFER_POLICY"): CODEC_KEYS,
-                    ("ApexviewSingleDecoder", "F1_COMPOSITION_PLAYBACK"): PLAYBACK_KEYS,
-                    ("ApexviewSingleDecoder", "REAL_PROTECTED_PIPELINE_AUDIT"): PROTECTED_KEYS,
+                    ("PitlaneSingleDecoder", "F1_COMPOSITION_PLAYBACK"): PLAYBACK_KEYS,
+                    ("PitlaneSingleDecoder", "REAL_PROTECTED_PIPELINE_AUDIT"): PROTECTED_KEYS,
                 }.get((tag.strip(), kind))
                 if not allowed:
                     continue

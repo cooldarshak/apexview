@@ -1,3 +1,4 @@
+from rename_compatibility import require_current_namespace
 """Build a phone candidate using native bytes from a verified full release."""
 import argparse
 import hashlib
@@ -60,12 +61,13 @@ def prepare(root, run_id):
     run = ci.api(f"repos/{repo}/actions/runs/{run_id}")
     validate_run(run, repo)
     base = run["head_sha"]
+    require_current_namespace(base)
     subprocess.run(["git", "merge-base", "--is-ancestor", base, head], check=True)
     changed = ci.git("diff", "--name-only", "--no-renames", base, head).splitlines()
     validate_inputs(changed, ci.git("show", f"{base}:{ci.WORKFLOW}"), ci.git("show", f"{head}:{ci.WORKFLOW}"))
     artifacts = ci.artifact_catalog(ci.list_all(repo, run_id, "artifacts"))
     root.mkdir(parents=True, exist_ok=False)
-    ci.download(repo, artifacts["apexview-hevc-output-parameter-validation"], root / "media")
+    ci.download(repo, artifacts["pitlane-hevc-output-parameter-validation"], root / "media")
     fixture, = (root / "media").rglob("tizen_grid_composed_2x1.hevc")
     # These three metadata tests select only the first feed. Their HLS fixture
     # builder needs two elementary streams to construct its in-memory origin.
@@ -73,7 +75,7 @@ def prepare(root, run_id):
     for name in ("feed_a.hevc", "feed_b.hevc"):
         os.link(fixture, root / "metadata-test" / name)
     ci.download(repo, artifacts["plan-j-release-provenance"], root / "release")
-    ci.download(repo, artifacts["apexview-custom-debug-apk"], root / "prior")
+    ci.download(repo, artifacts["pitlane-custom-debug-apk"], root / "prior")
     proof = ci.read(root / "release/plan-j-release.json")
     prior = root / "prior/app-debug.apk"
     require(proof["sourceSha"] == base and proof["apkSha256"] == digest(prior)
@@ -109,7 +111,7 @@ def verify(root):
     require(certificates(APK) == certificates(prior), "Candidate signer differs from installed release")
     package, code = version(APK)
     old_package, old_code = version(prior)
-    require(package == old_package == "app.apexview_custom" and code > old_code
+    require(package == old_package == "app.pitlane_custom" and code > old_code
             and code == 100000 + 2 * int(os.environ["GITHUB_RUN_NUMBER"]), "Invalid upgrade")
     proof.update(apkSha256=digest(APK), versionCode=code, qualification="COMBINED_PHONE_TEST_CANDIDATE",
                  focusedJvmTestsPassed=test_count(Path("app/build/test-results/testDebugUnitTest")), physicalAcceptance="pending", fullReleaseMatrix="not run on candidate")

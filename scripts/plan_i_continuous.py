@@ -181,7 +181,7 @@ def run_session(session,lookup,out,source,bundle,apks):
         require(all(r["status"]==CAPABILITY_STATUS for r in measured.values()),"admission cache contains playback")
         ci_resume.dump(manifest,dict(seal,raw=file_hashes(directory)))
     if measured is None:
-        for pkg in ("app.apexview_custom","app.apexview_custom.test"):
+        for pkg in ("app.pitlane_custom","app.pitlane_custom.test"):
             rust.adb("shell","am","force-stop",pkg,check=False)
             require(rust.adb("shell","pm","clear",pkg)=="Success","session reset failed")
         rust.adb("logcat","-G","32M",check=False);rust.adb("logcat","-c")
@@ -199,7 +199,7 @@ def run_session(session,lookup,out,source,bundle,apks):
         print("START",session["id"],session["source"],len(session["windows"]),flush=True)
         with (directory/"session.log").open("w") as log:
             logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I",
-                "ApexviewSingleDecoder:I","PitwallOverlayPerf:I","PitwallPlanI:I","PitwallHudPresent:I","AndroidRuntime:E","*:S"],
+                "PitlaneSingleDecoder:I","PitwallOverlayPerf:I","PitwallPlanI:I","PitwallHudPresent:I","AndroidRuntime:E","*:S"],
                 stdout=log,stderr=subprocess.STDOUT)
             try:
                 with (directory/"session.txt").open("w") as result:

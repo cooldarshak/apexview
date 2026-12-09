@@ -1,3 +1,4 @@
+from rename_compatibility import require_current_namespace
 """Recover an immutable, signed diagnostic APK; never mark a failed release green."""
 import concurrent.futures
 import json
@@ -26,6 +27,7 @@ def main(run, output):
     require(os.environ["GITHUB_REF"] == "refs/heads/" + BRANCH and c.git("rev-parse","HEAD") == head, "wrong diagnostic branch")
     original = c.api(f"repos/{repo}/actions/runs/{run}")
     source = original["head_sha"]
+    require_current_namespace(source)
     require(original["head_branch"] == BRANCH and original["path"].split("@")[0] == ".github/workflows/android-debug-apk.yml"
             and original["event"] == "workflow_dispatch" and original["status"] == "completed", "wrong or incomplete original build")
     require(re.fullmatch(r"[0-9a-f]{40}",source), "invalid source")

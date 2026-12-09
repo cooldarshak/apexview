@@ -1,0 +1,96 @@
+package app.pitlane
+
+import app.pitlane.scene.InstalledAtlasDescriptor
+import app.pitlane.scene.SceneCodecTimestampCorrelation.FrameIdentity
+import app.pitlane.scene.VideoWindow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SelectionPresentationTraceTest {
+    @Test fun requiresTwoAdvancingFramesOfTheRequestedSourcesInTheSameCodecEpoch() {
+        val atlas = InstalledAtlasDescriptor(Any(), listOf("main","onboard"), 128,64,128,64,
+            2,64,64,64,64, emptyList(), 50.0, "new")
+        val windows = (0..1).map { VideoWindow(it,it,it*64f,0f,64f,64f,0f) }
+        val scene = atlas.scene(128f,64f,windows)
+        val incomplete = scene.copy(windows = windows.map { it.copy(source = 0) })
+        val trace = SelectionPresentationTrace(1,42,100,setOf("main","onboard"),null)
+        fun frame(epoch: Long, pts: Long, clock: Long, complete: Boolean = true, format: String = "new") {
+            trace.presented(atlas, if (complete) scene else incomplete, FrameIdentity(epoch,clock,pts,clock,format),clock)
+        }
+        trace.bindWindowIdentities(mapOf(0 to "main", 1 to "onboard"))
+        val swapped = scene.copy(windows = windows.map { it.copy(source = 1 - it.source) })
+        for (pts in 90L..91L)
+            trace.presented(atlas, swapped, FrameIdentity(1,pts,pts,pts,"new"),pts+10)
+        assertFalse(trace.observedMovement())
+        frame(1,1,99)
+        frame(1,2,100,format="retired")
+        frame(1,3,101,complete=false)
+        frame(1,4,102)
+        frame(1,4,103)
+        frame(2,5,104)
+        assertFalse(trace.observedMovement())
+        frame(2,6,105)
+        assertTrue(trace.observedMovement())
+        val receipt=trace.report("moving")
+        assertEquals(2L,receipt.getLong("firstMovingCodecEpoch"))
+        assertEquals(5L,receipt.getLong("firstMovingCodecPtsUs"))
+        assertEquals("UNKNOWN",receipt.getString("physicalPictureVerdict"))
+    }
+
+    @Test fun ownerBindingIsExactAndCannotBeRebound(){
+        val trace=SelectionPresentationTrace(1,42,System.nanoTime(),setOf("main"),null)
+        val owner=Any()
+        assertFalse(trace.bindInstalledOwner(owner,-1,1))
+        assertTrue(trace.bindInstalledOwner(owner,2,3))
+        assertTrue(trace.bindInstalledOwner(owner,2,3))
+        assertFalse(trace.bindInstalledOwner(Any(),2,3))
+        assertFalse(trace.bindInstalledOwner(owner,4,3))
+        val stages=trace.report("IN_PROGRESS").getJSONObject("actionStages")
+        assertTrue(stages.getLong("owner")>0);assertEquals(2L,stages.getLong("atlas"));assertEquals(3L,stages.getLong("epoch"))
+        trace.report("SUPERSEDED")
+        assertFalse(trace.bindInstalledOwner(owner,2,3))
+    }
+
+    @Test fun removalQualifiesOnlyRequestedVisibleSurvivorOnStillInstalledAtlas() {
+        val atlas = InstalledAtlasDescriptor(Any(), listOf("board","main"), 128,64,128,64,
+            2,64,64,64,64, emptyList(), 50.0, "incumbent")
+        val full = atlas.scene(128f,64f,listOf(VideoWindow(8,0,0f,0f,64f,64f,0f),
+            VideoWindow(2,1,64f,0f,64f,64f,0f)))
+        val survivor = full.copy(windows = listOf(VideoWindow(2,1,0f,0f,128f,64f,0f)))
+        val wrong = survivor.copy(windows = listOf(survivor.windows.single().copy(source = 0)))
+        val trace = SelectionPresentationTrace(7,42,100,setOf("main"),null)
+        trace.bindWindowIdentities(mapOf(2 to "main"))
+        fun frame(scene: app.pitlane.scene.VideoScene, clock: Long) =
+            trace.presented(atlas, scene, FrameIdentity(1,clock,clock,clock,"incumbent"),clock)
+        frame(full, 101)
+        frame(wrong, 102)
+        frame(survivor, 103)
+        assertFalse(trace.observedMovement())
+        frame(survivor, 104)
+        assertTrue(trace.observedMovement())
+        assertEquals(0.000002,trace.report("removed").getDouble("lastOutgoingEglRelativeToTapMs"),1e-12)
+    }
+
+    @Test fun rawGapKeepsOutgoingHistoryWhileInteractionEndsAtFirstConfirmedMovingPicture() {
+        val atlas = InstalledAtlasDescriptor(Any(), listOf("main"), 64,64,64,64,1,64,64,64,64,
+            emptyList(), 50.0, "main")
+        val scene = atlas.scene(64f,64f,listOf(VideoWindow(0,0,0f,0f,64f,64f,0f)))
+        val old = app.pitlane.scene.SceneCodecTimestampCorrelation.Presented(
+            FrameIdentity(1,100,1,100,"old"),1,1,100_000_000)
+        val trace = SelectionPresentationTrace(1,42,300_000_000,setOf("main"),old)
+        trace.bindWindowIdentities(mapOf(0 to "main"))
+        trace.presented(atlas,scene,FrameIdentity(2,1,1,1,"main"),340_000_000)
+        trace.presented(atlas,scene,FrameIdentity(2,2,2,2,"main"),400_000_000)
+        val result = trace.report("captured")
+        assertTrue(result.getBoolean("hasTapEglEdge"))
+        assertTrue(result.getBoolean("hasMovingRequestedEglEdge"))
+        assertEquals(240.0,result.getDouble("longestObservedEglGapMs"),0.0)
+        assertEquals(40.0,result.getDouble("longestObservedEglGapWithinInteractionMs"),0.0)
+        val unknown = SelectionPresentationTrace(2,42,300_000_000,setOf("main"),null).report("superseded")
+        assertFalse(unknown.getBoolean("hasTapEglEdge"))
+        assertFalse(unknown.getBoolean("hasMovingRequestedEglEdge"))
+        assertTrue(unknown.isNull("longestObservedEglGapWithinInteractionMs"))
+    }
+}

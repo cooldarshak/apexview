@@ -1,3 +1,4 @@
+from rename_compatibility import require_current_namespace
 """Single, fail-closed repair of the Build 1126 test harness, not its app.
 The original app is never re-signed, reassembled for distribution or relabelled.
 This is a narrowly scoped diagnostic path, not the existing release gate.
@@ -19,7 +20,7 @@ SOURCE="4e28ab3ec1e9dc92fd15364a968019f44e824be9"
 STAGE="g0-encrypted-stage-"+RUN+"-1"
 DEBUG=Path("app/build/outputs/apk/debug/app-debug.apk")
 TEST=Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")
-FIXTURE="app/src/androidTest/java/app/apexview/tiled/ArchitectureGBAndroidTest.kt"
+FIXTURE="app/src/androidTest/java/app/pitlane/tiled/ArchitectureGBAndroidTest.kt"
 SAFE={FIXTURE,"scripts/run_g0_emulator_worker.py","scripts/test_g0_sdk_retry.py",
       "scripts/plan_s_1126_fixture_repair.py","scripts/test_architecture_g0_packaging_contract.py",
       ".github/workflows/android-debug-apk.yml"}
@@ -36,6 +37,7 @@ def assets(apk):
 
 def prepare(root):
     repo=os.environ["GITHUB_REPOSITORY"];head=c.git("rev-parse","HEAD")
+    require_current_namespace(SOURCE)
     require(os.environ["GITHUB_REF"]=="refs/heads/feature/architecture-g-rust-stitching","wrong branch")
     subprocess.run(["git","merge-base","--is-ancestor",SOURCE,head],check=True)
     changed=c.git("diff","--name-only","--no-renames",SOURCE,head).splitlines()

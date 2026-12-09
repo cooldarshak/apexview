@@ -26,7 +26,7 @@ void resetLocked() {
 }
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_app_apexview_HudSwappy_nativeOpen(JNIEnv* env,jclass,jobject activity,jobject surface) {
+Java_app_pitlane_HudSwappy_nativeOpen(JNIEnv* env,jclass,jobject activity,jobject surface) {
     auto ctx=eglGetCurrentContext();
     auto dpy=eglGetCurrentDisplay();
     auto draw=eglGetCurrentSurface(EGL_DRAW);
@@ -65,7 +65,7 @@ Java_app_apexview_HudSwappy_nativeOpen(JNIEnv* env,jclass,jobject activity,jobje
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_app_apexview_HudSwappy_nativeSwap(JNIEnv*,jclass) {
+Java_app_pitlane_HudSwappy_nativeSwap(JNIEnv*,jclass) {
     EGLDisplay dpy;
     EGLSurface draw;
     {
@@ -80,7 +80,7 @@ Java_app_apexview_HudSwappy_nativeSwap(JNIEnv*,jclass) {
     return SwappyGL_swap(dpy,draw)?JNI_TRUE:JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_app_apexview_HudSwappy_nativeClose(JNIEnv*,jclass) {
+Java_app_pitlane_HudSwappy_nativeClose(JNIEnv*,jclass) {
     ANativeWindow* target;
     {
         std::lock_guard<std::mutex> lock(guard);

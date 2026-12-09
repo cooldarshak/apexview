@@ -13,7 +13,7 @@ def require(ok,why):
 def digest(path):
     with Path(path).open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def verify_a1_relayout(text):
-    expected=("app.apexview.A1ComposedRelayoutAndroidTest",
+    expected=("app.pitlane.A1ComposedRelayoutAndroidTest",
               "fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture","0")
     require(parse_statuses(text)==[expected],"missing/failed/duplicate A1 composed relayout")
     require(len(re.findall(r"(?m)^OK \(1 test\)\s*$",text))==1 and

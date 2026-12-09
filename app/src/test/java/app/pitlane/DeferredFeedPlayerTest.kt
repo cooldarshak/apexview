@@ -1,0 +1,70 @@
+package app.pitlane
+
+import androidx.media3.common.C
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34, 36])
+class DeferredFeedPlayerTest {
+    private fun descriptor() = FeedPlayer(RuntimeEnvironment.getApplication(),
+        PlayInfo("https://127.0.0.1:1/unused.mpd", null, "DASH"),
+        "", "", "Pitwall-test", false, false, "en", startWithVideo = false,
+        deferClearOrdinaryPrepare = true, descriptorOnly = true)
+
+    @Test fun parkedDescriptorDoesNotAllocateAndReleaseIsTerminal() {
+        val feed = descriptor()
+        assertTrue(feed.isDescriptorOnly)
+        assertNull(feed.playerOrNull)
+        feed.setAudible(false)
+        feed.setProtectedCompositionVideoRole(false, 1, 1)
+        feed.setBaseSpeed(1.25f)
+        feed.refresh()
+        feed.suspendForArchiveComposition()
+        assertTrue(feed.isParkedArchiveProgramme)
+        assertTrue(feed.deferredClearOrdinarySource)
+        assertNull(feed.playerOrNull)
+        feed.release()
+        feed.release()
+        assertNull(feed.playerOrNull)
+        assertFalse(feed.isDescriptorOnly)
+    }
+
+    @Test fun deferredSettingsAreAppliedWhenMaterialized() {
+        val feed = descriptor()
+        try {
+            feed.setCaptions(true, "fr")
+            feed.setVideoQuality(VideoQuality.P720)
+            feed.setBaseSpeed(1.25f)
+            assertNull(feed.playerOrNull)
+            feed.materializeDeferredSource(500L, playWhenReady = false, enableVideo = false)
+            val player = requireNotNull(feed.playerOrNull)
+            assertEquals(listOf("fr"), player.trackSelectionParameters.preferredTextLanguages)
+            assertFalse(C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes)
+            assertEquals(720, player.trackSelectionParameters.maxVideoHeight)
+            assertEquals(1.25f, player.playbackParameters.speed, 0f)
+        } finally { feed.release() }
+    }
+
+    @Test fun explicitFallbackMaterializesOnceWithTracksDisabled() {
+        val feed = descriptor()
+        try {
+            feed.materializeDeferredSource(500L, playWhenReady = false, enableVideo = false)
+            val player = requireNotNull(feed.playerOrNull)
+            assertFalse(feed.isDescriptorOnly)
+            assertFalse(feed.deferredClearOrdinarySource)
+            assertEquals(1, player.mediaItemCount)
+            assertFalse(player.playWhenReady)
+            assertTrue(C.TRACK_TYPE_VIDEO in player.trackSelectionParameters.disabledTrackTypes)
+            assertTrue(C.TRACK_TYPE_AUDIO in player.trackSelectionParameters.disabledTrackTypes)
+            assertThrows(IllegalStateException::class.java) {
+                feed.materializeDeferredSource(500L, false, false)
+            }
+            assertSame(player, feed.playerOrNull)
+        } finally { feed.release() }
+    }
+}

@@ -58,8 +58,8 @@ def summary(rows):
     def is_video(row):
         name = row["layer_name"].lower()
         identified = "surfaceview" in name or "pitwallsecurescene" in name
-        owned = (row["process_name"] == "app.apexview_custom" or
-                 "app.apexview_custom" in name or "pitwall" in name)
+        owned = (row["process_name"] == "app.pitlane_custom" or
+                 "app.pitlane_custom" in name or "pitwall" in name)
         return identified and owned and row["surface_frame_token"] not in ("", "0", None)
 
     video = {}
@@ -67,10 +67,10 @@ def summary(rows):
         if is_video(row):
             video.setdefault((row["layer_name"], row["surface_frame_token"]), row)
     video_rows = list(video.values())
-    app = [row for row in rows if row["process_name"] == "app.apexview_custom"
+    app = [row for row in rows if row["process_name"] == "app.pitlane_custom"
            and not is_video(row)]
     if not app:
-        app = [row for row in rows if "app.apexview_custom" in row["layer_name"]
+        app = [row for row in rows if "app.pitlane_custom" in row["layer_name"]
                and not is_video(row)]
 
     # An SF frame can appear more than once in a trace. Use its token to

@@ -10,7 +10,7 @@ class DiagnosticBundleTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = pathlib.Path(self.tmp.name)
-        self.meta = dict(package="app.apexview_custom", pid="123", end_pid="123",
+        self.meta = dict(package="app.pitlane_custom", pid="123", end_pid="123",
                          mode="system", start_epoch="1", end_epoch="2",
                          start_status="DETACHED", stop_status="STOPPED", export_status="0")
         for name in ("apk-start.sha256", "apk-end.sha256"):

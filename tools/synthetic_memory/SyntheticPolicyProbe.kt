@@ -1,5 +1,5 @@
-package app.apexview
-import app.apexview.tiled.HevcArchiveAtlasPlan
+package app.pitlane
+import app.pitlane.tiled.HevcArchiveAtlasPlan
 import kotlin.math.*
 private const val M = 1048576L
 private fun areaFirst(n:Int,w:Int,h:Int,mw:Int,mh:Int):Pair<Int,Int>? = (1..n).map { it to (n+it-1)/it }.filter { it.first*w<=mw && it.second*h<=mh }.minWithOrNull(compareBy<Pair<Int,Int>> { it.first*it.second }.thenBy { if(it.first==1 || it.second==1) 1 else 0 }.thenBy { abs(ln((w.toDouble()*it.first/(h.toDouble()*it.second))/(16.0/9))) })

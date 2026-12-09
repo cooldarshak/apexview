@@ -10,12 +10,12 @@ from run_g0_emulator_worker import run_owned_command
 
 class CoordinatedChangeContractTests(unittest.TestCase):
     def test_production_without_plan_or_test_fails_both_conditions(self):
-        issues = validate_change_set(["app/src/main/java/app/apexview/Viewer.kt"])
+        issues = validate_change_set(["app/src/main/java/app/pitlane/Viewer.kt"])
         self.assertEqual(2, len(issues))
 
     def test_plan_and_test_are_both_required(self):
-        source = "app/src/main/java/app/apexview/Viewer.kt"
-        test = "app/src/test/java/app/apexview/ViewerTest.kt"
+        source = "app/src/main/java/app/pitlane/Viewer.kt"
+        test = "app/src/test/java/app/pitlane/ViewerTest.kt"
         self.assertEqual(1, len(validate_change_set([source, PLAN])))
         self.assertEqual(1, len(validate_change_set([source, test])))
         self.assertEqual([], validate_change_set([source, PLAN, test]))
@@ -82,9 +82,9 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertNotRegex(proof, r'(?m)^\s*sdkmanager[^\n]*platforms;android-37')
         self.assertNotRegex(proof, r'(?m)^\s*test -s [^\n]*platforms/android-37')
         self.assertIn(":app:testDebugUnitTest", proof)
-        self.assertIn("--tests app.apexview.OverlayRendererComparisonTest", proof)
-        self.assertIn("--tests app.apexview.cast.local.CastTimingClockProbeTest", proof)
-        self.assertIn("--tests app.apexview.scene.SceneOutputReadinessTest", proof)
+        self.assertIn("--tests app.pitlane.OverlayRendererComparisonTest", proof)
+        self.assertIn("--tests app.pitlane.cast.local.CastTimingClockProbeTest", proof)
+        self.assertIn("--tests app.pitlane.scene.SceneOutputReadinessTest", proof)
         self.assertRegex((root / "app/build.gradle.kts").read_text(encoding="utf-8"), r'\bcompileSdk\s*=\s*37\b')
 
     def test_android12_minimum_and_constrained_tv_matrix(self):
@@ -183,9 +183,9 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertEqual([], validate_change_set([PLAN, "scripts/test_other.py"]))
 
     def test_changes_across_phone_tv_cast_require_one_coordinated_ledger(self):
-        files = ["app/src/main/java/app/apexview/Viewer.kt",
-                 "app/src/main/java/app/apexview/cast/local/PitwallReceiverActivity.kt",
-                 "app/src/test/java/app/apexview/CastTest.kt", PLAN]
+        files = ["app/src/main/java/app/pitlane/Viewer.kt",
+                 "app/src/main/java/app/pitlane/cast/local/PitwallReceiverActivity.kt",
+                 "app/src/test/java/app/pitlane/CastTest.kt", PLAN]
         self.assertEqual([], validate_change_set(files))
 
 

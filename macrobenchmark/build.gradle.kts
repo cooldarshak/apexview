@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "app.apexview.macrobenchmark"
+    namespace = "app.pitlane.macrobenchmark"
     compileSdk = 37
     targetProjectPath = ":app"
     defaultConfig {
