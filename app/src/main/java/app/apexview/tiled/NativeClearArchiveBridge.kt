@@ -192,7 +192,8 @@ internal class NativeClearArchiveBridge(
             val outputLimit=(active?.budget?.outputBytes?:minOf(NativeClearArchiveJob.MAX_PACKET,verifiedOutputBytes+verifiedOutputBytes/4))-priorInitialization.size-8
             if(inputLimit<=0||outputLimit<=0)return null
             return ProgressiveNetworkCapture(context,selected.epoch,sequence,verifiedTrack,rate,geometry,
-                verifiedInits.map{it.copyOf()},priorInitialization.copyOf(),inputLimit,outputLimit,trial){
+                verifiedInits.map{it.copyOf()},priorInitialization.copyOf(),inputLimit,outputLimit,trial,
+                fullParentPreviouslyQualified = progressiveReuse.previouslyQualified(trial, selected.epoch)){
                     state.let{!it.closed&&it.context!=null&&it.epoch==selected.epoch}&&app.apexview.PlanRProduction.current===trial
                 }
         }finally{work.unlock()}

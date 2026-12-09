@@ -10,7 +10,12 @@ internal class ProgressiveReuseGate(private val maxDirect: Int = 7) {
     private var directCount = 0
 
     fun allows(owner: Any, epoch: Long, exactInputsAndGeometry: Boolean): Boolean =
-        exactInputsAndGeometry && this.owner === owner && this.epoch == epoch && directCount < maxDirect
+        exactInputsAndGeometry && previouslyQualified(owner, epoch) && directCount < maxDirect
+
+    // Keep a periodically due independent comparison possible. This is not
+    // permission to reuse a result or bypass the current exact-input gate.
+    fun previouslyQualified(owner: Any, epoch: Long): Boolean =
+        this.owner === owner && this.epoch == epoch
 
     fun compared(owner: Any, epoch: Long, exact: Boolean) {
         reset()

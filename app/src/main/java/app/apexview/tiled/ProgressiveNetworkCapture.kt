@@ -38,6 +38,7 @@ internal class ProgressiveNetworkCapture(
     private val inputLimit:Int,
     private val outputLimit:Int,
     private val trial:PlanRProduction.Trial,
+    private val fullParentPreviouslyQualified: Boolean = false,
     private val isCurrent:()->Boolean
 ):AutoCloseable {
     private val buffers=arrayOfNulls<ByteArray>(inits.size)
@@ -140,8 +141,15 @@ internal class ProgressiveNetworkCapture(
                 // Timing, protection and NAL type come from the fully parsed
                 // moof and staged unit. Another HTTP chunk cannot change them.
                 // Keep validating the complete parent on this same download.
-                deliveryRejected = when (descriptor[0].toInt()) { 2, 3, 7, 8 -> true; else -> false }
+                deliveryRejected = permanentProgressiveDeliveryDecline(descriptor[0].toInt())
                 recordDeliveryDecline(reason)
+                // Only a previously unqualified optional producer and no
+                // published early unit can be retired here. The ordinary
+                // source arrays and independently verified parent continue.
+                // Keep established full-result qualification/periodic parity
+                // work and every path with a unit already accepted intact.
+                if (retireUnqualifiedProgressive(deliveryRejected, deliveryOrdinal, fullParentPreviouslyQualified))
+                    reject("LOCAL_UNIT_PERMANENT_DECLINE_RETIRE_OPTIONAL")
                 return
             }
             var lease:NativeFragmentLease?=null
@@ -340,6 +348,7 @@ internal class ProgressiveNetworkCapture(
                 }
             }
             publishAvailable()
+            if (retired) return
         }
     }
     @Synchronized fun finish():Result?{
@@ -436,3 +445,11 @@ internal class ProgressiveNetworkCapture(
 
 internal fun progressiveUnitReady(ordinal: Int, stagedPictures: Int): Boolean =
     ordinal in 0..512 && stagedPictures >= 1 + ordinal * 8
+
+internal fun retireUnqualifiedProgressive(permanent: Boolean, acceptedUnits: Int, previouslyQualified: Boolean): Boolean =
+    permanent && acceptedUnits == 0 && !previouslyQualified
+
+// Typed timing subcodes 9–14 refine the original permanent timing code 7;
+// they do not change its retry policy.
+internal fun permanentProgressiveDeliveryDecline(code: Int): Boolean =
+    code == 2 || code == 3 || code == 7 || code == 8 || code in 9..14
