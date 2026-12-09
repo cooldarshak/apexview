@@ -22,7 +22,7 @@ fn digest() -> String {
 fn client(protocol: Version, cert: &Certificate) -> Result<Client> {
     let builder=Client::builder().https_only(true).no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .add_root_certificate(cert.clone())
+        .tls_certs_only([cert.clone()])
         .connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(15))
         .pool_max_idle_per_host(4);
     let builder=match protocol {

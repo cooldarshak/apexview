@@ -4,13 +4,14 @@ use reqwest::{Client,Response,Version,Url,Certificate};
 use reqwest::header::{HeaderMap,HeaderName,HeaderValue,ACCEPT_ENCODING,RANGE,CONTENT_LENGTH,CONTENT_RANGE,CONTENT_ENCODING};
 use std::{collections::HashMap,sync::{Arc,Condvar,Mutex,OnceLock},time::{Duration,Instant}};
 use std::panic::{catch_unwind,AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool,Ordering};
+use std::sync::atomic::{AtomicBool,AtomicU64,Ordering};
 use sha2::{Digest,Sha256};
 
 const MAX_CONFIG:usize=1024*1024;
 const MAX_REQUEST:usize=128*1024;
 const MAX_SESSIONS:usize=12;
 const MAX_READ:usize=64*1024;
+const MAX_PENDING:usize=1024*1024;
 const INVALID:i64=-1;
 const TIMEOUT:i64=-2;
 const IO:i64=-3;
@@ -22,13 +23,40 @@ const PANIC:i64=-8;
 const ADMISSION_WAIT:Duration=Duration::from_millis(1500);
 type Result<T>=std::result::Result<T,i64>;
 
+#[derive(Default)]
+struct ClientMetrics {
+    tcp_connector_calls:AtomicU64, admissions:AtomicU64, peak_sessions:AtomicU64, peak_chunk:AtomicU64, delivered:AtomicU64,
+}
+// The reqwest connector layer observes new TCP connection attempts, not
+// requests or completed connections. HTTP/3 bypasses this hyper connector.
+#[derive(Clone)]
+struct CountConnector(Arc<ClientMetrics>);
+#[derive(Clone)]
+struct CountService<S>{inner:S,metrics:Arc<ClientMetrics>}
+impl<S> tower::Layer<S> for CountConnector {
+    type Service=CountService<S>;
+    fn layer(&self,inner:S)->Self::Service{CountService{inner,metrics:self.0.clone()}}
+}
+impl<S,R> tower::Service<R> for CountService<S> where S:tower::Service<R> {
+    type Response=S::Response;
+    type Error=S::Error;
+    type Future=S::Future;
+    fn poll_ready(&mut self,cx:&mut std::task::Context<'_>)->std::task::Poll<std::result::Result<(),Self::Error>>{
+        self.inner.poll_ready(cx)
+    }
+    fn call(&mut self,request:R)->Self::Future{
+        self.metrics.tcp_connector_calls.fetch_add(1,Ordering::Relaxed);
+        self.inner.call(request)
+    }
+}
 struct State{
     serial:i64,
-    client:Option<(i32,[u8;32],Client)>,
+    client:Option<(i32,[u8;32],Client,Arc<ClientMetrics>)>,
     active:HashMap<i64,Option<Arc<BodyOwner<Body>>>>,
 }
 struct Body{
     response:Response,
+    metrics:Arc<ClientMetrics>,
     metadata:Vec<u8>,
     pending:Vec<u8>,
     offset:usize,
@@ -96,13 +124,14 @@ pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
     let hash:[u8;32]=Sha256::digest(roots).into();
     {
         let lock=state().lock().map_err(|_|IO)?;
-        if lock.client.as_ref().is_some_and(|(m,h,_)|*m==mode&&*h==hash){return Ok(());}
+        if lock.client.as_ref().is_some_and(|(m,h,_,_)|*m==mode&&*h==hash){return Ok(());}
     }
     let mut reader=Reader::new(roots);
     let count=reader.u32().map_err(|_|INVALID)?;
     if !(1..=512).contains(&count){return Err(INVALID);}
+    let metrics=Arc::new(ClientMetrics::default());
     let mut builder=Client::builder().https_only(true).no_proxy()
-        .tls_built_in_root_certs(false)
+        .connector_layer(CountConnector(metrics.clone()))
         .redirect(reqwest::redirect::Policy::custom(|attempt|{
             if attempt.previous().len()>=5||attempt.previous().first().is_none_or(|first|!origin(first,attempt.url())){
                 attempt.stop()
@@ -111,22 +140,31 @@ pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
         .connect_timeout(Duration::from_secs(8))
         .read_timeout(Duration::from_secs(8))
         .pool_idle_timeout(Duration::from_secs(30)).pool_max_idle_per_host(3);
+    let mut certificates=Vec::with_capacity(count as usize);
     for _ in 0..count{
         let der=field(&mut reader,16384)?;
-        builder=builder.add_root_certificate(Certificate::from_der(der).map_err(|_|INVALID)?);
+        certificates.push(Certificate::from_der(der).map_err(|_|INVALID)?);
     }
     reader.finish().map_err(|_|INVALID)?;
+    builder=builder.tls_certs_only(certificates);
     builder=match version{
         Version::HTTP_11=>builder.http1_only(),
         Version::HTTP_2=>builder.http2_prior_knowledge(),
-        Version::HTTP_3=>builder.http3_prior_knowledge(),
+        Version::HTTP_3=>builder.http3_prior_knowledge().http3_max_idle_timeout(Duration::from_secs(8)),
         _=>return Err(INVALID),
     };
     let rt=runtime()?;
     let _guard=rt.enter();
     let client=builder.build().map_err(request_error)?;
-    state().lock().map_err(|_|IO)?.client=Some((mode,hash,client));
+    state().lock().map_err(|_|IO)?.client=Some((mode,hash,client,metrics));
     SLOT_READY.notify_all();Ok(())
+}
+pub(crate) fn metrics(mode:i32)->Option<[i64;7]>{
+    let s=state().lock().ok()?;
+    let (_,_,_,m)=s.client.as_ref().filter(|(p,_,_,_)|*p==mode)?;
+    Some([m.admissions.load(Ordering::Relaxed) as i64,m.peak_sessions.load(Ordering::Relaxed) as i64,
+        m.peak_chunk.load(Ordering::Relaxed) as i64,m.delivered.load(Ordering::Relaxed) as i64,MAX_SESSIONS as i64,MAX_PENDING as i64,
+        if mode==3{-1}else{m.tcp_connector_calls.load(Ordering::Relaxed) as i64}])
 }
 pub(crate) fn retire(){if let Ok(mut s)=state().lock(){s.client=None;SLOT_READY.notify_all();}}
 fn decode_request(packet:&[u8])->Result<(Url,HeaderMap)>{
@@ -177,7 +215,7 @@ fn strict_range(response:&Response,start:u64,length:Option<u64>)->Result<Option<
 fn version_name(version:Version)->&'static str{
     match version{Version::HTTP_11=>"http/1.1",Version::HTTP_2=>"h2",Version::HTTP_3=>"h3",_=>"unknown"}
 }
-fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Option<u64>,cancelled:impl FnMut()->bool)->Result<Body>{
+fn make_body(client:Client,metrics:Arc<ClientMetrics>,mode:i32,packet:&[u8],head:bool,start:u64,length:Option<u64>,cancelled:impl FnMut()->bool)->Result<Body>{
     let (url,headers)=decode_request(packet)?;
     let requested=protocol(mode)?;
     let mut request=if head{client.head(url)}else{client.get(url)}
@@ -189,12 +227,13 @@ fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Opti
         };
         request=request.header(RANGE,range);
     }
-    // reqwest 0.12.28 constructs its read-timeout Sleep in send(),
+    // reqwest constructs its read-timeout Sleep in send(),
     // before the returned future is polled. Defer construction into the
     // Tokio runtime: calling send() on the JNI loader thread panics.
     let send_started = Instant::now();
     let response=interruptible(async move {request.send().await},cancelled)?;
     let headers_wait_ns = i64::try_from(send_started.elapsed().as_nanos()).unwrap_or(i64::MAX);
+    if response.version()!=requested{return Err(INVALID);}
     let status=response.status().as_u16();
     let remaining=if head{Some(0)}else{strict_range(&response,start,length)?};
     let mut metadata=Vec::new();
@@ -208,7 +247,7 @@ fn make_body(client:Client,mode:i32,packet:&[u8],head:bool,start:u64,length:Opti
     for (name,value) in response.headers(){append(&mut metadata,name.as_str().as_bytes())?;append(&mut metadata,value.as_bytes())?;}
     // Optional fixed timing suffix consumed by the matching Android adapter. All durations are monotonic.
     metadata.extend_from_slice(&headers_wait_ns.to_be_bytes());
-    Ok(Body{response,metadata,pending:Vec::new(),offset:0,remaining})
+    Ok(Body{response,metrics,metadata,pending:Vec::new(),offset:0,remaining})
 }
 // A reserved slot must retire even on unwind, early validation failure,
 // timeout, cancellation or failure after response creation. An unfinished
@@ -222,17 +261,20 @@ impl Drop for Reservation{
         }
     }
 }
-fn reserve(mode:i32,cancelled:&mut impl FnMut()->bool)->Result<(Reservation,Client)>{
+fn reserve(mode:i32,cancelled:&mut impl FnMut()->bool)->Result<(Reservation,Client,Arc<ClientMetrics>)>{
     let deadline=Instant::now()+ADMISSION_WAIT;
     loop{
         // JNI cancellation callback runs outside the registry mutex.
         if cancelled(){return Err(CANCELLED);}
         let mut s=state().lock().map_err(|_|IO)?;
-        let client=s.client.as_ref().filter(|(m,_,_)|*m==mode).ok_or(CLIENT_MISSING)?.2.clone();
+        let (_,_,client,metrics)=s.client.as_ref().filter(|(m,_,_,_)|*m==mode).ok_or(CLIENT_MISSING)?;
+        let (client,metrics)=(client.clone(),metrics.clone());
         if s.active.len()<MAX_SESSIONS {
             let id=s.serial.checked_add(1).ok_or(INVALID)?;
             s.serial=id;s.active.insert(id,None);
-            return Ok((Reservation{id,committed:false},client));
+            metrics.admissions.fetch_add(1,Ordering::Relaxed);
+            metrics.peak_sessions.fetch_max(s.active.len() as u64,Ordering::Relaxed);
+            return Ok((Reservation{id,committed:false},client,metrics));
         }
         let remaining=deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero(){return Err(BUSY);}
@@ -243,9 +285,9 @@ fn reserve(mode:i32,cancelled:&mut impl FnMut()->bool)->Result<(Reservation,Clie
 pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,mut cancelled:impl FnMut()->bool)->Result<i64>{
     if start<0||length==0||length< -1{return Err(INVALID);}
     let admission_started = Instant::now();
-    let (mut reservation,client)=reserve(mode,&mut cancelled)?;
+    let (mut reservation,client,metrics)=reserve(mode,&mut cancelled)?;
     let admission_ns = i64::try_from(admission_started.elapsed().as_nanos()).unwrap_or(i64::MAX);
-    let mut response=catch_unwind(AssertUnwindSafe(||make_body(client,mode,packet,head,start as u64,
+    let mut response=catch_unwind(AssertUnwindSafe(||make_body(client,metrics,mode,packet,head,start as u64,
         u64::try_from(length).ok(),&mut cancelled))).map_err(|_|PANIC)??;
     response.metadata.extend_from_slice(&admission_ns.to_be_bytes());
     if cancelled(){return Err(CANCELLED);}
@@ -282,7 +324,8 @@ pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Resul
         match chunk{
             Some(bytes) if bytes.is_empty()=>continue,
             Some(bytes)=>{
-                if bytes.len()>1024*1024||b.remaining.is_some_and(|n|bytes.len() as u64>n){return Err(INVALID);}
+                if bytes.len()>MAX_PENDING||b.remaining.is_some_and(|n|bytes.len() as u64>n){return Err(INVALID);}
+                b.metrics.peak_chunk.fetch_max(bytes.len() as u64,Ordering::Relaxed);
                 b.pending.extend_from_slice(&bytes);
             }
             None=>return if b.remaining.is_none(){Err(EOF)}else{Err(INVALID)},
@@ -292,6 +335,7 @@ pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Resul
     let count=out.len().min(b.pending.len()-b.offset);
     out[..count].copy_from_slice(&b.pending[b.offset..b.offset+count]);
     b.offset+=count;
+    b.metrics.delivered.fetch_add(count as u64,Ordering::Relaxed);
     if let Some(n)=b.remaining.as_mut(){*n-=count as u64;}
     Ok(count)
 }

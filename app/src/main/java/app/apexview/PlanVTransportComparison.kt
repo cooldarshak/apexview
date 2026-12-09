@@ -203,10 +203,10 @@ internal object PlanVTransportComparison {
                         PlanRMediaTransport.beginComparison(trial)
                         when {
                             arm.profile.rustProtocol>0 -> {
-                                attempt.providerVersion="reqwest 0.12.28"
+                                attempt.providerVersion="reqwest 0.13.2"
                                 PlanRMediaTransport.prepareNative(arm.profile)
                             }
-                            arm.profile==PlanRProductionProfile.HTTP3 -> PlanRMediaTransport.prepareHttp3(context)
+                            arm.profile.cronet -> PlanRMediaTransport.prepareHttp3(context)
                             else -> {attempt.providerVersion=okhttp3.OkHttp.VERSION;true}
                         }
                     }
@@ -245,6 +245,7 @@ internal object PlanVTransportComparison {
                     withContext(NonCancellable+Dispatchers.IO){
                         val end=time()+2_000
                         while(attempt.unfinished()>0 && time()<end)delay(25)
+                        row.put("transportCounters",trial.snapshot())
                         PlanRMediaTransport.retireComparison()
                         val evidence=attempt.snapshot()
                         val groups=evidence.getJSONArray("fetchGroups")

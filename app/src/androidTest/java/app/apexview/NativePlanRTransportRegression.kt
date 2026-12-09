@@ -51,7 +51,15 @@ internal object NativePlanRTransportRegression {
                         assertTrue(!canceller.isAlive)
                     }
                 }
+                val metrics=checkNotNull(NativePlanRHttp.metrics(mode))
+                assertEquals(7,metrics.size)
+                assertTrue(metrics[0]>0)
+                assertTrue(metrics[1] in 1L..metrics[4])
+                assertEquals(0L,metrics[2])
+                assertEquals(0L,metrics[3])
+                if(mode==3)assertEquals(-1L,metrics[6]) else assertTrue(metrics[6]>0)
                 NativePlanRMediaSource.retire()
+                assertTrue(NativePlanRHttp.metrics(mode)==null)
                 assertEquals(-7L,NativePlanRHttp.open(mode,packet,false,0L,-1L))
             }
             assertTrue(NativePlanRMediaSource.prepare(1))

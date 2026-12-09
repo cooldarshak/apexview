@@ -60,7 +60,7 @@ internal object PlanRProductionBenchmark {
             PlanRMediaTransport.retireNative()
         }else{
             PlanRProduction.select(value)
-            if(value!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
+            if(!value.cronet)PlanRMediaTransport.retireHttp3()
             if(value.rustProtocol==0)PlanRMediaTransport.retireNative()
         }
         status="Selected: ${value.title}. Applies to new eligible media work; restart replay for a matched startup."
@@ -74,11 +74,11 @@ internal object PlanRProductionBenchmark {
             if(!running&&profile==selected)status=if(ready)"Native Rust transport ready; actual protocol is recorded" else "Native Rust provider unavailable; fallback is not evidence"
             return
         }
-        if(selected!=PlanRProductionProfile.HTTP3)return
+        if(!selected.cronet)return
         val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareHttp3(context)}
         if(!running&&profile==selected)
-            status=if(ready)"HTTP/3 candidate ready; actual negotiated protocol is recorded" else
-                "HTTP/3 provider unavailable; standard transport fallback is not HTTP/3 evidence"
+            status=if(ready)"Cronet candidate ready; actual negotiated protocol is recorded" else
+                "Cronet provider unavailable; standard transport fallback is not candidate evidence"
     }
     fun disable(){
         PlanRBenchmarkRequest.replayComparison=false
@@ -398,7 +398,7 @@ internal object PlanRProductionBenchmark {
                 var row=JSONObject().put("profile",mode.name).put("result","INCOMPLETE")
                 var overlayWindow:PlanROverlayEvidence.Window?=null
                 try{
-                    if(mode!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()
+                    if(!mode.cronet)PlanRMediaTransport.retireHttp3()
                     if(mode.rustProtocol==0)PlanRMediaTransport.retireNative()
                     if(mode.rustProtocol>0){
                         val providerStart=SystemClock.elapsedRealtime()
@@ -410,12 +410,12 @@ internal object PlanRProductionBenchmark {
                             continue
                         }
                     }
-                    if(mode==PlanRProductionProfile.HTTP3){
+                    if(mode.cronet){
                         val providerStart=SystemClock.elapsedRealtime()
                         val ready=withContext(Dispatchers.IO){PlanRMediaTransport.prepareHttp3(context)}
                         guard()
                         if(!ready){
-                            publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","No Cronet QUIC provider")
+                            publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","No eligible native Cronet provider")
                                 .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
                             continue
                         }
@@ -560,7 +560,7 @@ internal object PlanRProductionBenchmark {
                         else if(playbackStatus!=null)playbackStatus
                         else if(mode!=PlanRProductionProfile.STANDARD&&!baselineQualified)"INCONCLUSIVE_BASELINE"
                         else when(mode){
-                        PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.HTTP3,
+                        PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2,PlanRProductionProfile.CRONET_HTTP2,PlanRProductionProfile.HTTP3,
                         PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->
                             PlanRBenchmarkQualification.protocolStatus(
                                 steadyDelta.optLong("protocolMatchedRequests"),startupNetwork.optLong("protocolMatchedRequests"),
@@ -1468,7 +1468,7 @@ internal object PlanRProductionBenchmark {
         try{
             val ready=withContext(Dispatchers.IO){when{
                 chosen.rustProtocol>0->PlanRMediaTransport.prepareNative(chosen)
-                chosen==PlanRProductionProfile.HTTP3->PlanRMediaTransport.prepareHttp3(context)
+                chosen.cronet->PlanRMediaTransport.prepareHttp3(context)
                 else->true
             }}
             report.put("providerReady",ready)

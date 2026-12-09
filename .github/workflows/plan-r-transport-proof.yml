@@ -36,7 +36,6 @@ jobs:
         run: |
           set -euo pipefail
           manifest=experiments/plan-r-transport/Cargo.toml
-          cargo +1.91.0 generate-lockfile --manifest-path "$manifest"
           cp experiments/plan-r-transport/Cargo.lock "$RUNNER_TEMP/plan-r-transport/"
           cargo +1.91.0 build --release --locked --manifest-path "$manifest"
       - name: Serve one immutable TLS fixture and measure negotiated protocols

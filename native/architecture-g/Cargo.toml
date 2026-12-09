@@ -10,9 +10,10 @@ crate-type = ["rlib", "cdylib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "=0.21.1", default-features = false }
-reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-manual-roots", "http2", "http3"] }
+reqwest = { version = "=0.13.2", default-features = false, features = ["rustls", "http2", "http3"] }
 tokio = { version = "=1.48.0", features = ["rt-multi-thread", "macros", "time"] }
 sha2 = "=0.10.9"
+tower = { version = "=0.5.3", default-features = false }
 
 [profile.release]
 debug = 1

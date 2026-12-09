@@ -1005,7 +1005,7 @@ class ProductionWiringTests(unittest.TestCase):
         # A profile's preparation, timer and restart are sibling statements.
         for statement in (
             "try{",
-            "if(mode!=PlanRProductionProfile.HTTP3)PlanRMediaTransport.retireHttp3()",
+            "if(!mode.cronet)PlanRMediaTransport.retireHttp3()",
             "val beforeOwner=checkNotNull(app.benchmarkPlaybackOwner)",
             "val previousFrame=beforeOwner.planRFirstFrameSerial",
             "val previousHost=app.planRHostGeneration",

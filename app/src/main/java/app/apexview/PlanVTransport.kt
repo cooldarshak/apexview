@@ -12,7 +12,7 @@ internal enum class PlanVTransportArm(val profile: PlanRProductionProfile, val p
     STANDARD(PlanRProductionProfile.STANDARD, null),
     OKHTTP_H1(PlanRProductionProfile.HTTP1, "http/1.1"),
     OKHTTP_H2(PlanRProductionProfile.HTTP2, "h2"),
-    CRONET_H2(PlanRProductionProfile.HTTP3, "h2"),
+    CRONET_H2(PlanRProductionProfile.CRONET_HTTP2, "h2"),
     CRONET_H3(PlanRProductionProfile.HTTP3, "h3"),
     RUST_H1(PlanRProductionProfile.RUST_HTTP1, "http/1.1"),
     RUST_H2(PlanRProductionProfile.RUST_HTTP2, "h2"),

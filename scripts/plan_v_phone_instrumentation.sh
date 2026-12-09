@@ -20,6 +20,7 @@ cases+=",app.apexview.OverlaySpriteRendererAndroidTest#imperativeMotionOnlyBecom
 cases+=",app.apexview.OverlaySpriteRendererAndroidTest#parkedMapWakesOnceOnDemandAndRetiredProducerDoesNotResume"
 cases+=",app.apexview.OverlaySpriteRendererAndroidTest#translationExperimentUploadsOnlyMovedPositionsAndMatchesLegacyOnRouteChanges"
 cases+=",app.apexview.HudPanelParityAndroidTest#splitTowerHwuiCommandsMatchUnsplitAtTheSameMediaTime"
+cases+=",app.apexview.cast.local.PitwallTlsAndroidTest#realAndroidKeyStoreMutualTlsAndPinnedMediaOnBothVersions"
 adb shell am instrument -w -r -e class "$cases" app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner | tee "$report"
-grep -Eq '^OK \(16 tests\)[[:space:]]*$' "$report"
+grep -Eq '^OK \(17 tests\)[[:space:]]*$' "$report"
 ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$report"

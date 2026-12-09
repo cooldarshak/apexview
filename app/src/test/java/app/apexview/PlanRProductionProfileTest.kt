@@ -4,8 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanRProductionProfileTest {
-    @Test fun allSixteenProfilesRemainExplicitAndProgressiveIsNotFiniteOnly(){
-        assertEquals(16,PlanRProductionProfile.entries.size)
+    @Test fun allSeventeenProfilesRemainExplicitAndProgressiveIsNotFiniteOnly(){
+        assertEquals(17,PlanRProductionProfile.entries.size)
         assertEquals(setOf(PlanRProductionProfile.NO_PREFETCH,PlanRProductionProfile.NO_REUSE,
             PlanRProductionProfile.SOURCE_ORDER,PlanRProductionProfile.FULL_RUST_PROOF,
             PlanRProductionProfile.RANGE_2,PlanRProductionProfile.RANGE_4),
@@ -72,7 +72,7 @@ class PlanRProductionProfileTest {
         val rust=PlanRProductionProfile.entries.filter{it.rustProtocol>0}
         assertEquals(listOf(1,2,3),rust.map{it.rustProtocol})
         assertTrue(rust.all{it.transportTrial})
-        assertEquals(6,PlanRProductionProfile.entries.count{it.transportTrial})
+        assertEquals(7,PlanRProductionProfile.entries.count{it.transportTrial})
         assertFalse(PlanRProductionProfile.STANDARD.transportTrial)
         assertFalse(PlanRProductionProfile.PROGRESSIVE_NATIVE.transportTrial)
     }
@@ -96,5 +96,20 @@ class PlanRProductionProfileTest {
         val other=PlanRProduction.Trial(2,PlanRProductionProfile.RUST_HTTP2)
         assertFalse(other.failStrictHttp3Startup("Native media timeout"))
         assertNull(other.terminalStartupFailure)
+    }
+    @Test fun cronetH2AndH3AreDistinctAndConcurrencyIsRecorded(){
+        val h2=PlanRProduction.Trial(1,PlanRProductionProfile.CRONET_HTTP2)
+        val h3=PlanRProduction.Trial(2,PlanRProductionProfile.HTTP3)
+        h2.recordCronetSocket(true);h2.recordCronetSocket(false)
+        assertEquals(2L,h2.snapshot().getJSONObject("cronetSocketEvents").getLong("finishedRequestSamples"))
+        assertEquals(1L,h2.snapshot().getJSONObject("cronetSocketEvents").getLong("socketReused"))
+        h2.opened();h2.opened()
+        h2.record("h2",100,10,1,true,false)
+        h2.record("h3",100,10,1,true,false)
+        assertEquals(2L,h2.snapshot().getLong("peakConcurrentRequests"))
+        assertEquals(1L,h2.snapshot().getLong("protocolMatchedRequests"))
+        assertEquals(1L,h2.snapshot().getLong("protocolFallbackOrUnknown"))
+        h3.opened();h3.record("h2",100,10,1,true,false)
+        assertEquals(0L,h3.snapshot().getLong("protocolMatchedRequests"))
     }
 }

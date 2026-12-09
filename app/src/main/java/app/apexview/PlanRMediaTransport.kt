@@ -13,13 +13,13 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.cronet.CronetDataSource
-import androidx.media3.datasource.cronet.CronetUtil
 import com.google.android.gms.net.CronetProviderInstaller
 import com.google.android.gms.tasks.Tasks
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import org.chromium.net.CronetProvider
+import org.chromium.net.RequestFinishedInfo
 import org.chromium.net.CronetEngine
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -147,7 +147,7 @@ internal object PlanRMediaTransport {
             response
         }.build()
 
-    private class Provider(val engine:CronetEngine,val callbacks:ExecutorService,val comparison:PlanVTransportAttempt?){
+    private class Provider(val engine:CronetEngine,val callbacks:ExecutorService,val trial:PlanRProduction.Trial?){
         var readers=0
         var retiring=false
     }
@@ -159,15 +159,17 @@ internal object PlanRMediaTransport {
         configure(value)
         val scoped = scopedPools()
         val trial = PlanRProduction.current
-        synchronized(lock){if(provider!=null)return true}
+        if(trial?.transportProfile?.cronet!=true)return false
+        synchronized(lock){if(provider?.trial===trial && provider!=null)return true}
+        retireHttp3()
         fun engine(): CronetEngine? {
-            val comparison = trial?.comparison ?: return CronetUtil.buildCronetEngine(value.applicationContext)
+            val selected = trial?.transportProfile ?: return null
             // Matched native provider for the H2 control and H3 candidate. The Java fallback is ineligible.
             val eligible = CronetProvider.getAllProviders(value.applicationContext)
                 .filter { it.isEnabled && it.name != CronetProvider.PROVIDER_NAME_FALLBACK }
                 .sortedWith(compareBy({ it.name }, { it.version }))
             return eligible.firstOrNull()?.createBuilder()?.enableHttp2(true)
-                ?.enableQuic(comparison.arm == PlanVTransportArm.CRONET_H3)?.build()
+                ?.enableQuic(selected == PlanRProductionProfile.HTTP3)?.build()
         }
         val built=runCatching{
             engine() ?: run {
@@ -175,20 +177,28 @@ internal object PlanRMediaTransport {
                 engine()
             }
         }.getOrNull()?:return false
-        val created=Provider(built,Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}},trial?.comparison)
+        val created=Provider(built,Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}},trial)
+        // Optional provider metrics; no URLs, headers or identifiers retained.
+        runCatching {
+            built.addRequestFinishedListener(object:RequestFinishedInfo.Listener(created.callbacks){
+                override fun onRequestFinished(info:RequestFinishedInfo){
+                    runCatching { trial.recordCronetSocket(info.metrics.socketReused) }
+                }
+            })
+        }
         // Compare before taking the provider lock: scope retirement takes
         // the transport monitor then the provider lock, never the reverse.
         synchronized(this) {
             val sameScope = scopedPools() === scoped
             synchronized(lock){
                 if(sameScope && provider==null && trial != null && PlanRProduction.current===trial &&
-                        trial.transportProfile==PlanRProductionProfile.HTTP3){
+                        trial.transportProfile.cronet){
                         provider=created;trial.comparison?.providerVersion=built.versionString;return true
                     }
             }
         }
         dispose(created)
-        return synchronized(lock){provider!=null}
+        return synchronized(lock){provider?.trial===trial && provider!=null}
     }
     private fun dispose(value:Provider){
         Thread({
@@ -214,7 +224,7 @@ internal object PlanRMediaTransport {
         disposeNow?.let(::dispose)
     }
     private fun acquire(trial: PlanRProduction.Trial?):Provider?=synchronized(lock){
-        provider?.takeIf { it.comparison===trial?.comparison }?.also{it.readers++}
+        provider?.takeIf { it.trial===trial }?.also{it.readers++}
     }
     private fun release(value:Provider){
         val disposeNow=synchronized(lock){
@@ -309,7 +319,7 @@ internal object PlanRMediaTransport {
                         }else{
                             val requestMarker=marker
                             val requestTrial=trial
-                            request?.let { it.provider="RUST_REQWEST";it.actualProviderVersion="0.12.28" }
+                            request?.let { it.provider="RUST_REQWEST";it.actualProviderVersion="0.13.2" }
                             NativePlanRMediaSource(profile.rustProtocol,userAgent,headers,
                                 onFailure={reason->requestTrial?.nativeTransportFailure(reason)},
                                 onNativeOpenTiming={admission,headersWait->
@@ -318,7 +328,7 @@ internal object PlanRMediaTransport {
                                 }){actual->requestMarker.protocol=actual}
                         }
                     }
-                    PlanRProductionProfile.HTTP3->{
+                    PlanRProductionProfile.CRONET_HTTP2,PlanRProductionProfile.HTTP3->{
                         val owner=acquire(trial)
                         if(owner==null){marker.fallback=true;request?.fallback="CRONET_UNAVAILABLE";observedOrdinary()}else{
                             request?.let { it.provider="CRONET";it.actualProviderVersion=owner.engine.versionString }

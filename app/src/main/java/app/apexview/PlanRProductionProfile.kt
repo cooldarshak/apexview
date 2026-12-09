@@ -10,7 +10,8 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
     STANDARD("Standard / current","Existing media transport and optimized Rust pipeline"),
     HTTP1("HTTP/1.1","OkHttp, HTTP/1.1 only"),
     HTTP2("HTTP/2","OkHttp, TLS negotiation; HTTP/1.1 fallback is not HTTP/2 evidence"),
-    HTTP3("HTTP/3","Cronet QUIC; only negotiated h3 counts"),
+    CRONET_HTTP2("Cronet HTTP/2","Native Cronet with QUIC disabled; only negotiated h2 counts"),
+    HTTP3("Cronet HTTP/3","Cronet QUIC; only negotiated h3 counts"),
     RUST_HTTP1("Rust HTTP/1.1","Native reqwest / Tokio, Android system trust roots"),
     RUST_HTTP2("Rust HTTP/2","Native reqwest / Tokio, negotiated HTTP/2"),
     RUST_HTTP3("Rust HTTP/3","Native reqwest / Tokio QUIC, negotiated HTTP/3"),
@@ -25,7 +26,8 @@ internal enum class PlanRProductionProfile(val title:String,val description:Stri
     NO_EARLY_INSPECTION("No early CMAF inspection","Compare download-time framing and feed-local proof overlap");
 
     val rustProtocol:Int get()=when(this){RUST_HTTP1->1;RUST_HTTP2->2;RUST_HTTP3->3;else->0}
-    val transportTrial:Boolean get()=this==HTTP1||this==HTTP2||this==HTTP3||rustProtocol>0
+    val cronet:Boolean get()=this==CRONET_HTTP2||this==HTTP3
+    val transportTrial:Boolean get()=this==HTTP1||this==HTTP2||cronet||rustProtocol>0
     /** Rolling/protected prefix work is supported; finite-clear-only trials
      * must not claim a result on a different backend. */
     val requiresFiniteClear:Boolean get()=this in setOf(NO_PREFETCH,NO_REUSE,SOURCE_ORDER,FULL_RUST_PROOF,RANGE_2,RANGE_4)
@@ -136,6 +138,9 @@ internal object PlanRProduction {
         private var rollingGroups=0L
         private var rollingEarlyInspectedFeeds=0L
         private val protocols=linkedMapOf<String,Long>()
+        private var cronetSocketSamples=0L
+        private var cronetReusedSockets=0L
+        @Synchronized fun recordCronetSocket(reused:Boolean){cronetSocketSamples++;if(reused)cronetReusedSockets++}
         private var connectionCallsObserved=0L
         private var dnsStarts=0L
         private var connectStarts=0L
@@ -152,7 +157,8 @@ internal object PlanRProduction {
         private val times=ArrayList<Long>()
         private val firstBytes=ArrayList<Long>()
         private var eligibleTransferSamples=0L
-        @Synchronized fun opened(){opened++}
+        private var peakInFlight=0L
+        @Synchronized fun opened(){opened++;peakInFlight=maxOf(peakInFlight,opened-closed)}
         @Synchronized fun record(protocol:String,read:Long,wall:Long,first:Long,done:Boolean,error:Boolean,
                                  fallbackRoute:Boolean=false,failureKind:String="UNCLASSIFIED"){
             closed++;bytes+=read
@@ -168,7 +174,7 @@ internal object PlanRProduction {
             protocols[actual]=(protocols[actual]?:0L)+1
             val expected=comparison?.arm?.protocol ?: when(transportProfile){
                 PlanRProductionProfile.HTTP1,PlanRProductionProfile.RUST_HTTP1->"http/1.1"
-                PlanRProductionProfile.HTTP2,PlanRProductionProfile.RUST_HTTP2->"h2"
+                PlanRProductionProfile.HTTP2,PlanRProductionProfile.CRONET_HTTP2,PlanRProductionProfile.RUST_HTTP2->"h2"
                 PlanRProductionProfile.HTTP3,PlanRProductionProfile.RUST_HTTP3->"h3"
                 else->null
             }
@@ -229,12 +235,14 @@ internal object PlanRProduction {
             return sorted[(kotlin.math.ceil(sorted.size*p).toInt()-1).coerceIn(0,sorted.lastIndex)]
         }
         @Synchronized fun snapshot():JSONObject {
+            val nativeMetrics=if(transportProfile.rustProtocol>0) runCatching { NativePlanRHttp.metrics(transportProfile.rustProtocol) }.getOrNull()?.takeIf{it.size==7} else null
             val sortedTimes=times.sorted()
             val sortedFirst=firstBytes.sorted()
             return JSONObject()
             .put("trial",id).put("profile",profile.name).put("opened",opened).put("closed",closed)
             .put("terminalStartupFailure",terminalStartupFailure?:JSONObject.NULL)
-            .put("inFlight",(opened-closed).coerceAtLeast(0)).put("complete",complete)
+            .put("inFlight",(opened-closed).coerceAtLeast(0)).put("peakConcurrentRequests",peakInFlight).put("complete",complete)
+            .put("requestedTransportProvider",when { transportProfile.rustProtocol>0 -> "REQWEST_0.13.2_TOKIO_RUSTLS"; transportProfile.cronet -> "CRONET"; else -> "OKHTTP" })
             .put("partial",partial).put("failed",failed).put("bytes",bytes)
             .put("requestFailureKinds",JSONObject(requestFailureKinds as Map<*,*>))
             .put("protocolMatchedRequests",matched).put("protocolMatchedBytes",matchedBytes)
@@ -244,6 +252,12 @@ internal object PlanRProduction {
                 .put("tlsHandshakesCompleted",tlsHandshakes).put("acquiredAfterConnect",connectionFresh)
                 .put("acquiredWithoutConnect",connectionReuse)
                 .put("scope","OKHTTP_CALL_EVENTS_ONLY_NATIVE_AND_QUIC_UNMEASURED"))
+            .put("cronetSocketEvents",JSONObject().put("finishedRequestSamples",cronetSocketSamples).put("socketReused",cronetReusedSockets).put("scope","ASYNCHRONOUS_CRONET_FINISHED_REQUEST_METRICS"))
+            .put("nativeTransportMetrics",nativeMetrics?.let { JSONObject().put("clientAdmissions",it[0]).put("peakRegistrySessions",it[1])
+                .put("maxAcceptedResponseChunkBytes",it[2]).put("deliveredBytes",it[3]).put("sessionLimit",it[4]).put("responseChunkLimitBytes",it[5])
+                .put("scope","NATIVE_CLIENT_LIFETIME_REGISTRY_AND_APPLICATION_CHUNKS_NOT_SOCKET_BUFFERS")
+                 .put("tcpConnectorAttempts",if(it[6]>=0)it[6] else JSONObject.NULL)
+                .put("connectionReuse",if(it[6]>=0)"TCP_CONNECTOR_ATTEMPTS_NOT_SOCKET_IDENTITY" else "QUIC_POOL_ENABLED_ACTUAL_REUSE_UNMEASURED") } ?: JSONObject.NULL)
             .put("nativeAdmissionFailures",JSONObject(nativeAdmissionFailures as Map<*,*>))
             .put("nativeExactProofs",nativeProofs).put("progressiveExactProofs",progressiveProofs)
             .put("nativeIndependentProofs",nativeIndependentProofs)

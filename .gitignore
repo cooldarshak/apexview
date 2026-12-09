@@ -17,3 +17,6 @@ __pycache__/
 *.keystore
 # Personal development notes.
 BACKLOG.md
+
+# Local Plan R transport fixture build products
+/experiments/plan-r-transport/target/

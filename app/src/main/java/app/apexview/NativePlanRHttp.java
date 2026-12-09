@@ -8,6 +8,7 @@ final class NativePlanRHttp {
     static { System.loadLibrary("pitwall_g0"); }
     private NativePlanRHttp(){}
     static native boolean prepare(int protocol,byte[] roots);
+    static native long[] metrics(int protocol);
     static native void retire();
     static native long open(int protocol,byte[] request,boolean head,long position,long length);
     static native byte[] metadata(long handle);

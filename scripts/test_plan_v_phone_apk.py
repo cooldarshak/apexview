@@ -62,5 +62,5 @@ class PlanVPhoneApkTest(unittest.TestCase):
         self.assertIn("SingleDecoderSceneInstrumentationTest", instrument)
         self.assertIn("SurfaceDecoderSceneInstrumentationTest", instrument)
         self.assertIn("NativePlanVTimingAndroidTest", instrument)
-        self.assertIn(r"OK \(16 tests\)", instrument)
+        self.assertIn(r"OK \(17 tests\)", instrument)
         self.assertIn("phone-apk-identities.sha256", instrument)

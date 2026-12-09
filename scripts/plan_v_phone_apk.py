@@ -321,7 +321,7 @@ def verify(root, native):
     require(REQUIRED_CLASSES <= classes, "Required Plan V/U regression classes missing: " + str(REQUIRED_CLASSES-classes))
     count = test_count(reports)
     report = (root / "phone-tests.txt").read_text()
-    require(len(re.findall(r"(?m)^OK \(16 tests\)\s*$", report)) == 1 and
+    require(len(re.findall(r"(?m)^OK \(17 tests\)\s*$", report)) == 1 and
             not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed", report),
             "Marked one-decoder Android regression incomplete")
     origin = ci.read(native/"retry-origin.json") if (native/"retry-origin.json").is_file() else None
