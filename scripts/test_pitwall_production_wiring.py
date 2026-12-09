@@ -433,7 +433,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertEqual(browse.count(".data(F1TvApi.picture(image, 1920, 1080))"), 2)
         self.assertIn("context.imageLoader.execute(ImageRequest.Builder(context).data(image).size(640, 360).build())", browse)
         self.assertNotIn("context.imageLoader.enqueue", browse)
-        stop = app.split("fun stopAll() {", 1)[1].split("// Chrome:", 1)[0]
+        stop = app.split("private fun stopAllInternal(cancelOffer: Boolean) {", 1)[1].split("// Chrome:", 1)[0]
         self.assertLess(stop.index("timingWork.close()"), stop.index("retirePlaybackOwners("))
         self.assertLess(stop.index("retirePlaybackOwners("), stop.index("tiles.clear()"))
         for scene in ("SingleDecoderSceneView.kt", "ProtectedDecoderSceneView.kt"):
@@ -523,7 +523,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("playbackWork.coalesceSeek(scope, targetMs)", state)
         self.assertIn("pendingSeek.offer(targetMs)", contents("app/src/main/java/app/apexview/PlaybackWorkCoordinator.kt"))
         self.assertIn("seekToNow(latest)", state)
-        stop = state.split("fun stopAll() {", 1)[1].split("fun showChrome()", 1)[0]
+        stop = state.split("private fun stopAllInternal(cancelOffer: Boolean) {", 1)[1].split("fun showChrome()", 1)[0]
         self.assertIn("cancelControlSeek()", stop)
         self.assertIn("playbackWork.cancelCastRestart()", state)
         self.assertIn("if (protectedRollingScene != null) return protectedActualRenditions[label]", state)
@@ -749,10 +749,10 @@ class ProductionWiringTests(unittest.TestCase):
         # M19 combines the thermal cap with fresh local playback demand before
         # applying memory admission. Shared Cast owners retain the original cap.
         self.assertRegex(session, r"val localLimit = ArchiveBufferPolicy\.localWarmLimit\(warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
-        self.assertIn("val memoryWarmLimit = if (constrained||!app.apexview.PlanRProduction.prefetch) 0 else ArchiveBufferPolicy.memoryWarmLimit(localLimit, headroom, observed.input, observed.output)", session)
+        self.assertRegex(session, r"val memoryWarmLimit = if \(constrained\s*\|\|\s*!app\.apexview\.PlanRProduction\.prefetch\) 0 else\s+ArchiveBufferPolicy\.memoryWarmLimit\(localLimit, headroom, observed\.input, observed\.output\)")
         self.assertIn("NativeStitchingDeviceBudget.observePressure(headroom)", session)
         self.assertIn("if (NativeStitchingDeviceBudget.observePressure(currentMemory)) break", session)
-        self.assertIn("!closed && requestEpoch == productionEpoch && budgetWarmLimit > 0", session)
+        self.assertRegex(session, r"delivery\.obtain\(candidate, copyForCaller = false\)\s*\{\s*!closed && requestEpoch == productionEpoch\s*\}")
         self.assertIn("val budgetWarmLimit = ArchiveBufferPolicy.optionalWarmLimit(memoryWarmLimit", session)
         self.assertIn("ArchiveBufferPolicy.optionalWarmLimit(currentLimit", session)
         self.assertIn("ArchiveBufferPolicy.warmFollowing(number, groups.lastIndex, budgetWarmLimit)", session)
@@ -1019,7 +1019,8 @@ class ProductionWiringTests(unittest.TestCase):
         prefix="app/src/main/java/app/apexview/"
         reader=contents(prefix+"tiled/CmafHttpReader.kt")
         self.assertIn("validateClearFraming||validateContainerFraming",reader)
-        self.assertIn("if(validateClearFraming&&!speculative&&planRTrial!=null)",reader)
+        self.assertIn("if(validateClearFraming&&!speculative&&planRTrial!=null && !trackClearMemory)",reader)
+        self.assertIn("PlanRRangeReader.tryRead",reader)
         for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
             capture=contents(prefix+"tiled/"+name)
             self.assertIn("validateContainerFraming=true",capture)
@@ -1425,7 +1426,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("progressive?.declaredBuffer(candidate,false)",reader)
         self.assertIn("progressive?.read(candidate,total,count,readAt)",reader)
         self.assertIn("provisionalTransferred=true",reader)
-        self.assertLess(reader.index("if(!provisionalTransferred)progressive?.decline()"),reader.index("active?.fill(0)"))
+        self.assertLess(reader.index("if(!provisionalTransferred)progressive?.decline()"),reader.index("active?.let(::release)"))
 
     def test_plan_r_early_protected_feed_preparation_is_transactional(self):
         prefix="app/src/main/java/app/apexview/tiled/"
@@ -1488,8 +1489,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("backend is app.apexview.tiled.ProtectedArchiveBackendRequired",state)
         self.assertIn("backendConfirmed = knownRolling",state)
         self.assertIn("if (singleDecoderSceneActive && previousFiniteHost == null)",state)
-        self.assertIn("private fun signIn(token: String) {\n        rollingRouteHint.clear()",state)
-        self.assertIn("fun stopAll() {\n        rollingRouteHint.clear()",state)
+        sign_in=state.split("private fun signIn(token: String) {",1)[1].split("val hasVideoPlan",1)[0]
+        stop=state.split("private fun stopAllInternal(cancelOffer: Boolean) {",1)[1].split("// Chrome:",1)[0]
+        self.assertIn("rollingRouteHint.clear()",sign_in)
+        self.assertIn("rollingRouteHint.clear()",stop)
+        self.assertIn("fun stopAll() = stopAllInternal(cancelOffer = true)",state)
         add=state.split("private fun addFeeds(",1)[1].split("private fun newFeed(",1)[0]
         self.assertIn("val joinAt = if (castPlaybackHandedOff) {",add)
         self.assertIn("if(isLive||leaderTile()?.contentId!=contentId)null",add)
@@ -1942,8 +1946,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("setComposedOutputDisplay(owner: Any, displayId: Int?)", player)
         self.assertIn("if (outputDisplayOwner !== owner) return", player)
         self.assertIn("outputCadence.activeDisplayId = -1", player)
-        self.assertGreaterEqual(viewer.count(
-            "onDisplaySelected = { displayId -> host.setComposedOutputDisplay(this, displayId) }"), 2)
+        self.assertIn("onDisplaySelected = { displayId -> host.setComposedOutputDisplay(this, displayId) }", viewer)
+        self.assertIn("if (displayId == null || currentOwner()) host.setComposedOutputDisplay(target, displayId)",viewer)
+        self.assertIn("app.isInstalledClearSceneOwner(host, atlas)",viewer)
         for scene in (
             "app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt",
             "app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt",
@@ -2114,11 +2119,15 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("ByteArrayOutputStream(", dash)
         self.assertIn("val size = source.open(spec)", reader)
         self.assertIn("source.read(probe, 0, 1)", reader)
-        self.assertIn("exact.fill(0)", reader)
+        self.assertIn("release(exact)", reader)
+        self.assertIn("fun release(bytes:ByteArray) { bytes.fill(0); charge?.remove(bytes.size) }",reader)
         self.assertIn("compositionBandwidthMeter.addEventListener(", app)
         self.assertIn("compositionBandwidthMeter.removeEventListener(compositionBandwidthListener)", app)
-        self.assertIn("network != compositionBandwidthNetwork", app)
-        self.assertIn("bytes >= 64L * 1024", app)
+        self.assertIn("compositionBandwidthEvidence.current(compositionConnectivity?.activeNetwork)", app)
+        network=contents(base+"NetworkBandwidthEvidence.kt")
+        self.assertIn("active != network",network)
+        self.assertIn("bytes < 64L * 1024",network)
+        self.assertIn("elapsedMs > nowMs - changedAtMs",network)
         self.assertIn("val selectedQualities = castTiles.map(::qualityFor)", app)
         self.assertIn("autoBandwidthBps = compositionBandwidthBudget(selectedQualities)", app)
         self.assertIn("preferredHeights = requestedHeights", app)

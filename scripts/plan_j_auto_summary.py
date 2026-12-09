@@ -7,6 +7,13 @@ from pathlib import Path
 from plan_j_archive import TRACE_MAX,TRACE_GZIP_MAX
 
 PROFILES=tuple("J-MOB-0"+str(i) for i in range(7))
+PROFILE_INVENTORY=json.loads(Path(__file__).with_name("plan_j_profile_inventory.json").read_text())
+PROFILE_INVENTORY_VERSION=PROFILE_INVENTORY["version"]
+REGISTRY_VERSION=PROFILE_INVENTORY["registryVersion"]
+PHONE_PROFILES=tuple(PROFILE_INVENTORY["phone"])
+TV_PROFILES=tuple(PROFILE_INVENTORY["tv"])
+if PHONE_PROFILES!=PROFILES or not TV_PROFILES or len(TV_PROFILES)!=len(set(TV_PROFILES)):
+    raise RuntimeError("invalid versioned Plan J profile inventory")
 STEPS=("NATIVE","JAVA","SYSTEM","FUNCTIONAL","PERFORMANCE","ENDURANCE","SEEK")
 EXPECTED=[(p,s) for p in PROFILES for s in STEPS]
 SECONDS=dict(zip(STEPS,(90,25,60,30,120,300,120)))
@@ -82,8 +89,33 @@ def verify_saved(row,step):
 def audit(summary,prior_summaries=()):
     if summary.get("schema")==3 and summary.get("status")=="BOUNDARY_FAILURE":
         return {"status":"BOUNDARY_FAILURE","qualification":"NOT_RANKED","detail":summary.get("detail")}
-    if summary.get("schema") not in (1,2,3) or summary.get("expectedSteps")!=49:
+    schema=summary.get("schema")
+    if schema not in (1,2,3,4):
         raise ValueError("unexpected benchmark schema or inventory")
+    role="phone"
+    profiles=PHONE_PROFILES
+    if schema==4:
+        begin_rows=[r for r in summary.get("records",[]) if r.get("kind")=="BEGIN"]
+        if len(begin_rows)!=1:
+            raise ValueError("missing role-scoped benchmark begin")
+        begin_identity=begin_rows[0]
+        role=summary.get("deviceRole")
+        if role not in ("phone","tv") or begin_identity.get("deviceRole")!=role:
+            raise ValueError("missing or mismatched device role")
+        if summary.get("profileInventoryVersion")!=PROFILE_INVENTORY_VERSION or \
+                begin_identity.get("profileInventoryVersion")!=PROFILE_INVENTORY_VERSION or \
+                summary.get("profileRegistryVersion")!=REGISTRY_VERSION or \
+                begin_identity.get("profileRegistryVersion")!=REGISTRY_VERSION:
+            raise ValueError("profile registry/inventory version mismatch")
+        profiles=PHONE_PROFILES if role=="phone" else TV_PROFILES
+        actual=summary.get("profiles")
+        if not isinstance(actual,list) or actual!=list(profiles) or begin_identity.get("profiles")!=",".join(profiles):
+            raise ValueError("profile list does not match the checked role inventory")
+        if summary.get("expectedSteps")!=len(profiles)*len(STEPS):
+            raise ValueError("role-specific expected step count mismatch")
+    elif summary.get("expectedSteps")!=len(PHONE_PROFILES)*len(STEPS):
+        raise ValueError("unexpected legacy phone benchmark inventory")
+    expected=[(p,s) for p in profiles for s in STEPS]
     if summary.get("probeOnly"):
         return {"runId":summary["runId"],"status":summary["status"],"qualification":"VERIFICATION_ONLY_NOT_RANKED","records":summary["records"]}
     run=summary["runId"];source=summary["sourceSha"]
@@ -123,9 +155,9 @@ def audit(summary,prior_summaries=()):
             profile=row["profile"]
             keys=[(profile,s) for s in STEPS] if kind=="PROFILE_SKIPPED" else [(profile,row["step"])]
             for key in keys:
-                if key not in EXPECTED or key in outcomes or EXPECTED.index(key)<=last:
+                if key not in expected or key in outcomes or expected.index(key)<=last:
                     raise ValueError("unexpected, duplicate or out-of-order stage")
-                last=EXPECTED.index(key)
+                last=expected.index(key)
                 out=dict(row,step=key[1],saved=row.get("saved") is True,reused=kind=="STEP_REUSED")
                 if modern and (out["saved"] or out["reused"]):
                     if not preflight and not (summary["schema"]==3 and preflight_seen and row.get("captureVerified") is True):raise ValueError("saved stage without passing preflight or independent capture verification")
@@ -178,7 +210,7 @@ def audit(summary,prior_summaries=()):
                 outcomes[key]=out
     if begin!=1 or end!=1:
         raise ValueError("missing run boundaries")
-    if summary["status"] in ("COMPLETED","COMPLETED_WITH_FAILURES") and set(outcomes)!=set(EXPECTED):
+    if summary["status"] in ("COMPLETED","COMPLETED_WITH_FAILURES") and set(outcomes)!=set(expected):
         raise ValueError("completed run missing stages")
     collected_unqualified=sum(x.get("collected") is True and not x["saved"] and not x["reused"] for x in outcomes.values())
     saved=sum(x["saved"] for x in outcomes.values())
@@ -188,10 +220,10 @@ def audit(summary,prior_summaries=()):
         raise ValueError("saved/reused stage count mismatch")
     if modern and (attempted!=summary.get("attempted") or failed!=summary.get("failedOrSkipped")):
         raise ValueError("attempted/failed stage count mismatch")
-    return {"runId":run,"status":summary["status"],"expected":49,"saved":saved,"reused":reused,
-            "unverifiedReused":unresolved,"collectedUnqualified":collected_unqualified,"failedOrSkipped":failed,"unrecorded":49-len(outcomes),
+    return {"runId":run,"status":summary["status"],"deviceRole":role,"profiles":list(profiles),"expected":len(expected),"saved":saved,"reused":reused,
+            "unverifiedReused":unresolved,"collectedUnqualified":collected_unqualified,"failedOrSkipped":failed,"unrecorded":len(expected)-len(outcomes),
             "qualification":"INVENTORY_ONLY; verify raw windows, original trace files, log seals and matched workload separately",
-            "stages":[outcomes.get(k,dict(profile=k[0],step=k[1],saved=False,detail="UNRECORDED")) for k in EXPECTED]}
+            "stages":[outcomes.get(k,dict(profile=k[0],step=k[1],saved=False,detail="UNRECORDED")) for k in expected]}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)

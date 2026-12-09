@@ -58,12 +58,13 @@ def expected_gates(mode, proof):
         return g0 + [sprite,plan_j,tls]
     integration = g0 + [gate("OverlayRetainedRenderNodeAndroidTest",2),sprite,plan_j,
         gate("SurfaceDecoderSceneInstrumentationTest",2),gate("SingleDecoderSceneInstrumentationTest",1),
+        gate("FiveSourceSceneRelayoutAndroidTest",1),
         gate("SceneAsyncTextureLatchAndroidTest",1),gate("BakedCastCaptureAndroidTest",4),
         gate("HudPanelParityAndroidTest",3),
         gate("ArchiveSegmentDeliveryAndroidTest",2),
         gate("HevcSingleDecoderInstrumentationTest",2),gate("HevcComposedPlaybackInstrumentationTest",1),
-        gate("ArchiveStartupPlaybackAndroidTest",3),gate("BakedCastEncodedAvAndroidTest",1),
-        gate("CastLifecycleAndroidTest",1),gate("SingleFeedRelayoutAndroidTest",2),tls]
+        gate("ArchiveStartupPlaybackAndroidTest",4),gate("BakedCastEncodedAvAndroidTest",1),
+        gate("CastLifecycleAndroidTest",1),gate("SingleFeedRelayoutAndroidTest",3),tls]
     minified = [gate("R4UpgradeSeedAndroidTest",1),gate("MinifiedNativeRuntimeAndroidTest",1)] if proof else []
     route_soak=[gate("R4RouteOwnershipSoakAndroidTest",1)] if proof else []
     smoke = [gate("OverlayProductionComparisonAndroidTest",1,s) for s in ("BOTH","MAP","TOWER","OFF")]

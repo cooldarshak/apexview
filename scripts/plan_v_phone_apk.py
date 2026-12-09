@@ -17,6 +17,7 @@ from plan_s_layout_diagnostic import APK, certificates, require, version
 from plan_t_phone_apk import native_inventory, test_count, validate_run
 from stage_hud_swappy_jni import EXPECTED as HUD, fingerprint, SYMBOLS
 from verify_minified_native_packaging import ABIS, verify_elf, inventory, swappy_inventory, shared_runtime_inventory, swappy_notices
+from plan_v_phone_instrumentation import verify as verify_named_instrumentation
 
 RUST_ROOT = "native/architecture-g"
 RUST_LIB = "libpitwall_g0.so"
@@ -324,15 +325,16 @@ def verify(root, native):
     require(REQUIRED_CLASSES <= classes, "Required Plan V/U regression classes missing: " + str(REQUIRED_CLASSES-classes))
     count = test_count(reports)
     report = (root / "phone-tests.txt").read_text()
-    require(len(re.findall(r"(?m)^OK \(17 tests\)\s*$", report)) == 1 and
-            not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed", report),
-            "Marked one-decoder Android regression incomplete")
+    try:
+        marked_test_count = verify_named_instrumentation(report)
+    except ValueError as error:
+        require(False, "Marked one-decoder Android regression incomplete: " + str(error))
     origin = ci.read(native/"retry-origin.json") if (native/"retry-origin.json").is_file() else None
     proof.update(apkSha256=digest(APK), versionCode=code, nativeSourceSha=native_proof["sourceSha"],
                  nativeSourceRun=origin["runId"] if origin else os.environ["GITHUB_RUN_ID"], nativeRetryOrigin=origin, testApkSha256=digest(test_apk),
                  rustNativeProof=native_proof, rustPackaged=rust, nativeLibraries=native_inventory(APK),
                  qualification="PLAN_U_V_PHONE_TEST_CANDIDATE_NOT_RELEASE", focusedJvmTestsPassed=count,
-                 markedEmulatorTests=16, nativeHostRegression="PASSED", physicalAcceptance="PENDING")
+                 markedEmulatorTests=marked_test_count, nativeHostRegression="PASSED", physicalAcceptance="PENDING")
     ci.dump(root / "candidate.json", proof)
 
 

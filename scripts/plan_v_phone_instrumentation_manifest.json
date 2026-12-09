@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "cases": [
+    "app.apexview.SingleFeedRelayoutAndroidTest#removingTheMainTileRefitsTheSurvivingDirectFeedAndKeepsItFittedOnResize",
+    "app.apexview.SingleFeedRelayoutAndroidTest#deferredClearSourceDoesNotStartOrdinaryPlayer",
+    "app.apexview.SingleFeedRelayoutAndroidTest#removingFourOnboardsPresentsBroadcastOutToTheTowerWithoutTogglingIt",
+    "app.apexview.tiled.ArchiveStartupPlaybackAndroidTest#visibleFallbackHandoffAndCancellationRestoreRealMedia3Decoder",
+    "app.apexview.tiled.ArchiveStartupPlaybackAndroidTest#preparedLeaseDemandSchedulesBoundedFollowingFragment",
+    "app.apexview.scene.BakedCastCaptureAndroidTest#productionViewerLayersReuseMatchesFreshClearCapture",
+    "app.apexview.scene.SingleDecoderSceneInstrumentationTest#movesAndOverlapsCameraPixelsWithoutStartingAnotherVideoDecoder",
+    "app.apexview.scene.FiveSourceSceneRelayoutAndroidTest#retainedFourthSourceMovesAfterFiveWindowsBecomeOne",
+    "app.apexview.scene.SurfaceDecoderSceneInstrumentationTest#oneDecoderSurfaceLayerMaintainsCameraIdentityAcrossLayoutReconfiguration",
+    "app.apexview.tiled.ArchitectureG0AndroidTest#libraryLoadsAndRejectsInvalidBuffers",
+    "app.apexview.tiled.NativePlanVTimingAndroidTest#floorWindowRetainsDuplicateAndMaxTimestampBoundaries",
+    "app.apexview.tiled.NativePlanVTimingAndroidTest#scopedPositionBindingMatchesMixedPathAcrossGapsAndSeeks",
+    "app.apexview.tiled.NativePlanVPrefixDigestAndroidTest#nativeUnitOffersBinaryDigestNotBase64Certificate",
+    "app.apexview.OverlaySpriteRendererAndroidTest#poseSlotsNeverOverwritePendingFramesOrDeltaAndReleaseOnTrim",
+    "app.apexview.OverlaySpriteRendererAndroidTest#orderedTopologySurvivesTranslationButChangesOnReorderAndRetirement",
+    "app.apexview.OverlaySpriteRendererAndroidTest#imperativeMotionOnlyBecomesObservableWhenCanvasRequestsIt",
+    "app.apexview.OverlaySpriteRendererAndroidTest#parkedMapWakesOnceOnDemandAndRetiredProducerDoesNotResume",
+    "app.apexview.OverlaySpriteRendererAndroidTest#translationExperimentUploadsOnlyMovedPositionsAndMatchesLegacyOnRouteChanges",
+    "app.apexview.HudPanelParityAndroidTest#splitTowerHwuiCommandsMatchUnsplitAtTheSameMediaTime",
+    "app.apexview.cast.local.PitwallTlsAndroidTest#realAndroidKeyStoreMutualTlsAndPinnedMediaOnBothVersions"
+  ]
+}

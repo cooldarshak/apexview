@@ -10,14 +10,16 @@ import check_pitwall_diagnostic_bundle as diag
 SOURCE="a"*40
 APK="b"*64
 CID="1-0-J1"
-def bundle(root):
+def bundle(root, tv=False):
     b=root/"bundle";b.mkdir()
     values={"package":"app.apexview_custom","pid":"1","end_pid":"1","export_status":"0","start_epoch":"100","end_epoch":"300","mode":"memory","start_status":"UNPROFILED","stop_status":"UNPROFILED","start_uptime_ms":"0","end_uptime_ms":"200000"}
     (b/"manifest.txt").write_text("\n".join(f"{k}={v}" for k,v in values.items()))
     for phase in ("start","end"):
         (b/f"apk-{phase}.sha256").write_text(APK+"  app.apk\n")
         (b/f"meminfo-{phase}.txt").write_text("TOTAL PSS: 100000\n")
-        for k,v in {"ro.build.version.sdk":"34","ro.kernel.qemu":"0","ro.product.cpu.abi":"arm64-v8a","model":"SM-S908E","fingerprint":"test-only"}.items():
+        props={"ro.build.version.sdk":"34","ro.kernel.qemu":"0","ro.product.cpu.abi":"arm64-v8a","model":"SM-S908E","fingerprint":"test-only"}
+        if tv:props.update({"ro.build.version.sdk":"32","ro.product.cpu.abi":"armeabi-v7a","model":"55C655"})
+        for k,v in props.items():
             (b/f"{k}-{phase}.txt").write_text(v)
 def video(t):
     return dict(schema=1,captureId=CID,elapsedMs=t,pid=1,sourceSha=SOURCE,build="test-only",model="SM-S908E",fingerprint="test-only",sdk=34,abi="arm64-v8a",playing=True,cast=False,speed=1,positionMs=t,
@@ -72,3 +74,16 @@ class ExportTest(unittest.TestCase):
             lines[-2]=lines[-2].replace("eventPositionMs=20010","eventPositionMs=9000")
             row=seal(root,lines);row["action"]="BOTH"
             self.assertIn("SEEK_TARGET_MISMATCH",lifecycle(root,row)["issues"])
+    def test_tv_lifecycle_uses_role_specific_shell_and_playback_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);bundle(root,tv=True)
+            lines=[f"PLAN_J_LIFECYCLE_BEGIN captureId={CID} uptimeMs=0 profile=J-TV-03 sourceSha={SOURCE} pid=1",
+                   "PLAN_J_PLAYBACK "+json.dumps(dict(video(10000),model="55C655",sdk=32,abi="armeabi-v7a")),
+                   f"PitwallPlayback: feed=101 uptimeMs=1000 event=startup-created createdMs=900 planJCaptureId={CID}",
+                   f"PitwallPlayback: feed=101 uptimeMs=1500 event=startup-rendered elapsedMs=600 planJCaptureId={CID}",
+                   f"PLAN_J_LIFECYCLE_END captureId={CID} uptimeMs=120000 sealed=true"]
+            row=seal(root,lines);row.update(deviceRole="tv",profile="J-TV-03",action="STARTUP")
+            self.assertEqual(lifecycle(root,row)["deviceRole"],"tv")
+            bad=seal(root,lines);bad.update(deviceRole="phone",profile="J-MOB-02",action="STARTUP")
+            with self.assertRaisesRegex(ValueError,"identity"):
+                lifecycle(root,bad)

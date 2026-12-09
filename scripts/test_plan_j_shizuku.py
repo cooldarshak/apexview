@@ -29,3 +29,15 @@ class ShizukuEvidenceTest(unittest.TestCase):
         rows=snapshots()
         for bad in (rows[1:], [rows[0].replace('"shellUid": 2000','"shellUid": 0')]+rows[1:], [rows[0].replace('"truncated": false','"truncated": true')]+rows[1:], rows[:-2]+[rows[-2].replace(APK,"c"*64),rows[-1]]):
             with self.assertRaises(ValueError):identity_from_logs(bad,CID)
+    def test_role_aware_phone_and_tv_identity(self):
+        tv=[]
+        for line in snapshots():
+            row=json.loads(line.split("PLAN_J_SHELL_SNAPSHOT ",1)[1])
+            if row["name"]=="model":row["text"]="55C655"
+            if row["name"]=="abi":row["text"]="armeabi-v7a"
+            tv.append("PLAN_J_SHELL_SNAPSHOT "+json.dumps(row))
+        meta,shell,apk=identity_from_logs(tv,CID,role="tv")
+        self.assertEqual(shell["model"],"55C655")
+        self.assertEqual(apk,APK)
+        with self.assertRaises(ValueError):identity_from_logs(tv,CID,role="phone")
+        with self.assertRaises(ValueError):identity_from_logs(snapshots(),CID,role="tv")

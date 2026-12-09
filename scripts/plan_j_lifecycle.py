@@ -9,11 +9,15 @@ from pathlib import Path
 import check_pitwall_diagnostic_bundle as diag
 import plan_i_physical as identity
 import plan_j_shizuku as shizuku
+PROFILE_INVENTORY=json.loads(Path(__file__).with_name("plan_j_profile_inventory.json").read_text())
 
 def require(ok,message):
     if not ok:raise ValueError(message)
 
 def read_capture(root,row):
+    role=row.get("deviceRole", "phone")
+    require(role in ("phone", "tv"), "unknown device role")
+    require(row["profile"] in PROFILE_INVENTORY[role], "profile is not valid for device role")
     paths=[identity.safe_path(root,p) for p in row["logs"]]
     require(paths and len(paths)==len(set(paths)),"missing/duplicated logs")
     hashes={str(p.relative_to(root)):diag.digest(p) for p in paths}
@@ -22,14 +26,17 @@ def read_capture(root,row):
     if row.get("bundle"):
         bundle=identity.safe_path(root,row["bundle"]);diag.verify(bundle)
         meta=diag.manifest(bundle/"manifest.txt");shell=identity.device_identity(bundle)["properties"]
-        require(shell["model"].upper().startswith("SM-S908"),"wrong mobile target")
+        props={"model":shell.get("model",""),"fingerprint":shell.get("fingerprint",""),
+               "sdk":str(shell.get("ro.build.version.sdk","")),"abi":shell.get("ro.product.cpu.abi",""),
+               "qemu":str(shell.get("ro.kernel.qemu",""))}
+        shizuku.validate_device_role(props, role)
         require(meta["mode"]=="memory","lifecycle capture must use same memory-only shell mode")
         apk=diag.hash_record(bundle/"apk-start.sha256")
     else:
         def lines():
             for path in paths:
                 with path.open(encoding="utf-8") as stream:yield from stream
-        meta,shell,apk=shizuku.identity_from_logs(lines(),cid)
+        meta,shell,apk=shizuku.identity_from_logs(lines(),cid,role)
     require(apk==row["apkSha256"],"APK digest mismatch")
     for path in paths:
         with path.open(encoding="utf-8") as stream:
@@ -54,7 +61,10 @@ def read_capture(root,row):
     events=sorted((x for x in unique(events) if lo<=int(x["uptimeMs"])<=hi),key=lambda x:int(x["uptimeMs"]))
     video=sorted((x for x in unique(video) if lo<=x["elapsedMs"]<=hi),key=lambda x:x["elapsedMs"])
     require(video,"no actual playback samples")
-    require(all(str(v["pid"])==meta["pid"] and v["sourceSha"]==row["sourceSha"] and v["model"]==shell["model"] and v["fingerprint"]==shell["fingerprint"] for v in video),"playback identity mismatch")
+    require(all(str(v["pid"])==meta["pid"] and v["sourceSha"]==row["sourceSha"] and
+                v["model"]==shell["model"] and v["fingerprint"]==shell["fingerprint"] and
+                str(v["sdk"])==shell["ro.build.version.sdk"] and v["abi"]==shell["ro.product.cpu.abi"]
+                for v in video),"playback identity mismatch")
     active={str(f["feedOwner"]) for v in video for f in v["feeds"] if f.get("activeDecoders",0)>0}
     require(active,"no active video owner")
     events=[x for x in events if x.get("feed") in active]
@@ -83,7 +93,7 @@ def read_capture(root,row):
     if requested in ("STARTUP","BOTH") and not kinds.intersection(("startup","archive")):errors.append("MISSING_STARTUP")
     if requested in ("SEEK","BOTH") and "seek" not in kinds:errors.append("MISSING_SEEK")
     if row.get("observations")!="PASS":errors.append("OWNER_OBSERVATION_NOT_PASS")
-    return {"captureId":cid,"profile":row["profile"],"action":requested,"status":"QUALIFIED_DECODER_ACTIONS" if not errors else "INCONCLUSIVE",
+    return {"captureId":cid,"deviceRole":role,"profile":row["profile"],"action":requested,"status":"QUALIFIED_DECODER_ACTIONS" if not errors else "INCONCLUSIVE",
         "actions":completed,"issues":errors,"apkSha256":row["apkSha256"],"sourceSha":row["sourceSha"],"hashes":hashes,
         "physicalPresentation":"UNKNOWN","qualification":"DECODER_CALLBACK_NOT_END_TO_END_SCANOUT_OR_ENERGY"}
 def main():

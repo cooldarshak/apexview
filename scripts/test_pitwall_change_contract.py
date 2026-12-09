@@ -2,8 +2,10 @@
 import unittest
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from pitwall_change_contract import is_production, is_test, validate_change_set, PLAN
+from pitwall_change_contract import is_production, is_test, validate_change_set, PLAN, changed_paths
+from run_g0_emulator_worker import run_owned_command
 
 
 class CoordinatedChangeContractTests(unittest.TestCase):
@@ -17,6 +19,60 @@ class CoordinatedChangeContractTests(unittest.TestCase):
         self.assertEqual(1, len(validate_change_set([source, PLAN])))
         self.assertEqual(1, len(validate_change_set([source, test])))
         self.assertEqual([], validate_change_set([source, PLAN, test]))
+
+    def test_native_and_macrobenchmark_are_production_and_have_test_classification(self):
+        self.assertTrue(is_production("native/architecture-g/src/engine.rs"))
+        self.assertTrue(is_production("native/architecture-g/Cargo.lock"))
+        self.assertTrue(is_production("macrobenchmark/src/main/java/PitwallBenchmark.kt"))
+        self.assertTrue(is_production("macrobenchmark/build.gradle.kts"))
+        self.assertTrue(is_test("macrobenchmark/src/androidTest/java/PitwallBenchmarkTest.kt"))
+        self.assertTrue(is_test("native/architecture-g/src/engine.rs"))
+        self.assertEqual(1,len(validate_change_set(["native/architecture-g/src/engine.rs"])))
+
+    def test_merge_diff_includes_added_deleted_and_renamed_paths(self):
+        import subprocess
+        with TemporaryDirectory() as tmp:
+            repo=Path(tmp)
+            def git(*args):
+                return subprocess.run(["git","-C",str(repo),*args],check=True,capture_output=True,text=True).stdout.strip()
+            git("init","-q")
+            git("config","user.email","contract@example.invalid")
+            git("config","user.name","Contract Test")
+            (repo/"gone.txt").write_text("base")
+            (repo/"old-name.rs").write_text("base")
+            git("add",".");git("commit","-qm","base");base=git("rev-parse","HEAD")
+            git("checkout","-qb","feature")
+            (repo/"gone.txt").unlink()
+            (repo/"new-name.rs").write_text((repo/"old-name.rs").read_text())
+            (repo/"old-name.rs").unlink()
+            (repo/"native.rs").write_text("fn native() {}")
+            git("add","-A");git("commit","-qm","feature");feature=git("rev-parse","HEAD")
+            git("checkout","-q","-b","main",base)
+            (repo/"main-only.txt").write_text("main")
+            git("add","-A");git("commit","-qm","main change")
+            git("merge","--no-ff","-qm","merge feature","feature")
+            head=git("rev-parse","HEAD")
+            changed=set(changed_paths("HEAD^1",head,repo))
+            self.assertEqual({"gone.txt","old-name.rs","new-name.rs","native.rs"},changed)
+
+    def test_worker_timeout_retires_owned_child_process_group(self):
+        import os, sys, time, subprocess
+        with TemporaryDirectory() as tmp:
+            pid_file=Path(tmp)/"child.pid"
+            child_code="import os,time;open(%r,'w').write(str(os.getpid()));time.sleep(20)" % str(pid_file)
+            parent_code="import subprocess,sys,time;subprocess.Popen([sys.executable,'-c',sys.argv[1]]);time.sleep(20)"
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_owned_command([sys.executable,"-c",parent_code,child_code],os.environ.copy(),0.5)
+            pid=int(pid_file.read_text())
+            deadline=time.monotonic()+2
+            while time.monotonic()<deadline:
+                try:
+                    os.kill(pid,0)
+                    state=Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()[0]
+                    if state=="Z":break
+                except (ProcessLookupError,FileNotFoundError): break
+                time.sleep(0.05)
+            else:self.fail("timed-out worker left its child process alive")
 
     def test_jvm_proof_uses_same_stable_sdk_setup_as_full_apk(self):
         root = Path(__file__).resolve().parents[1]

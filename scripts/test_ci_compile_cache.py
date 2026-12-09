@@ -15,11 +15,13 @@ class CompileCacheTest(unittest.TestCase):
         blocks = re.split(r"(?m)^  ([a-z0-9_]+):\n", WF.split("\njobs:\n", 1)[1])
         jobs = dict(zip(blocks[1::2], blocks[2::2]))
         expected = {"build": 2, "plan_s_1126_repair_prepare": 1, "plan_s_layout_diagnostic": 1}
-        for marker in (
-            "--build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle",
-            "path: ${{ runner.temp }}/pitwall-gradle-compile-cache",
+        # Plan V uses one compile invocation and two cache actions (restore/save).
+        # Still require exact compiler-only action inventory across all jobs.
+        for marker, plan_v_count in (
+            ("--build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle", 1),
+            ("path: ${{ runner.temp }}/pitwall-gradle-compile-cache", 2),
         ):
-            self.assertEqual(expected, {name: block.count(marker) for name, block in jobs.items() if marker in block})
+            self.assertEqual(dict(expected, plan_v_phone=plan_v_count), {name: block.count(marker) for name, block in jobs.items() if marker in block})
         self.assertNotIn("configuration-cache/",WF)
         save=WF.split("name: Save bounded compiler-only Gradle task cache",1)[1].split("- name:",1)[0]
         self.assertIn("success() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'",save)

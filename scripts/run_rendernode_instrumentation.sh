@@ -28,6 +28,15 @@ printf 'class\tscope\tproof\tseconds\tstatus\n' > "$timing_report"
 # Collect independent test failures, but keep installation/boot prerequisites fatal.
 # Every gate is mandatory; no failed assertion is converted to a passing build.
 failed_gates=()
+active_loggers=()
+stop_active_loggers() {
+  local pid
+  for pid in "${active_loggers[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${active_loggers[@]}"; do wait "$pid" 2>/dev/null || true; done
+  active_loggers=()
+}
+trap stop_active_loggers EXIT
+trap 'exit 130' INT TERM
 finish_gates() {
   if (( ${#failed_gates[@]} > 0 )); then
     printf 'Mandatory instrumentation failed: %s\n' "${failed_gates[@]}" >&2
@@ -566,6 +575,12 @@ run_required_instrumentation \
   'OK (1 test)' "$texture_report" || failed_gates+=("SingleDecoderSceneInstrumentationTest")
 cat "$texture_report" >> "$report"
 
+five_source_report="${RUNNER_TEMP:?}/pitwall-five-source-scene-instrumentation.txt"
+run_required_instrumentation \
+  app.apexview.scene.FiveSourceSceneRelayoutAndroidTest \
+  'OK (1 test)' "$five_source_report" || failed_gates+=("FiveSourceSceneRelayoutAndroidTest")
+cat "$five_source_report" >> "$report"
+
 # Real clear shared-texture pixel check. An assumption skip on unsupported
 # emulator EGL is capability evidence only, never a physical GPU pass.
 async_report="${RUNNER_TEMP:?}/pitwall-async-latch-instrumentation.txt"
@@ -636,10 +651,10 @@ run_extra_integration_gate() {
 }
 run_extra_integration_gate app.apexview.tiled.HevcSingleDecoderInstrumentationTest 'OK (2 tests)'
 run_extra_integration_gate app.apexview.tiled.HevcComposedPlaybackInstrumentationTest 'OK (1 test)'
-run_extra_integration_gate app.apexview.tiled.ArchiveStartupPlaybackAndroidTest 'OK (3 tests)'
+run_extra_integration_gate app.apexview.tiled.ArchiveStartupPlaybackAndroidTest 'OK (4 tests)'
 run_extra_integration_gate app.apexview.scene.BakedCastEncodedAvAndroidTest 'OK (1 test)'
 run_extra_integration_gate app.apexview.cast.CastLifecycleAndroidTest 'OK (1 test)'
-run_extra_integration_gate app.apexview.SingleFeedRelayoutAndroidTest 'OK (2 tests)'
+run_extra_integration_gate app.apexview.SingleFeedRelayoutAndroidTest 'OK (3 tests)'
 
 run_tls_gate
 fi
@@ -650,15 +665,14 @@ if [[ ( "$mode" == full || "$mode" == route-soak || "$mode" == route-smoke ) && 
   # the finite device log ring surviving the ownership regression.
   route_log="$RUNNER_TEMP/pitwall-route-soak-stream.log"
   adb logcat -v brief -s PitwallR4Soak:I '*:S' > "$route_log" 2>&1 &
+  route_logger=$!
+  active_loggers+=("$route_logger")
   # Persist crash/kill/codec diagnostics continuously, not just the memory tag.
   adb logcat -b crash -b main -b system -v threadtime -s AndroidRuntime:E libc:F DEBUG:V ActivityManager:I lmkd:I lowmemorykiller:I MediaCodec:W SurfaceFlinger:W PitwallR4Stage:I '*:S' > "$RUNNER_TEMP/pitwall-route-soak-crashes.log" 2>&1 &
   crash_logger=$!
-  route_logger=$!
+  active_loggers+=("$crash_logger")
   run_required_instrumentation app.apexview.R4RouteOwnershipSoakAndroidTest 'OK (1 test)' "$route_report" || failed_gates+=("R4RouteOwnershipSoakAndroidTest")
-  kill "$route_logger" 2>/dev/null || true
-  wait "$route_logger" 2>/dev/null || true
-  kill "$crash_logger" 2>/dev/null || true
-  wait "$crash_logger" 2>/dev/null || true
+  stop_active_loggers
   cat "$route_log" >> "$route_report"
   if ! grep -q R4_ROUTE_SOAK_COMPLETE "$route_report"; then
     adb logcat -d -s PitwallR4Soak:I '*:S' >> "$route_report" || true

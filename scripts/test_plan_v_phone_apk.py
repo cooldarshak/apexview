@@ -4,9 +4,32 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import plan_v_phone_apk as v
+import plan_v_phone_instrumentation as instrumentation
 
 
 class PlanVPhoneApkTest(unittest.TestCase):
+    def test_named_instrumentation_manifest_requires_each_exact_status_once(self):
+        selected=instrumentation.cases()
+        self.assertEqual(20,len(selected))
+        def report(rows,footer=None):
+            footer=len(selected) if footer is None else footer
+            out=[]
+            for case,code in rows:
+                cls,method=case.split("#")
+                out += [f"INSTRUMENTATION_STATUS: class={cls}",f"INSTRUMENTATION_STATUS: test={method}",
+                        "INSTRUMENTATION_STATUS_CODE: 1",f"INSTRUMENTATION_STATUS: class={cls}",
+                        f"INSTRUMENTATION_STATUS: test={method}",f"INSTRUMENTATION_STATUS_CODE: {code}"]
+            out.append(f"OK ({footer} tests)")
+            return "\n".join(out)
+        self.assertEqual(20,instrumentation.verify(report([(x,"0") for x in selected])))
+        invalid=(selected[:-1],selected+[selected[0]])
+        for rows in invalid:
+            with self.assertRaises(ValueError):instrumentation.verify(report([(x,"0") for x in rows]))
+        failed=[(x,"0") for x in selected];failed[-1]=(failed[-1][0],"-3")
+        with self.assertRaises(ValueError):instrumentation.verify(report(failed))
+        wrong_footer=report([(x,"0") for x in selected],16)
+        with self.assertRaises(ValueError):instrumentation.verify(wrong_footer)
+
     def test_native_manifest_requires_current_exact_source_and_all_bytes(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -59,8 +82,10 @@ class PlanVPhoneApkTest(unittest.TestCase):
         self.assertNotIn("plan_t_phone_apk.py prepare", new)
         self.assertLess(new.index("scripts/plan_v_phone_instrumentation.sh"),new.index("pitwall-plan-u-v-phone-candidate-NOT-RELEASE"))
         instrument = (root / "scripts/plan_v_phone_instrumentation.sh").read_text()
-        self.assertIn("SingleDecoderSceneInstrumentationTest", instrument)
-        self.assertIn("SurfaceDecoderSceneInstrumentationTest", instrument)
-        self.assertIn("NativePlanVTimingAndroidTest", instrument)
-        self.assertIn(r"OK \(17 tests\)", instrument)
+        self.assertIn("plan_v_phone_instrumentation.py --list", instrument)
+        self.assertIn("plan_v_phone_instrumentation.py --verify", instrument)
+        manifest=(root/"scripts/plan_v_phone_instrumentation_manifest.json").read_text()
+        self.assertIn("SingleDecoderSceneInstrumentationTest", manifest)
+        self.assertIn("SurfaceDecoderSceneInstrumentationTest", manifest)
+        self.assertIn("NativePlanVTimingAndroidTest", manifest)
         self.assertIn("phone-apk-identities.sha256", instrument)

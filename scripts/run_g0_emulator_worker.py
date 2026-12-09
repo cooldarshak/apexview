@@ -30,6 +30,22 @@ def install_sdk(packages, env, runner=run, pause=time.sleep):
 
 
 def group_alive(pid):
+    # A killed orphan can remain as a zombie until the runner's init reaps it.
+    # It is no longer executing and must not force a false retirement failure.
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        found = False
+        for stat in proc_root.glob("[0-9]*/stat"):
+            try:
+                fields = stat.read_text().rsplit(")", 1)[1].split()
+                if int(fields[2]) == pid:
+                    found = True
+                    if fields[0] != "Z":
+                        return True
+            except (OSError, ValueError, IndexError):
+                continue
+        if found:
+            return False
     try:
         os.killpg(pid, 0)
         return True
@@ -55,16 +71,57 @@ def retire(proc, adb, env, grace=10):
             stderr=subprocess.DEVNULL)
     except (subprocess.SubprocessError, OSError):
         pass
+    # Always signal the owned group after the ADB acknowledgement. The
+    # acknowledgement may race with the emulator process, and a group that
+    # currently contains only zombies is not proof the direct child was reaped.
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
     if wait_group(proc, grace):
-        return
+        try:
+            proc.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            pass
+        if proc.returncode is not None:
+            return
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(proc.pid, sig)
         except ProcessLookupError:
             pass
         if wait_group(proc, grace):
+            try:
+                proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                continue
             return
     raise RuntimeError("owned emulator process group did not retire")
+
+
+def run_owned_command(command, env, timeout):
+    """Bound the worker phase and retire its full child process group on timeout."""
+    if timeout <= 0:
+        raise ValueError("worker command timeout must be positive")
+    proc = subprocess.Popen(command, env=env, start_new_session=True)
+    try:
+        status = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        if not wait_group(proc, 8):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if not wait_group(proc, 5):
+                raise RuntimeError("timed-out worker process group did not retire") from error
+        proc.wait()
+        raise subprocess.TimeoutExpired(command, timeout) from error
+    if status:
+        raise subprocess.CalledProcessError(status, command)
 
 
 def main(output, command):
@@ -120,7 +177,11 @@ def main(output, command):
                     for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
                         run([adb, "shell", "settings", "put", "global", key, "0.0"], env, 15)
                     # No retry or success reinterpretation once tests begin.
-                    subprocess.run(command, env=env, check=True)
+                    try:
+                        command_timeout = int(env.get("PITWALL_WORKER_COMMAND_TIMEOUT_SECONDS", "1200"))
+                    except ValueError as error:
+                        raise ValueError("invalid PITWALL_WORKER_COMMAND_TIMEOUT_SECONDS") from error
+                    run_owned_command(command, env, command_timeout)
                     return
             finally:
                 print("G0_EMULATOR_RETIRE_BEGIN", flush=True)

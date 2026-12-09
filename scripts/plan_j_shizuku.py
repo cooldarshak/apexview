@@ -7,7 +7,20 @@ import re
 def require(ok,message):
     if not ok:raise ValueError(message)
 
-def identity_from_logs(lines,cid):
+def validate_device_role(props, role="phone"):
+    require(role in ("phone", "tv"), "unknown device role")
+    model=props.get("model", "").strip().upper()
+    abi=props.get("abi", "").strip().lower()
+    qemu=props.get("qemu", "").strip()
+    sdk=props.get("sdk", "")
+    require(qemu in ("", "0") and sdk.isdigit() and int(sdk)>=31 and bool(props.get("fingerprint", "").strip()),
+            "wrong or incomplete physical device identity")
+    if role=="phone":
+        require(model.startswith("SM-S908") and abi.startswith(("arm64", "armeabi")), "wrong phone identity")
+    else:
+        require(model in ("55C655", "TCL 55C655") and abi=="armeabi-v7a", "wrong TV identity")
+
+def identity_from_logs(lines,cid,role="phone"):
     records={}
     for line in lines:
         marker="PLAN_J_SHELL_SNAPSHOT "
@@ -38,7 +51,7 @@ def identity_from_logs(lines,cid):
         return rows[0]["pid"],rows[0]["elapsedMs"],props
     pid,lo,a=phase("START");pid2,hi,b=phase("END")
     require(pid==pid2 and lo<hi and a==b,"shell device, process or APK changed")
-    require(a["model"].upper().startswith("SM-S908") and a["qemu"] in ("","0") and a["abi"].startswith(("arm64","armeabi")) and a["sdk"].isdigit() and int(a["sdk"])>=31 and bool(a["fingerprint"]),"wrong or incomplete physical device identity")
+    validate_device_role(a, role)
     meta={"mode":"memory","pid":str(pid),"start_uptime_ms":str(lo),"end_uptime_ms":str(hi),"qualification":"SHIZUKU_SHELL_OBSERVED_NOT_HARDWARE_ATTESTED"}
     shell={"model":a["model"],"fingerprint":a["fingerprint"],"ro.build.version.sdk":a["sdk"],"ro.product.cpu.abi":a["abi"],"ro.kernel.qemu":a["qemu"]}
     return meta,shell,a["apk_sha256"]

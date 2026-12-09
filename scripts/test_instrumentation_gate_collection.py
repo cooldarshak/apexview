@@ -85,8 +85,10 @@ case "$*" in
       ArchitectureG0AndroidTest) echo 'OK (4 tests)' ;;
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
       PlanJProductionAndroidTest) echo 'OK (7 tests)' ;;
-      SingleFeedRelayoutAndroidTest|ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|NativePlanVTimingAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
-      ArchiveStartupPlaybackAndroidTest|HudPanelParityAndroidTest) echo 'OK (3 tests)' ;;
+      SingleFeedRelayoutAndroidTest) echo 'OK (3 tests)' ;;
+      ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|NativePlanVTimingAndroidTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
+      ArchiveStartupPlaybackAndroidTest) echo 'OK (4 tests)' ;;
+      HudPanelParityAndroidTest) echo 'OK (3 tests)' ;;
       BakedCastCaptureAndroidTest) echo 'OK (4 tests)' ;;
       *) echo 'OK (1 test)' ;;
     esac ;;

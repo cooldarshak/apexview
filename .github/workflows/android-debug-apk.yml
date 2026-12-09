@@ -600,7 +600,7 @@ jobs:
             native/architecture-g/target/armv7-linux-androideabi/release
             native/architecture-g/target/i686-linux-android/release
             native/architecture-g/target/x86_64-linux-android/release
-          key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs') }}
+          key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs', 'native/architecture-g/examples/**') }}
       - name: Architecture G.0 host kernel and Android ABI feasibility
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
         timeout-minutes: 20
@@ -1641,6 +1641,7 @@ jobs:
           CI_WORKER: ${{ matrix.id }}
           TEST_LAYOUT: ${{ inputs.android_test_layout || 'parallel' }}
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
+          PITWALL_WORKER_COMMAND_TIMEOUT_SECONDS: ${{ inputs.android_test_layout == 'parallel' && '2400' || '18000' }}
         run: >-
           python3 scripts/run_g0_emulator_worker.py "$RUNNER_TEMP/g0-worker" --
           python3 scripts/ci_workers.py run ${{ inputs.plan_i_phase == 'plan-j-release' && 'g0releaseperf' || 'g0perf' }} "$CI_WORKER" "$RUNNER_TEMP/g0-worker" "${{ (needs.campaign_validate.outputs.measured_source || github.sha) }}" "$RUNNER_TEMP/g0-stage/g0-stage.gpg" "$TEST_LAYOUT" "$PITWALL_MINIFIED_NATIVE_PROOF"
@@ -4071,6 +4072,7 @@ jobs:
           PITWALL_TEST_PROFILE: ${{ matrix.profile }}
           CI_WORKER: ${{ matrix.worker }}
           WORKER_KIND: ${{ matrix.kind }}
+          PITWALL_WORKER_COMMAND_TIMEOUT_SECONDS: '720'
         run: |
           set -euo pipefail
           if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi
@@ -4123,6 +4125,7 @@ jobs:
           PITWALL_TEST_PROFILE: ${{ matrix.profile }}
           CI_WORKER: ${{ matrix.worker }}
           WORKER_KIND: ${{ matrix.kind }}
+          PITWALL_WORKER_COMMAND_TIMEOUT_SECONDS: '720'
         run: |
           set -euo pipefail
           if [ -c /dev/kvm ]; then sudo chmod a+rw /dev/kvm || true; fi

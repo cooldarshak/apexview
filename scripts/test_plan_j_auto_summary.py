@@ -1,5 +1,5 @@
 import unittest
-from plan_j_auto_summary import audit, EXPECTED
+from plan_j_auto_summary import audit, EXPECTED, TV_PROFILES, STEPS
 from pathlib import Path
 
 class AutoSummaryTest(unittest.TestCase):
@@ -11,6 +11,34 @@ class AutoSummaryTest(unittest.TestCase):
         return dict(base,schema=1,expectedSteps=49,status="COMPLETED",saved=49,records=rows)
     def test_exact_complete_inventory(self):
         self.assertEqual(audit(self.fixture())["saved"],49)
+    def test_role_scoped_tv_inventory_matches_canonical_registry_contract(self):
+        profiles=list(TV_PROFILES)
+        begin={"kind":"BEGIN","deviceRole":"tv","profileRegistryVersion":1,
+               "profileInventoryVersion":1,"profiles":",".join(profiles)}
+        end={"kind":"END","status":"STOPPED","attempted":0,"saved":0,"reused":0,"failedOrSkipped":0}
+        summary={"schema":4,"runId":"tv-run","sourceSha":"a"*40,"status":"STOPPED",
+                 "deviceRole":"tv","profileRegistryVersion":1,"profileInventoryVersion":1,
+                 "profiles":profiles,"expectedSteps":len(profiles)*len(STEPS),"attempted":0,
+                 "saved":0,"reused":0,"failedOrSkipped":0,"records":[
+                     dict(begin,runId="tv-run",sourceSha="a"*40),
+                     dict(end,runId="tv-run",sourceSha="a"*40)]}
+        result=audit(summary)
+        self.assertEqual(result["deviceRole"],"tv")
+        self.assertEqual(result["profiles"],profiles)
+        self.assertEqual(result["expected"],63)
+        for bad in (dict(summary,profiles=profiles[:-1]),
+                    dict(summary,profiles=profiles+[profiles[0]]),
+                    dict(summary,profileRegistryVersion=99),
+                    dict(summary,deviceRole="phone")):
+            with self.assertRaises(ValueError):audit(bad)
+    def test_registry_inventory_matches_kotlin_profile_contract(self):
+        root=Path(__file__).resolve().parents[1]
+        registry=(root/"app/src/main/java/app/apexview/PlanJProfileRegistry.kt").read_text()
+        for profile in ("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06","J-TV-03","J-TV-05"):
+            self.assertIn(f'Entry("{profile}"',registry)
+        schedule=(root/"app/src/main/java/app/apexview/PlanJAutoSchedule.kt").read_text()
+        self.assertIn("distinctBy{it.canonical}",schedule)
+        self.assertRegex((root/"app/src/main/java/app/apexview/PlanJProfileRegistry.kt").read_text(),r"const val VERSION\s*=\s*1")
     def test_duplicate_and_missing_stages_rejected(self):
         row=self.fixture();row["records"].insert(2,row["records"][1])
         with self.assertRaises(ValueError):audit(row)
