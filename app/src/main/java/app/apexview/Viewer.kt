@@ -706,7 +706,9 @@ internal fun ViewerLayers(
             // are still the required camera/geometry evidence.
             val independentCapture = captureOverlay != null || controllerOnly
             val preview = if(independentCapture) null else app.preparingPreviewTile
-            val painterProjection = ViewerPainterProjection(submitted?.windows, atlas?.sourceLabels)
+            val painterProjection = remember(submitted?.windows, atlas?.sourceLabels) {
+                ViewerPainterProjection(submitted?.windows, atlas?.sourceLabels)
+            }
             fun presentedWindow(tile: Tile) = painterProjection.window(tile.id, tile.feed.sourceStream.profileLabel)
             fun visible(tile: Tile, window: app.apexview.scene.VideoWindow?) =
                 viewerTileControlVisible(hidden=tile.protectedCompositionHidden,
@@ -1455,7 +1457,7 @@ internal fun PlaybackVideoCanvas(
     val atlas = host?.let(app::installedAtlasFor)
     val requested = atlas?.let { app.videoScene(width, height, it) }
     var previous by remember(atlas, app.inPip) { mutableStateOf<app.apexview.scene.VideoScene?>(null) }
-    val selectionMatches = atlas == null || app.tiles.all { it.feed.sourceStream.profileLabel in atlas.sourceLabels }
+    val selectionMatches = atlas == null || app.selectionMatchesInstalledAtlas(atlas)
     val scene = requested?.duringSelection(previous, selectionMatches, app.inPip)
     androidx.compose.runtime.SideEffect { previous = scene }
     // A private clear presentation must never fall through to ordinary or

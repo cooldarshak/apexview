@@ -32,6 +32,24 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SingleFeedRelayoutAndroidTest {
     @Test
+    fun deferredClearSourceDoesNotStartOrdinaryPlayer() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val feed = FeedPlayer(instrumentation.targetContext,
+                PlayInfo("https://offline.invalid/synthetic-clear.m3u8", null, "HLS"),
+                "", "", "PitwallOfflineProof", false, false, "en",
+                startWithVideo = false, deferClearOrdinaryPrepare = true)
+            try {
+                assertTrue(feed.deferredClearOrdinarySource)
+                assertTrue(feed.isParkedArchiveProgramme)
+                assertEquals(0, feed.player.mediaItemCount)
+                assertEquals(0, feed.activeVideoDecoderCount)
+                assertEquals(Player.STATE_IDLE, feed.player.playbackState)
+            } finally { feed.release() }
+        }
+    }
+
+    @Test
     fun removingTheMainTileRefitsTheSurvivingDirectFeedAndKeepsItFittedOnResize() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val target = instrumentation.targetContext

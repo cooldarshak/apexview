@@ -1949,7 +1949,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         val gmtOffset = sessionInfoTask.await()?.let {
             runCatching { JSONObject(it).optString("GmtOffset") }.getOrNull()
         }
-        val rulings = summarizeControl(control.orEmpty(), streamStart, gmtOffset, restrictions = true)
+        val rulings = summarizeControl(control.orEmpty(), streamStart, gmtOffset, restrictions = true) {
+            loadJob.ensureActive()
+        }
         val chequered = rulings.chequered
         val flags = TrackFlags(
             rulings.sectors,
@@ -2047,8 +2049,12 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         val restrictions: List<OvertakeRestriction>,
     )
 
-    internal fun summarizeControl(stream: String, start: Long, offset: String?, restrictions: Boolean): ControlSummary {
-        val messages = runCatching { controlMessages(stream, start) }.getOrDefault(emptyList())
+    internal fun summarizeControl(stream: String, start: Long, offset: String?, restrictions: Boolean,
+                                  checkActive: () -> Unit = {}): ControlSummary {
+        val messages = try { controlMessages(stream, start, checkActive) }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { emptyList() }
+        checkActive()
         return ControlSummary(
             runCatching { parseChequered(messages) }.getOrNull(),
             runCatching { parseSectorFlags(messages) }.getOrDefault(emptyList()),
@@ -2060,17 +2066,25 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
     }
 
     /** Race control's messages, each with its time (UTC ms), oldest first. */
-    private fun controlMessages(stream: String, streamStart: Long): List<Pair<JSONObject, Long>> {
+    private fun controlMessages(stream: String, streamStart: Long, checkActive: () -> Unit = {}): List<Pair<JSONObject, Long>> {
         val out = mutableListOf<Pair<JSONObject, Long>>()
-        stream.lineSequence().forEach { line ->
-            if (line.length <= streamPrefixLength(line)) return@forEach
-            val messages = runCatching { JSONObject(line.substring(streamPrefixLength(line))).opt("Messages") }.getOrNull() ?: return@forEach
+        stream.lineSequence().forEachIndexed { lineIndex, line ->
+            if (lineIndex % 1024 == 0) checkActive()
+            if (line.length <= streamPrefixLength(line)) return@forEachIndexed
+            val messages = runCatching { JSONObject(line.substring(streamPrefixLength(line))).opt("Messages") }.getOrNull() ?: return@forEachIndexed
             val list = when (messages) {
-                is org.json.JSONArray -> (0 until messages.length()).map { messages.getJSONObject(it) }
-                is JSONObject -> messages.keys().asSequence().mapNotNull { messages.optJSONObject(it) }.toList()
+                is org.json.JSONArray -> (0 until messages.length()).map {
+                    if (it % 1024 == 0) checkActive()
+                    messages.getJSONObject(it)
+                }
+                is JSONObject -> messages.keys().asSequence().mapIndexedNotNull { i, key ->
+                    if (i % 1024 == 0) checkActive()
+                    messages.optJSONObject(key)
+                }.toList()
                 else -> emptyList()
             }
-            list.forEach { m ->
+            list.forEachIndexed { i, m ->
+                if (i % 1024 == 0) checkActive()
                 // Utc comes with or without a zone; without one it's UTC anyway.
                 val utc = m.optString("Utc").let { if (it.isNotEmpty() && !it.endsWith("Z")) it + "Z" else it }
                 out += m to (runCatching { Instant.parse(utc).toEpochMilli() }.getOrNull() ?: (streamStart + offsetMs(line)))

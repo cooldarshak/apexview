@@ -150,6 +150,7 @@ class FeedPlayer(
     private val retireMediaObserver: (() -> Unit)? = null,
     private val directPreloadOnly: Boolean = false,
     private val onTerminalRelease: ((FeedPlayer) -> Unit)? = null,
+    deferClearOrdinaryPrepare: Boolean = false,
 ) {
     /** Authorized per-channel F1 offer used by the DASH segment-only capture path. */
     internal val sourceStream: PlayInfo = stream
@@ -475,6 +476,8 @@ class FeedPlayer(
         }
 
     private var parkedForArchive = false
+    internal var deferredClearOrdinarySource = false
+        private set
     private var activeAudioDecoders = 0
     private val memoryLoads = Media3LoadLedger()
     private var memoryOwnerRetired = false
@@ -1409,6 +1412,18 @@ class FeedPlayer(
                 try { release() } catch(retire:Exception) { error.addSuppressed(retire) }
                 throw error
             }
+        } else if (deferClearOrdinaryPrepare) {
+            // Existing validated clear atlas remains the incumbent. Keep
+            // only the source descriptor and idle player shell; opening a
+            // duplicate Media3 manifest would compete with the new archive
+            // capture. Restore the exact original source on fallback.
+            check(!offlineHudProof && !startWithVideo && stream.licenseUrl == null)
+            deferredClearOrdinarySource = true
+            parkedForArchive = true
+            player.playWhenReady = false
+            buffering = false
+            playbackEvent("ordinary-source-deferred", "items=0 videoDecoders=0")
+            updateMemoryOwner()
         } else if (!offlineHudProof) {
             firstDirectPrepareMs = android.os.SystemClock.elapsedRealtime()
             playbackEvent("startup-created","createdMs=$createdAt prepareAtMs=$firstDirectPrepareMs")
@@ -1985,6 +2000,7 @@ class FeedPlayer(
     /** Drop the original loaders/audio as well as video once all source decoders are released. */
     internal fun suspendForArchiveComposition() {
         archiveForwardBuffers.reset(false)
+        deferredClearOrdinarySource = false
         parkedForArchive = true
         player.stop()
         player.clearMediaItems()
@@ -2216,6 +2232,7 @@ class FeedPlayer(
         firstFrameRendered = false; error = null; problem = null
         videoSuppressedByProtectedComposition = false
         parkedForArchive = false
+        deferredClearOrdinarySource = false
         val restorePositionMs = positionMs?.coerceAtLeast(0L)
             ?: initialStartPositionMs.takeIf { it != C.TIME_UNSET }
         try {

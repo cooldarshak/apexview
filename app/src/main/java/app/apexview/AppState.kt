@@ -86,8 +86,14 @@ class AppState(
     // Diagnostics must include staged and detached owners until the terminal
     // player release is confirmed, not merely the current requested tiles.
     private val playbackOwners = mutableStateListOf<FeedPlayer>()
-    val observedActiveVideoDecoders get() = (playbackOwners + tiles.map { it.feed }).distinct()
-        .sumOf { if (it.terminalPlayerReleased) 0 else it.activeVideoDecoderCount }
+    val observedActiveVideoDecoders: Int get() {
+        var total = 0
+        for (owner in playbackOwners) if (!owner.terminalPlayerReleased) total += owner.activeVideoDecoderCount
+        // Offline harness tiles are not constructed via makeFeed.
+        for (tile in tiles) if (tile.feed !in playbackOwners && !tile.feed.terminalPlayerReleased)
+            total += tile.feed.activeVideoDecoderCount
+        return total
+    }
     // Compose must observe a host transition independently of the rolling atlas.
     // With a plain field the scene could be published while host was null and
     // PlaybackVideoCanvas would keep the old tile's PlayerView attached to the
@@ -97,6 +103,23 @@ class AppState(
     private var singleDecoderFallbackTileId by mutableStateOf<Int?>(null)
     private var protectedCompositionAudioMaster: Tile? = null
     private var nativeArchiveTiles by mutableStateOf<List<Tile>>(emptyList())
+    private data class ClearSceneBinding(
+        val atlas: app.apexview.scene.InstalledAtlasDescriptor,
+        val tiles: InstalledClearTileBinding,
+    )
+    private var clearSceneBinding by mutableStateOf<ClearSceneBinding?>(null)
+
+    private fun bindInstalledClearScene(host: FeedPlayer, selected: List<Tile>) {
+        val atlas = checkNotNull(host.installedArchiveAtlas)
+        clearSceneBinding = ClearSceneBinding(atlas, InstalledClearTileBinding(atlas.sourceLabels,
+            selected.map { it.id to it.feed.sourceStream.profileLabel }))
+    }
+
+    internal fun selectionMatchesInstalledAtlas(atlas: app.apexview.scene.InstalledAtlasDescriptor): Boolean {
+        if (protectedRollingSceneActive) return tiles.all { it.feed.sourceStream.profileLabel in atlas.sourceLabels }
+        val binding = clearSceneBinding?.takeIf { it.atlas === atlas } ?: return false
+        return tiles.all { binding.tiles.source(it.id, it.feed.sourceStream.profileLabel) != null }
+    }
     private data class ProtectedRollingScene(
         val descriptor: app.apexview.scene.InstalledAtlasDescriptor,
         val layout: app.apexview.tiled.ProtectedHevcSceneGeometry.Layout,
@@ -2406,8 +2429,11 @@ class AppState(
             survivor != null -> listOf(survivor)
             else -> tiles
         }
+        val binding = clearSceneBinding?.takeIf { it.atlas === atlas }?.tiles
         val windows = visibleTiles.mapNotNull { tile ->
-            val source = atlas.sourceLabels.indexOf(tile.feed.sourceStream.profileLabel)
+            val label = tile.feed.sourceStream.profileLabel
+            val source = if (protectedRollingSceneActive) atlas.sourceLabels.indexOf(label)
+                else binding?.source(tile.id,label) ?: -1
             if (source < 0 || tile.w <= 0f || tile.h <= 0f) null
             else if (inPip) app.apexview.scene.VideoWindow(tile.id, source, 0f, 0f, width, height, tile.z)
             else app.apexview.scene.VideoWindow(tile.id, source, tile.x, tile.y, tile.w, tile.h, tile.z)
@@ -4460,10 +4486,18 @@ class AppState(
                 if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)
             } else if (clock?.isCurrentMediaItemLive == true) C.TIME_UNSET
                 else clock?.currentPosition?.coerceAtLeast(0L) ?: C.TIME_UNSET
+            val finalStreams = tiles.filter { it !in plan.removals }.map {
+                replacementOffers[it]?.second ?: it.feed.sourceStream
+            } + plan.additions.map { offers.getValue(it) }
+            val prospectiveChanged = (plan.removals + replacementOffers.keys).toSet()
+            val prospectiveKeepHost = finalStreams.size >= 2 &&
+                canRetainFiniteHost(contentId, finalStreams) &&
+                prospectiveChanged.all { canRetainFiniteHost(contentId,finalStreams,it) }
             val staged = linkedMapOf<Tile,Pair<Channel,FeedPlayer>>()
             val stagedAdds = mutableListOf<Pair<Channel,FeedPlayer>>()
             fun stage(stream:PlayInfo):FeedPlayer = newFeed(stream,start,startWithVideo=false,
-                preferFastStart=contentId in knownArchiveContentIds).also {
+                preferFastStart=contentId in knownArchiveContentIds,
+                deferClearOrdinaryPrepare=deferOrdinaryClearSource(prospectiveKeepHost,stream)).also {
                 it.player.playWhenReady=false
                 it.setAudible(false)
             }
@@ -4521,12 +4555,12 @@ class AppState(
                     if (fromStart && start == C.TIME_UNSET && tiles.isEmpty()) feed.startFromBeginning()
                 }
                 val changed = (plan.removals + staged.keys).toSet()
-                val finalStreams = tiles.filter { it !in plan.removals }.map {
-                    replacementOffers[it]?.second ?: it.feed.sourceStream
-                } + plan.additions.map { offers.getValue(it) }
                 val keepHost = finalStreams.size >= 2 &&
                     canRetainFiniteHost(contentId, finalStreams) &&
                     changed.all { canRetainFiniteHost(contentId,finalStreams,it) }
+                if (!keepHost && (staged.values.any { it.second.deferredClearOrdinarySource } ||
+                    stagedAdds.any { it.second.deferredClearOrdinarySource }))
+                    throw kotlinx.coroutines.CancellationException("Deferred source owner lost incumbent")
                 val priorAudio = tiles.firstOrNull { it.audible }
                 // Batch changes need the same non-destructive timeline gate
                 // as individual replacements, including when reducing to a
@@ -4767,6 +4801,7 @@ class AppState(
         var preparedHandoffPosition: Long? = null
         var retainCompatibleHostDecoder = false
         var preparedProgramme:String?=null
+        var preparedTileBinding: InstalledClearTileBinding? = null
         var phase = "PREFLIGHT"
         var failure: String? = null
         var useExistingBackend = false
@@ -4784,6 +4819,10 @@ class AppState(
         fun diagnostic() {
             val recovered=startupRollbackGeneration?.takeIf(compositionDiagnosticOwner::isOwner)
             if(recovered==null&&(!compositionDiagnosticOwner.isOwner(diagnosticGeneration)||playbackWork.capture!==capture))return
+            if (!settings.diagnosticLogging && !DiagnosticLogs.recording) {
+                if (singleDecoderDiagnostic != null) singleDecoderDiagnostic = null
+                return
+            }
             singleDecoderDiagnostic = buildString {
                 append("Source: F1 Archive · Composition feeds: ${selected.size}\n")
                 append("Requested platform: ${selected.map { it.feed.sourceStream.requestedPlatform }.distinct().joinToString()}\n")
@@ -5090,6 +5129,7 @@ class AppState(
                     },
                     replaceHost = { session ->
                         val programme=requireNotNull(preparedProgramme)
+                        val tileBinding = requireNotNull(preparedTileBinding)
                         validateSelection()
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during handoff")
@@ -5139,6 +5179,11 @@ class AppState(
                         val planRInstalledAt=android.os.SystemClock.elapsedRealtime()
                         host.feed.startArchiveVodPlayback(session, handoffPositionMs, playing, programme,
                             compatibleDecoderCandidate = retainCompatibleHostDecoder)
+                        val installed = checkNotNull(host.feed.installedArchiveAtlas)
+                        check(installed.owner === host.feed && installed.sourceLabels == session.sourceLabels) {
+                            "Installed clear atlas identity changed during handoff"
+                        }
+                        clearSceneBinding = ClearSceneBinding(installed, tileBinding)
                         planRHostInstalledAtMs=planRInstalledAt;planRHostGeneration++
                         singleDecoderFallbackTileId = null
                         transferred = true
@@ -5169,6 +5214,10 @@ class AppState(
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during preparation")
                         preparedProgramme=programme
+                        // Validate the immutable tile/source mapping before any
+                        // decoder is released or the incumbent atlas is replaced.
+                        preparedTileBinding = InstalledClearTileBinding(session.sourceLabels,
+                            selected.map { it.id to it.feed.sourceStream.profileLabel })
                     },
                 )
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
@@ -5546,6 +5595,10 @@ class AppState(
         fun diagnostics() {
             val rolledBack=rollingRollbackGeneration?.takeIf(compositionDiagnosticOwner::isOwner)
             if(rolledBack==null&&(!compositionDiagnosticOwner.isOwner(diagnosticGeneration)||playbackWork.capture!==capture))return
+            if (!settings.diagnosticLogging && !DiagnosticLogs.recording) {
+                if (singleDecoderDiagnostic != null) singleDecoderDiagnostic = null
+                return
+            }
             val snapshot = lastSnapshot
             singleDecoderDiagnostic = buildString {
                 append("Source: F1 Archive · Composition feeds: ${selectedTiles.size}\n")
@@ -5805,6 +5858,7 @@ class AppState(
                                 tile.feed.setAudible(tile === audioMaster && !mutedAll)
                             }
                             nativeArchiveTiles = emptyList()
+                            clearSceneBinding = null
                             protectedCompositionHost = null
                             protectedCompositionAudioMaster = null
                             protectedCompositionBounds = emptyMap()
@@ -6444,7 +6498,8 @@ class AppState(
         val resumePositionMs = restorePositionOverride ?: if (native.isNotEmpty()) protectedCompositionHost?.feed?.player?.currentPosition
             else protectedCompositionAudioMaster?.feed?.player?.currentPosition
         if (restorePlayer) {
-            if (native.isNotEmpty()) native.filter{restoreOnly==null||it in restoreOnly}.forEach {
+            if (native.isNotEmpty()) (native + tiles.filter { it.feed.deferredClearOrdinarySource }).distinct()
+                .filter{restoreOnly==null||it in restoreOnly}.forEach {
                 it.feed.stopProtectedComposedPlayback(resumePositionMs, playing, enableVideo = false)
                 it.feed.setAudible(it.audible && !mutedAll && !castingActive)
             }
@@ -6452,6 +6507,7 @@ class AppState(
                 resumePositionMs,playing,enableVideo=!keepSourceVideoDisabled&&settings.decoderMode!=DecoderMode.SINGLE)
         }
         nativeArchiveTiles = emptyList()
+        clearSceneBinding = null
         protectedCompositionAudioMaster = null
         composedArchiveOriginMs = null
         composedArchiveFillingBuffer = false
@@ -6541,6 +6597,11 @@ class AppState(
             ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive
     }
 
+    private fun deferOrdinaryClearSource(keepHost: Boolean, stream: PlayInfo): Boolean =
+        keepHost && singleDecoderSceneActive && !protectedRollingSceneActive &&
+            stream.licenseUrl == null && ManifestProtocol.fromUrl(stream.url) != ManifestProtocol.UNKNOWN &&
+            singleDecoderScenePlayer?.archiveSceneSession != null
+
     private fun addFeeds(contentId: Long, requested: List<Channel>, fromStart: Boolean = false, added: (Tile) -> Unit = {}) {
         if (requested.isEmpty()) return
         if (roomForFeeds <= 0) {
@@ -6618,7 +6679,8 @@ class AppState(
             // before revoking capture or the rendered decoder.
             if(preparingSingle&&!first){
                 fun stage(stream:PlayInfo):FeedPlayer=newFeed(stream,startAt?:C.TIME_UNSET,
-                    startWithVideo=false,preferFastStart=contentId in knownArchiveContentIds)
+                    startWithVideo=false,preferFastStart=contentId in knownArchiveContentIds,
+                    deferClearOrdinaryPrepare=deferOrdinaryClearSource(keepFiniteHost,stream))
                 streams.forEach{(channel,stream)->
                     val feed=stage(stream)
                     staged[channel]=feed
@@ -6778,10 +6840,12 @@ class AppState(
         startMs: Long = C.TIME_UNSET,
         startWithVideo: Boolean = !isTv,
         preferFastStart: Boolean = false,
-    ) = makeFeed(stream, startMs, startWithVideo, preferFastStart).also { it.setBaseSpeed(playbackSpeed) }
+        deferClearOrdinaryPrepare: Boolean = false,
+    ) = makeFeed(stream, startMs, startWithVideo, preferFastStart,
+        deferClearOrdinaryPrepare = deferClearOrdinaryPrepare).also { it.setBaseSpeed(playbackSpeed) }
 
     private fun makeFeed(stream: PlayInfo, startMs: Long, startWithVideo: Boolean, preferFastStart: Boolean = false,
-                         directPreloadOnly: Boolean = false):FeedPlayer {
+                         directPreloadOnly: Boolean = false, deferClearOrdinaryPrepare: Boolean = false):FeedPlayer {
         val tap=if(settings.decoderMode==DecoderMode.SINGLE&&tiles.isEmpty()&&!castPlaybackHandedOff)
             app.apexview.tiled.DirectFiniteArchiveTap(context.applicationContext,
                 finiteArchiveMetadataReuse.scope(userAgent,api.ascendon.orEmpty(),api.entitlement.orEmpty()))
@@ -6807,6 +6871,7 @@ class AppState(
         retireMediaObserver=tap?.let{it::close},
         directPreloadOnly=directPreloadOnly,
         onTerminalRelease = { owner -> playbackOwners.remove(owner) },
+        deferClearOrdinaryPrepare = deferClearOrdinaryPrepare,
     ).also {
         playbackOwners.add(it)
         if (castPlaybackHandedOff) it.suspendForRemotePlayback(true)
@@ -7341,6 +7406,7 @@ class AppState(
         mapPanel.x=mapArea.x;mapPanel.y=mapArea.y;mapPanel.w=mapArea.w;mapPanel.h=mapArea.h
         towerSpot.place(towerArea)
         host.feed.installOfflinePlanJArchive(session)
+        if (n>1) bindInstalledClearScene(host.feed,tiles.toList())
         return host.feed
     }
     internal fun setOfflinePlanJArchiveScope(map:Boolean,tower:Boolean){
@@ -7379,6 +7445,7 @@ class AppState(
         // No normal F1 session is opened. Release the player before the
         // fixture deletes its backing media, then clear test-only scene state.
         nativeArchiveTiles=emptyList()
+        clearSceneBinding=null
         protectedCompositionHost=null
         protectedCompositionBounds=emptyMap()
         val failures=ArrayList<Exception>()
@@ -7631,7 +7698,8 @@ class AppState(
             }
             if (preloaded == null) directCandidate?.close()
             val feed = preloaded ?: newFeed(stream, start, startWithVideo = false,
-                preferFastStart = tile.contentId in knownArchiveContentIds)
+                preferFastStart = tile.contentId in knownArchiveContentIds,
+                deferClearOrdinaryPrepare=deferOrdinaryClearSource(keepFiniteHost,stream))
             try {
                 if (preloaded != null) feed.setBaseSpeed(playbackSpeed)
                 feed.player.playWhenReady = false

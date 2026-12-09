@@ -28,6 +28,20 @@ class FlagsTest {
 
     private val flags = TrackFlags(archive.parseSectorFlags(rc, t0), archive.parseTrackStatus(status, t0))
 
+    @Test fun retiredControlHistoryParsePropagatesCancellation() {
+        var checks = 0
+        val cancelled = java.util.concurrent.CancellationException("retired")
+        try {
+            archive.summarizeControl((rc + "\n").repeat(400), t0, null, restrictions = true) {
+                if (++checks == 3) throw cancelled
+            }
+            org.junit.Assert.fail("Expected cancellation")
+        } catch (actual: java.util.concurrent.CancellationException) {
+            org.junit.Assert.assertSame(cancelled, actual)
+        }
+        assertEquals(3, checks)
+    }
+
     @Test fun oneControlDecodePreservesAllProjections() {
         // Add actual events for every projection; compare the fields of
         // regular (identity-equal) SectorFlag/Resumption objects.
