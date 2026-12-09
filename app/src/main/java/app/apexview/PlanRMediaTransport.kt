@@ -237,7 +237,8 @@ internal object PlanRMediaTransport {
      * A stopped asynchronous loader cannot inherit its replacement's trial. */
     class SourceSession {
         private val owner=PlanRProduction.current
-        fun trial()=PlanRProduction.mediaTrial(owner)
+        val epoch=owner?.comparison?.sourceEpoch ?: 0L
+        fun trial()=PlanRProduction.mediaTrial(owner)?.takeIf{it.comparison?.acceptsSource(epoch)!=false}
     }
     fun factory(userAgent:String,headers:Map<String,String> = emptyMap(),session:SourceSession=SourceSession()):DataSource.Factory{
         val baseline=DefaultHttpDataSource.Factory().setUserAgent(userAgent)
@@ -284,8 +285,10 @@ internal object PlanRMediaTransport {
             check(source==null)
             lastResponseCode = -1
             trial=session.trial()
-            val request=trial?.comparison?.issue(SystemClock.elapsedRealtimeNanos(),dataSpec.uri.toString(), dataSpec.uri.lastPathSegment,
+            val comparison=trial?.comparison
+            val request=comparison?.issueIfCurrent(session.epoch,SystemClock.elapsedRealtimeNanos(),dataSpec.uri.toString(), dataSpec.uri.lastPathSegment,
                 dataSpec.httpMethodString, dataSpec.position, dataSpec.length)
+            if(comparison!=null && request==null)trial=null
             marker=Marker(if(trial!=null)PlanSConnectionEvents() else null,request);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;failureKind="UNCLASSIFIED";responseRecorded=false
             val profile=trial?.transportProfile?:PlanRProductionProfile.STANDARD
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&

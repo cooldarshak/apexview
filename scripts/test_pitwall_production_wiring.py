@@ -1209,6 +1209,13 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("throw Failure(",comparison)
         self.assertIn("stopAfterAttempt?.let{outcome=it.reason;return}",comparison)
         self.assertIn("PlanVTransportRunPolicy.thermalStop",comparison)
+        self.assertIn("recoverAfterAttempt(attempt)",comparison)
+        self.assertNotIn('outcome="PENDING_PREVIOUS_PROVIDER_READERS"',comparison)
+        self.assertIn("attempt.seal()",comparison)
+        self.assertIn('attempt.startWarmSource()',comparison)
+        transport=contents("app/src/main/java/app/apexview/PlanRMediaTransport.kt")
+        self.assertIn("issueIfCurrent(session.epoch",transport)
+        self.assertIn("allowRetainedDiagnosticFailure=true",comparison)
         handoff=handoff.split("// The old source (including a replaced composed scene)",1)[1]
         prepare=handoff.index("session.prepareHandoffAt(predictedTarget, retainForDecoder = true)")
         observed=handoff.index("var observed = programmeClockFeed.player.currentPosition")

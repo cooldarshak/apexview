@@ -4586,6 +4586,10 @@ class AppState(
         // HLS is only a candidate. A fresh actual finite rejection may avoid
         // repeating discovery for the same owners, never bypass media proof.
         if (!sourcePlan.mayContainClearArchive || knownRolling) {
+            if(diagnosticAnchorMs!=null && PlanRProduction.current?.comparison!=null){
+                PlanRProduction.current?.failTransportPreparation()
+                return
+            }
             if (bakedQualityReplacement) {
                 singleDecoderFailure = "The selected quality has no authorized clear archive for baked Cast."
                 message = singleDecoderFailure
@@ -4609,6 +4613,7 @@ class AppState(
         val programmeClockTile = retainedRollingAudio ?: host
         val programmeClockFeed = programmeClockTile.feed
         val retainingPreviousScene = replacingActiveScene || retainingRollingForClear
+        val fixedDiagnosticTrial=PlanRProduction.current?.takeIf{diagnosticAnchorMs!=null && it.comparison!=null}
         val strictStartupTrial=PlanRProduction.current?.takeIf{
             PlanRBenchmarkRequest.automaticProfileComparison&&it.transportProfile==PlanRProductionProfile.RUST_HTTP3
         }
@@ -5105,7 +5110,10 @@ class AppState(
                     kotlinx.coroutines.delay(500L)
                 }
             } catch (backend: app.apexview.tiled.ArchiveVodBackendRequired) {
-                if (bakedQualityReplacement) {
+                if(fixedDiagnosticTrial!=null){
+                    fixedDiagnosticTrial.failTransportPreparation()
+                    singleDecoderFailure="Transport candidate changed the validated replay route"
+                }else if (bakedQualityReplacement) {
                     singleDecoderFailure = if (backend is app.apexview.tiled.GrowingArchiveBackendRequired)
                         "The selected feed is still live or finalizing; the existing Cast stream is unchanged."
                     else "The selected quality cannot use the authorized clear baked Cast route."
@@ -5148,7 +5156,11 @@ class AppState(
                 // Strict HTTP/3 cannot silently switch transport. A failed
                 // experiment on a retained scene restores STANDARD promptly
                 // rather than retrying the same unavailable QUIC path for 60s.
-                if(diagnosticAnchorMs!=null)retryableFailure=false
+                if(diagnosticAnchorMs!=null){
+                    retryableFailure=false
+                    if(fixedDiagnosticTrial!=null && PlanRProduction.current===fixedDiagnosticTrial)
+                        fixedDiagnosticTrial.failTransportPreparation()
+                }
                 if(failedAt=="PREFLIGHT"&&retainingPreviousScene&&!clearHandoff.decoderReleaseStarted&&
                     strictStartupTrial!=null&&PlanRProduction.current===strictStartupTrial&&
                     strictStartupTrial.failStrictHttp3Startup(failure.orEmpty())){
@@ -10822,12 +10834,12 @@ class AppState(
         }, atlas, scene, owner?.sceneCodecCorrelation?.atlasFence?.submittedGeneration(), composed)
     }
 
-    internal fun planRScenarioPlaybackReady(expectedCount:Int):Boolean {
+    internal fun planRScenarioPlaybackReady(expectedCount:Int,allowRetainedDiagnosticFailure:Boolean=false):Boolean {
         val owner=benchmarkPlaybackOwner?:return false
         val atlas = installedAtlasFor(owner)
         if (expectedCount > 1 && (atlas == null ||
                 owner.sceneCodecCorrelation.atlasFence.submittedGeneration() != atlas.generation)) return false
-        return !busy&&!planRPreparationActive&&!benchmarkSeekPending&&singleDecoderFailure==null&&
+        return !busy&&!planRPreparationActive&&!benchmarkSeekPending&&(singleDecoderFailure==null||allowRetainedDiagnosticFailure)&&
             planRScenarioLayoutReady&&tiles.size==expectedCount&&observedActiveVideoDecoders==1&&
             owner.hasRenderedFirstFrame&&owner.player.isPlaying&&
             (expectedCount==1||singleDecoderSceneActive||protectedRollingSceneActive)&&

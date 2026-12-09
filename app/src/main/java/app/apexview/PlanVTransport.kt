@@ -62,6 +62,15 @@ internal class PlanVTransportAttempt(
 ) {
     enum class Phase { SETUP, COLD_START, WARM_START, STEADY, DRAIN }
     @Volatile var phase = Phase.SETUP
+    @Volatile var sourceEpoch=0L
+        private set
+    private var sealed=false
+    @Synchronized fun startWarmSource(){sourceEpoch++;phase=Phase.WARM_START}
+    @Synchronized fun seal(){sealed=true;phase=Phase.DRAIN}
+    @Synchronized fun acceptsSource(epoch:Long)=!sealed && epoch==sourceEpoch
+    @Synchronized fun phaseForSource(epoch:Long)=phase.takeIf{acceptsSource(epoch)}
+    @Synchronized fun issueIfCurrent(epoch:Long,now:Long,uri:String,filename:String?,method:String,position:Long,length:Long):Request? =
+        if(acceptsSource(epoch))issue(now,uri,filename,method,position,length) else null
     @Volatile var providerVersion: String? = null
     data class Request(
         val sequence: Long, val phase: Phase, val issuedNs: Long, val resource: String, val kind: String,

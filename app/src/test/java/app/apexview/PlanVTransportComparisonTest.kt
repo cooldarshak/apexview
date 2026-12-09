@@ -178,4 +178,50 @@ class PlanVTransportComparisonTest {
         assertEquals("UNMATCHED_THERMAL_STATE",verdict(row(cfg.reference,0,true),row(cfg.candidate!!,0,false)))
         assertEquals("MATCHED",verdict(row(cfg.reference,1,false),row(cfg.candidate!!,1,false)))
     }
+    @Test fun warmEpochAndSealRejectStaleSourcesWithoutLosingExistingCloses(){
+        val a=PlanVTransportAttempt(0,PlanVTransportArm.OKHTTP_H2,0,42,"salt",AtomicLong())
+        a.phase=PlanVTransportAttempt.Phase.COLD_START
+        val cold=checkNotNull(a.issueIfCurrent(0,1,"https://example.invalid/c","c.m4s","GET",0,10))
+        a.startWarmSource()
+        assertNull(a.issueIfCurrent(0,2,"https://example.invalid/old","old.m4s","GET",0,10))
+        val warm=checkNotNull(a.issueIfCurrent(1,3,"https://example.invalid/w","w.m4s","GET",0,10))
+        a.seal()
+        assertNull(a.issueIfCurrent(1,4,"https://example.invalid/new","new.m4s","GET",0,10))
+        assertEquals(2L,a.unfinished())
+        a.finish(cold,"h2",10,200,"COMPLETE",10,5)
+        a.finish(warm,"h2",10,200,"COMPLETE",10,6)
+        assertEquals(0L,a.unfinished())
+        val phases=a.snapshot().getJSONObject("phases")
+        assertEquals(1L,phases.getJSONObject("COLD_START").getLong("issued"))
+        assertEquals(1L,phases.getJSONObject("WARM_START").getLong("issued"))
+        assertEquals(0L,phases.getJSONObject("DRAIN").getLong("issued"))
+    }
+
+    @Test fun recoveryReplacesReaderOwnerInsteadOfDeadlockingBeforeReplacement(){
+        val keep=PlanVTransportRunPolicy.Recovery.KEEP
+        val wait=PlanVTransportRunPolicy.Recovery.WAIT
+        val rebuild=PlanVTransportRunPolicy.Recovery.REBUILD
+        assertEquals(keep,PlanVTransportRunPolicy.recovery(true,false,0))
+        assertEquals(rebuild,PlanVTransportRunPolicy.recovery(true,false,1))
+        assertEquals(wait,PlanVTransportRunPolicy.recovery(false,true,1))
+        assertEquals(rebuild,PlanVTransportRunPolicy.recovery(false,false,0))
+        assertEquals(rebuild,PlanVTransportRunPolicy.recovery(true,false,0,true))
+        assertTrue(PlanVTransportConfig(bothPipelines=true,quick=true).recoveryStartupMs>35_000)
+    }
+    @Test fun realSourceSessionOwnershipDoesNotFollowNewPhaseOrTrial(){
+        val attempt=PlanVTransportAttempt(0,PlanVTransportArm.OKHTTP_H2,0,42,"salt",AtomicLong())
+        try {
+            val trial=PlanRProduction.compare(PlanRProductionProfile.STANDARD,attempt)
+            val cold=PlanRMediaTransport.SourceSession()
+            assertSame(trial,cold.trial())
+            attempt.startWarmSource()
+            val warm=PlanRMediaTransport.SourceSession()
+            assertNull(cold.trial())
+            assertSame(trial,warm.trial())
+            attempt.seal()
+            assertNull(warm.trial())
+            PlanRProduction.reset()
+            assertNull(cold.trial())
+        }finally{PlanRProduction.reset()}
+    }
 }

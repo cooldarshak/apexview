@@ -29,7 +29,8 @@ internal data class PlanVTransportConfig(
     val steadyMs = if(quick) 20_000L else 60_000L
     val startupMs = if(quick) 35_000L else 60_000L
     val motionMs = if(quick) 3_000L else 5_000L
-    val recoveryWaitMs = if(quick) 10_000L else 15_000L
+    val recoveryWaitMs = if(quick) 20_000L else 30_000L
+    val recoveryStartupMs = 65_000L
     val chunkMs = if(quick) 28L*60_000L else 20L*60_000L
     val pipelines = if (bothPipelines) listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.PROGRESSIVE_NATIVE) else listOf(pipeline)
     val totalAttempts = blocks * arms.size * pipelines.size
@@ -69,6 +70,12 @@ internal object PlanVTransportRunPolicy {
     fun advanceAfterIssue(stop:Boolean,reason:String,bytes:Long,limit:Long):Boolean =
         !stop || (reason=="CHUNK_BUDGET_REACHED" && bytes>=limit)
 
+    enum class Recovery { KEEP, WAIT, REBUILD }
+    fun recovery(ready:Boolean,preparing:Boolean,pendingReaders:Long,forceStandard:Boolean=false):Recovery = when {
+        preparing -> Recovery.WAIT
+        ready && pendingReaders==0L && !forceStandard -> Recovery.KEEP
+        else -> Recovery.REBUILD
+    }
     fun thermalStop(initial:Int,current:Int,quick:Boolean,severe:Int=PowerManager.THERMAL_STATUS_SEVERE):String? = when {
         current>=severe || initial>=severe -> "THERMAL_SEVERE"
         current<0 || initial<0 -> "THERMAL_UNAVAILABLE"
@@ -111,6 +118,8 @@ internal object PlanVTransportComparison {
                     status:(String)->Unit, save:(Context,Long,JSONObject,String)->Unit) {
         val context=view.context.applicationContext
         val original=app.castFramePositionMs
+        val replayDuration=app.benchmarkPlaybackOwner?.archiveSceneSession?.durationUs?.div(1000L)
+            ?: app.durationMs
         val inputs=configuration(app)
         val network=PlanSProgressiveNetwork.observe(context)
         val cm=context.getSystemService(android.net.ConnectivityManager::class.java)
@@ -136,7 +145,7 @@ internal object PlanVTransportComparison {
                 ?.takeIf { it.optString("fingerprint")==fingerprint && !it.optBoolean("allAttempted") }
                 ?: JSONObject().put("fingerprint",fingerprint).put("run",System.currentTimeMillis())
                     .put("seed",java.security.SecureRandom().nextLong()).put("salt",UUID.randomUUID().toString())
-                    .put("anchor",minOf(3_600_000L,(app.durationMs-90_000L).coerceAtLeast(0L)))
+                    .put("anchor",minOf(3_600_000L,(replayDuration-90_000L).coerceAtLeast(0L)))
                     .put("cursor",0).put("summaries",JSONArray())
         }
         val id=checkpoint.getLong("run")
@@ -192,7 +201,7 @@ internal object PlanVTransportComparison {
                 delay(40)
             }
         }
-        suspend fun restart(target:Long): Stage {
+        suspend fun restart(target:Long,startupMs:Long=config.startupMs,stage:String="CANDIDATE_STARTUP"): Stage {
             guard()?.let{return Stage(issue=it)}
             val owner=app.benchmarkPlaybackOwner ?: return failed("NO_INITIAL_OWNER")
             val serial=owner.planRFirstFrameSerial
@@ -203,7 +212,7 @@ internal object PlanVTransportComparison {
             ownsPlayback=true
             lastSeekDispatch=app.benchmarkSeekDispatch
             if(app.benchmarkSeekTargetMs!=target)return failed("ANCHOR_DISPATCH_MISMATCH")
-            val startupIssue=await(config.startupMs,"CANDIDATE_STARTUP",failure={
+            val startupIssue=await(startupMs,stage,failure={
                 val active=app.benchmarkPlaybackOwner
                 val trial=PlanRProduction.current
                 if (!app.planRPreparationActive && (trial?.terminalStartupFailure!=null || active?.player?.playerError!=null))
@@ -232,6 +241,34 @@ internal object PlanVTransportComparison {
             return Stage(value=JSONObject().put("cacheUseDelta",deltas).put("dispatchAtMs",dispatch).put("codecFirstFrameMs",codecMs)
                 .put("advancingCodecObservedMs",time()-dispatch).put("geometry",app.planSVisualEvidence().verdict.name)
                 .put("output",output).put("physicalCorrectMovingPictureMs",JSONObject.NULL))
+        }
+
+        fun incumbentReady()=app.planRScenarioPlaybackReady(app.tiles.size,allowRetainedDiagnosticFailure=true)
+        suspend fun recoverAfterAttempt(attempt:PlanVTransportAttempt):Issue? {
+            // A reader may be held by Media3 until the host is replaced; waiting for
+            // it before replacing the owner can deadlock the campaign. No new trial
+            // is admitted until ordinary recovery and reader retirement complete.
+            val grace=time()+config.recoveryWaitMs
+            while(time()<grace && (!incumbentReady() || app.planRPreparationActive)){
+                guard()?.let{return it}
+                delay(100)
+            }
+            val action=PlanVTransportRunPolicy.recovery(incumbentReady(),app.planRPreparationActive,attempt.unfinished(),!config.quick)
+            when(action){
+                PlanVTransportRunPolicy.Recovery.KEEP -> return null
+                PlanVTransportRunPolicy.Recovery.WAIT -> return Issue("RECOVERY_PREPARATION_STILL_ACTIVE",true)
+                PlanVTransportRunPolicy.Recovery.REBUILD -> {
+                    status("Media transports · recovering standard replay")
+                    restart(anchor,config.recoveryStartupMs,"RECOVERY_STARTUP").issue?.let{return Issue("RECOVERY_"+it.reason,true)}
+                    val end=time()+10_000L
+                    while(attempt.unfinished()>0 && time()<end){
+                        guard()?.let{return it}
+                        delay(50)
+                    }
+                    if(attempt.unfinished()>0)return Issue("RECOVERY_READER_RETIREMENT_UNVERIFIED",true)
+                    return null
+                }
+            }
         }
 
         suspend fun checkpointAttempt(index:Int, pipeline:PlanRProductionProfile, row:JSONObject, summary:JSONObject, advance:Boolean) {
@@ -301,7 +338,8 @@ internal object PlanVTransportComparison {
                     if(configuration(app)!=inputs){recordIssue(Issue("WORKLOAD_CHANGED",true));return@attemptWork}
                     val coldRoute=route(app)
                     if(coldRoute==null){recordIssue(Issue("UNVERIFIED_SOURCE_ROUTE"));return@attemptWork}
-                    attempt.phase=PlanVTransportAttempt.Phase.WARM_START
+                    attempt.startWarmSource()
+                    row.put("unfinishedAtWarmStart",attempt.unfinished())
                     val warm=restart(anchor)
                     warm.issue?.let{recordIssue(it);return@attemptWork}
                     row.put("warm",warm.value)
@@ -312,7 +350,6 @@ internal object PlanVTransportComparison {
                     val steady=checkNotNull(measured.value)
                     row.put("steady",steady)
                     summary.put("route",coldRoute).put("result","OBSERVED")
-                    attempt.phase=PlanVTransportAttempt.Phase.DRAIN
                     summary.put("coldMotionMs",row.getJSONObject("cold").getLong("advancingCodecObservedMs"))
                         .put("warmMotionMs",row.getJSONObject("warm").getLong("advancingCodecObservedMs"))
                         .put("steadyPssKiB",steady.getInt("pssEndKiB"))
@@ -325,15 +362,16 @@ internal object PlanVTransportComparison {
                 catch(c:CancellationException){advance=false;summary.put("result","CANCELLED");throw c}
                 catch(e:Exception){summary.put("result","FAILED_${e.javaClass.simpleName}")}
                 finally {
-                    attempt.phase=PlanVTransportAttempt.Phase.DRAIN
+                    attempt.seal()
                     val cellThermalEnd=observeThermal()
                     summary.put("thermalStart",cellThermalStart).put("thermalEnd",cellThermalEnd)
                         .put("thermalMax",cellThermalMax).put("thermalChanged",cellThermalChanged)
                     PlanRProduction.reset()
                     withContext(NonCancellable+Dispatchers.IO){
-                        val end=time()+10_000
+                        val end=time()+2_000
                         while(attempt.unfinished()>0 && time()<end)delay(25)
                         row.put("unfinishedAtSeal",attempt.unfinished())
+                        summary.put("unfinishedAtSeal",attempt.unfinished())
                         row.put("transportCounters",trial.snapshot())
                         PlanRMediaTransport.retireComparison()
                         val evidence=attempt.snapshot()
@@ -359,19 +397,8 @@ internal object PlanVTransportComparison {
                     checkpointAttempt(index,pipeline,row,summary,advance)
                 }
                 stopAfterAttempt?.let{outcome=it.reason;return}
-                if (attempt.unfinished()>0){outcome="PENDING_PREVIOUS_PROVIDER_READERS";break@campaign}
                 if(index+1<total){
-                    // A failed candidate cannot leave an errored/retiring source as the next arm's incumbent.
-                    val deadline=time()+config.recoveryWaitMs
-                    while(app.planRPreparationActive && time()<deadline){guard()?.let{outcome=it.reason;return};delay(50)}
-                    if(app.planRPreparationActive){outcome="RECOVERY_PENDING";break@campaign}
-                    // A successful candidate is itself the incumbent for the
-                    // next cold trial; the new trial creates a fresh provider
-                    // and media session at the fixed anchor. Only restore a
-                    // failed/non-ready owner before advancing.
-                    if(!config.quick || !app.planRScenarioPlaybackReady(app.tiles.size)){
-                        restart(anchor).issue?.let{outcome=it.reason;return}
-                    }
+                    recoverAfterAttempt(attempt)?.let{outcome=it.reason;return}
                 }
             }
         }catch(c:CancellationException){outcome="CANCELLED";throw c}
@@ -386,15 +413,15 @@ internal object PlanVTransportComparison {
                 fun mayRestore() = ownsPlayback && stillOwnsPlayback() && configuration(app)==inputs &&
                     PlanSProgressiveNetwork.observe(context)==network &&
                     (power?.currentThermalStatus ?: -1) in 0 until PowerManager.THERMAL_STATUS_SEVERE
-                val waitUntil=time()+15_000
-                while(app.planRPreparationActive && time()<waitUntil && mayRestore())delay(100)
+                val waitUntil=time()+20_000
+                while((app.planRPreparationActive || !incumbentReady()) && time()<waitUntil && mayRestore())delay(100)
                 val previousHost=app.planRHostGeneration
                 val previousFrame=app.benchmarkPlaybackOwner?.planRFirstFrameSerial ?: -1
                 val dispatched=time()
                 if(mayRestore() && !app.planRPreparationActive && app.restartPlanRPlayback(original,fixedTransportAnchor=true)){
-                    val deadline=dispatched+15_000
+                    val deadline=minOf(dispatched+60_000L,started+config.chunkMs+90_000L)
                     lastSeekDispatch=app.benchmarkSeekDispatch
-                    while(stillOwnsPlayback() && configuration(app)==inputs && time()<deadline){
+                    while(mayRestore() && time()<deadline){
                         val active=app.benchmarkPlaybackOwner
                         val newOwner=if(singleFeed)(active?.planRFirstFrameSerial ?: -1)>previousFrame else app.planRHostGeneration>previousHost
                         if(newOwner && active!=null && active.planRFirstFrameAtMs>=dispatched &&
@@ -403,6 +430,12 @@ internal object PlanVTransportComparison {
                         }
                         delay(50)
                     }
+                }
+                if(!restored && restorationFailure==null)restorationFailure=when {
+                    !ownsPlayback -> "NO_RESTART_DISPATCHED"
+                    !mayRestore() -> "OWNERSHIP_NETWORK_OR_THERMAL_CHANGED"
+                    app.planRPreparationActive -> "PREPARATION_STILL_ACTIVE"
+                    else -> "RESTORE_READINESS_UNVERIFIED"
                 }
                 }catch(error:Exception){
                     restorationFailure=error.javaClass.simpleName

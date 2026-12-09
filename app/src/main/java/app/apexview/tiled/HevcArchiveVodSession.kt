@@ -50,7 +50,12 @@ internal class HevcArchiveVodSession(
     private val requireNativeOutput: Boolean = false,
     private val preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null,
 ) : AutoCloseable {
-    private val transportAttempt = app.apexview.PlanRProduction.current?.comparison
+    private val transportOwner = app.apexview.PlanRProduction.current
+    private val transportAttempt = transportOwner?.comparison
+    private val transportEpoch = transportAttempt?.sourceEpoch ?: 0L
+    private fun activeDiagnosticTrial() = app.apexview.PlanRProduction.current?.takeIf {
+        if(it.comparison==null)transportAttempt==null else it===transportOwner && it.comparison.acceptsSource(transportEpoch)
+    }
     class Input(val label: String, val playlist: HlsMediaPlaylist, val format: Format?,
                 val initialization: ByteArray, val report: CmafBoxInspector.Report,
                 val initializationMap: HlsMediaPlaylist.Segment)
@@ -1026,7 +1031,7 @@ internal class HevcArchiveVodSession(
         }
         if(localProgressivePoison==(number to epoch))
             throw ArchiveVodMediaException("Progressive generation requires fresh preparation",false)
-        val diagnosticRun=app.apexview.PlanRProduction.current?.let{app.apexview.PlanSProgressiveDiagnostics.forTrial(it.id)}
+        val diagnosticRun=activeDiagnosticTrial()?.let{app.apexview.PlanSProgressiveDiagnostics.forTrial(it.id)}
         val faultScope=app.apexview.PlanSProgressiveFault.Scope(atlasDiagnosticSession,number,epoch)
         val evidence=if(preflight || diagnosticRun!=null || app.apexview.DiagnosticLogs.recording)
             ProgressiveGroupFrameEvidence(
@@ -1279,7 +1284,7 @@ internal class HevcArchiveVodSession(
         val batches = mutableListOf<List<ByteArray>>()
         val preparedInputs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed?>()
         val sourceOwner = Any()
-        val planRTrial=app.apexview.PlanRProduction.current
+        val planRTrial=activeDiagnosticTrial()
         var networkCapture:ProgressiveNetworkCapture?=null
         var streamedResult:ProgressiveNetworkCapture.Result?=null
         try {
@@ -1779,8 +1784,8 @@ internal class HevcArchiveVodSession(
                                    val inspectMs:Long,val prepared:HevcClearCmafGridComposer.PreparedFeed?=null)
     private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any,
                       prepareReference:Boolean=false,networkCapture:ProgressiveNetworkCapture?=null): List<FetchedFeed> {
-        val planRTrial=app.apexview.PlanRProduction.current
-        val transportPhase=transportAttempt?.phase
+        val planRTrial=activeDiagnosticTrial()
+        val transportPhase=planRTrial?.comparison?.phaseForSource(transportEpoch)
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
         val retained = mutableListOf<ByteArray>()
         val retainedProofs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed>()
@@ -2095,7 +2100,7 @@ internal class HevcArchiveVodSession(
                         ?: throw IOException("Unknown archive resource")
                     val epoch = session.captureLocalDeliveryEpoch()
                     val production = session.productionEpoch
-                    val fault = app.apexview.PlanRProduction.current?.let {
+                    val fault = session.activeDiagnosticTrial()?.let {
                         app.apexview.PlanSProgressiveDiagnostics.forTrial(it.id)?.segmentOpen
                     }
                     if (fault != null && fault.isArmed()) {

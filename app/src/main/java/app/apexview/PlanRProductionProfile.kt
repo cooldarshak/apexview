@@ -57,6 +57,9 @@ internal object PlanRProduction {
         val transportProfile get() = comparison?.arm?.profile ?: profile
         @Volatile var terminalStartupFailure:String?=null
             private set
+        fun failTransportPreparation(){
+            if(comparison!=null && terminalStartupFailure==null)terminalStartupFailure="Transport candidate preparation failed"
+        }
         fun failStrictHttp3Startup(reason:String):Boolean{
             if(transportProfile!=PlanRProductionProfile.RUST_HTTP3||
                 reason !in setOf("Native media transport unavailable","Native media timeout"))return false
