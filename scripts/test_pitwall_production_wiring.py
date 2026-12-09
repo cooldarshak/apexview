@@ -15,6 +15,35 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_catalogue_reads_are_capped_and_disconnected_by_caller_cancellation(self):
+        api=contents("app/src/main/java/app/apexview/F1TvApi.kt")
+        self.assertIn("private val openConnection: (URL) -> HttpURLConnection",api)
+        self.assertIn("CoroutineStart.UNDISPATCHED",api)
+        self.assertIn("fun disconnectOwned()",api)
+        self.assertIn("try { awaitCancellation() } finally { disconnectOwned() }",api)
+        self.assertIn("retirement.cancel()",api)
+        self.assertIn("retirement.cancel()\n            disconnectOwned()",api)
+        self.assertIn("currentCoroutineContext().ensureActive()",api)
+        self.assertIn("declared > MAX_RESPONSE_BYTES",api)
+        self.assertIn("count > MAX_RESPONSE_BYTES - out.size()",api)
+        self.assertNotIn("readText()",api)
+        fault=contents("app/src/test/java/app/apexview/F1TvApiConnectionOwnershipTest.kt")
+        for case in ("cancellingOwningCoroutineDisconnectsTheBlockingRequest",
+                     "declaredOversizeBodyIsRejectedBeforeReadingAndConnectionCloses",
+                     "unknownLengthBodyStillStopsAtExactResponseCap"):
+            self.assertIn(case,fault)
+
+    def test_optional_playback_trim_keeps_cast_and_new_owner_generations(self):
+        activity=contents("app/src/main/java/app/apexview/MainActivity.kt")
+        start=activity.split("override fun onStart()",1)[1].split("override fun onStop()",1)[0]
+        trim=activity.split("private fun trimOptionalPlaybackMemory()",1)[1].split("override fun onTrimMemory",1)[0]
+        memory=activity.split("override fun onTrimMemory",1)[1].split("/** Back in front",1)[0]
+        self.assertIn("optionalTrimGeneration++",start)
+        self.assertIn("if (!::app.isInitialized || app.retainForCast()) return",trim)
+        self.assertLess(trim.index("generation != optionalTrimGeneration"),trim.index("Media3MemoryOwners.trimUnused()"))
+        self.assertIn("idle && generation == optionalTrimGeneration",trim)
+        self.assertIn("if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)",memory)
+
     def test_local_progressive_delivery_is_generation_fenced_and_native_packaged(self):
         base = "app/src/main/java/app/apexview/tiled/"
         stream = contents(base + "ProgressiveCmafLocalRead.kt")
@@ -818,7 +847,8 @@ class ProductionWiringTests(unittest.TestCase):
         remove=state.split("fun remove(tile: Tile)",1)[1].split("fun stopAll()",1)[0]
         self.assertIn("if(tile !in tiles)return",remove)
         self.assertIn("canStageDirectSurvivor(survivor)",remove)
-        self.assertIn("applyPickedFeedBatch(tile.contentId, listOf(tile), emptyList(), fromStart = false)",remove)
+        self.assertIn("traceSelection(tile.contentId",remove)
+        self.assertIn("applyPickedFeedBatch(tile.contentId, listOf(tile), emptyList(), fromStart = false, actionTrace = actionTrace)",remove)
         admissible=state.split("private fun canStageDirectSurvivor(",1)[1].split("private fun presentedSurvivor(",1)[0]
         self.assertIn("observedActiveVideoDecoders == 1",admissible)
         self.assertIn("host.hasRenderedFirstFrame",admissible)
@@ -841,7 +871,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("remaining.channel==channel&&!castingActive&&!castBusy&&!castPlaybackHandedOff",remove)
         self.assertLess(remove.index("if (stillSingle()) {"),remove.index("sessions.remove(remaining.contentId)"))
         self.assertIn("if (it !== directPreview", add)
-        self.assertIn("if (preparingSingle) feed.player.playWhenReady = false", add)
+        self.assertIn("deferClearOrdinaryPrepare=deferOrdinaryClearSource(keepFiniteHost,stream)",add)
+        self.assertIn("feed.playerOrNull?.playWhenReady=false",add)
         switch = state.split("fun switchFeed(", 1)[1].split("fun chooseLayout(", 1)[0]
         self.assertIn("if (singleDecoderSceneActive || protectedRollingSceneActive)", switch)
         self.assertIn("if (clock.isCurrentMediaItemLive)", switch)
@@ -960,9 +991,10 @@ class ProductionWiringTests(unittest.TestCase):
         state = contents("app/src/main/java/app/apexview/AppState.kt")
         picker = state.split("fun watchPicked(",1)[1].split("fun applyPickedFeedBatch(",1)[0]
         self.assertNotIn("while (freed.isNotEmpty()", picker)
-        self.assertIn("applyPickedFeedBatch(sheet.contentId, freed, adds, fromStart)", picker)
+        self.assertIn("traceSelection(sheet.contentId",picker)
+        self.assertIn("applyPickedFeedBatch(sheet.contentId, freed, adds, fromStart, actionTrace)", picker)
         batch = state.split("fun applyPickedFeedBatch(",1)[1].split("private fun startArchiveSingleDecoderComposition(",1)[0]
-        self.assertEqual(batch.count("task("),1)
+        self.assertEqual(batch.count("taskWithJob("),1)
         self.assertEqual(batch.count("startArchiveSingleDecoderComposition("),1)
         self.assertLess(batch.index("offers[channel] = stream"),batch.index("stopProtectedCompositionPresentation("))
         self.assertLess(batch.index('if(!ready)throw IOException("Replacement timelines are not ready; previous playback retained")'),batch.index("stopProtectedCompositionPresentation("))
@@ -1101,7 +1133,8 @@ class ProductionWiringTests(unittest.TestCase):
         prefix="app/src/main/java/app/apexview/"
         state=contents(prefix+"AppState.kt")
         scenario=state.split("internal fun planRScenarioAdmission(",1)[1].split("internal val planRPreparationActive",1)[0]
-        self.assertIn("applyPickedFeedBatch(contentId,freed,adds,false)",scenario)
+        self.assertIn("traceSelection(contentId,channels,\"SCRIPTED_SELECTION\")",scenario)
+        self.assertIn("applyPickedFeedBatch(contentId,freed,adds,false,actionTrace)",scenario)
         self.assertIn("observedActiveVideoDecoders==1",scenario)
         self.assertIn("if(freed.any{it.audible})return false",scenario)
         self.assertNotIn("prefs.edit()",scenario)

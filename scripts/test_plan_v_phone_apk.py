@@ -1,4 +1,5 @@
 import unittest
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -8,6 +9,43 @@ import plan_v_phone_instrumentation as instrumentation
 
 
 class PlanVPhoneApkTest(unittest.TestCase):
+    def test_candidate_timing_receipt_binds_source_runner_and_preupload_scope(self):
+        identity={"GITHUB_SHA":"a"*40,"GITHUB_RUN_ID":"41","GITHUB_RUN_ATTEMPT":"2",
+                  "RUNNER_NAME":"runner-7","RUNNER_OS":"Linux","RUNNER_ARCH":"X64",
+                  "RUNNER_TEMP":"/tmp/runner-7"}
+        with TemporaryDirectory() as tmp:
+            started=v.timing_start(Path(tmp)/"start.json",identity,lambda:100,"start")
+        proof={"sourceSha":identity["GITHUB_SHA"]}
+        receipt=v.seal_timing(proof,started,identity,
+                              lambda:100+v.MAX_CANDIDATE_DURATION_NS-1,"finish")
+        self.assertEqual(v.TIMING_SCOPE,receipt["scope"])
+        self.assertEqual(list(v.TIMING_EXCLUDED),receipt["excluded"])
+        self.assertEqual("MEASURED_CANDIDATE_RUNNER_SCOPE_NOT_FULL_WORKFLOW_TIME",receipt["qualification"])
+        self.assertEqual(v.MAX_CANDIDATE_DURATION_NS-1,receipt["durationNs"])
+
+        for changed in (dict(identity,GITHUB_SHA="b"*40),dict(identity,RUNNER_NAME="other-runner")):
+            with self.assertRaisesRegex(ValueError,"identity changed"):
+                v.seal_timing(proof,started,changed,lambda:200,"finish")
+        with self.assertRaisesRegex(ValueError,"exceeded 20 minutes"):
+            v.seal_timing(proof,started,identity,
+                          lambda:100+v.MAX_CANDIDATE_DURATION_NS+1,"finish")
+        with self.assertRaisesRegex(ValueError,"clock interval"):
+            v.seal_timing(proof,started,identity,lambda:99,"finish")
+
+    def test_timing_finalizer_appends_receipt_to_uploaded_candidate_manifest(self):
+        identity={"GITHUB_SHA":"c"*40,"GITHUB_RUN_ID":"52","GITHUB_RUN_ATTEMPT":"1",
+                  "RUNNER_NAME":"runner-9","RUNNER_OS":"Linux","RUNNER_ARCH":"X64",
+                  "RUNNER_TEMP":"/tmp/runner-9"}
+        with TemporaryDirectory() as tmp, patch.dict(os.environ,{"GITHUB_STEP_SUMMARY":""}):
+            root=Path(tmp)/"candidate";root.mkdir()
+            output=Path(tmp)/"upload";start=Path(tmp)/"start.json"
+            v.ci.dump(root/"candidate.json",{"sourceSha":identity["GITHUB_SHA"],"qualification":"CANDIDATE"})
+            v.timing_start(start,identity,lambda:1,"start")
+            receipt=v.timing_finish(root,output,start,identity,lambda:1000001,"finish")
+            uploaded=v.ci.read(output/"candidate.json")
+            self.assertEqual(receipt,uploaded["timingReceipt"])
+            self.assertTrue((root/"candidate.json").is_file())
+
     def test_named_instrumentation_manifest_requires_each_exact_status_once(self):
         selected=instrumentation.cases()
         self.assertEqual(20,len(selected))
@@ -79,6 +117,10 @@ class PlanVPhoneApkTest(unittest.TestCase):
         self.assertIn("-t armeabi-v7a -t arm64-v8a -t x86 -t x86_64", new)
         self.assertIn("needs: [plan_v_native, plan_v_host_regression, plan_v_inputs]", new)
         self.assertIn("inputs.plan_i_phase == 'plan-v-phone-apk'", new)
+        self.assertIn("F1TvApiConnectionOwnershipTest", new)
+        self.assertIn("app.apexview.F1TvApiConnectionOwnershipTest", v.REQUIRED_CLASSES)
+        self.assertIn("CatalogueGenerationOwnerTest", new)
+        self.assertIn("app.apexview.CatalogueGenerationOwnerTest", v.REQUIRED_CLASSES)
         self.assertNotIn("plan_t_phone_apk.py prepare", new)
         self.assertLess(new.index("scripts/plan_v_phone_instrumentation.sh"),new.index("pitwall-plan-u-v-phone-candidate-NOT-RELEASE"))
         instrument = (root / "scripts/plan_v_phone_instrumentation.sh").read_text()
@@ -89,3 +131,13 @@ class PlanVPhoneApkTest(unittest.TestCase):
         self.assertIn("SurfaceDecoderSceneInstrumentationTest", manifest)
         self.assertIn("NativePlanVTimingAndroidTest", manifest)
         self.assertIn("phone-apk-identities.sha256", instrument)
+
+    def test_candidate_runner_timing_is_sealed_before_upload_with_narrow_scope(self):
+        workflow=(Path(__file__).resolve().parents[1]/v.ci.WORKFLOW).read_text()
+        job=workflow.split("\n  plan_v_phone:\n",1)[1]
+        self.assertIn("timeout-minutes: 20",job)
+        self.assertLess(job.index("scripts/plan_v_phone_apk.py timing-start"),job.index("actions/download-artifact@v4"))
+        self.assertLess(job.index("scripts/plan_v_phone_apk.py verify"),job.index("scripts/plan_v_phone_apk.py timing-finish"))
+        self.assertLess(job.index("scripts/plan_v_phone_apk.py timing-finish"),job.index("actions/upload-artifact@v4"))
+        self.assertIn("artifact upload",v.TIMING_EXCLUDED)
+        self.assertIn("plan_v_inputs",v.TIMING_EXCLUDED)

@@ -7,7 +7,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
+from datetime import datetime, timezone
 
 import ci_resume as ci
 import architecture_g0_stage as stage
@@ -21,6 +23,9 @@ from plan_v_phone_instrumentation import verify as verify_named_instrumentation
 
 RUST_ROOT = "native/architecture-g"
 RUST_LIB = "libpitwall_g0.so"
+MAX_CANDIDATE_DURATION_NS = 20 * 60 * 1_000_000_000
+TIMING_SCOPE = "candidate runner steps after checkout through immediately before timing receipt finalization"
+TIMING_EXCLUDED = ("source checkout", "plan_v_native", "plan_v_host_regression", "plan_v_inputs", "artifact upload")
 SWAPPY_INPUTS = ("app/src/main/cpp/hud", "app/src/hudSwappyProof", "app/src/main/jniLibs",
                  "app/build.gradle.kts", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle",
                  "scripts/stage_hud_swappy_jni.py")
@@ -37,6 +42,8 @@ REQUIRED_CLASSES = {
     "app.apexview.scene.ClearSceneOwnerReusePolicyTest", "app.apexview.scene.SceneAtlasFrameFenceTest",
     "app.apexview.scene.SceneCodecTimestampCorrelationTest", "app.apexview.tiled.NativePlanVGeometryTest",
     "app.apexview.cast.CastSidecarMetadataTest", "app.apexview.cast.BakedCastSegmentQueueTest",
+    "app.apexview.F1TvApiConnectionOwnershipTest",
+    "app.apexview.CatalogueGenerationOwnerTest",
     "app.apexview.tiled.PreparedArchivePlaylistStoreTest", "app.apexview.MediaMemoryAccountingTest",
 }
 
@@ -57,6 +64,67 @@ def unique(root, name):
     paths = list(root.rglob(name))
     require(len(paths) == 1 and paths[0].is_file(), "Missing or ambiguous input: " + name)
     return paths[0]
+
+
+def timing_identity(env):
+    keys = ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "RUNNER_NAME",
+            "RUNNER_OS", "RUNNER_ARCH", "RUNNER_TEMP")
+    require(all(isinstance(env.get(k), str) and env[k] for k in keys), "Missing candidate runner timing identity")
+    require(re.fullmatch(r"[0-9a-f]{40}", env["GITHUB_SHA"]) is not None, "Invalid timing source SHA")
+    return {"sourceSha": env["GITHUB_SHA"], "runId": env["GITHUB_RUN_ID"],
+            "runAttempt": env["GITHUB_RUN_ATTEMPT"],
+            "runner": {"name": env["RUNNER_NAME"], "os": env["RUNNER_OS"],
+                       "arch": env["RUNNER_ARCH"], "temp": str(Path(env["RUNNER_TEMP"]).resolve())}}
+
+
+def timing_start(path, env=None, monotonic_ns=time.monotonic_ns, wall_utc=None):
+    env = os.environ if env is None else env
+    identity = timing_identity(env)
+    receipt = {"schema": 1, **identity, "scope": TIMING_SCOPE,
+               "startedMonotonicNs": monotonic_ns(),
+               "startedAtUtc": wall_utc or datetime.now(timezone.utc).isoformat(),
+               "excluded": list(TIMING_EXCLUDED)}
+    ci.dump(path, receipt)
+    return receipt
+
+
+def seal_timing(proof, started, env=None, monotonic_ns=time.monotonic_ns, wall_utc=None):
+    env = os.environ if env is None else env
+    identity = timing_identity(env)
+    require(started.get("schema") == 1 and started.get("scope") == TIMING_SCOPE and
+            started.get("excluded") == list(TIMING_EXCLUDED), "Invalid candidate timing start receipt")
+    for key, value in identity.items():
+        require(started.get(key) == value, "Candidate timing runner/source identity changed")
+    require(proof.get("sourceSha") == identity["sourceSha"], "Candidate timing source differs from manifest")
+    end_ns = monotonic_ns()
+    start_ns = started.get("startedMonotonicNs")
+    require(isinstance(start_ns, int) and 0 <= start_ns <= end_ns, "Invalid candidate monotonic clock interval")
+    elapsed = end_ns - start_ns
+    require(elapsed <= MAX_CANDIDATE_DURATION_NS, "Candidate runner scope exceeded 20 minutes")
+    return {"schema": 1, **identity, "scope": TIMING_SCOPE,
+            "excluded": list(TIMING_EXCLUDED), "startedAtUtc": started["startedAtUtc"],
+            "finishedAtUtc": wall_utc or datetime.now(timezone.utc).isoformat(),
+            "durationNs": elapsed, "durationMs": elapsed // 1_000_000,
+            "limitMs": MAX_CANDIDATE_DURATION_NS // 1_000_000,
+            "qualification": "MEASURED_CANDIDATE_RUNNER_SCOPE_NOT_FULL_WORKFLOW_TIME"}
+
+
+def timing_finish(root, output, timing_start_path, env=None, monotonic_ns=time.monotonic_ns, wall_utc=None):
+    env = os.environ if env is None else env
+    proof_path = root / "candidate.json"
+    proof = ci.read(proof_path)
+    receipt = seal_timing(proof, ci.read(timing_start_path), env, monotonic_ns, wall_utc)
+    require("timingReceipt" not in proof, "Candidate timing receipt already sealed")
+    proof["timingReceipt"] = receipt
+    ci.dump(proof_path, proof)
+    output.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(proof_path, output / "candidate.json")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with Path(summary).open("a", encoding="utf-8") as stream:
+            stream.write(f"\nCandidate runner scope: {receipt['durationMs']} ms; limit 1200000 ms. "
+                         "Scope excludes checkout, prerequisite jobs, and artifact upload.\n")
+    return receipt
 
 
 def fixture_hash(data):
@@ -340,11 +408,17 @@ def verify(root, native):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "native", "check-native", "retry-native", "retry-inputs", "verify"))
+    parser.add_argument("action", choices=("prepare", "native", "check-native", "retry-native", "retry-inputs", "verify", "timing-start", "timing-finish"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("native", type=Path, nargs="?")
+    parser.add_argument("--timing-start", type=Path)
     args = parser.parse_args()
-    if args.action == "prepare":
+    if args.action == "timing-start":
+        timing_start(args.directory)
+    elif args.action == "timing-finish":
+        require(args.native is not None and args.timing_start is not None, "Timing finish requires output and start receipt paths")
+        timing_finish(args.directory, args.native, args.timing_start)
+    elif args.action == "prepare":
         prepare(args.directory, split_runs(os.environ["BASELINE_RUN"])[0])
     elif args.action.startswith("retry-"):
         retry(args.directory, args.action.removeprefix("retry-"), os.environ["BASELINE_RUN"])

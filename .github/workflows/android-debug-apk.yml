@@ -4525,6 +4525,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Start candidate runner-local timing receipt
+        run: python3 scripts/plan_v_phone_apk.py timing-start "$RUNNER_TEMP/plan-v-phone-timing-start.json"
       - uses: actions/download-artifact@v4
         with:
           name: plan-v-current-native-abi-proof
@@ -4588,7 +4590,7 @@ jobs:
           export PITWALL_BUILT_AT="$(LC_ALL=C date -u '+%b %-d, %H:%M')"
           flags=(--daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --max-workers=4)
           tests=()
-          for name in CastHandoffTest.diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest HudPresentationProbeTest ViewerOutputTest PlanVTransportComparisonTest PlanVOverlayComparisonTest PlanROverlayEvidenceTest OverlayPerformanceProbeTest PlanSProgressiveFaultTest PlanSTransitionEvidenceTest PlanRScenarioScheduleTest PlanRNativeFallbackPolicyTest PlanRProductionProfileTest DriverTimingTest DriverTimingSnapshotOwnershipTest FlagsTest LatestPreferenceSnapshotTest LiveTimingTest MediaMemoryAccountingTest OvertakeEngineTest TowerRegionVisualKeysTest TrackMapControlsTest OverlayPositionSamplerTest cast.BakedCastSegmentQueueTest cast.RelayResourceStoreTest cast.CastSidecarMetadataTest CastTimingProtocolTest scene.BakedSupplementalRevisionsTest scene.ClearSceneOwnerReusePolicyTest scene.SceneAtlasFrameFenceTest scene.SceneCodecTimestampCorrelationTest scene.SceneQuadBufferCacheTest scene.SceneOutputReadinessTest tiled.ArchiveCompositionStartupTest tiled.ArchiveSegmentDeliveryTest tiled.ArchiveDashSegmentSelectorTest tiled.FiniteArchiveMetadataReuseTest tiled.NativePlanVGeometryTest tiled.PreparedArchivePlaylistStoreTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest; do
+          for name in CastHandoffTest.diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest HudPresentationProbeTest ViewerOutputTest PlanVTransportComparisonTest PlanVOverlayComparisonTest PlanROverlayEvidenceTest OverlayPerformanceProbeTest PlanSProgressiveFaultTest PlanSTransitionEvidenceTest PlanRScenarioScheduleTest PlanRNativeFallbackPolicyTest PlanRProductionProfileTest DriverTimingTest DriverTimingSnapshotOwnershipTest FlagsTest LatestPreferenceSnapshotTest LiveTimingTest F1TvApiConnectionOwnershipTest CatalogueGenerationOwnerTest MediaMemoryAccountingTest OvertakeEngineTest TowerRegionVisualKeysTest TrackMapControlsTest OverlayPositionSamplerTest cast.BakedCastSegmentQueueTest cast.RelayResourceStoreTest cast.CastSidecarMetadataTest CastTimingProtocolTest scene.BakedSupplementalRevisionsTest scene.ClearSceneOwnerReusePolicyTest scene.SceneAtlasFrameFenceTest scene.SceneCodecTimestampCorrelationTest scene.SceneQuadBufferCacheTest scene.SceneOutputReadinessTest tiled.ArchiveCompositionStartupTest tiled.ArchiveSegmentDeliveryTest tiled.ArchiveDashSegmentSelectorTest tiled.FiniteArchiveMetadataReuseTest tiled.NativePlanVGeometryTest tiled.PreparedArchivePlaylistStoreTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest; do
             tests+=(--tests "app.apexview.$name")
           done
           ./gradlew "${flags[@]}" :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
@@ -4619,6 +4621,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/plan-v-phone"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/plan-v-candidate/candidate.json" "$RUNNER_TEMP/plan-v-candidate/phone-tests.txt" "$RUNNER_TEMP/plan-v-candidate/phone-apk-identities.sha256" "$RUNNER_TEMP/plan-v-phone/"
           echo 'Plan U/V focused signed phone candidate. Current Rust tree verified against original compiler proof for all four ABIs. Full release matrix, physical moving-picture, CPU, thermal and transport qualification still pending.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Seal measured candidate duration before artifact upload
+        run: python3 scripts/plan_v_phone_apk.py timing-finish "$RUNNER_TEMP/plan-v-candidate" "$RUNNER_TEMP/plan-v-phone" --timing-start "$RUNNER_TEMP/plan-v-phone-timing-start.json"
       - uses: actions/upload-artifact@v4
         with:
           name: pitwall-plan-u-v-phone-candidate-NOT-RELEASE
