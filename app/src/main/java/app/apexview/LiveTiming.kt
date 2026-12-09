@@ -1963,7 +1963,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             rulings.red,
         )
         val tyres = tyresTask.await()?.let {
-            runCatching { TyreParser.parse(it, streamStart) }.getOrNull()
+            try { TyreParser.parse(it, streamStart) { loadJob.ensureActive() } }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
         }.orEmpty().mapValues { it.value.compact(supplementalTimingPool) }
         val radio = radioTask.await()?.let {
             runCatching { parseRadio(it) }.getOrDefault(emptyList())

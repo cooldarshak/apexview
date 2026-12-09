@@ -473,6 +473,7 @@ private fun PlanVOverlayControls(app:AppState) {
 @Composable
 private fun PlanVTransportControls(app: AppState) {
     var confirm by remember { mutableStateOf(false) }
+    var bodyIdentity by remember { mutableStateOf(false) }
     var reference by remember { mutableStateOf(PlanVTransportArm.OKHTTP_H2) }
     var candidate by remember { mutableStateOf(PlanVTransportArm.CRONET_H3) }
     var pipeline by remember { mutableStateOf(PlanRProductionProfile.STANDARD) }
@@ -483,8 +484,10 @@ private fun PlanVTransportControls(app: AppState) {
     }
     SettingsDropdown("Fixed comparison pipeline",listOf(PlanRProductionProfile.STANDARD,PlanRProductionProfile.PROGRESSIVE_NATIVE),
         pipeline,{it.title},{pipeline=it})
+    SwitchRow("Compare completed response bodies (diagnostic)",bodyIdentity){bodyIdentity=it}
+    SettingsHint("Hashes completed authorized response bodies; adds CPU cost. Run matched on/off controls. The historic retry below uses its own default-off setting.")
     if(!confirm || reference!=candidate){
-        val config=PlanVTransportConfig(reference,if(confirm)candidate else null,pipeline)
+        val config=PlanVTransportConfig(reference,if(confirm)candidate else null,pipeline,bodyIdentity=bodyIdentity)
         SettingRow(config.label,onClick={
             PlanRProductionBenchmark.startTransport(app,config)
         })
@@ -592,6 +595,7 @@ internal fun PlanJRenderingSettings(app:AppState,closeViewerOnApply:Boolean=fals
         SwitchRow("Full tower redraw",c.fullTowerRedraw){change(c.copy(fullTowerRedraw=it))}
         SwitchRow("Tower row offscreen layer",c.rowOffscreen){change(c.copy(rowOffscreen=it))}
         SwitchRow("EGL damage",c.damage){change(c.copy(damage=it))}
+        SwitchRow("Coalesce map motion under load",c.motionAdmission){change(c.copy(motionAdmission=it))}
         SwitchRow("Swappy",c.swappy){change(c.copy(swappy=it))}
         SwitchRow("ADPF",c.adpf){change(c.copy(adpf=it))}
         SwitchRow("Raw marker surfaces (requires admission)",c.raw){change(c.copy(raw=it,fullRawMap=c.fullRawMap&&it,fullRawTower=c.fullRawTower&&it,combinedRaw=c.combinedRaw&&it))}
@@ -762,6 +766,8 @@ fun SettingsScreen(app: AppState) {
                     SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
                     if (s.diagnosticLogging) {
+                        SwitchRow("Descriptor-only clear sources (experimental)",s.descriptorOnlyClearTrial,s::updateDescriptorOnlyClearTrial)
+                        SettingsHint("Experimental retained clear-atlas preparation. Fallback qualification is incomplete; resets when the app restarts.")
                         SettingsSubheading("Plan R real playback benchmarks")
                         SettingsDropdown("Playback diagnostic profile", PlanRProductionProfile.entries.toList(), PlanRBenchmarkRequest.profile, { it.title }, { PlanRProductionBenchmark.selectManual(app,it) })
                         SettingsHint(PlanRBenchmarkRequest.profile.description)

@@ -72,7 +72,7 @@ internal object PlanVOverlayComparison {
         val out=JSONObject()
         for(key in listOf("cell","feeds","block","map","tower","result","playbackSpeed","detailedObserver",
             "durationMs","cpuMs","advancedMs","renderedBuffers","uniqueComposedFrameSubmissions","geometryVerdict",
-            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation"))if(row.has(key))out.put(key,row.get(key))
+            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation","threadCpuEvidence"))if(row.has(key))out.put(key,row.get(key))
         fun route(sample:JSONObject):String? {
             val sizes=sample.optJSONObject("sourceRenditions") ?: return null
             if(sizes.length()!=row.optInt("feeds") || sizes.keys().asSequence().any { sizes.isNull(it) })return null

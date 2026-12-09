@@ -46,6 +46,21 @@ internal fun archiveStartupWarmCandidate(current: Int, last: Int, remainingMedia
     return current + 1
 }
 
+/** Diagnostic-only recent complete production costs. Cache hits and unavailable
+ * observations must not train a network estimate. Never drives handoff. */
+internal class ArchiveShadowForecast {
+    private val samples = LongArray(3)
+    private var count = 0
+    private var next = 0
+    @Synchronized fun observe(ms: Long) {
+        if (ms <= 0) return
+        samples[next] = ms.coerceAtMost(12_000L)
+        next = (next + 1) % samples.size
+        count = minOf(count + 1, samples.size)
+    }
+    @Synchronized fun estimateMs(): Long? = if (count == 0) null else samples.take(count).maxOrNull()
+}
+
 /** A ready following fragment can avoid a much longer frozen fetch if the
  * real playing clock will reach its boundary almost immediately. Never seek,
  * never wait for an unproved fragment, and never loop across boundaries. */

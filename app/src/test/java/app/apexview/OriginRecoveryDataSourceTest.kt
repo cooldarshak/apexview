@@ -49,6 +49,28 @@ class OriginRecoveryDataSourceTest {
     private fun wrap(source: Source, gate: OriginRecoveryGate, speculative: Boolean = false) =
         OriginRecoveryDataSource(source, gate, ::observe, speculative)
 
+    @Test fun actualOpenCarriesMandatoryOrSpeculativeRoleOnlyForItsCall() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        val observed = mutableListOf<PlanVRequestRole>()
+        fun wrapped(speculative: Boolean): OriginRecoveryDataSource {
+            val upstream = object : DataSource {
+                override fun open(dataSpec: DataSpec): Long { observed += MediaRequestRole.current(); return 0L }
+                override fun read(buffer: ByteArray, offset: Int, length: Int) = C.RESULT_END_OF_INPUT
+                override fun getUri(): Uri = uri
+                override fun addTransferListener(transferListener: TransferListener) = Unit
+                override fun close() = Unit
+            }
+            return OriginRecoveryDataSource(upstream, gate, ::observe, speculative)
+        }
+        for (speculative in listOf(false, true)) {
+            val source = wrapped(speculative)
+            source.open(spec)
+            source.close()
+            assertEquals(PlanVRequestRole.UNCLASSIFIED, MediaRequestRole.current())
+        }
+        assertEquals(listOf(PlanVRequestRole.MANDATORY, PlanVRequestRole.SPECULATIVE), observed)
+    }
+
     @Test fun transportFailureEntersOutageAndProbeUsesOriginalSpecAndBytes() {
         val gate = OriginRecoveryGate(cooldownMs = 0)
         val timeout = SocketTimeoutException("fixture")

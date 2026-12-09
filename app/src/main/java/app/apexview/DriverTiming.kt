@@ -597,9 +597,11 @@ object DriverTimingParser {
                 .onFailure{invalid()}.getOrNull()
         }
 
-    private fun materialize(drivers: Map<String, Live>, nativeRequested: Boolean): Map<String, DriverLaps> {
+    private fun materialize(drivers: Map<String, Live>, nativeRequested: Boolean,
+                            checkActive: () -> Unit = {}): Map<String, DriverLaps> {
         val pool = SpeedTimestampPool(nativeRequested)
         return drivers.mapValues { (_, driver) ->
+            checkActive()
             DriverLaps(driver.times.freeze(pool), driver.snaps.snapshot(),
                 driver.crossings.freeze(pool), driver.lapTimes.freeze(pool), driver.lapCounts.toIntArray())
         }
@@ -608,13 +610,17 @@ object DriverTimingParser {
     /** Copy only the requested preview range, not the entire growing race prefix.
      * Mutable parser-owned storage never crosses the publication boundary. */
     private fun materializePreview(drivers: Map<String, Live>, from: Long, until: Long,
-                                   nativeRequested: Boolean): Map<String, DriverLaps> {
+                                   nativeRequested: Boolean, checkActive: () -> Unit = {}): Map<String, DriverLaps> {
         val pool = SpeedTimestampPool(nativeRequested)
         val empty = TimingTimestamps.jvm(LongArray(0), 0)
         return drivers.mapNotNull { (number, driver) ->
+            checkActive()
             val range = driver.times.window(from, until) ?: return@mapNotNull null
             var first = range.first
-            if (driver.snaps[first].inPit) while (first > 0 && driver.snaps[first - 1].inPit) first--
+            if (driver.snaps[first].inPit) while (first > 0 && driver.snaps[first - 1].inPit) {
+                if (first % 1024 == 0) checkActive()
+                first--
+            }
             val end = range.last + 1
             val crossings = driver.crossings.window(from, until)
             val laps = driver.lapTimes.window(from, until)
@@ -691,9 +697,9 @@ object DriverTimingParser {
                 val until = if (windowBackMs == null) time else minOf(time, target + 2 * TOWER_PREVIEW_LOOKAHEAD_MS)
                 publishedThrough = until
                 publishedFrom = from
-                val history = if (windowBackMs == null) DriverTimingParse(materialize(drivers, nativeRequested), states.finish())
+                val history = if (windowBackMs == null) DriverTimingParse(materialize(drivers, nativeRequested, checkActive), states.finish())
                     else {
-                        val rows = materializePreview(drivers, from, until, nativeRequested)
+                        val rows = materializePreview(drivers, from, until, nativeRequested, checkActive)
                         val state = states.finishWindow(from, until)
                         // Pack completed, immutable preview windows on the
                         // parser thread as well as the eventual full archive.
@@ -708,7 +714,7 @@ object DriverTimingParser {
             }
         }
         checkActive()
-        onComplete { DriverTimingParse(materialize(drivers, nativeRequested), states.finish()) }
+        onComplete { DriverTimingParse(materialize(drivers, nativeRequested, checkActive), states.finish()) }
     }
 
     fun parse(stream: String, streamStart: Long, timingF1: String = "",
@@ -787,8 +793,8 @@ object DriverTimingParser {
             if(event.source==0)primaryValid++
             if (records == 1 || records % 128 == 0) onProgress?.invoke(event.time) {
                 val window = progressWindow?.invoke(event.time)
-                if (window == null) materialize(drivers, nativeRequested)
-                else materializePreview(drivers, window.first, window.last, nativeRequested)
+                if (window == null) materialize(drivers, nativeRequested, checkActive)
+                else materializePreview(drivers, window.first, window.last, nativeRequested, checkActive)
             }
         }
 
@@ -814,16 +820,30 @@ object DriverTimingParser {
         } else {
             checkpoint?.invoke("sorting out-of-order streams")
             // Preserve the previous defensive behaviour for malformed/out-of-order archives.
-            timedLines(primaryLines, 0, streamStart){primaryInvalid++}
-                .plus(timedLines(supplementLines, 1, streamStart))
-                .sortedWith(compareBy<TimedLine> { it.time }.thenBy { it.source })
-                .forEach(::consume)
+            val events = ArrayList<TimedLine>()
+            fun checked(lines: Sequence<String>) = lines.mapIndexed { index, line ->
+                if (index % 1024 == 0) checkActive()
+                line
+            }
+            timedLines(checked(primaryLines), 0, streamStart){primaryInvalid++}
+                .plus(timedLines(checked(supplementLines), 1, streamStart)).forEach { event ->
+                    if (events.size % 1024 == 0) checkActive()
+                    events.add(event)
+                }
+            checkActive()
+            var comparisons = 0
+            events.sortWith { a, b ->
+                if (++comparisons % 4096 == 0) checkActive()
+                val time = a.time.compareTo(b.time)
+                if (time != 0) time else a.source.compareTo(b.source)
+            }
+            events.forEach(::consume)
         }
 
         checkActive()
         onPrimaryCoverage?.invoke(primaryValid>0&&primaryInvalid==0)
         checkpoint?.invoke("building history records=$records invalidJson=$invalidJson missingLines=$missingLines drivers=${drivers.size} nativeEnvelopeRecords=${simpleDecoder.accepted} nativeComplexRows=${simpleDecoder.nativeComplexRows} referenceComplexRows=${simpleDecoder.referenceComplexRows}")
-        return materialize(drivers, nativeRequested)
+        return materialize(drivers, nativeRequested, checkActive)
     }
 
     private data class GapDelta(val value: String?)
@@ -1138,20 +1158,27 @@ class TyreLog internal constructor(internal val timeline: TimingTimestamps, priv
  */
 object TyreParser {
 
-    fun parse(stream: String, streamStart: Long): Map<String, TyreLog> {
+    fun parse(stream: String, streamStart: Long, checkActive: () -> Unit = {}): Map<String, TyreLog> {
         val stints = mutableMapOf<String, MutableMap<Int, Pair<String, Int>>>()
         val times = mutableMapOf<String, MutableList<Long>>()
         val tyres = mutableMapOf<String, MutableList<Tyre>>()
-        stream.lineSequence().forEach { line ->
-            if (line.length <= streamPrefixLength(line)) return@forEach
-            val lines = runCatching { org.json.JSONObject(line.substring(streamPrefixLength(line))).optJSONObject("Lines") }.getOrNull() ?: return@forEach
+        stream.lineSequence().forEachIndexed { lineIndex, line ->
+            if (lineIndex % 1024 == 0) checkActive()
+            if (line.length <= streamPrefixLength(line)) return@forEachIndexed
+            val lines = runCatching { org.json.JSONObject(line.substring(streamPrefixLength(line))).optJSONObject("Lines") }.getOrNull() ?: return@forEachIndexed
             val t = streamStart + offsetMs(line)
             lines.keys().forEach { number ->
                 val d = lines.optJSONObject(number) ?: return@forEach
                 val list = stints.getOrPut(number) { mutableMapOf() }
                 val entries: List<Pair<Int, org.json.JSONObject>> = when (val s = d.opt("Stints")) {
-                    is org.json.JSONArray -> (0 until s.length()).mapNotNull { i -> s.optJSONObject(i)?.let { i to it } }
-                    is org.json.JSONObject -> s.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.let { i -> s.optJSONObject(k)?.let { i to it } } }.toList()
+                    is org.json.JSONArray -> (0 until s.length()).mapNotNull { i ->
+                        if (i % 1024 == 0) checkActive()
+                        s.optJSONObject(i)?.let { i to it }
+                    }
+                    is org.json.JSONObject -> s.keys().asSequence().mapIndexedNotNull { index, k ->
+                        if (index % 1024 == 0) checkActive()
+                        k.toIntOrNull()?.let { i -> s.optJSONObject(k)?.let { i to it } }
+                    }.toList()
                     else -> return@forEach
                 }
                 entries.forEach { (i, o) ->

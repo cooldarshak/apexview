@@ -1,5 +1,9 @@
 package app.apexview.scene
 
+/** A failure belongs to the exact binding that encountered it. */
+internal fun sceneFailureIsCurrent(failed: Boolean, failedEpoch: Long, currentEpoch: Long): Boolean =
+    failed && failedEpoch >= 0L && failedEpoch == currentEpoch
+
 /**
  * Scene-surface epoch gate. A queued GL callback from an old SurfaceTexture/EGL
  * surface must never mark a newly recreated or newly mapped scene as visible.

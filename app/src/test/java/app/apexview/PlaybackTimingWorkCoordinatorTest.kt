@@ -64,10 +64,65 @@ class PlaybackTimingWorkCoordinatorTest {
         assertNull(work.pendingSeek.targetMs)
         assertNull(work.castRestartJob)
         val result = CompletableDeferred<Long>()
-        work.coalesceSeek(this, 6000) { result.complete(it) }
-        work.coalesceSeek(this, 7001) { error("A coalesced seek must use its existing owner") }
+        work.coalesceSeek(this, 6000) { error("Superseded owner must not receive the latest seek") }
+        work.coalesceSeek(this, 7001) { result.complete(it) }
         assertEquals(7001L, withTimeout(1500) { result.await() })
         assertFalse(cancelled.isCompleted)
+    }
+
+    @Test fun latestSeekUsesLatestOwner() = runBlocking {
+        val work = PlaybackWorkCoordinator(this)
+        val result = CompletableDeferred<Pair<String, Long>>()
+        work.coalesceSeek(this, 1000) { result.complete("old" to it) }
+        kotlinx.coroutines.delay(30)
+        work.coalesceSeek(this, 2200) { result.complete("new" to it) }
+        assertEquals("new" to 2200L, withTimeout(500) { result.await() })
+    }
+
+    @Test fun latestSeekRemainsPendingDuringHandoffAndCommitsOnce() = runBlocking {
+        val work=PlaybackWorkCoordinator(this)
+        var ready=false
+        val committed=mutableListOf<Long>()
+        val complete=CompletableDeferred<Unit>()
+        work.coalesceSeek(this,1000,canCommit={ready}) { committed += it }
+        kotlinx.coroutines.delay(120)
+        assertEquals(1000L,requireNotNull(work.pendingSeek.targetMs))
+        work.coalesceSeek(this,2000,canCommit={ready}) { committed += it;complete.complete(Unit) }
+        assertEquals(2000L,requireNotNull(work.pendingSeek.targetMs))
+        ready=true
+        withTimeout(1500) { complete.await() }
+        assertEquals(listOf(2000L),committed)
+        assertNull(work.pendingSeek.targetMs)
+    }
+
+    @Test fun blockedHandoffTimesOutWithoutDispatchingSeek() = runBlocking {
+        val clock=java.util.concurrent.atomic.AtomicLong(0L)
+        val work=PlaybackWorkCoordinator(this,seekClockNs={clock.get()})
+        val timedOut=CompletableDeferred<Unit>()
+        val dispatched=CompletableDeferred<Long>()
+        work.coalesceSeek(this,3000,canCommit={false},onTimeout={timedOut.complete(Unit)}) { dispatched.complete(it) }
+        kotlinx.coroutines.delay(120)
+        clock.set(36_000_000_000L)
+        withTimeout(1500) { timedOut.await() }
+        assertFalse(dispatched.isCompleted)
+        assertNull(work.pendingSeek.targetMs)
+    }
+
+    @Test fun seekOwnerRequiresExactInstalledSceneAndRouteIdentities() {
+        val leader = Any(); val feed = Any(); val host = Any(); val atlas = Any()
+        val nativeOwner = Any(); val preparing = Any(); val baked = Any()
+        fun owner(l: Any = leader, f: Any = feed, h: Any = host, a: Any = atlas,
+                  n: Any = nativeOwner, p: Any = preparing, b: Any = baked) =
+            ControlSeekOwner(l, f, h, a, n, p, b)
+        val original = owner()
+        assertTrue(original.matches(owner()))
+        assertFalse(original.matches(owner(l = Any())))
+        assertFalse(original.matches(owner(f = Any())))
+        assertFalse(original.matches(owner(h = Any())))
+        assertFalse(original.matches(owner(a = Any())))
+        assertFalse(original.matches(owner(n = Any())))
+        assertFalse(original.matches(owner(p = Any())))
+        assertFalse(original.matches(owner(b = Any())))
     }
 
     @Test fun rapidQualityChoicesUseOnlyTheLatestCallbackAndStopCancelsPending() = runBlocking {

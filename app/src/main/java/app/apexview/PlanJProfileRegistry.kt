@@ -31,6 +31,7 @@ internal object PlanJProfileRegistry {
         val adpf: Boolean = false,
         val retainCircuit: Boolean = true,
         val retainMapEvents: Boolean = true,
+        val motionAdmission: Boolean = false,
     ) {
         val mapHosted get()=panel==PanelStrategy.MAP_ONLY || panel==PanelStrategy.SEPARATE || panel==PanelStrategy.COMBINED
         fun rawFor(role:String)=raw && if(role=="map")map==MapBackend.GLES else tower==TowerBackend.GLES
@@ -57,6 +58,7 @@ internal object PlanJProfileRegistry {
             if (mapHosted && map !in setOf(MapBackend.COMPOSE,MapBackend.RETAINED_COMPOSE)) add("MAP_HOST_REQUIRES_COMPOSE_PAINTER")
             if (panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE,PanelStrategy.COMBINED) && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
             val hasGles = map == MapBackend.GLES || tower == TowerBackend.GLES
+            if (motionAdmission && (!hasGles || raw || damage)) add("MOTION_ADMISSION_REQUIRES_GLES_WITHOUT_RAW_OR_DAMAGE")
             if ((atlas || instancing || damage || swappy || adpf) && !hasGles) add("GL_FLAGS_REQUIRE_GLES")
             if (fullTowerRedraw && tower !in setOf(TowerBackend.COMPOSE,TowerBackend.HWUI)) add("FULL_TOWER_REDRAW_REQUIRES_COMPOSE_ROWS")
             if (fineTower && tower==TowerBackend.COMPOSE) add("FINE_SPRITE_TOWER_REQUIRES_SPRITE_BACKEND")

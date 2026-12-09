@@ -26,6 +26,8 @@ internal class SceneAtlasFrameFence {
     private val dimensionsMatch = BooleanArray(128)
 
     @Synchronized fun installedDescriptor(): InstalledAtlasDescriptor? = installed
+    @Synchronized fun attachedTo(owner:Any, descriptor:InstalledAtlasDescriptor):Boolean =
+        installed === descriptor && surface === owner && surfaceGeneration == descriptor.generation
 
     @Synchronized fun install(descriptor: InstalledAtlasDescriptor?) {
         if (installed === descriptor) return

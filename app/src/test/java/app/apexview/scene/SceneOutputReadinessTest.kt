@@ -5,6 +5,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SceneOutputReadinessTest {
+    @Test fun staleFailureDoesNotBlockReplacementBinding() {
+        val readiness = SceneOutputReadiness()
+        val old = readiness.invalidate()
+        assertTrue(sceneFailureIsCurrent(true,old,readiness.generation()))
+        val next = readiness.invalidate()
+        assertFalse(sceneFailureIsCurrent(true,old,next))
+        assertTrue(sceneFailureIsCurrent(true,next,next))
+        assertFalse(sceneFailureIsCurrent(false,next,next))
+        assertFalse(sceneFailureIsCurrent(true,-1L,-1L))
+    }
     @Test fun firstComposedFrameMustBeSubmittedBeforeViewerIsReady() {
         val gate = SceneOutputReadiness()
         assertFalse(gate.isReady())

@@ -549,7 +549,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("inputAtlasGeneration != generation",clear)
         self.assertGreaterEqual(viewer.count("kotlinx.coroutines.withTimeoutOrNull(5_000L)"), 2)
         state = contents(prefix + "AppState.kt")
-        self.assertIn("playbackWork.coalesceSeek(scope, targetMs)", state)
+        self.assertIn("playbackWork.coalesceSeek(scope, targetMs, canCommit = {", state)
+        self.assertIn("onTimeout = {", state)
         self.assertIn("pendingSeek.offer(targetMs)", contents("app/src/main/java/app/apexview/PlaybackWorkCoordinator.kt"))
         self.assertIn("seekToNow(latest)", state)
         stop = state.split("private fun stopAllInternal(cancelOffer: Boolean) {", 1)[1].split("fun showChrome()", 1)[0]
@@ -668,10 +669,10 @@ class ProductionWiringTests(unittest.TestCase):
         delivery = contents("app/src/main/java/app/apexview/tiled/ArchiveSegmentDelivery.kt")
         self.assertIn("private val cache = BoundedArchiveFragmentCache()", session)
         self.assertIn("private val production = ArchiveSegmentSingleFlight()", session)
-        self.assertIn("production.run(number)", delivery)
+        self.assertIn("production.run(number, owner)", delivery)
         self.assertIn("private val delivery = ArchiveSegmentDelivery(", session)
         self.assertIn("delivery.obtain(probe, copyForCaller = false)", session)
-        self.assertIn("delivery.obtain(candidate, copyForCaller = false)", session)
+        self.assertIn("delivery.obtain(candidate, copyForCaller = false, owner = receipt)", session)
         self.assertIn("ArchiveWarmupFailurePolicy.classify(", session)
         self.assertIn("ARCHIVE_VOD_PREFETCH_STOP", session)
         self.assertIn("ARCHIVE_VOD_DELIVERY_CACHE_RACE", session)
@@ -713,7 +714,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("resource?.close()", cleanup)
         self.assertIn("ArrayBlockingQueue<Runnable>", session)
         self.assertIn("admission.run(ArchiveFetchDeadline.remainingNs(", session)
-        self.assertIn("composeAndPublishAdmitted(number, requestedAt, epoch)", session)
+        self.assertIn("composeAndPublishAdmitted(number, requestedAt, epoch, receipt)", session)
         self.assertIn("retirement.run { foregroundAdmission.close() }", session)
         self.assertIn("retirement.run { prefetchAdmission.close() }", session)
         self.assertIn("retirement.run { production.close() }", session)
@@ -781,7 +782,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertRegex(session, r"val memoryWarmLimit = if \(constrained\s*\|\|\s*!app\.apexview\.PlanRProduction\.prefetch\) 0 else\s+ArchiveBufferPolicy\.memoryWarmLimit\(localLimit, headroom, observed\.input, observed\.output\)")
         self.assertIn("NativeStitchingDeviceBudget.observePressure(headroom)", session)
         self.assertIn("if (NativeStitchingDeviceBudget.observePressure(currentMemory)) break", session)
-        self.assertRegex(session, r"delivery\.obtain\(candidate, copyForCaller = false\)\s*\{\s*!closed && requestEpoch == productionEpoch\s*\}")
+        self.assertRegex(session, r"delivery\.obtain\(candidate, copyForCaller = false, owner = receipt\)\s*\{\s*!closed && requestEpoch == productionEpoch\s*\}")
         self.assertIn("val budgetWarmLimit = ArchiveBufferPolicy.optionalWarmLimit(memoryWarmLimit", session)
         self.assertIn("ArchiveBufferPolicy.optionalWarmLimit(currentLimit", session)
         self.assertIn("ArchiveBufferPolicy.warmFollowing(number, groups.lastIndex, budgetWarmLimit)", session)
@@ -790,8 +791,9 @@ class ProductionWiringTests(unittest.TestCase):
         worker = session.split("for (candidate in next)", 1)[1].split("private fun preemptUnrelatedWarmup", 1)[0]
         self.assertRegex(worker, r"val currentLimit = ArchiveBufferPolicy\.localWarmLimit\(warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
         self.assertIn("if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit) break", worker)
-        self.assertLess(worker.index("candidate - number > currentLimit"), worker.index("delivery.obtain(candidate, copyForCaller = false)"))
-        self.assertLess(worker.index("if (!app.apexview.PlanRProduction.prefetch) break"), worker.index("delivery.obtain(candidate, copyForCaller = false)"))
+        owner_delivery="delivery.obtain(candidate, copyForCaller = false, owner = receipt)"
+        self.assertLess(worker.index("candidate - number > currentLimit"), worker.index(owner_delivery))
+        self.assertLess(worker.index("if (!app.apexview.PlanRProduction.prefetch) break"), worker.index(owner_delivery))
         self.assertRegex(session, r"if \(candidate - number > ArchiveBufferPolicy\.memoryWarmLimit\(warmLimit, currentMemory,\s*currentSizes\.input, currentSizes\.output\)\) break")
         policy = contents(prefix + "tiled/ArchiveBufferPolicy.kt")
         self.assertIn("if (headroom == null) return thermalLimit", policy)
@@ -1226,7 +1228,7 @@ class ProductionWiringTests(unittest.TestCase):
         restore=finite.split("fun restore() {",1)[1].split("fun recoverAfterRollback()",1)[0]
         self.assertIn("if(!clearHandoff.decoderReleaseStarted)",restore)
         self.assertIn("host.feed.archiveSceneSession===previousScene",restore)
-        self.assertIn("host.feed.player.playWhenReady=playing",restore)
+        self.assertIn("host.feed.playerOrNull?.playWhenReady=playing",restore)
         # S-25: the old owner keeps playing during catch-up. A pinned,
         # exact, current lease (not cache presence) is required before freeze.
         handoff=finite.split("releaseSources = {",1)[1].split("replaceHost = { session ->",1)[0]
@@ -1255,7 +1257,7 @@ class ProductionWiringTests(unittest.TestCase):
         observed=handoff.index("var observed = programmeClockFeed.player.currentPosition")
         matching=handoff.index("session.tryRetainCachedHandoffAt(observed)")
         failure=handoff.index('throw IOException("Replacement fragment not ready at moving playback position")')
-        confirmed=handoff.index("check(session.hasRetainedHandoffAt(target))")
+        confirmed=handoff.index("check(session.hasRetainedHandoffAt(exactTarget))")
         freeze=handoff.index("clearHandoff.freezeClock()")
         pause=handoff.index("programmeClockFeed.player.playWhenReady = false")
         release=handoff.index("clearHandoff.beginDecoderRelease()")
@@ -1549,7 +1551,7 @@ class ProductionWiringTests(unittest.TestCase):
         connection=contents(prefix+"cast/local/FcastConnection.kt")
         self.assertIn("if (outgoing.trySend(Outbound(packets)).isSuccess) return true",connection)
         rolling=state.split("fun retainRollingFallback()",1)[1].split("var lastSnapshot:",1)[0]
-        self.assertIn("audioMaster.feed.player.playWhenReady=mayPlay",rolling)
+        self.assertIn("audioMaster.feed.playerOrNull?.playWhenReady=mayPlay",rolling)
         extractor=contents(prefix+"tiled/ProtectedHevcCmafSampleExtractor.kt")
         self.assertIn("sampleIndices.sorted().forEach { index ->\n                checkCurrent()",extractor)
         protected=contents(prefix+"tiled/ProtectedHevcLiveComposition.kt")
@@ -1680,7 +1682,8 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn('SwitchRow("' + label + '"', advanced)
         self.assertIn('SettingsDropdown("Streaming type"', advanced)
         diagnostic = screen.split('item(key = "diagnostics")', 1)[1].split('item(key = "updates")', 1)[0]
-        self.assertEqual(diagnostic.count("SwitchRow("), 3)
+        self.assertEqual(diagnostic.count("SwitchRow("), 4)
+        self.assertIn('SwitchRow("Descriptor-only clear sources (experimental)"',diagnostic)
         self.assertIn('SettingsDropdown("Original overlay renderer (comparison)"', diagnostic)
         self.assertIn('PlanJRenderingSettings(app)',advanced)
         self.assertIn('PlanJRenderingSettings(app,closeViewerOnApply=true)',contents(base+'Viewer.kt'))
@@ -2590,6 +2593,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("plan_j_playback_coverage.py",matrix)
         self.assertIn("plan_j_playback_matrix:",contents(".github/workflows/android-debug-apk.yml"))
         counts["PlanJPlaybackMatrixAndroidTest"]=("1","test")
+        counts["A1ComposedRelayoutAndroidTest"]=("1","test")
+        self.assertIn('"$device" == phone && "$n" == 5',matrix)
+        self.assertIn('"$device" == tv && "$n" == 4',matrix)
+        self.assertIn("app.apexview.A1ComposedRelayoutAndroidTest#fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture",matrix)
+        self.assertIn("verify_a1_relayout",matrix)
         # Include single-line/helper-driven gates; all AndroidTest classes
         # must appear in the actual full mandatory inventory.
         actual = {p.stem for p in (ROOT / "app/src/androidTest/java").rglob("*Test.kt")}

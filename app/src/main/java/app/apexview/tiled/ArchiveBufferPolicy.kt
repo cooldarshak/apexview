@@ -10,7 +10,8 @@ import java.io.IOException
  * it deliberately does not retain media bytes or outlive its last interested caller.
  */
 internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Unit)? = null) {
-    private class Flight(val finished: CompletableFuture<Unit> = CompletableFuture(), var users: Int = 0)
+    private class Flight(val owner: app.apexview.OptionalGroupReceipt?,
+                         val finished: CompletableFuture<Unit> = CompletableFuture(), var users: Int = 0)
     private val lock = Any()
     private val flights = mutableMapOf<Int, Flight>()
     private var closed = false
@@ -32,11 +33,12 @@ internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Un
         pending.forEach { it.finished.completeExceptionally(IOException("Archive session closed")) }
     }
 
-    fun run(number: Int, produce: () -> Unit) {
+    fun run(number: Int, owner: app.apexview.OptionalGroupReceipt? = null, produce: () -> Unit) {
         val (flight, producer) = synchronized(lock) {
             if (closed) throw IOException("Archive session closed")
             val existing = flights[number]
-            val current = existing ?: Flight().also { flights[number] = it }
+            val current = existing ?: Flight(owner).also { flights[number] = it }
+            if (existing != null && existing.owner !== owner) existing.owner?.promote()
             current.users++
             current to (existing == null)
         }
@@ -75,7 +77,10 @@ internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Un
         } finally {
             synchronized(lock) {
                 flight.users--
-                if (flight.users == 0) flights.remove(number, flight)
+                if (flight.users == 0) {
+                    flights.remove(number, flight)
+                    flight.owner?.seal()
+                }
             }
         }
     }

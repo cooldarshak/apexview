@@ -40,7 +40,8 @@ internal object PlanJSelectionCodec {
                 .put("fullTowerRedraw",v.fullTowerRedraw).put("rowOffscreen",v.rowOffscreen)
                 .put("raw",v.raw).put("fullRawMap",v.fullRawMap).put("fullRawTower",v.fullRawTower)
                 .put("combinedRaw",v.combinedRaw).put("damage",v.damage).put("swappy",v.swappy).put("adpf",v.adpf)
-                .put("retainCircuit",v.retainCircuit).put("retainMapEvents",v.retainMapEvents))
+                .put("retainCircuit",v.retainCircuit).put("retainMapEvents",v.retainMapEvents)
+                .put("motionAdmission",v.motionAdmission))
             .toString()
     }
     fun decode(value: String?): PlanJSelection {
@@ -60,7 +61,8 @@ internal object PlanJSelectionCodec {
                 raw=c.getBoolean("raw"),fullRawMap=c.getBoolean("fullRawMap"),
                 fullRawTower=c.getBoolean("fullRawTower"),combinedRaw=c.getBoolean("combinedRaw"),
                 damage=c.getBoolean("damage"),swappy=c.getBoolean("swappy"),adpf=c.getBoolean("adpf"),
-                retainCircuit=c.optBoolean("retainCircuit",true),retainMapEvents=c.optBoolean("retainMapEvents",true))
+                retainCircuit=c.optBoolean("retainCircuit",true),retainMapEvents=c.optBoolean("retainMapEvents",true),
+                motionAdmission=c.optBoolean("motionAdmission",false))
             val s=PlanJSelection(o.getString("id"),v)
             require(s.errors().isEmpty())
             s.canonicalized()

@@ -37,3 +37,13 @@ test "$rc" = 0
 grep -F 'OK (1 test)' "$out/instrumentation.txt"
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/instrumentation.txt"; then exit 1; fi
 python3 scripts/plan_j_playback_coverage.py "$n" "$out/plan-j-playback.log" "$out/coverage.json" "$device"
+# A1 full-fixture gate on both device classes, separate from the existing
+# profile matrix/footer and the short phone-candidate build.
+if [[ ( "$device" == phone && "$n" == 5 ) || ( "$device" == tv && "$n" == 4 ) ]]; then
+  timeout --kill-after=15s 180s adb shell am instrument -w -r \
+    -e class app.apexview.A1ComposedRelayoutAndroidTest#fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture \
+    -e pitwallClearEmulatorCodecProof true app.apexview_custom.test/app.apexview.tiled.MinifiedNativeProofRunner \
+    > "$out/a1-composed-relayout.txt" 2>&1
+  cat "$out/a1-composed-relayout.txt"
+  python3 -c 'import sys;sys.path.insert(0,"scripts");from plan_j_release_gate import verify_a1_relayout;from pathlib import Path;verify_a1_relayout(Path(sys.argv[1]).read_text(errors="replace"))' "$out/a1-composed-relayout.txt"
+fi

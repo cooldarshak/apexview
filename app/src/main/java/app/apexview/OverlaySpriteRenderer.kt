@@ -525,6 +525,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     coordinated:Boolean=OverlayAtlasExperiment.coordinated,
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     private val hintRequested:Boolean?=null,
+    private val motionAdmissionRequested: Boolean = OverlayAtlasExperiment.motionAdmission,
     private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val onInvalidated:()->Unit={},
     private val onTexturePresented:((Boolean)->Unit)?=null,
@@ -537,7 +538,6 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private var released=false
     private var currentSource: OverlaySpriteSource? = null
     // A skipped pre-swap draw must not interfere with partial-damage bookkeeping.
-    private val motionAdmissionRequested = OverlayAtlasExperiment.motionAdmission
     private val motionAdmissionEnabled = motionAdmissionRequested && !damageRequested
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.submit(frame)
@@ -980,13 +980,13 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                         (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
                     if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
                     else if(flags and required!=required)scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED flags=$flags required=$required")
-                    else scene.activate(panel,"GLES","swap_observed atlas=${flags and 1!=0} instancing=${flags and 2!=0} damage=${flags and 4!=0} swappy=${flags and 8!=0} adpf=${flags and 16!=0} texture_acquired=true")
+                    else scene.activate(panel,"GLES","swap_observed atlas=${flags and 1!=0} instancing=${flags and 2!=0} damage=${flags and 4!=0} swappy=${flags and 8!=0} adpf=${flags and 16!=0} motionAdmission=${vector.motionAdmission} texture_acquired=true")
                 }
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
-                    hintRequested=vector.adpf,firstEffective={a,i,d,s,h->
+                    hintRequested=vector.adpf,motionAdmissionRequested=vector.motionAdmission,firstEffective={a,i,d,s,h->
                         effective[0]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
                         qualify()
                     },onTexturePresented={shown->

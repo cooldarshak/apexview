@@ -15,6 +15,7 @@ internal class ArchiveSegmentDelivery(
     private val onEvictionRace: (Int, Int) -> Unit = { _, _ -> },
     private val composeAndPublishAt: ((Int, Long) -> Unit)? = null,
     private val nowNs: () -> Long = System::nanoTime,
+    private val composeAndPublishOwned: ((Int, Long, app.apexview.OptionalGroupReceipt?) -> Unit)? = null,
 ) {
     companion object {
         // One initial publication plus two retries. Never recompose forever under cache churn.
@@ -45,18 +46,20 @@ internal class ArchiveSegmentDelivery(
         cache.contains(number)
     }
 
-    fun obtain(number: Int, copyForCaller: Boolean, current: () -> Boolean = { true }): ByteArray? =
-        if (copyForCaller) obtainInternal(number, true, ::readCopy, current) { it.fill(0) }
+    fun obtain(number: Int, copyForCaller: Boolean, owner: app.apexview.OptionalGroupReceipt? = null,
+               current: () -> Boolean = { true }): ByteArray? =
+        if (copyForCaller) obtainInternal(number, true, ::readCopy, current, owner) { it.fill(0) }
         else {
-            obtainInternal(number, false, { if (contains(it)) Unit else null }, current)
+            obtainInternal(number, false, { if (contains(it)) Unit else null }, current, owner)
             null
         }
 
     fun obtainLease(number: Int, current: () -> Boolean = { true }): ArchiveFragmentLease =
-        obtainInternal(number, true, ::readLease, current) { it.close() }
+        obtainInternal(number, true, ::readLease, current, null) { it.close() }
 
     private fun <T : Any> obtainInternal(number: Int, foreground: Boolean, acquire: (Int) -> T?,
-                                          current: () -> Boolean = { true }, discard: (T) -> Unit = {}): T {
+                                          current: () -> Boolean = { true }, owner: app.apexview.OptionalGroupReceipt? = null,
+                                          discard: (T) -> Unit = {}): T {
         fun checkCurrent() { if (!current()) throw ArchiveWarmupCancelledException() }
         fun acquireCurrent(): T? {
             checkCurrent()
@@ -85,15 +88,15 @@ internal class ArchiveSegmentDelivery(
             }
             if (retained != null) return retained
             try {
-                production.run(number) {
+                production.run(number, owner) {
                     checkCurrent()
                     if (!contains(number)) {
                         if (ArchiveFetchDeadline.remainingNs(requestedAt, nowNs()) == 0L) {
-                            lookups.incrementAndGet(Lookup.RECOVERY_EXHAUSTED.ordinal)
                             throw ArchiveVodMediaException("Archive recovery deadline expired", true,
                                 java.util.concurrent.TimeoutException())
                         }
-                        if (composeAndPublishAt != null) composeAndPublishAt.invoke(number, requestedAt)
+                        if (composeAndPublishOwned != null) composeAndPublishOwned.invoke(number, requestedAt, owner)
+                        else if (composeAndPublishAt != null) composeAndPublishAt.invoke(number, requestedAt)
                         else composeAndPublish(number)
                     }
                 }
@@ -105,8 +108,13 @@ internal class ArchiveSegmentDelivery(
             } catch (error: ArchiveVodMediaException) {
                 // Replay the complete independently validated fragment only once.
                 // Never retry cancellation, TLS/HTTP authorization or protocol failure.
-                if (!foreground || !current() || Thread.currentThread().isInterrupted ||
-                    networkRecoveries >= 1 || !ArchiveSegmentNetworkRecovery.eligible(error)) throw error
+                val eligible = ArchiveSegmentNetworkRecovery.eligible(error)
+                if (foreground && current() && !Thread.currentThread().isInterrupted && eligible &&
+                    (networkRecoveries >= 1 || ArchiveFetchDeadline.remainingNs(requestedAt, nowNs()) == 0L)) {
+                    lookups.incrementAndGet(Lookup.RECOVERY_EXHAUSTED.ordinal)
+                    throw error
+                }
+                if (!foreground || !current() || Thread.currentThread().isInterrupted || !eligible) throw error
                 networkRecoveries++
                 lookups.incrementAndGet(Lookup.RECOVERY_ATTEMPTED.ordinal)
                 continue

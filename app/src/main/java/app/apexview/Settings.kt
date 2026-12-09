@@ -211,6 +211,11 @@ class Settings(context: Context) {
         private set
     fun updateClearSceneOwnerReuseExperiment(value:Boolean) { clearSceneOwnerReuseExperiment=value }
 
+    /** Session-only diagnostic candidate; requires separate fallback qualification. */
+    var descriptorOnlyClearTrial by mutableStateOf(false)
+        private set
+    fun updateDescriptorOnlyClearTrial(value:Boolean) { descriptorOnlyClearTrial=value }
+
     // Retired user-facing trials. Test B did not qualify the guarded loading
     // policy; mixed atlases cannot use the compact candidate. Keep the tested
     // baseline regardless of saved experimental values from older installs.

@@ -36,11 +36,21 @@ import org.json.JSONObject
 @OptIn(UnstableApi::class)
 internal class RustFeedBenchmarkFixture private constructor(
     private val root:File, val archive:HevcArchiveVodSession, val fixtureSha:String,
-    private val feeds:Int, private val fps:Int
+    private val feeds:Int, private val fps:Int, private val directFixture:Boolean = false
 ):AutoCloseable {
     private var player:ExoPlayer?=null
     private var allocator:DefaultAllocator?=null
     private var created=false
+
+    /** Exact local, synthetic HLS offers for the ordinary direct-handoff path. */
+    fun directFixtureSources():Map<String,PlayInfo> {
+        check(directFixture)
+        return (0 until feeds).associate { index ->
+            val label="camera-$index"
+            val playlist=File(root,"feed-$index/fixture.m3u8").also { check(it.isFile) }
+            label to PlayInfo(Uri.fromFile(playlist).toString(),null,"HLS",profileLabel=label)
+        }
+    }
 
     fun createPlayer(context:Context):ExoPlayer {
         check(!created);created=true
@@ -161,7 +171,7 @@ internal class RustFeedBenchmarkFixture private constructor(
             return plan!=null
         }
 
-        fun open(instrumentation:Instrumentation,feeds:Int,fps:Int,quality:String,logicalSeconds:Int=LOGICAL_SECONDS):RustFeedBenchmarkFixture{
+        fun open(instrumentation:Instrumentation,feeds:Int,fps:Int,quality:String,logicalSeconds:Int=LOGICAL_SECONDS,directFixture:Boolean=false):RustFeedBenchmarkFixture{
             require(logicalSeconds==LOGICAL_SECONDS || (logicalSeconds==150 && feeds==4 && fps==50 && quality=="sd576"))
             require(feeds in 1..8&&fps in setOf(25,50)&&quality in setOf("sd576","hd704","fhd1088","mixed"))
             require(quality!="fhd1088"||feeds<=4)
@@ -219,15 +229,18 @@ internal class RustFeedBenchmarkFixture private constructor(
                     val playlist=buildString{
                         append("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n")
                         append("#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4\"\n")
+                        if(directFixture)append("#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z\n")
                         repeat(logicalSeconds){append("#EXTINF:1.000000,\nsource-$it.m4s\n")}
                         append("#EXT-X-ENDLIST\n")
                     }
+                    if(directFixture)File(dir,"fixture.m3u8").writeText(playlist)
                     val parsed=HlsPlaylistParser().parse(Uri.fromFile(File(dir,"fixture.m3u8")),
                         ByteArrayInputStream(playlist.toByteArray())) as HlsMediaPlaylist
                     HevcArchiveVodSession.Input("camera-$i",parsed,null,init,report,checkNotNull(parsed.segments.first().initializationSegment))
                 }
                 require(hashes.distinct().size==feeds){"Duplicated camera inputs"}
-                val digest=sha(("retime-v2|$logicalSeconds|$quality|$fps|"+hashes.joinToString("|")).toByteArray())
+                val digest=sha(("retime-v2|$logicalSeconds|$quality|$fps|"+hashes.joinToString("|") +
+                    (if(directFixture)"|PDT=2026-01-01T00:00:00Z" else "")).toByteArray())
                 val session=HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()),inputs,"camera-0")
                 owner=session
                 session.configureNativeBudget(instrumentation.targetContext)
@@ -248,7 +261,7 @@ internal class RustFeedBenchmarkFixture private constructor(
                         " atlas=${session.width}x${session.height}")
                 }
                 android.util.Log.i("PitwallFeedBench","FEED_SOURCE_READY feeds=$feeds quality=$quality fps=$fps fixtureSha256=$digest distinct=${hashes.distinct().size} route=${if(feeds==1)"PASSTHROUGH" else "RUST"} prepareMs=${SystemClock.elapsedRealtime()-started}")
-                return RustFeedBenchmarkFixture(root,session,digest,feeds,fps)
+                return RustFeedBenchmarkFixture(root,session,digest,feeds,fps,directFixture)
             }catch(t:Throwable){try{owner?.close()}finally{root.deleteRecursively()};throw t}
         }
     }

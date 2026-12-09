@@ -30,6 +30,10 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     }
     @Volatile var active = false
     private var surfaceOwner: Any? = null
+    @Synchronized fun activeEpochFor(atlas:InstalledAtlasDescriptor):Long? {
+        val owner = surfaceOwner ?: return null
+        return presentationGeneration.takeIf { active && atlasFence.attachedTo(owner,atlas) }
+    }
     private val pipelineHealth = ScenePipelineHealth()
     private var pipelineRevision = 0L
     private var epochStartedNs = Long.MIN_VALUE

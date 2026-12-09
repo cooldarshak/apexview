@@ -25,7 +25,17 @@ class ReleaseGateTest(unittest.TestCase):
                 (d/"coverage.json").write_text(json.dumps(audit(n,rows,"tv")))
                 (d/"instrumentation.txt").write_text("OK (1 test)\n")
                 (d/"apk-identities.sha256").write_text("".join(f"{digest(root/name)}  {name}\n" for name in (DEBUG,TESTS)))
+            receipt=("INSTRUMENTATION_STATUS: class=app.apexview.A1ComposedRelayoutAndroidTest\n"
+                     "INSTRUMENTATION_STATUS: test=fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture\n"
+                     "INSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)\n")
+            for path in (e/"plan-j-playback-5",e/"plan-j-playback-tv-4"):
+                (path/"a1-composed-relayout.txt").write_text(receipt)
             report=verify(e,"a"*40,"b"*64,root)
+            self.assertEqual(report["a1ComposedRelayoutDevices"],["phone","tv"])
+            (e/"plan-j-playback-tv-4"/"a1-composed-relayout.txt").write_text(receipt.replace("CODE: 0","CODE: -2"))
+            with self.assertRaisesRegex(ValueError,"A1 composed relayout"):
+                verify(e,"a"*40,"b"*64,root)
+            (e/"plan-j-playback-tv-4"/"a1-composed-relayout.txt").write_text(receipt)
             self.assertEqual(report["cases"],844)
             self.assertEqual(report["overlapCases"],176)
             (e/"plan-j-playback-8"/"apk-identities.sha256").write_text("x  "+DEBUG+"\n")

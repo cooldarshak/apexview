@@ -49,7 +49,24 @@ internal class HevcArchiveVodSession(
     private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null,
     private val requireNativeOutput: Boolean = false,
     private val preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null,
+    private val actionTrace: app.apexview.SelectionPresentationTrace? = null,
 ) : AutoCloseable {
+    @Volatile private var actionProbe: Pair<Int, Long>? = null
+    private inline fun <T> traceSourceStage(stage: app.apexview.PlanAActionTrace.Stage, number: Int,
+                                              epoch: Long, lane: Int, block: () -> T): T {
+        val trace = actionTrace.takeIf { lane in 0..7 && actionProbe == (number to epoch) }
+        val began = trace?.beginStage(stage, lane) == true
+        try {
+            val result = block()
+            if (began) trace?.endStage(stage, app.apexview.PlanAActionTrace.End.COMPLETE, lane)
+            return result
+        } catch (failure: Throwable) {
+            if (began) trace?.endStage(stage, if (Thread.currentThread().isInterrupted ||
+                failure is java.util.concurrent.CancellationException || failure is InterruptedException)
+                app.apexview.PlanAActionTrace.End.CANCELLED else app.apexview.PlanAActionTrace.End.FAILED, lane)
+            throw failure
+        }
+    }
     private val transportOwner = app.apexview.PlanRProduction.current
     private val transportAttempt = transportOwner?.comparison
     private val transportEpoch = transportAttempt?.sourceEpoch ?: 0L
@@ -260,6 +277,7 @@ internal class HevcArchiveVodSession(
     private val preparedHandoff = ArchivePreparedHandoff(android.os.SystemClock::elapsedRealtime)
     private val startupCreatedMs = android.os.SystemClock.elapsedRealtime()
     @Volatile private var startupProbeProducerMs = 0L
+    private val shadowForecast = ArchiveShadowForecast()
     private val ahead=ArchiveAheadFetch<StartupSources>()
     @Volatile private var startupSourceClock:Pair<ArchiveStartupClock,Long>?=null
 
@@ -373,12 +391,14 @@ internal class HevcArchiveVodSession(
                 val reservation = SpeculativeMemoryAdmission.process.tryReserve(charge,
                     SpeculativeMemoryAdmission.limit(fresh)) ?: return@submit
                 try {
+                    val receipt = app.apexview.OptionalGroupReceipt()
                     synchronized(warmLock) {
+                        warmReceipt = receipt
                         warmActiveNumber = candidate
                         warmActiveTid = android.os.Process.myTid()
                         warmPromoted = null
                     }
-                    delivery.obtain(candidate, copyForCaller = false) {
+                    delivery.obtain(candidate, copyForCaller = false, owner = receipt) {
                         !closed && productionEpoch == epoch
                     }
                 } catch (failure: Exception) {
@@ -391,6 +411,7 @@ internal class HevcArchiveVodSession(
                         warmActiveNumber = null
                         warmActiveTid = null
                         warmPromoted = null
+                        warmReceipt = null
                         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                     }
                 }
@@ -410,6 +431,11 @@ internal class HevcArchiveVodSession(
             val forecast = segmentAt(positionUs + estimatedAdvanceUs).coerceIn(current, minOf(groups.lastIndex, current + 2))
             // Prefer an already-ready imminent group over another download.
             val candidate = if (cache.contains(current + 1)) current + 1 else forecast
+            if (app.apexview.DiagnosticLogs.recording) shadowForecast.estimateMs()?.let { estimate ->
+                val shadow = segmentAt(positionUs + (estimate * clock.speed * 1000.0).toLong())
+                    .coerceIn(current, minOf(groups.lastIndex, current + 2))
+                android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_HANDOFF_FORECAST_SHADOW current=$current actualCandidate=$candidate shadowCandidate=$shadow observedMaxMs=$estimate scope=DIAGNOSTIC_ONLY")
+            }
             if (candidate > current) (groups[candidate].startUs + 999L) / 1000L else clock.positionMs
         }
     }
@@ -475,8 +501,8 @@ internal class HevcArchiveVodSession(
     private val production = ArchiveSegmentSingleFlight()
     private val delivery = ArchiveSegmentDelivery(
         cache = cache, cacheLock = cacheLock, production = production,
-        checkOpen = ::checkOpen, composeAndPublish = { number -> composeAndPublish(number, System.nanoTime()) },
-        composeAndPublishAt = ::composeAndPublish,
+        checkOpen = ::checkOpen, composeAndPublish = { number -> composeAndPublish(number, System.nanoTime(), null) },
+        composeAndPublishOwned = ::composeAndPublish,
         onCancelledWarmupRecovery = { number ->
             android.util.Log.i("ApexviewSingleDecoder",
                 "ARCHIVE_VOD_FOREGROUND_RECOVER segment=$number cause=CANCELLED_PREFETCH")
@@ -726,6 +752,7 @@ internal class HevcArchiveVodSession(
     private val warmLock = Any()
     private var warmActiveNumber: Int? = null
     private var warmActiveTid: Int? = null
+    private var warmReceipt: app.apexview.OptionalGroupReceipt? = null
     @Volatile private var warmPromoted: Pair<Int, Long>? = null
     @Volatile private var warmTask: Future<*>? = null
     @Volatile private var warmLimit = ArchiveBufferPolicy.speculativeWarmLimit(-1)
@@ -824,6 +851,7 @@ internal class HevcArchiveVodSession(
             require(track.hevcConfiguration != null) { "Archive input is not HEVC CMAF" }
         }
         val probe = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
+        actionProbe = probe to productionEpoch
         val coldNativeRequested = nativeClear.requested
         // Prepare and verify the manifest without borrowing a full extra CMAF copy.
         var prefixPrepared=false
@@ -864,6 +892,7 @@ internal class HevcArchiveVodSession(
         }
         val mediaReadyMs = (System.nanoTime() - started) / 1_000_000L
         startupProbeProducerMs = mediaReadyMs
+        if (app.apexview.DiagnosticLogs.recording) shadowForecast.observe(mediaReadyMs)
         // Validate the complete finite manifest with Media3 before any decoder is released.
         val parsed = synchronized(cacheLock) { checkOpen(); manifestOwner().retain() }.use { manifest ->
             manifest.readStream { stream ->
@@ -923,6 +952,7 @@ internal class HevcArchiveVodSession(
                     // A cache hit must never train the network/producer estimate.
                     startupProbeProducerMs = ((System.nanoTime() - started) / 1_000_000L)
                         .coerceIn(1L, 12_000L)
+                    if (app.apexview.DiagnosticLogs.recording) shadowForecast.observe(startupProbeProducerMs)
                 }
                 if (retainForDecoder && owners.get() == 1 && !baseReleased.get()) {
                     preparedHandoff.install(target, epoch, lease)
@@ -1213,17 +1243,19 @@ internal class HevcArchiveVodSession(
                                 SpeculativeMemoryAdmission.limit(currentMemory)) ?: break
                         } else null
                         try {
+                            val receipt = app.apexview.OptionalGroupReceipt()
                             synchronized(warmLock) {
                                 if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted)
                                     return@submit
                                 warmActiveNumber = candidate
                                 warmActiveTid = android.os.Process.myTid()
                                 warmPromoted = null
+                                warmReceipt = receipt
                             }
                             // Prefetch populates the bounded cache, not a DataSource reader.
                             // Do NOT allocate a second multi-MB ByteArray just to zero it.
                             try {
-                                delivery.obtain(candidate, copyForCaller = false) { !closed && requestEpoch == productionEpoch }
+                                delivery.obtain(candidate, copyForCaller = false, owner = receipt) { !closed && requestEpoch == productionEpoch }
                             } catch (failure: Exception) {
                                 // The previous runCatching().isFailure silently hid production errors.
                                 // Never include exception messages: URLs can carry F1 credentials.
@@ -1243,6 +1275,7 @@ internal class HevcArchiveVodSession(
                                 warmActiveNumber = null
                                 warmActiveTid = null
                                 warmPromoted = null
+                                warmReceipt = null
                                 runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                             }
                         }
@@ -1267,6 +1300,7 @@ internal class HevcArchiveVodSession(
                 // Playback is joining this single-flight producer, not speculative work anymore.
                 // Promote only this group; its finally block restores background priority.
                 warmPromoted = number to productionEpoch
+                warmReceipt?.promote()
                 warmActiveTid?.let { tid ->
                     runCatching { android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_DEFAULT) }
                         .onFailure { android.util.Log.w("ApexviewSingleDecoder", "ARCHIVE_VOD_PREFETCH_PROMOTION_UNAVAILABLE") }
@@ -1274,13 +1308,13 @@ internal class HevcArchiveVodSession(
             }
             if (warmTask?.isDone == false && ArchiveBufferPolicy.preemptWarmup(
                     number, cached, warmActiveNumber, seek)) {
-                warmTask?.cancel(true)
+                if (warmTask?.cancel(true) == true) warmReceipt?.retire()
                 warmer.purge()
             }
         }
     }
 
-    private fun composeAndPublish(number: Int, requestedAt: Long) {
+    private fun composeAndPublish(number: Int, requestedAt: Long, receipt: app.apexview.OptionalGroupReceipt?) {
         val epoch = synchronized(cacheLock) { checkOpen(); productionEpoch }
         require(number in groups.indices) { "Archive segment is outside the finite timeline" }
         val warm = Thread.currentThread().name == "ApexviewVodWarm"
@@ -1298,7 +1332,7 @@ internal class HevcArchiveVodSession(
                 val foreground = if (warm) null else SpeculativeMemoryAdmission.process.beginForeground(
                     SpeculativeMemoryAdmission.charge(observed.input, observed.output)
                         ?: SpeculativeMemoryAdmission.sourceForecast(sourceInputs.size, 8 * 1024 * 1024))
-                try { composeAndPublishAdmitted(number, requestedAt, epoch) }
+                try { composeAndPublishAdmitted(number, requestedAt, epoch, receipt) }
                 finally { foreground?.close() }
             }
         } catch (interrupted: InterruptedException) {
@@ -1307,7 +1341,8 @@ internal class HevcArchiveVodSession(
         }
     }
 
-    private fun composeAndPublishAdmitted(number: Int, requestedAt: Long, epoch: Long) {
+    private fun composeAndPublishAdmitted(number: Int, requestedAt: Long, epoch: Long,
+                                          receipt: app.apexview.OptionalGroupReceipt?) {
         synchronized(cacheLock) {
             checkOpen()
             if (productionEpoch != epoch) throw ArchiveWarmupCancelledException()
@@ -1381,7 +1416,7 @@ internal class HevcArchiveVodSession(
                         }
                     }
                 }
-                fetch(number,requestedAt,sourceOwner,prepareReference=preparse,networkCapture=networkCapture)
+                fetch(number,requestedAt,sourceOwner,prepareReference=preparse,networkCapture=networkCapture,receipt=receipt)
             }
             batches += fetched.map { it.bytes }
             preparedInputs.addAll(fetched.map{it.prepared})
@@ -1826,7 +1861,8 @@ internal class HevcArchiveVodSession(
     private data class FetchedFeed(val bytes:ByteArray,val inspected:HevcClearCmafGridComposer.InspectedMedia,
                                    val inspectMs:Long,val prepared:HevcClearCmafGridComposer.PreparedFeed?=null)
     private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any,
-                      prepareReference:Boolean=false,networkCapture:ProgressiveNetworkCapture?=null): List<FetchedFeed> {
+                      prepareReference:Boolean=false,networkCapture:ProgressiveNetworkCapture?=null,
+                      receipt:app.apexview.OptionalGroupReceipt?=null): List<FetchedFeed> {
         val planRTrial=activeDiagnosticTrial()
         val transportPhase=planRTrial?.comparison?.phaseForSource(transportEpoch)
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
@@ -1888,7 +1924,7 @@ internal class HevcArchiveVodSession(
                 if (!compatibleMaps.contains(identity)) {
                     val alternate = reader.read(UriUtil.resolveToUri(input.playlist.baseUri, map.url),
                         2 * 1024 * 1024, map.byteRangeOffset, map.byteRangeLength,
-                        speculative = speculativeOpen()).bytes
+                        speculative = speculativeOpen(), optionalReceipt = receipt).bytes
                     try {
                         sourceInitialization.read { inits ->
                             require(alternate.contentEquals(inits[i])) {
@@ -1908,10 +1944,13 @@ internal class HevcArchiveVodSession(
             val readStarted = System.nanoTime()
             val cachedSource=reuseKey?.let{finiteReuse?.fragment(it,fragmentBudget)}
             val progressiveFeed=networkCapture?.feed(i)
-            val response=if(cachedSource==null)reader.read(uri,8*1024*1024,
-                segment.byteRangeOffset,segment.byteRangeLength,speculative=speculativeOpen(),
-                cacheMetadata=reuseKey!=null&&cacheTicket!=null,validateClearFraming=true,progressive=progressiveFeed,
-                trackClearMemory=planRTrial==null)else null
+            val response=if(cachedSource==null) traceSourceStage(app.apexview.PlanAActionTrace.Stage.BODY,
+                number, fetchEpoch, i) {
+                reader.read(uri,8*1024*1024, segment.byteRangeOffset,segment.byteRangeLength,
+                    speculative=speculativeOpen(), cacheMetadata=reuseKey!=null&&cacheTicket!=null,
+                    validateClearFraming=true,progressive=progressiveFeed,trackClearMemory=planRTrial==null,
+                    optionalReceipt=receipt)
+            } else null
             val bytes=cachedSource?:requireNotNull(response).bytes
             val inspectionOwner=Any()
             var published=false
@@ -1933,7 +1972,9 @@ internal class HevcArchiveVodSession(
             // worker's still-inspected array.
                 if(aborted.get()||closed||Thread.currentThread().isInterrupted)throw IOException("Archive session closed")
                 val inspectStart=System.nanoTime()
-                val inspected=HevcClearCmafGridComposer.InspectedMedia.inspect(bytes,validatedInitializations[i])
+                val inspected=traceSourceStage(app.apexview.PlanAActionTrace.Stage.INSPECTION, number, fetchEpoch, i) {
+                    HevcClearCmafGridComposer.InspectedMedia.inspect(bytes,validatedInitializations[i])
+                }
                 val report=inspected.reportFor(bytes,validatedInitializations[i])
                 require(report.errors.isEmpty()&&report.fragments.size==1){"Invalid source CMAF fragment"}
                 val f=report.fragments.single()
@@ -2102,7 +2143,7 @@ internal class HevcArchiveVodSession(
         retirement.run { foregroundAdmission.close() }
         retirement.run { prefetchAdmission.close() }
         retirement.run { ahead.cancel() }
-        retirement.run { synchronized(warmLock) { warmTask?.cancel(true) } }
+        retirement.run { synchronized(warmLock) { if (warmTask?.cancel(true) == true) warmReceipt?.retire() } }
         retirement.run { warmer.shutdownNow() }
         retirement.run { fetchers.shutdownNow() }
         retirement.run { prefetchFetchers.shutdownNow() }

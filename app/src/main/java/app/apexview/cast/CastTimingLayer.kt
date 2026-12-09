@@ -97,7 +97,7 @@ internal fun CastTimingLayer(state: CastTimingReceiver, canvasWidth: Float, canv
             derivedStateOf{receiverExcludedRoles(mount.selection.vector,state.frame?.mapMode,requested)}
         }
         SideEffect{
-            owner.configure(ready-excluded,"route=pitwall_receiver",requested,excluded)
+            owner.configure(ready-excluded,app.apexview.PlanJReceiverWorkload,requested,excluded)
         }
         owner
     }else null

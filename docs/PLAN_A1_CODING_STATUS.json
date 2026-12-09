@@ -1,8 +1,8 @@
 [
   {
     "id": "A1-01",
-    "coding": "IN_PROGRESS",
-    "evidence": "Offer lock/request/local stages, quality association and render callback timing. Remaining end-to-end exact per-action network/body/producer/actual presentation join.",
+    "coding": "CODED",
+    "evidence": "Exact captured action trace across offer wait/fetch/lookup, first selected archive body/inspection lanes, programme/clock/lease/install and qualified current codec output owner/atlas/epoch; missing stages and physical display explicitly unknown.",
     "physical": "PENDING"
   },
   {
@@ -13,8 +13,8 @@
   },
   {
     "id": "A1-03",
-    "coding": "IN_PROGRESS",
-    "evidence": "Actual protocol/H3 classification and strict unknown-length/incomplete/unmatched transport evidence. Exact opt-in body/entity receipts and actual matched pair gate pending.",
+    "coding": "CODED",
+    "evidence": "Opt-in bounded run-scoped body identity with exact complete known length; exact mandatory/speculative per-open role and sealed warm-owner retired-never-promoted receipt with close-time retirement prerequisite. Separate matching retired optional cohort; unknown/promoted/unsealed/mandatory incomplete remains strict.",
     "physical": "PENDING"
   },
   {
@@ -31,8 +31,8 @@
   },
   {
     "id": "A1-06",
-    "coding": "IN_PROGRESS",
-    "evidence": "Player registry includes staged/retired owner, resume metadata before retiring current owner and exact offer/seek checks. Full pending/installed selection transaction and rollback fault matrix pending.",
+    "coding": "CODED",
+    "evidence": "Epoch-fenced pending batch intent and exact installed mapping; retained submitted clear picture geometry and immutable actual channel/badge/header identity, verified programme selected-track indicator. Stale removed/replaced tile actions disabled; ordinary owner guards retained.",
     "physical": "PENDING"
   },
   {
@@ -49,8 +49,8 @@
   },
   {
     "id": "A1-09",
-    "coding": "IN_PROGRESS",
-    "evidence": "Exact player in delayed seek, buffered seek episode association, current-period first-frame check, installed rolling owner PIP continuity. Full seek/mutation fault matrix pending.",
+    "coding": "CODED",
+    "evidence": "Latest fixed-window seek target and callback owner; real handoff bounded coroutine wait (no UI block), exact same capture/selection/host or current owner on dispatch, superseded/timeout explicitly rejected. Race-regression tests.",
     "physical": "PENDING"
   },
   {
@@ -61,8 +61,8 @@
   },
   {
     "id": "A1-11",
-    "coding": "IN_PROGRESS",
-    "evidence": "Exact current clear scene callback owner/viewport; compatible renderer reuse remains existing opt-in experiment; actual generation-specific scene lifetime proof pending.",
+    "coding": "CODED",
+    "evidence": "Generation-qualified retained clear renderer failure fence and exact current codec/surface/atlas correlation; stale old-generation failures cannot poison successor. Compatible reuse remains opt-in pending actual activated-route nonregression.",
     "physical": "PENDING"
   },
   {

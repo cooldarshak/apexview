@@ -8,6 +8,24 @@ import org.junit.Test
 import java.io.IOException
 
 class ArchiveCompositionStartupTest {
+    @Test fun shadowForecastUsesOnlyBoundedRecentObservedCosts() {
+        val forecast = ArchiveShadowForecast()
+        assertNull(forecast.estimateMs())
+        forecast.observe(0)
+        forecast.observe(-1)
+        assertNull(forecast.estimateMs())
+        forecast.observe(1000)
+        forecast.observe(8000)
+        forecast.observe(2000)
+        assertEquals(8000L, forecast.estimateMs())
+        forecast.observe(20000)
+        assertEquals(12000L, forecast.estimateMs())
+        forecast.observe(3000)
+        forecast.observe(4000)
+        forecast.observe(5000)
+        assertEquals(5000L, forecast.estimateMs())
+    }
+
     @Test fun optionalHandoffWarmupOnlyWhenVisibleAdvancingSourceMovedToAnotherSegment() {
         assertTrue(shouldWarmArchiveHandoff(true, true, false, false, 0, 1))
         assertFalse(shouldWarmArchiveHandoff(true, true, false, false, 0, 0))

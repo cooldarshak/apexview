@@ -25,6 +25,14 @@ internal class OverlayPerformanceProbe(
     private var maxFreshGap=0L
     private var backwards=0L
 
+    /** Lets hot drawing paths avoid clock reads when there is no observer. */
+    fun wantsSample(): Boolean {
+        val enabled = PlanIHudTrace.enabled() || report != null || PlanJCaptureScope.id != null ||
+            DiagnosticLogs.recording && PlanROverlayEvidence.detailedEnabled || PlanROverlayEvidence.isActive
+        if (!enabled && startedMs != Long.MIN_VALUE) { reset(Long.MIN_VALUE); windowId = null }
+        return enabled
+    }
+
     fun record(durationNs: Long, count: Int, changedCount: Int, seekCount: Long = 0, mediaTimeMs: Long? = null) {
         PlanIHudTrace.record(owner,durationNs,count,changedCount,mediaTimeMs)
         val capture=PlanJCaptureScope.id

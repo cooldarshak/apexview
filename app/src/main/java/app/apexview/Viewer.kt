@@ -606,9 +606,17 @@ internal fun ViewerLayers(
         if("tower" in requestedRoles && app.timing?.laps?.isNotEmpty()==true)add("tower")
     }
     val profile=localScene?.vector
-    val workload=if(localScene==null)"" else "feeds=${app.tiles.size} visibleTiles=${app.tiles.count{!it.protectedCompositionHidden}} requestedFeeds=${app.targetCount} decoder=${app.decoderMode} requestedDecoder=${app.settings.decoderMode} requestedQuality=${app.settings.videoQuality} softwareDrm=${app.settings.softwareDrm} layout=${app.layoutMode} map=${app.mapMode} speed=${app.playbackSpeed} playing=${app.playing} chrome=${app.chromeVisible} towerRequested=${app.towerOpen} mapOpacity=${app.mapOpacity} towerOpacity=${app.towerOpacity} mapGeometry=${app.activeMapPanel.x},${app.activeMapPanel.y},${app.activeMapPanel.w},${app.activeMapPanel.h} towerGeometry=${app.towerSpot.x},${app.towerSpot.y},${app.towerSpot.w},${app.towerSpot.h} rustRequested=${app.settings.nativeRustStitching} legacy=${app.settings.overlayRendererMode} audio=${app.settings.commentary} captions=${app.settings.subtitles} epoch=${app.hudClockEpoch}"
+    val workload=if(localScene==null)null else PlanJWorkload(
+        app.tiles.size,app.tiles.count{!it.protectedCompositionHidden},app.targetCount,
+        app.decoderMode,app.settings.decoderMode,app.settings.videoQuality,app.settings.softwareDrm,
+        app.layoutMode,app.mapMode,app.playbackSpeed,app.playing,app.chromeVisible,app.towerOpen,
+        app.mapOpacity,app.towerOpacity,
+        PlanJRect(app.activeMapPanel.x,app.activeMapPanel.y,app.activeMapPanel.w,app.activeMapPanel.h),
+        PlanJRect(app.towerSpot.x,app.towerSpot.y,app.towerSpot.w,app.towerSpot.h),
+        app.settings.nativeRustStitching,app.settings.overlayRendererMode,app.settings.commentary,
+        app.settings.subtitles,app.hudClockEpoch)
     androidx.compose.runtime.SideEffect{
-        localScene?.configure(activeRoles,workload,requestedRoles,excludedRoles){role->
+        localScene?.configure(activeRoles,requireNotNull(workload),requestedRoles,excludedRoles){role->
             val timing=app.timing
             if(role!="map")true else {
                 val utc=app.mapTimeMs()
@@ -635,9 +643,10 @@ internal fun ViewerLayers(
     // Cast must not certify a new root epoch with old independently sampled
     // map metadata. One clock publishes motion and metadata atomically on seek.
     val hasLegacyHudClockConsumer = !app.inPip && (app.laptopActive || app.mapMode != MapMode.OFF ||
-        app.towerOpen || app.tiles.any { !it.protectedCompositionHidden && it.channel.racingNumber != null })
+        app.towerOpen || app.tiles.any { !it.protectedCompositionHidden && it.channel.racingNumber != null }) ||
+        app.radioOpen && !controllerOnly && app.timing != null
     val sharedHudClock = rememberHudMediaClock(app, captureOwnership != null ||
-        (profile?.let { (it.coordinated || combinedRequested) && activeRoles.isNotEmpty() }
+        (profile?.let { (it.coordinated || combinedRequested) && (activeRoles.isNotEmpty() || hasLegacyHudClockConsumer) }
             ?: (OverlayAtlasExperiment.coordinated && hasLegacyHudClockConsumer)),
         motionRequired = captureOwnership != null || (!app.inPip &&
             (app.laptopActive || app.mapMode != MapMode.OFF)))
@@ -732,6 +741,15 @@ internal fun ViewerLayers(
                 }.sortedWith(compareBy<Triple<Tile, Float, Int>> { it.second }.thenBy { it.third })
                     .map { it.first }
             else app.tiles
+            // The requested Tile may already have been replaced or removed,
+            // while the installed atlas still displays its previous picture.
+            // Snapshot chrome comes only from that atlas's verified mapping.
+            val retainedTiles = if (independentCapture || app.inPip || submitted == null || atlas == null)
+                emptyList() else submitted.windows.mapNotNull { window ->
+                    val old = app.installedClearTilePresentation(atlas, window) ?: return@mapNotNull null
+                    if (app.tiles.any { it.id == old.id && it.feed.sourceStream.profileLabel == old.sourceLabel }) null
+                    else old to window
+                }
             paintTiles.forEach { tile ->
                 val window = presentedWindow(tile)
                 if (visible(tile, window)) {
@@ -740,6 +758,9 @@ internal fun ViewerLayers(
                         presentedWindow = window, presentedWindows = submitted?.windows, badgeClock = badgeClock) }
                 }
             }
+            retainedTiles.forEach { (tile, window) -> key("retained-content",tile.id) {
+                RetainedTileContent(app,tile,window,submitted!!.windows,badgeClock)
+            } }
             if (app.inPip) return@Box
 
             // Laptop mode: the half below the hinge is the timing tower and the map. It rises in
@@ -785,6 +806,10 @@ internal fun ViewerLayers(
                         TileHeader(app, tile, presentedSlot(tile, window), window?.z ?: tile.z)
                     }
                 }
+                retainedTiles.forEach { (tile, window) -> key("retained-header",tile.id) {
+                    RetainedTileHeader(app,tile,window,submitted!!.windows.size,
+                        host?.installedArchiveProgrammeLabel == tile.sourceLabel)
+                } }
             }
             // Tile-test diagnostics belong to the whole test surface, not the first feed.
             // This keeps both selected feed reports readable in side-by-side layouts.
@@ -2245,6 +2270,73 @@ internal val LocalHudProofTileFocus=androidx.compose.runtime.compositionLocalOf<
 internal data class HudProofTilePainter(val trace:(String)->Unit,val markHeaders:Boolean=false)
 internal val LocalHudProofTilePainter = androidx.compose.runtime.compositionLocalOf<HudProofTilePainter?> { null }
 
+/** Read-only chrome for a submitted picture whose requested Tile was removed
+ * or retargeted. It must not dispatch actions to the new camera sharing its ID. */
+@Composable
+private fun RetainedTileContent(app:AppState, tile:InstalledClearTilePresentation,
+    window:app.apexview.scene.VideoWindow, windows:List<app.apexview.scene.VideoWindow>, badgeClock:State<Long>?) {
+    val density = LocalDensity.current
+    val width = with(density) { window.width.toDp() }
+    val height = with(density) { window.height.toDp() }
+    Box(Modifier.offset { IntOffset(window.x.roundToInt(),window.y.roundToInt()) }
+        .requiredSize(width,height).zIndex(window.z).drawWithContent {
+            val index=windows.indexOf(window)
+            drawContext.canvas.save()
+            try {
+                windows.forEachIndexed { otherIndex, other ->
+                    if (other.z>window.z || other.z==window.z && otherIndex>index)
+                        drawContext.canvas.clipRect(other.x-window.x,other.y-window.y,
+                            other.x+other.width-window.x,other.y+other.height-window.y,
+                            androidx.compose.ui.graphics.ClipOp.Difference)
+                }
+                drawContent()
+            } finally { drawContext.canvas.restore() }
+        }) {
+        Box(Modifier.fillMaxSize().pointerInput(tile.id) { detectTapGestures(onTap = { app.toggleChrome() }) })
+        val number=tile.channel.racingNumber?.toString()
+        val timing=app.timing
+        if(number!=null && timing!=null) {
+            val narrow=width<CARD_MIN_TILE
+            val badgeWidth=(width-8.dp).coerceAtLeast(1.dp).coerceAtMost(if(narrow)230.dp else 420.dp)
+            val assumedHeight=(if(narrow)30f else 45f)*app.speedReadoutScale
+            val position=OnboardBadgeGeometry.position(width.value,height.value,badgeWidth.value,assumedHeight,
+                app.onboardBadgeAnchor,app.onboardBadgeXOffsetDp,app.onboardBadgeYOffsetDp)
+            OnboardInfoBadge(app,timing,number,tile.channel.driverName,
+                Modifier.align(Alignment.TopStart).offset(x=position.first.dp,y=position.second.dp).width(badgeWidth),
+                compact=narrow,availableWidthDp=badgeWidth.value,badgeClock=badgeClock,
+                bakedRole="tile:${tile.id}:badge")
+        }
+    }
+}
+
+@Composable
+private fun RetainedTileHeader(app:AppState, tile:InstalledClearTilePresentation,
+    window:app.apexview.scene.VideoWindow, sourceCount:Int, audible:Boolean) {
+    val density=LocalDensity.current
+    val fade=tween<Float>(if(LocalReduceMotion.current)0 else Motion.SCREEN_MS,easing=EaseOut)
+    Box(Modifier.offset { IntOffset(window.x.roundToInt(),window.y.roundToInt()) }
+        .width(with(density){window.width.toDp()}).zIndex(window.z)) {
+        AnimatedVisibility(app.chromeVisible && !app.castControllerOnly,Modifier.fillMaxWidth(),
+            enter=fadeIn(fade),exit=fadeOut(fade)) {
+            Row(Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(0f to Color.Black.copy(alpha=0.6f),1f to Color.Transparent))
+                .padding(start=10.dp,end=2.dp,top=2.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).heightIn(min=48.dp).padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    tile.channel.teamColor?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(Color(it))); Spacer(Modifier.width(6.dp)) }
+                    Text(tile.channel.title,modifier=Modifier.weight(1f,fill=false),
+                        style=Type.footnote.copy(color=Ink.primary,shadow=overlayShadow),maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Icon(Icons.Rounded.KeyboardArrowDown,null,tint=Ink.primary,modifier=Modifier.size(18.dp))
+                    if(tile.pinned)Icon(Icons.Rounded.PushPin,"Pinned",tint=Ink.primary,modifier=Modifier.padding(start=4.dp).size(14.dp))
+                }
+                if(sourceCount>1) Icon(if(audible && !app.mutedAll)Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                    if(audible && !app.mutedAll)"Playing audio" else "Audio unavailable while changing feeds",
+                    tint=Ink.primary,modifier=Modifier.size(20.dp).padding(1.dp))
+                if(sourceCount>1 && !tile.main) Icon(Icons.Rounded.Close,null,tint=Ink.primary,modifier=Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun TileHeader(app: AppState, tile: Tile, slot: Slot?, presentedZ: Float) {
     val proofFocus=if(BuildConfig.DEBUG)LocalHudProofTileFocus.current?.takeIf{it.id==tile.id} else null
@@ -2721,6 +2813,7 @@ private fun LayoutSheet(app: AppState) {
     val backupScope = rememberCoroutineScope()
     var backupRevision by remember { mutableStateOf(0L) }
     var backupJob by remember { mutableStateOf<Job?>(null) }
+    var transportBodyIdentity by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { app.migrateLegacyLayoutsIfNeeded() }
     val exportLayouts = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -2861,7 +2954,10 @@ private fun LayoutSheet(app: AppState) {
                         PlayerSecondaryButton("Run automatic progressive Rust playback test"){PlanRProductionBenchmark.startProgressiveScenarios(app)}
                         Text("Start with one audible replay feed at 1× in an ordinary Grid or Main + strip layout. Tests 1/4/8 feeds, seeks and a controlled interruption. Run separately on Wi-Fi and mobile data.",style=Type.footnote)
                         PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}
-                        val transportScreen = PlanVTransportConfig(campaign=PlanVTransportCampaign.FOCUSED_STANDARD)
+                        SwitchRow("Compare completed response bodies (diagnostic)", transportBodyIdentity) { transportBodyIdentity = it }
+                        Text("Hashes completed authorized response bodies; adds CPU cost. Run matched on/off controls.", style=Type.footnote)
+                        val transportScreen = PlanVTransportConfig(campaign=PlanVTransportCampaign.FOCUSED_STANDARD,
+                            bodyIdentity=transportBodyIdentity)
                         PlayerSecondaryButton(transportScreen.label) {
                             PlanRProductionBenchmark.startTransport(app,transportScreen)
                         }

@@ -176,7 +176,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     }
 
     private fun attachDecoderInput(surface: Surface, epoch: Long) {
-        if (released || failed || input !== surface || inputGeneration != epoch ||
+        if (released || hasCurrentFailure() || input !== surface || inputGeneration != epoch ||
             !surfaceLifetime.matches(epoch) || !surface.isValid ||
             !outputReadiness.canAttachInput()) return
         val owner = player ?: return
@@ -260,7 +260,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         override fun run() {
             presentationPollScheduled = false
             val probe = clearPresentation ?: return
-            if (released || failed || !surfaceLifetime.matches(graphicsLifetime) ||
+            if (released || hasCurrentFailure() || !surfaceLifetime.matches(graphicsLifetime) ||
                 window == EGL14.EGL_NO_SURFACE || !probe.hasPending()) return
             if (!EGL14.eglMakeCurrent(display, window, window, contextGl)) return
             probe.poll()
@@ -519,6 +519,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     private var trianglesAvailable = false
     private var cachedQuads: List<Pair<java.nio.FloatBuffer, java.nio.FloatBuffer>> = emptyList()
     @Volatile private var failed = false
+    @Volatile private var failedReadinessEpoch = -1L
+    private fun hasCurrentFailure():Boolean = sceneFailureIsCurrent(failed,failedReadinessEpoch,outputReadiness.generation())
     private var rendered = 0L
     private var lastLogNs = 0L
     private var lastPlanJStageCaptureId:String?=null
@@ -1337,20 +1339,23 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     }
 
     private fun guarded(lifetime: Long = surfaceLifetime.generation(), action: () -> Unit) {
-        if (released || failed || !surfaceLifetime.matches(lifetime)) return
+        if (released || hasCurrentFailure() || !surfaceLifetime.matches(lifetime)) return
+        val bindingEpoch = outputReadiness.generation()
         try { action() } catch (error: Exception) {
             // A late failure from a destroyed output is not a failure of the
             // replacement scene. Its queued teardown still owns its resources.
-            if (released || !surfaceLifetime.matches(lifetime)) return
+            if (released || !surfaceLifetime.matches(lifetime) || !outputReadiness.matches(bindingEpoch)) return
             recordGraphicsOwner()
             val retryLatch = error is SceneAsyncTextureLatch.Fault && asyncInput != null && !asyncLatchDisabled
             if (retryLatch) asyncLatchDisabled = true
             val previousOutput = localOutputTexture
+            failedReadinessEpoch = bindingEpoch
             failed = true
             val reason = "Single-decoder scene output: ${error.message ?: error.javaClass.simpleName}".take(200)
             Log.w("ApexviewSingleDecoder", reason)
             main.post {
-                if (released || !surfaceLifetime.matches(lifetime)) return@post
+                if (released || !surfaceLifetime.matches(lifetime) || !outputReadiness.matches(bindingEpoch) ||
+                    failedReadinessEpoch != bindingEpoch) return@post
                 if (retryLatch && previousOutput != null && isAvailable && surfaceTexture === previousOutput) {
                     Log.w("PitwallGraphics", "SCENE_ASYNC_LATCH_RECOVERY sameProtection=true decoderRebind=true")
                     // The existing availability path invalidates output readiness,
@@ -1359,7 +1364,8 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     return@post
                 }
                 detachDecoderInput("output-failed")
-                gl.post { if (!released && surfaceLifetime.matches(lifetime) && failed) destroy() }
+                gl.post { if (!released && surfaceLifetime.matches(lifetime) && hasCurrentFailure() &&
+                    failedReadinessEpoch == bindingEpoch) destroy() }
                 onFailure(reason)
             }
         }

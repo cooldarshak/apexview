@@ -40,14 +40,16 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
              speculative: Boolean = false, cacheMetadata: Boolean = false,
              validateClearFraming:Boolean=false, progressive:ProgressiveReadObserver?=null,
              validateContainerFraming:Boolean=false,
-             protectedPrefix:((ByteArray,Int)->Unit)?=null, trackClearMemory:Boolean=false): Response {
+             protectedPrefix:((ByteArray,Int)->Unit)?=null, trackClearMemory:Boolean=false,
+             optionalReceipt: app.apexview.OptionalGroupReceipt? = null): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
         return read(DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build(), limit,
             speculative = speculative, cacheMetadata = cacheMetadata,
             validateClearFraming=validateClearFraming,progressive=progressive,
-            validateContainerFraming=validateContainerFraming,protectedPrefix=protectedPrefix,trackClearMemory=trackClearMemory)
+            validateContainerFraming=validateContainerFraming,protectedPrefix=protectedPrefix,trackClearMemory=trackClearMemory,
+            optionalReceipt=optionalReceipt)
     }
 
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
@@ -55,7 +57,8 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
              cacheMetadata: Boolean = false,validateClearFraming:Boolean=false,
              progressive:ProgressiveReadObserver?=null,
              validateContainerFraming:Boolean=false,
-             protectedPrefix:((ByteArray,Int)->Unit)?=null, trackClearMemory:Boolean=false): Response {
+             protectedPrefix:((ByteArray,Int)->Unit)?=null, trackClearMemory:Boolean=false,
+             optionalReceipt: app.apexview.OptionalGroupReceipt? = null): Response {
         val uri = spec.uri
         val length = spec.length
         require(spec.position >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
@@ -79,7 +82,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             transferred=true
             return Response.tracked(uri,bytes,copied,ttl,charge,expiresAt)
         }
-        val source = if (factory is app.apexview.MediaOriginRecovery.Factory) factory.create(speculative)
+        val source = if (factory is app.apexview.MediaOriginRecovery.Factory) factory.create(speculative, optionalReceipt)
             else factory.createDataSource()
         try {
             // Protected CMAF may use the same top-level extent validator.

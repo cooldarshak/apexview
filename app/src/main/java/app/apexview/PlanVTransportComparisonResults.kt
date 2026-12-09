@@ -51,6 +51,13 @@ internal object PlanVTransportComparisonResults {
                         a.optString("${phase}Cohort").isBlank() || b.optString("${phase}Cohort").isBlank() ||
                             a.isNull("${phase}Cohort") || b.isNull("${phase}Cohort") ||
                             a.optString("${phase}Cohort")!=b.optString("${phase}Cohort") -> "UNMATCHED_RESOURCE_COHORT"
+                        !a.has("${phase}RetiredOptionalCount") || !b.has("${phase}RetiredOptionalCount") ||
+                            a.isNull("${phase}RetiredOptionalCount") || b.isNull("${phase}RetiredOptionalCount") ||
+                            a.optInt("${phase}RetiredOptionalCount",-1)<0 ||
+                            a.optInt("${phase}RetiredOptionalCount",-1)!=b.optInt("${phase}RetiredOptionalCount",-1) ||
+                            a.optString("${phase}RetiredOptionalCohort").isBlank() || b.optString("${phase}RetiredOptionalCohort").isBlank() ||
+                            a.isNull("${phase}RetiredOptionalCohort") || b.isNull("${phase}RetiredOptionalCohort") ||
+                            a.optString("${phase}RetiredOptionalCohort")!=b.optString("${phase}RetiredOptionalCohort") -> "UNMATCHED_RETIRED_OPTIONAL"
                         !a.has("${phase}Groups") || a.isNull("${phase}Groups") ||
                             !b.has("${phase}Groups") || b.isNull("${phase}Groups") ||
                             a.optString("${phase}Groups")!=b.optString("${phase}Groups") -> "UNMATCHED_FETCH_OR_CACHE"

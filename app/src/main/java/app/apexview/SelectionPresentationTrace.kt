@@ -14,6 +14,17 @@ internal class SelectionPresentationTrace(
     private val requested: Set<String>,
     outgoing: SceneCodecTimestampCorrelation.Presented?,
 ) {
+    private val actionStages=PlanAActionTrace(id,-1,-1,-1,startNs)
+    private var boundOwner:Any?=null
+    private var boundOwnerId=-1L
+    @Synchronized fun bindInstalledOwner(owner:Any,atlasGeneration:Long,codecEpoch:Long):Boolean {
+        if(boundOwner!=null && boundOwner !== owner)return false
+        val ownerId=if(boundOwner===owner)boundOwnerId else nextOwnerId.incrementAndGet()
+        if(!actionStages.bind(ownerId,atlasGeneration,codecEpoch))return false
+        boundOwner=owner;boundOwnerId=ownerId;return true
+    }
+    fun beginStage(stage:PlanAActionTrace.Stage,lane:Int=0)=actionStages.begin(stage,lane)
+    fun endStage(stage:PlanAActionTrace.Stage,result:PlanAActionTrace.End,lane:Int=0)=actionStages.end(stage,result,lane)
     private var lastNs = outgoing?.presentNs?.takeIf { it in 1..startNs }
     private val hasTapEdge = lastNs != null
     private var longestGapNs: Long? = null
@@ -25,6 +36,9 @@ internal class SelectionPresentationTrace(
     private var candidatePtsUs = -1L
     private var candidateNs = -1L
     private var firstMovingNs: Long? = null
+    private var firstMovingEpoch: Long? = null
+    private var firstMovingPtsUs: Long? = null
+    private var firstMovingAtlasGeneration: Long? = null
     private var lastOutgoingNs = lastNs
     private var viewCallbackNs: Long? = null
     private var observed = 0L
@@ -82,12 +96,18 @@ internal class SelectionPresentationTrace(
             return
         }
         if (candidateAtlas !== atlas || candidateEpoch != identity.generation || identity.ptsUs < candidatePtsUs) {
+            actionStages.end(PlanAActionTrace.Stage.EGL_MOTION_CONFIRMATION,PlanAActionTrace.End.MISSED)
+            actionStages.begin(PlanAActionTrace.Stage.EGL_MOTION_CONFIRMATION)
             candidateAtlas = atlas
             candidateEpoch = identity.generation
             candidateNs = nowNs
             candidateGapNs = clippedGapNs
         } else if (identity.ptsUs > candidatePtsUs && firstMovingNs == null) {
+            actionStages.end(PlanAActionTrace.Stage.EGL_MOTION_CONFIRMATION,PlanAActionTrace.End.COMPLETE)
             firstMovingNs = candidateNs
+            firstMovingEpoch = candidateEpoch
+            firstMovingPtsUs = candidatePtsUs
+            firstMovingAtlasGeneration = atlas.generation
             clippedGapNs = candidateGapNs
         }
         candidatePtsUs = identity.ptsUs
@@ -95,18 +115,30 @@ internal class SelectionPresentationTrace(
 
     @Synchronized fun observedMovement() = firstMovingNs != null
 
+    private companion object { val nextOwnerId=java.util.concurrent.atomic.AtomicLong() }
+
     @Synchronized fun report(outcome: String): JSONObject {
+        if(outcome!="IN_PROGRESS")actionStages.finish(when(outcome) {
+            "MOVING_REQUESTED_ATLAS" -> PlanAActionTrace.End.COMPLETE
+            "SUPERSEDED", "LOGGING_STOPPED", "OUTPUT_CHANGED" -> PlanAActionTrace.End.CANCELLED
+            else -> PlanAActionTrace.End.MISSED
+        })
         fun fromTap(ns: Long?): Any = ns?.let { (it - startNs) / 1_000_000.0 } ?: JSONObject.NULL
         return JSONObject().put("id", id).put("contentId", contentId).put("tapMonotonicNs", startNs)
             .put("requestedSources", org.json.JSONArray(requested.toList())).put("outcome", outcome)
             .put("nextUiFrameCallbackMs", fromTap(viewCallbackNs))
             .put("lastOutgoingEglRelativeToTapMs", fromTap(lastOutgoingNs))
             .put("firstMovingRequestedAtlasEglMs", fromTap(firstMovingNs))
+            .put("firstMovingCodecEpoch",firstMovingEpoch ?: JSONObject.NULL)
+            .put("firstMovingCodecPtsUs",firstMovingPtsUs ?: JSONObject.NULL)
+            .put("firstMovingAtlasGeneration",firstMovingAtlasGeneration ?: JSONObject.NULL)
+            .put("physicalPictureVerdict","UNKNOWN")
             .put("longestObservedEglGapMs", longestGapNs?.let { it / 1_000_000.0 } ?: JSONObject.NULL)
             .put("longestObservedEglGapWithinInteractionMs", clippedGapNs?.let { it / 1_000_000.0 } ?: JSONObject.NULL)
             .put("hasTapEglEdge", hasTapEdge)
             .put("hasMovingRequestedEglEdge", firstMovingNs != null)
             .put("qualifiedEglFrames", observed)
+            .put("actionStages",actionStages.receipt())
             .put("scope", "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")
     }
 }

@@ -140,4 +140,20 @@ class OriginRecoveryGateTest {
         assertTrue(probe.probe)
         gate.complete(probe,OriginRecoveryGate.Outcome.REACHABLE,observe())
     }
+    @Test fun unknownAndStaleObservationsCannotClearCurrentNetworkRecovery() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        val origin = "https://fixture:443"
+        gate.complete(gate.acquire(origin, { OriginRecoveryGate.Observation(1, 10) }),
+            OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, OriginRecoveryGate.Observation(2, 10))
+        val staleProbe = gate.acquire(origin, { OriginRecoveryGate.Observation(3, 10) })
+        val newRequest = gate.acquire(origin, { OriginRecoveryGate.Observation(4, 20) })
+        gate.complete(newRequest, OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, OriginRecoveryGate.Observation(5, 20))
+        gate.progressed(staleProbe, OriginRecoveryGate.Observation(6, null))
+        gate.complete(staleProbe, OriginRecoveryGate.Outcome.REACHABLE, OriginRecoveryGate.Observation(3, 10))
+        assertThrows(java.net.ConnectException::class.java) {
+            gate.acquire(origin, { OriginRecoveryGate.Observation(7, null) }, speculative = true)
+        }
+        assertTrue(gate.acquire(origin, { OriginRecoveryGate.Observation(8, 20) }).probe)
+    }
+
 }

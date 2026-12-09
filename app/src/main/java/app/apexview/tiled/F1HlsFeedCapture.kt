@@ -46,7 +46,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                                 private val autoBandwidthBps: Long? = null,
                                 private val finiteReuse: FiniteArchiveMetadataReuse.Scope? = null,
                                 private val speculativeMetadata: Boolean = false,
-                                private val metadataScope: () -> Any? = app.apexview.PlanRMediaTransport::metadataCacheScope) {
+                                private val metadataScope: () -> Any? = app.apexview.PlanRMediaTransport::metadataCacheScope,
+                                private val actionTrace: app.apexview.SelectionPresentationTrace? = null,
+                                private val programmeStoreFactory: (() -> PreparedArchivePlaylistStore)? = null) {
     private data class Offer(val feed: F1DashFeedCapture.Feed, val uri: Uri, val format: Format?, val master: HlsMultivariantPlaylist?, val audioGroupId: String? = null, val subtitleGroupId: String? = null)
     private class Init(val uri: Uri, val offset: Long, val length: Long, val bytes: ByteArray, val report: CmafBoxInspector.Report,
                        val reuseExpiresMs:Long=0L){
@@ -167,8 +169,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         // A one-owner cache of exact, fresh authorized HLS bytes. Never
         // global and never shared with a later account/session.
         val productionContext = startupContext ?: coldNativeProbe ?: nativeContext
-        val programmePlaylists = if (productionContext != null)
-            PreparedArchivePlaylistStore() else null
+        val programmePlaylists = programmeStoreFactory?.invoke() ?: if (productionContext != null)
+            PreparedArchivePlaylistStore(currentScope = metadataScope) else null
         preparedProgrammePlaylists = programmePlaylists
         fun isPrimary(label: String) = label == primaryProgramme || label == clockLabel
         if (programmePlaylists != null)
@@ -307,7 +309,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     audioUri = audio, audioUris = selectableAudioUris,
                     offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline,
                     finiteReuse=finiteReuse, requireNativeOutput = productionContext != null,
-                    preparedProgrammePlaylists = programmePlaylists)
+                    preparedProgrammePlaylists = programmePlaylists, actionTrace = actionTrace)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)

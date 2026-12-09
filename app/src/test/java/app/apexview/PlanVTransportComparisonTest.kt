@@ -7,6 +7,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanVTransportComparisonTest {
+    @Test fun restorationNeverAdmitsNewWorkBeyondCampaignDeadline() {
+        assertTrue(PlanVTransportRunPolicy.mayRestore(true,true,true,true,0,3,true))
+        assertFalse(PlanVTransportRunPolicy.mayRestore(true,true,true,true,0,3,false))
+    }
+
     @Test fun h3AvailabilityUsesOnlyObservedProtocolAndHeaders() {
         fun outcome(protocol:String?,advertised:Boolean,headers:Boolean,requested:Boolean=false,failure:String?=null) =
             TransportProtocolDiagnostics.classify(protocol,advertised,headers,requested,failure)
@@ -43,6 +48,115 @@ class PlanVTransportComparisonTest {
             assertNull(PlanRProduction.mediaTrial(t))
         }finally{PlanRProduction.reset()}
     }
+    @Test fun optInBodyIdentityRequiresPreciselyCompletedAuthorizedRead(){
+        fun capture(body:ByteArray, reported:Long=body.size.toLong(), status:Int=200, outcome:String="COMPLETE", enabled:Boolean=true, position:Long=0):JSONObject {
+            val a=PlanVTransportAttempt(0,PlanVTransportArm.OKHTTP_H2,0,1,"run-secret",AtomicLong(),enabled)
+            a.phase=PlanVTransportAttempt.Phase.COLD_START
+            val uri="https://example.invalid/media?secret=hidden"
+            val request=a.issue(1,uri,"part.m4s","GET",position,body.size.toLong())
+            a.response(request,uri,emptyList())
+            a.bodyChunk(request,body,0,body.size)
+            a.finish(request,"h2",body.size.toLong(),status,outcome,reported,2)
+            return a.snapshot()
+        }
+        fun proof(report:JSONObject)=report.getJSONObject("phases").getJSONObject("COLD_START").getBoolean("strongEntityProof")
+        fun entity(report:JSONObject)=report.getJSONArray("requests").getJSONObject(0).optString("responseEntity")
+        val a=capture(byteArrayOf(1,2,3));val b=capture(byteArrayOf(1,2,3));val changed=capture(byteArrayOf(1,2,4))
+        assertTrue(proof(a));assertEquals(entity(a),entity(b));assertNotEquals(entity(a),entity(changed))
+        assertNotEquals(entity(a),entity(capture(byteArrayOf(1,2,3),position=3)))
+        assertFalse(a.toString().contains("example.invalid"));assertFalse(a.toString().contains("hidden"))
+        assertFalse(proof(capture(byteArrayOf(1,2,3),reported=-1)))
+        assertFalse(proof(capture(byteArrayOf(1,2,3),reported=4)))
+        assertFalse(proof(capture(byteArrayOf(1,2,3),outcome="CANCELLED")))
+        assertFalse(proof(capture(byteArrayOf(1,2,3),status=403)))
+        assertFalse(proof(capture(byteArrayOf(1,2,3),enabled=false)))
+    }
+    @Test fun rolesPartitionButSpeculativeCancellationRemainsUnqualified(){
+        val a=PlanVTransportAttempt(0,PlanVTransportArm.OKHTTP_H2,0,1,"salt",AtomicLong())
+        a.phase=PlanVTransportAttempt.Phase.COLD_START
+        val mandatory=a.issue(1,"https://example.invalid/a","a.m4s","GET",0,3,PlanVRequestRole.MANDATORY)
+        val optional=a.issue(2,"https://example.invalid/b","b.m4s","GET",0,3,PlanVRequestRole.SPECULATIVE)
+        a.finish(mandatory,"h2",3,200,"COMPLETE",3,3)
+        a.finish(optional,"h2",1,200,"CANCELLED",3,4)
+        val phase=a.snapshot().getJSONObject("phases").getJSONObject("COLD_START")
+        assertFalse(phase.getBoolean("qualified"))
+        val roles=phase.getJSONObject("roles")
+        assertEquals(1L,roles.getJSONObject("MANDATORY").getLong("issued"))
+        assertEquals(1,roles.getJSONObject("SPECULATIVE").getInt("incomplete"))
+        assertEquals("UNKNOWN",roles.getJSONObject("SPECULATIVE").getString("retirementProof"))
+    }
+    @Test fun onlySealedRetiredNeverPromotedOptionalCancellationGetsReceipt(){
+        fun attempt(receipt:OptionalGroupReceipt?,role:PlanVRequestRole=PlanVRequestRole.SPECULATIVE,outcome:String="CANCELLED_TASK"):PlanVTransportAttempt {
+            val a=PlanVTransportAttempt(0,PlanVTransportArm.OKHTTP_H2,0,1,"salt",AtomicLong())
+            a.phase=PlanVTransportAttempt.Phase.COLD_START
+            val req=a.issue(1,"https://example.invalid/a","a.m4s","GET",0,3,role,receipt)
+            a.finish(req,"h2",1,200,outcome,3,2)
+            return a
+        }
+        fun phase(a:PlanVTransportAttempt)=a.snapshot().getJSONObject("phases").getJSONObject("COLD_START")
+        fun retired(a:PlanVTransportAttempt,role:PlanVRequestRole=PlanVRequestRole.SPECULATIVE)=
+            phase(a).getJSONObject("roles").getJSONObject(role.name).getInt("exactRetiredOptionalCancellations")
+        val token=OptionalGroupReceipt();val a=attempt(token)
+        assertEquals(0,retired(a));token.retire();token.seal()
+        assertEquals(0,retired(a));assertFalse(phase(a).getBoolean("qualified"))
+        val retiredBeforeClose=OptionalGroupReceipt().apply{retire()}
+        val lateSeal=attempt(retiredBeforeClose)
+        assertEquals(0,retired(lateSeal));retiredBeforeClose.seal()
+        assertEquals(1,retired(lateSeal));assertFalse(phase(lateSeal).getBoolean("qualified"))
+        val promoted=OptionalGroupReceipt();promoted.promote();promoted.retire();promoted.seal()
+        assertEquals(0,retired(attempt(promoted)))
+        assertEquals(0,retired(attempt(token,outcome="SOCKET_TIMEOUT")))
+        assertEquals(0,retired(attempt(null)))
+        assertEquals(0,retired(attempt(token,PlanVRequestRole.MANDATORY),PlanVRequestRole.MANDATORY))
+    }
+    @Test fun exactRetiredOptionalCancellationIsPartitionedWithoutHidingMandatoryFailures(){
+        fun phase(receipt:OptionalGroupReceipt?,mandatoryOutcome:String="COMPLETE"):JSONObject {
+            val a=PlanVTransportAttempt(0,PlanVTransportArm.OKHTTP_H2,0,1,"salt",AtomicLong())
+            a.phase=PlanVTransportAttempt.Phase.COLD_START
+            val uri="https://example.invalid/a"
+            val mandatory=a.issue(1,uri,"a.m4s","GET",0,3,PlanVRequestRole.MANDATORY)
+            a.response(mandatory,uri,listOf("\"v1\""))
+            a.finish(mandatory,"h2",3,200,mandatoryOutcome,3,2)
+            val optional=a.issue(3,"https://example.invalid/b","b.m4s","GET",0,3,PlanVRequestRole.SPECULATIVE,receipt)
+            a.finish(optional,"h2",1,200,"CANCELLED_TASK",3,4)
+            return a.snapshot().getJSONObject("phases").getJSONObject("COLD_START")
+        }
+        val valid=OptionalGroupReceipt().apply{retire();seal()}
+        val yes=phase(valid)
+        assertTrue(yes.getBoolean("qualified"));assertTrue(yes.getBoolean("strongEntityProof"))
+        assertEquals(1,yes.getInt("retiredOptionalCount"));assertFalse(yes.isNull("retiredOptionalCohort"))
+        assertFalse(phase(null).getBoolean("qualified"))
+        assertFalse(phase(OptionalGroupReceipt().apply{retire()}).getBoolean("qualified"))
+        assertFalse(phase(OptionalGroupReceipt().apply{promote();retire();seal()}).getBoolean("qualified"))
+        assertFalse(phase(valid,"CANCELLED_TASK").getBoolean("qualified"))
+    }
+
+    @Test fun matchedRetiredOptionalCohortIgnoresProtocolAndPartialByteDifferences(){
+        val config=PlanVTransportConfig(PlanVTransportArm.OKHTTP_H1,PlanVTransportArm.OKHTTP_H2)
+        fun row(arm:PlanVTransportArm,protocol:String,partial:Long,outcome:String):JSONObject {
+            val a=PlanVTransportAttempt(0,arm,0,1,"salt",AtomicLong())
+            a.phase=PlanVTransportAttempt.Phase.COLD_START
+            val uri="https://example.invalid/required"
+            val required=a.issue(1,uri,"a.m4s","GET",0,3,PlanVRequestRole.MANDATORY)
+            a.response(required,uri,listOf("\"v1\""));a.finish(required,protocol,3,200,"COMPLETE",3,2)
+            val receipt=OptionalGroupReceipt().apply{retire();seal()}
+            val optional=a.issue(3,"https://example.invalid/optional","b.m4s","GET",0,10,PlanVRequestRole.SPECULATIVE,receipt)
+            a.finish(optional,protocol,partial,200,outcome,10,4)
+            val phase=a.snapshot().getJSONObject("phases").getJSONObject("COLD_START")
+            return JSONObject().put("block",0).put("arm",arm.name).put("result","OBSERVED").put("route","same")
+                .put("thermalStart",1).put("thermalChanged",false).put("coldQualified",phase.getBoolean("qualified"))
+                .put("coldEntityProof",phase.getBoolean("strongEntityProof")).put("coldCohort",phase.get("resourceCohort"))
+                .put("coldRetiredOptionalCount",phase.getInt("retiredOptionalCount"))
+                .put("coldRetiredOptionalCohort",phase.getString("retiredOptionalCohort"))
+                .put("coldGroups","").put("coldCodecMs",100)
+        }
+        val h1=row(config.reference,"http/1.1",1,"CANCELLED_CALL")
+        val h2=row(config.candidate!!,"h2",5,"INTERRUPTED_IO")
+        val result=PlanVTransportComparisonResults.compare(JSONArray().put(h1).put(h2),config).getJSONObject(0)
+        assertEquals("MATCHED",result.getJSONArray("blocks").getJSONObject(0).getString("coldVerdict"))
+        assertEquals(1,result.getJSONObject("coldCodecMs").getInt("pairs"))
+    }
+
     @Test fun phaseIsBoundAtIssueAndReportsNeverContainUris() {
         val arm=PlanVTransportAttempt(2,PlanVTransportArm.CRONET_H3,9,17,"private",AtomicLong())
         arm.phase=PlanVTransportAttempt.Phase.COLD_START
@@ -76,7 +190,7 @@ class PlanVTransportComparisonTest {
         val cfg=PlanVTransportConfig(PlanVTransportArm.RUST_H2,PlanVTransportArm.RUST_H3)
         fun sample(arm:PlanVTransportArm,cohort:String)=JSONObject().put("block",0).put("arm",arm.name)
             .put("result","OBSERVED").put("route","direct-720").put("thermalStart",1).put("thermalChanged",false).put("coldQualified",true)
-            .put("coldEntityProof",true).put("coldCohort",cohort).put("coldGroups","").put("coldCodecMs",if(arm==cfg.reference)300L else 220L)
+            .put("coldEntityProof",true).put("coldCohort",cohort).put("coldRetiredOptionalCount",0).put("coldRetiredOptionalCohort","empty").put("coldGroups","").put("coldCodecMs",if(arm==cfg.reference)300L else 220L)
         val a=sample(cfg.reference,"same")
         val b=sample(cfg.candidate!!,"other")
         fun result()=PlanVTransportComparisonResults.compare(JSONArray().put(a).put(b),cfg)
@@ -88,6 +202,10 @@ class PlanVTransportComparisonTest {
         b.remove("thermalStart")
         assertEquals(0,result().getInt("pairs"))
         b.put("thermalStart",1).remove("coldCohort")
+        assertEquals(0,result().getInt("pairs"))
+        b.put("coldCohort","same").put("coldRetiredOptionalCount",1)
+        assertEquals(0,result().getInt("pairs"))
+        b.put("coldRetiredOptionalCount",0).put("coldRetiredOptionalCohort","different")
         assertEquals(0,result().getInt("pairs"))
     }
 
@@ -132,7 +250,7 @@ class PlanVTransportComparisonTest {
         fun row(pipeline:PlanRProductionProfile,arm:PlanVTransportArm,codec:Long)=
             JSONObject().put("pipeline",pipeline.name).put("block",0).put("arm",arm.name)
                 .put("result","OBSERVED").put("route","same").put("thermalStart",1).put("thermalChanged",false).put("coldQualified",true)
-                .put("coldEntityProof",true).put("coldCohort","same").put("coldGroups","same")
+                .put("coldEntityProof",true).put("coldCohort","same").put("coldRetiredOptionalCount",0).put("coldRetiredOptionalCohort","empty").put("coldGroups","same")
                 .put("coldCodecMs",codec)
         val standard=PlanRProductionProfile.STANDARD
         val progressive=PlanRProductionProfile.PROGRESSIVE_NATIVE
@@ -202,13 +320,23 @@ class PlanVTransportComparisonTest {
         assertFalse(allowed(cfg.chunkMs-required+1))
         assertFalse(allowed(-1))
     }
+    @Test fun ownershipAndRestoreRejectChangedUserActionsAndUnknownConditions(){
+        fun owns(shown:Boolean=true,playing:Boolean=true,casting:Boolean=false,pip:Boolean=false,external:Boolean=false,
+                 live:Boolean=false,single:Boolean=true,seek:Long=3)=PlanVTransportRunPolicy.ownsPlayback(shown,playing,casting,pip,external,live,single,seek,3)
+        assertTrue(owns());assertFalse(owns(shown=false));assertFalse(owns(playing=false));assertFalse(owns(casting=true))
+        assertFalse(owns(pip=true));assertFalse(owns(external=true));assertFalse(owns(live=true));assertFalse(owns(single=false));assertFalse(owns(seek=4))
+        fun restore(dispatched:Boolean=true,owner:Boolean=true,config:Boolean=true,network:Boolean=true,thermal:Int=1)=
+            PlanVTransportRunPolicy.mayRestore(dispatched,owner,config,network,thermal,3)
+        assertTrue(restore());assertFalse(restore(dispatched=false));assertFalse(restore(owner=false))
+        assertFalse(restore(config=false));assertFalse(restore(network=false));assertFalse(restore(thermal=-1));assertFalse(restore(thermal=3))
+    }
     @Test fun thermalDriftDoesNotQualifyMatchedTransportPairs(){
         val cfg=PlanVTransportConfig(PlanVTransportArm.RUST_H2,PlanVTransportArm.RUST_H3)
         fun row(arm:PlanVTransportArm,thermal:Int,changed:Boolean)=JSONObject()
             .put("block",0).put("arm",arm.name).put("result","OBSERVED").put("route","same")
             .put("thermalStart",thermal).put("thermalChanged",changed)
             .put("coldQualified",true).put("coldEntityProof",true).put("coldCohort","same")
-            .put("coldGroups","same").put("coldCodecMs",100)
+            .put("coldRetiredOptionalCount",0).put("coldRetiredOptionalCohort","empty").put("coldGroups","same").put("coldCodecMs",100)
         fun verdict(a:JSONObject,b:JSONObject)=PlanVTransportComparisonResults.compare(JSONArray().put(a).put(b),cfg)
             .getJSONObject(0).getJSONArray("blocks").getJSONObject(0).getString("coldVerdict")
         assertEquals("UNMATCHED_THERMAL_STATE",verdict(row(cfg.reference,0,false),row(cfg.candidate!!,1,false)))

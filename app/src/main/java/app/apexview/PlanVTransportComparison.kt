@@ -26,7 +26,8 @@ internal data class PlanVTransportConfig(
     val bothPipelines: Boolean = false,
     val quick: Boolean = false,
     val failedOnly: Boolean = false,
-    val campaign: PlanVTransportCampaign = PlanVTransportCampaign.LEGACY
+    val campaign: PlanVTransportCampaign = PlanVTransportCampaign.LEGACY,
+    val bodyIdentity: Boolean = false
 ) {
     val focused = campaign == PlanVTransportCampaign.FOCUSED_STANDARD
     val label = if(focused) "Compare 3 production transport candidates (30 min target)" else "Compare media transports (advanced)"
@@ -95,6 +96,12 @@ internal object PlanVTransportRunPolicy {
         return elapsedMs <= admissionMs && required <= admissionMs - elapsedMs
     }
 
+    fun ownsPlayback(shown:Boolean,playing:Boolean,casting:Boolean,pip:Boolean,external:Boolean,live:Boolean,
+                     singleDecoder:Boolean,observedSeek:Long,expectedSeek:Long):Boolean =
+        shown && playing && !casting && !pip && !external && !live && singleDecoder && observedSeek==expectedSeek
+    fun mayRestore(dispatched:Boolean,owns:Boolean,configurationMatches:Boolean,networkMatches:Boolean,thermal:Int,severe:Int,withinDeadline:Boolean=true):Boolean =
+        withinDeadline && dispatched && owns && configurationMatches && networkMatches && thermal in 0 until severe
+
     enum class Recovery { KEEP, WAIT, REBUILD }
     fun recovery(ready:Boolean,preparing:Boolean,pendingReaders:Long,forceStandard:Boolean=false):Recovery = when {
         preparing -> Recovery.WAIT
@@ -154,6 +161,8 @@ internal object PlanVTransportComparison {
         val bytes=AtomicLong()
         val singleFeed=app.tiles.size==1
         val started=time()
+        val hardDeadline=started+if(config.focused)30L*60_000L else config.chunkMs+90_000L
+        fun exportDeadline(forSummary:Boolean):Long = minOf(if(forSummary)hardDeadline else started+config.chunkMs,time()+10_000L)
         val uid=Process.myUid()
         val uidBytesAtStart=android.net.TrafficStats.getUidRxBytes(uid)
         fun receivedBytes():Long {
@@ -162,7 +171,7 @@ internal object PlanVTransportComparison {
         }
         val thermalAtStart=power?.currentThermalStatus ?: -1
         val fingerprint=PlanVTransportSchedule.digest(listOf(BuildConfig.SOURCE_SHA,Build.FINGERPRINT,inputs,network.transport,
-            cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,config.campaign,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
+            cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,config.campaign,config.bodyIdentity,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
         val prefs=context.getSharedPreferences("plan-v-media-transport",Context.MODE_PRIVATE)
         val savedKey="checkpoint-$fingerprint"
         withContext(Dispatchers.IO) {
@@ -199,9 +208,8 @@ internal object PlanVTransportComparison {
         var ownsPlayback=false
         var lastSeekDispatch=app.benchmarkSeekDispatch
         var nextNetworkCheck=0L
-        fun stillOwnsPlayback()=view.isShown && app.playing && !app.castingActive &&
-            !app.inPip && !app.externalDisplayActive && !app.isLive && app.decoderMode.name=="SINGLE" &&
-            app.benchmarkSeekDispatch==lastSeekDispatch
+        fun stillOwnsPlayback()=PlanVTransportRunPolicy.ownsPlayback(view.isShown,app.playing,app.castingActive,
+            app.inPip,app.externalDisplayActive,app.isLive,app.decoderMode.name=="SINGLE",app.benchmarkSeekDispatch,lastSeekDispatch)
         // Expected conditions are values, not exceptions crossing the
         // Android main dispatcher. Samsung ART aborted on a pending Stop.
         var cellThermalStart=thermalAtStart
@@ -322,8 +330,11 @@ internal object PlanVTransportComparison {
             val sealed=JSONObject(file.readFully().toString(Charsets.UTF_8))
             val record=if(sealed.optString("kind")=="MEDIA_TRANSPORT_SEALED_ATTEMPT") sealed.getJSONObject("record") else sealed
             check(record.getLong("run")==originRun)
-            if(!PlanVTransportAttemptExport.alreadySaved(context,originRun,index,record))
-                save(context,originRun,record,"-transport-${index+1}")
+            val exported=PlanVExportWorker.process.execute(exportDeadline(false)) {
+                if(!PlanVTransportAttemptExport.alreadySaved(context,originRun,index,record))
+                    save(context,originRun,record,"-transport-${index+1}")
+            }
+            check(exported==PlanVExportWorker.Result.COMPLETE) { "Transport export $exported; sealed receipt retained" }
             origin.remove("pendingExport");origin.remove("pendingExportIndex")
             check(prefs.edit().putString(originKey,origin.toString()).commit())
             file.delete()
@@ -383,7 +394,7 @@ internal object PlanVTransportComparison {
                 cellThermalChanged=false
                 val (block,pipeline,arm)=config.cell(seed,index)
                 status("Compare media transports · ${pipeline.title} · block ${block+1}/${config.blocks} · ${arm.name} · ${index+1}/$total")
-                val attempt=PlanVTransportAttempt(block,arm,index,seed,checkpoint.getString("salt"),bytes)
+                val attempt=PlanVTransportAttempt(block,arm,index,seed,checkpoint.getString("salt"),bytes,config.bodyIdentity)
                 val trial=PlanRProduction.compare(pipeline,attempt)
                 timeoutEvidence=null
                 val row=JSONObject()
@@ -475,6 +486,8 @@ internal object PlanVTransportComparison {
                             summary.put("${key}Qualified",sample.getBoolean("qualified") && (key!="warm" || poolSeeded) && (singleFeed || matchingGroups.isNotEmpty()))
                                 .put("${key}EntityProof",sample.getBoolean("strongEntityProof"))
                                 .put("${key}Protocols",sample.getJSONArray("actualProtocols"))
+                                .put("${key}RetiredOptionalCount",sample.getInt("retiredOptionalCount"))
+                                .put("${key}RetiredOptionalCohort",sample.getString("retiredOptionalCohort"))
                                 .put("${key}Cohort",sample.get("resourceCohort")).put("${key}Groups",matchingGroups.joinToString("|")+"|"+cacheIdentity)
                         }
                         row.put("summary",summary).put("requestEvidence",evidence)
@@ -495,16 +508,19 @@ internal object PlanVTransportComparison {
             withContext(NonCancellable){
                 try {
                 withContext(Dispatchers.IO){PlanRMediaTransport.retireComparison()}
-                fun mayRestore() = ownsPlayback && stillOwnsPlayback() && configuration(app)==inputs &&
-                    PlanSProgressiveNetwork.observe(context)==network &&
-                    (power?.currentThermalStatus ?: -1) in 0 until PowerManager.THERMAL_STATUS_SEVERE
-                val waitUntil=time()+20_000
+                fun mayRestore():Boolean {
+                    if(!ownsPlayback || !stillOwnsPlayback() || configuration(app)!=inputs)return false
+                    return PlanVTransportRunPolicy.mayRestore(true,true,true,
+                        PlanSProgressiveNetwork.observe(context)==network,power?.currentThermalStatus ?: -1,PowerManager.THERMAL_STATUS_SEVERE,
+                        withinDeadline=time()<hardDeadline)
+                }
+                val waitUntil=minOf(time()+20_000,hardDeadline)
                 while((app.planRPreparationActive || !incumbentReady()) && time()<waitUntil && mayRestore())delay(100)
                 val previousHost=app.planRHostGeneration
                 val previousFrame=app.benchmarkPlaybackOwner?.planRFirstFrameSerial ?: -1
                 val dispatched=time()
                 if(mayRestore() && !app.planRPreparationActive && app.restartPlanRPlayback(original,fixedTransportAnchor=true)){
-                    val deadline=minOf(dispatched+60_000L,started+config.chunkMs+90_000L)
+                    val deadline=minOf(dispatched+60_000L,started+config.chunkMs+90_000L,hardDeadline)
                     lastSeekDispatch=app.benchmarkSeekDispatch
                     while(mayRestore() && time()<deadline){
                         val active=app.benchmarkPlaybackOwner
@@ -536,13 +552,15 @@ internal object PlanVTransportComparison {
                         .put("paired",PlanVTransportComparisonResults.compare(summaries,config))
                         .put("chunkObservedReceiveBytes",receivedBytes()).put("uidReceiveCounterSupported",uidBytesAtStart>=0)
                         .put("chunkBytes",bytes.get()).put("chunkByteStopThreshold",if(config.quick)JSONObject.NULL else byteLimit).put("chunkMs",time()-started)
-                        .put("campaign",config.campaign.name).put("campaignLabel",config.label)
+                        .put("campaign",config.campaign.name).put("campaignLabel",config.label).put("bodyIdentityOptIn",config.bodyIdentity)
                         .put("quickScreening",config.quick).put("failedOnly",config.failedOnly).put("steadyTargetMs",config.steadyMs).put("timeLimitMs",config.chunkMs)
                         .put("repetitionScope",if(config.focused)"THREE_SCREENING_BLOCKS_NOT_STATISTICAL_CONFIRMATION" else if(config.quick)"SINGLE_SCREENING_SAMPLE_PER_CELL_NOT_STATISTICAL_CONFIRMATION" else "REPEATED_BLOCKS")
                         .put("status",outcome).put("timeoutEvidence",timeoutEvidence?:JSONObject.NULL).put("originalPlaybackRestored",restored).put("restorationFailure",restorationFailure?:JSONObject.NULL)
                         .put("coldScope","NEW_APP_POOL_ONLY").put("physicalAcceptance","UNVERIFIED")
-                    save(context,id,report,"-transport-summary-${System.currentTimeMillis()}")
-                    summarySaved=true
+                    val exported=PlanVExportWorker.process.execute(exportDeadline(true)) {
+                        save(context,id,report,"-transport-summary-${System.currentTimeMillis()}")
+                    }
+                    summarySaved=exported==PlanVExportWorker.Result.COMPLETE
                 }
                 }catch(error:Exception){
                     android.util.Log.w("PitwallPlanR","TRANSPORT_SUMMARY_EXPORT_FAILED type=${error.javaClass.simpleName}")

@@ -9,6 +9,7 @@ class OverlayPerformanceProbeTest {
         val messages = mutableListOf<String>()
         val probe = OverlayPerformanceProbe("cast-receiver-map",
             report = { messages.add(it) }, clockMs = { now })
+        assertTrue(probe.wantsSample())
         repeat(100) {
             probe.record(1_500_000L, count = 20, changedCount = 12, seekCount = 0L)
             now += 25

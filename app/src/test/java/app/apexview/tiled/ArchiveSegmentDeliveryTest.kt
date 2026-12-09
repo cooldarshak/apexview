@@ -353,4 +353,31 @@ class ArchiveSegmentDeliveryTest {
         assertEquals(1L,delivery.lookupTotals()["RECOVERY_EXHAUSTED"])
     }
 
+    @Test fun secondTransientFailureCountsOneExhaustedRecovery() {
+        var attempts = 0
+        val delivery = ArchiveSegmentDelivery(BoundedArchiveFragmentCache(), Any(),
+            ArchiveSegmentSingleFlight(), {}, { _ ->
+                attempts++
+                throw ArchiveVodMediaException("timeout", true, java.net.SocketTimeoutException())
+            })
+        assertThrows(ArchiveVodMediaException::class.java) { delivery.obtain(1, true) }
+        assertEquals(2, attempts)
+        assertEquals(1L, delivery.lookupTotals()["RECOVERY_ATTEMPTED"])
+        assertEquals(1L, delivery.lookupTotals()["RECOVERY_EXHAUSTED"])
+    }
+
+    @Test fun transientRetryDoesNotOverrideSupersededSelection() {
+        var current = true
+        var attempts = 0
+        val delivery = ArchiveSegmentDelivery(BoundedArchiveFragmentCache(), Any(),
+            ArchiveSegmentSingleFlight(), {}, { _ ->
+                attempts++
+                current = false
+                throw ArchiveVodMediaException("timeout", true, java.net.SocketTimeoutException())
+            })
+        assertThrows(ArchiveVodMediaException::class.java) { delivery.obtain(1, true) { current } }
+        assertEquals(1, attempts)
+        assertEquals(0L, delivery.lookupTotals()["RECOVERY_ATTEMPTED"])
+    }
+
 }

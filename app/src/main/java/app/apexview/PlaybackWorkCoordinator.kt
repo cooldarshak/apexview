@@ -16,6 +16,7 @@ import kotlinx.coroutines.ensureActive
 /** Main-looper playback transitions. Detached capture workers drain before their backing data is reset. */
 internal class PlaybackWorkCoordinator(
     private val cleanupScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val seekClockNs: () -> Long = System::nanoTime,
 ) {
     private class Capture(
         val source: CmafCaptureLifecycle,
@@ -32,6 +33,9 @@ internal class PlaybackWorkCoordinator(
     val capture: CmafCaptureLifecycle? get() = currentCapture?.source
     private var retryJob: Job? = null
     private var seekJob: Job? = null
+    private var pendingSeekCommit: ((Long) -> Unit)? = null
+    private var pendingSeekReady: (() -> Boolean)? = null
+    private var pendingSeekTimeout: (() -> Unit)? = null
     private var qualityRestartJob: Job? = null
     private var offerJob: Job? = null
     val offerMutex = Mutex()
@@ -135,13 +139,35 @@ internal class PlaybackWorkCoordinator(
         old?.cancel()
     }
 
-    fun coalesceSeek(scope: CoroutineScope, targetMs: Long, commit: (Long) -> Unit) {
+    fun coalesceSeek(scope: CoroutineScope, targetMs: Long, canCommit: () -> Boolean = { true },
+                     onTimeout: () -> Unit = {}, commit: (Long) -> Unit) {
+        // The latest target belongs to the latest caller's exact owner. A
+        // replacement during this fixed window must not inherit the first
+        // caller's stale owner guard.
+        pendingSeekCommit = commit
+        pendingSeekReady = canCommit
+        pendingSeekTimeout = onTimeout
         if (!pendingSeek.offer(targetMs)) return
         seekJob = scope.launch {
             delay(ControlSeekBatch.WINDOW_MS)
+            val blockedAt = seekClockNs()
+            while (pendingSeekReady?.invoke() == false) {
+                if (seekClockNs() - blockedAt >= 35_000_000_000L) {
+                    val timeout = pendingSeekTimeout
+                    pendingSeek.clear(); pendingSeekCommit = null; pendingSeekReady = null; pendingSeekTimeout = null
+                    seekJob = null
+                    timeout?.invoke()
+                    return@launch
+                }
+                delay(40L)
+            }
             val latest = pendingSeek.take()
+            val callback = pendingSeekCommit
+            pendingSeekCommit = null
+            pendingSeekReady = null
+            pendingSeekTimeout = null
             seekJob = null
-            if (latest != null) commit(latest)
+            if (latest != null) callback?.invoke(latest)
         }
     }
 
@@ -188,6 +214,9 @@ internal class PlaybackWorkCoordinator(
     fun cancelControlSeek() {
         val old = seekJob
         seekJob = null
+        pendingSeekCommit = null
+        pendingSeekReady = null
+        pendingSeekTimeout = null
         pendingSeek.clear()
         old?.cancel()
         cancelCastRestart()

@@ -34,7 +34,7 @@ internal interface PlanRHttpStatus { fun planRResponseCode():Int }
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object PlanRMediaTransport {
     @Volatile private var context:Context?=null
-    fun configure(value:Context?){if(value!=null)context=value.applicationContext}
+    fun configure(value:Context?){if(value!=null){context=value.applicationContext;DefaultNetworkEpoch.configure(value)}}
     fun context()=context
     private class Marker(val connections:PlanSConnectionEvents?=null, val sample:PlanVTransportAttempt.Request?=null){
         @Volatile var protocol="unknown"
@@ -56,7 +56,7 @@ internal object PlanRMediaTransport {
             if (h2.isInitialized()) h2.value.connectionPool.evictAll()
         }
     }
-    private data class PoolScope(val network: Long?, val authorization: Long)
+    private data class PoolScope(val network: Long?, val generation: Long, val authorization: Long)
     private val authorizationEpoch = java.util.concurrent.atomic.AtomicLong()
     private var poolScope: PoolScope? = null
     private var ordinaryPools = OrdinaryPools()
@@ -64,12 +64,10 @@ internal object PlanRMediaTransport {
      * provider construction. The next loader also checks the new epoch. */
     fun authorizationChanged() { authorizationEpoch.incrementAndGet() }
     @Synchronized private fun scopedPools(): OrdinaryPools {
-        val network = runCatching {
-            context?.getSystemService(ConnectivityManager::class.java)?.let {
-                it.activeNetwork?.networkHandle ?: 0L
-            }
-        }.getOrNull()
-        val scope = PoolScope(network, authorizationEpoch.get())
+        val observed = DefaultNetworkEpoch.snapshot()
+        // Unknown has its own stable generation. It cannot reuse a previously
+        // known pool; repeated unknown observations retain ordinary resilience.
+        val scope = PoolScope(observed.handle.takeIf { observed.known }, observed.generation, authorizationEpoch.get())
         if (poolScope != scope) {
             val old = ordinaryPools
             ordinaryPools = OrdinaryPools()
@@ -85,13 +83,12 @@ internal object PlanRMediaTransport {
         return ordinaryPools
     }
     fun refreshScope() { scopedPools() }
-    private data class MetadataScope(val network: Long, val authorization: Long, val trial: Long?)
+    private data class MetadataScope(val network: Long, val generation: Long, val authorization: Long, val trial: Long?)
     /** Only perform this check at an optional metadata lookup/publication boundary. */
     fun metadataCacheScope(): Any? {
-        val network = runCatching { context?.getSystemService(ConnectivityManager::class.java)
-            ?.activeNetwork?.networkHandle }.getOrNull() ?: return null
-        if (network == 0L) return null
-        return MetadataScope(network, authorizationEpoch.get(), PlanRProduction.current?.id)
+        val observed = DefaultNetworkEpoch.snapshot()
+        val network = observed.handle?.takeIf { observed.known && it != 0L } ?: return null
+        return MetadataScope(network, observed.generation, authorizationEpoch.get(), PlanRProduction.current?.id)
     }
 
     private var comparedPools: Pair<PlanRProduction.Trial, OrdinaryPools>? = null
@@ -296,7 +293,7 @@ internal object PlanRMediaTransport {
             trial=session.trial()
             val comparison=trial?.comparison
             val request=comparison?.issueIfCurrent(session.epoch,SystemClock.elapsedRealtimeNanos(),dataSpec.uri.toString(), dataSpec.uri.lastPathSegment,
-                dataSpec.httpMethodString, dataSpec.position, dataSpec.length)
+                dataSpec.httpMethodString, dataSpec.position, dataSpec.length, MediaRequestRole.current(), MediaRequestRole.receipt())
             if(comparison!=null && request==null)trial=null
             marker=Marker(if(trial!=null)PlanSConnectionEvents() else null,request);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;failureKind="UNCLASSIFIED";responseRecorded=false
             val profile=trial?.transportProfile?:PlanRProductionProfile.STANDARD
@@ -421,6 +418,7 @@ internal object PlanRMediaTransport {
                         if(sample.firstReadNs==0L)sample.firstReadNs=now
                         sample.lastReadNs=now
                         trial?.comparison?.transferred?.addAndGet(count.toLong())
+                        trial?.comparison?.bodyChunk(sample,buffer,offset,count)
                     }
                     bytes+=count
                 }
@@ -458,7 +456,7 @@ internal object PlanRMediaTransport {
                 val reason = if (marker.callCancelled && failureKind != "SOCKET_TIMEOUT") "CANCELLED_CALL" else failureKind
                 marker.sample?.let { request ->
                         observed?.comparison?.finish(request,marker.protocol,bytes,lastResponseCode,
-                            if(failed)reason else if(complete)"COMPLETE" else "PARTIAL",expected,SystemClock.elapsedRealtimeNanos())
+                            if(failed)reason else if(marker.callCancelled)"CANCELLED_CALL" else if(complete)"COMPLETE" else "PARTIAL",expected,SystemClock.elapsedRealtimeNanos())
                     }
                     observed?.record(marker.protocol,bytes,duration,first,complete,failed,marker.fallback,reason)
                 if(marker.connectionEventsObserved)marker.connections?.snapshot()?.let { observed?.recordConnectionEvents(it) }

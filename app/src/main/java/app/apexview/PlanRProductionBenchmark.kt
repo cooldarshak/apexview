@@ -14,6 +14,9 @@ import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import android.view.View
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -712,6 +715,42 @@ internal object PlanRProductionBenchmark {
     }
     /** Keep the 60s sampler in a separate coroutine state machine. ART
      * previously rejected the giant scenario method's compiled instruction count. */
+    /** Optional, endpoint-only thread CPU evidence. Lifecycle changes and
+     * suspend invalidate foreground qualification; IO never runs on main. */
+    private suspend fun observeOverlayWithCpu(app:AppState,view:View,context:Context,trial:PlanRProduction.Trial,
+            cell:PlanRScenarioSchedule.Cell,row:JSONObject,guard:()->Unit,windowMs:Long,lean:Boolean):String {
+        if(lean) {
+            row.put("threadCpuEvidence",JSONObject().put("status","NOT_REQUESTED").put("surfaceFlinger","UNKNOWN").put("gpu","UNKNOWN"))
+            return observeScenarioWindow(app,context,trial,cell,row,guard,windowMs,lean)
+        }
+        val lifecycle=view.findViewTreeLifecycleOwner()?.lifecycle
+        var revision=0L
+        val observer=LifecycleEventObserver { _,_ -> revision++ }
+        val tree=view.viewTreeObserver
+        val focusObserver=android.view.ViewTreeObserver.OnWindowFocusChangeListener { revision++ }
+        lifecycle?.addObserver(observer)
+        if(tree.isAlive)tree.addOnWindowFocusChangeListener(focusObserver)
+        fun edge()=PlanAForegroundFence.Edge(lifecycle?.currentState?.let {
+            it==Lifecycle.State.RESUMED && view.isShown && view.hasWindowFocus() &&
+                view.findViewTreeLifecycleOwner()?.lifecycle === lifecycle && tree.isAlive
+        },revision,
+            SystemClock.elapsedRealtime(),SystemClock.uptimeMillis())
+        try {
+            val firstEdge=edge()
+            val first=withContext(Dispatchers.IO){PlanAThreadCpuSampler.sample()}
+            val result=observeScenarioWindow(app,context,trial,cell,row,guard,windowMs,lean)
+            val last=withContext(Dispatchers.IO){PlanAThreadCpuSampler.sample()}
+            val lastEdge=edge()
+            val verdict=PlanAForegroundFence.verdict(firstEdge,lastEdge)
+            row.put("threadCpuEvidence",PlanAThreadCpuSampler.compare(first,last,verdict)
+                .put("boundaryScope","ENDPOINT_SAMPLING_INCLUDES_SAMPLER_AND_BOUNDARY_OVERHEAD"))
+            return result
+        } finally {
+            lifecycle?.removeObserver(observer)
+            if(tree.isAlive)tree.removeOnWindowFocusChangeListener(focusObserver)
+        }
+    }
+
     private suspend fun observeScenarioWindow(app: AppState, context: Context, trial: PlanRProduction.Trial,
                                               cell: PlanRScenarioSchedule.Cell, row: JSONObject,
                                               guard: () -> Unit, windowMs:Long=WINDOW_MS, lean:Boolean=false): String {
@@ -976,6 +1015,7 @@ internal object PlanRProductionBenchmark {
             .put("contentId",contentId ?: JSONObject.NULL)
             .put("layout",originalVisual.first.name).put("mapMode",originalVisual.second.name).put("tower",originalVisual.third)
             .put("physicalVisualVerdict","UNVERIFIED")
+            .put("physicalGateManifest",PlanAPhysicalGateMatrix.report())
             .put("physicalPresentation","NOT_MEASURED").put("startupPercentileQualified",false)
         val trial=PlanRProduction.select(if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD)
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
@@ -1308,7 +1348,7 @@ internal object PlanRProductionBenchmark {
             await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
             if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,
-                observe={ cell,row->observeScenarioWindow(app,context,trial,cell,row,::guard,overlay.windowMs,!overlay.detailed) },
+                observe={ cell,row->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,overlay.windowMs,!overlay.detailed) },
                 publish={ index,row->withContext(NonCancellable+Dispatchers.IO){
                     save(context,run,JSONObject().put("kind","OVERLAY_CPU_WINDOW").put("sourceSha",BuildConfig.SOURCE_SHA)
                         .put("run",run).put("device",Build.FINGERPRINT).put("orderSeed",run).put("window",row),"-overlay-${index+1}")

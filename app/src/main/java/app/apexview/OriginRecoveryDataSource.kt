@@ -1,36 +1,31 @@
 package app.apexview
 
 import android.content.Context
-import android.net.ConnectivityManager
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 
 /** Only media GET/HEAD requests use this gate; license/authentication calls
  * continue using their original independent HttpDataSource. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object MediaOriginRecovery {
     private val gate = OriginRecoveryGate()
-    private val sequence = AtomicLong()
-    @Volatile private var connectivity: ConnectivityManager? = null
     fun configure(context: Context?) {
         PlanRMediaTransport.configure(context)
-        if (context != null && connectivity == null)
-            connectivity = runCatching { context.applicationContext.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+        DefaultNetworkEpoch.configure(context)
     }
     private fun observe(): OriginRecoveryGate.Observation {
-        val number = sequence.incrementAndGet()
-        val handle = runCatching { connectivity?.let { it.activeNetwork?.networkHandle ?: 0L } }.getOrNull()
-        return OriginRecoveryGate.Observation(number, handle)
+        val observed = DefaultNetworkEpoch.observe()
+        // Include unknown transitions as a distinct conservative generation.
+        return OriginRecoveryGate.Observation(observed.sequence, observed.snapshot.generation)
     }
     internal class Factory(private val upstream: DataSource.Factory) : DataSource.Factory {
         override fun createDataSource(): DataSource = create(false)
-        fun create(speculative: Boolean): DataSource =
-            OriginRecoveryDataSource(upstream.createDataSource(), gate, ::observe, speculative)
+        fun create(speculative: Boolean, receipt: OptionalGroupReceipt? = null): DataSource =
+            OriginRecoveryDataSource(upstream.createDataSource(), gate, ::observe, speculative, receipt)
     }
 }
 
@@ -44,6 +39,7 @@ internal class OriginRecoveryDataSource(
     private val gate: OriginRecoveryGate,
     private val observation: () -> OriginRecoveryGate.Observation,
     private val speculative: Boolean = false,
+    private val optionalReceipt: OptionalGroupReceipt? = null,
 ) : DataSource by upstream, PlanRHttpStatus {
     override fun planRResponseCode():Int=(upstream as? PlanRHttpStatus)?.planRResponseCode()
         ?: (upstream as? HttpDataSource)?.responseCode ?: -1
@@ -104,7 +100,10 @@ internal class OriginRecoveryDataSource(
         if (permit?.probe == true) probeStartedMs = android.os.SystemClock.elapsedRealtime()
         try {
             upstreamClosed=false
-            val length = upstream.open(dataSpec)
+            val length = MediaRequestRole.withRole(if (speculative) PlanVRequestRole.SPECULATIVE else PlanVRequestRole.MANDATORY,
+                if (speculative) optionalReceipt else null) {
+                upstream.open(dataSpec)
+            }
             if (length == 0L) reachable = true
             return length
         } catch (error: Exception) {

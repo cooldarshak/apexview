@@ -1,5 +1,11 @@
 package app.apexview
 
+/** Immutable chrome identity for a picture in an installed clear atlas. */
+internal data class InstalledClearTilePresentation(
+    val id: Int, val sourceLabel: String, val channel: Channel,
+    val pinned: Boolean, val main: Boolean,
+)
+
 /** A validated atlas source is installed for a particular tile identity.
  * Requested camera changes cannot relabel a picture already submitted by
  * that atlas, even if the requested label also exists in a different tile. */

@@ -157,7 +157,11 @@ internal fun TvTowerRow(
     val hostedProof=LocalPlanJHostedDrawProof.current
     Canvas(Modifier.fillMaxSize()
         .then(if (rowOffscreen) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)) {
-        val startedNs = System.nanoTime()
+        val traceActive = PlanIHudTrace.enabled()
+        val drawSample = drawProbe?.wantsSample() == true
+        val recordSample = recordProbe.wantsSample()
+        val replaySample = replayProbe.wantsSample()
+        val startedNs = if (drawSample || traceActive) System.nanoTime() else 0L
         val destination = drawContext.canvas.nativeCanvas
         val pixelWidth = size.width.toInt().coerceAtLeast(1)
         val pixelHeight = size.height.toInt().coerceAtLeast(1)
@@ -180,7 +184,7 @@ internal fun TvTowerRow(
                     region, unit)
             else destination
             if (recorded != null) {
-                val recordingStarted = System.nanoTime()
+                val recordingStarted = if (recordSample) System.nanoTime() else 0L
                 changedRegions++
                 val canvas = recorded
                 val saved = canvas.save()
@@ -195,23 +199,23 @@ internal fun TvTowerRow(
                     )
                     if (tracing) Trace.endSection()
                 }
-                recordProbe.record(System.nanoTime() - recordingStarted, 1, 1)
+                if (recordSample) recordProbe.record(System.nanoTime() - recordingStarted, 1, 1)
             }
             if (hardware) {
-                val replayStarted = System.nanoTime()
+                val replayStarted = if (replaySample) System.nanoTime() else 0L
                 destination.drawRenderNode(retainedRegion.node)
-                replayProbe.record(System.nanoTime() - replayStarted, 1, 0)
+                if (replaySample) replayProbe.record(System.nanoTime() - replayStarted, 1, 0)
             }
         }
         // On hardware, changedRegions=0 means all three RenderNodes were
         // replayed with NO Kotlin text measuring or per-sector draw commands.
-        val elapsed=System.nanoTime()-startedNs
-        val mediaStamp=drawClock?.read()?:sampleMediaTimeMs
-        drawProbe?.record(elapsed, fieldKeys.size, changedRegions,mediaTimeMs=mediaStamp)
+        val elapsed=if(drawSample || traceActive)System.nanoTime()-startedNs else 0L
+        val mediaStamp=if(drawSample || traceActive)drawClock?.read()?:sampleMediaTimeMs else null
+        if(drawSample)drawProbe?.record(elapsed, fieldKeys.size, changedRegions,mediaTimeMs=mediaStamp)
         if(destination.isHardwareAccelerated)hostedProof?.drawn("tower")
         if(planJ?.vector?.tower==PlanJProfileRegistry.TowerBackend.COMPOSE)
             planJ.activate("tower","COMPOSE",if(hardware)"retained_regions" else "direct_draw")
-        if(PlanIHudTrace.enabled()){
+        if(traceActive){
             PlanIHudTrace.quality("tower-row-dirty-regions",changedRegions.toDouble())
             PlanIHudTrace.quality("tower-row-idle-replay",if(changedRegions==0)1.0 else 0.0)
             if(changedRegions>0)PlanIHudTrace.record("tower-dirty-row",elapsed,fieldKeys.size,changedRegions,mediaStamp)

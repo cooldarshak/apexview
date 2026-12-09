@@ -84,6 +84,31 @@ class CmafHttpReaderTest {
         assertEquals(baseline,total())
     }
 
+    @Test fun overlappingTrackedSourcesTransferIntoOneOwnerAndRetireExactly() {
+        val accounting = app.apexview.MediaMemoryAccounting.process
+        val kind = app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE
+        fun total() = accounting.snapshot()[kind]?.owned ?: 0L
+        val baseline = total()
+        val first = reader(ByteArray(49_000) { 1 }, 49_000).read(uri, 60_000, trackClearMemory = true)
+        val second = reader(ByteArray(73_000) { 2 }, C.LENGTH_UNSET.toLong()).read(uri, 80_000, trackClearMemory = true)
+        val owner = Any()
+        try {
+            assertEquals(baseline + 122_000, total())
+            assertEquals(true, second.transferCharge(owner))
+            assertEquals(baseline + 122_000, total())
+            assertEquals(true, first.transferCharge(owner))
+            assertEquals(baseline + 122_000, total())
+            first.closeCharge()
+            second.closeCharge()
+            assertEquals(baseline + 122_000, total())
+        } finally {
+            first.closeCharge()
+            second.closeCharge()
+            accounting.record(owner, kind, 0)
+        }
+        assertEquals(baseline, total())
+    }
+
     @Test fun trackedFailedReadReleasesCapacity() {
         val accounting=app.apexview.MediaMemoryAccounting.process
         val kind=app.apexview.MediaMemoryAccounting.Kind.CLEAR_SOURCE

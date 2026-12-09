@@ -108,15 +108,12 @@ internal class SharedOriginRetrySlots(
     }
     companion object {
         val process = SharedOriginRetrySlots()
-        private val observationSequence = java.util.concurrent.atomic.AtomicLong()
-        fun nextObservationSequence(): Long = observationSequence.incrementAndGet()
     }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class BoundedMediaNetworkRetryPolicy(private val context: android.content.Context? = null) : DefaultLoadErrorHandlingPolicy() {
-    private val connectivity = context?.applicationContext?.getSystemService(android.net.ConnectivityManager::class.java)
-    private fun networkHandle(): Long? = runCatching { connectivity?.let { it.activeNetwork?.networkHandle ?: 0L } }.getOrNull()
+    init { DefaultNetworkEpoch.configure(context) }
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val delay = NetworkRetryBudget.staggeredDelayFor(info.exception, info.errorCount, info.loadEventInfo.loadTaskId)
             ?: return super.getRetryDelayMsFor(info)
@@ -126,10 +123,10 @@ internal class BoundedMediaNetworkRetryPolicy(private val context: android.conte
         val scheme = uri.scheme ?: return delay
         if (scheme != "http" && scheme != "https") return delay
         val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
-        val observedSequence = SharedOriginRetrySlots.nextObservationSequence()
-        val observedNetwork = networkHandle()
+        val observed = DefaultNetworkEpoch.observe()
+        val observedNetwork = observed.snapshot.generation.takeIf { observed.snapshot.known }
         return SharedOriginRetrySlots.process.reserve("$scheme://${host.lowercase(java.util.Locale.ROOT)}:$port", delay,
-            observedNetwork, info.loadEventInfo.loadTaskId, observedSequence) ?: C.TIME_UNSET
+            observedNetwork, info.loadEventInfo.loadTaskId, observed.sequence) ?: C.TIME_UNSET
     }
 
     override fun onLoadTaskConcluded(loadTaskId: Long) {

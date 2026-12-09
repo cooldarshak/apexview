@@ -123,6 +123,7 @@ PLAN_J_ISOLATED_ONLY={
     "app/src/main/java/app/apexview/scene/SingleDecoderSceneView.kt",
     "app/src/main/java/app/apexview/scene/ProtectedDecoderSceneView.kt",
     "app/src/androidTest/java/app/apexview/PlanJPlaybackMatrixAndroidTest.kt",
+    "app/src/androidTest/java/app/apexview/A1ComposedRelayoutAndroidTest.kt",
     "app/src/androidTest/java/app/apexview/R4RouteOwnershipSoakAndroidTest.kt",
     "scripts/test_emulator_shards.py",
     "scripts/test_build1001_runtime_contract.py",

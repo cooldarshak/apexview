@@ -14,8 +14,15 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     data class FragmentKey(val uri:String,val offset:Long,val length:Long,
                            val initDigest:String,val startUs:Long,val durationUs:Long,val discontinuity:Int)
     private data class PlaylistEntry(val value:HlsPlaylist,val expires:Long,val weight:Int,
-                                     val raw:ByteArray? = null, val rawScope:Any? = null, var unusedWarmup:Boolean=false)
+                                     val raw:ByteArray? = null, val rawScope:Any? = null, var unusedWarmup:Boolean=false,
+                                     val receipt: WarmReceipt? = null, var receiptReported: Boolean = false)
     data class PlaylistHit(val value:HlsPlaylist,val raw:ByteArray?,val expiresAtMs:Long,val rawScope:Any?)
+    /** Opaque single-warm owner, independent of job completion. */
+    class WarmReceipt internal constructor(internal val owner: FiniteArchiveMetadataReuse, internal val epoch: Long) {
+        private val consumed = java.util.concurrent.atomic.AtomicInteger()
+        internal fun consumedPlaylist() { consumed.incrementAndGet() }
+        fun consumedPlaylists(): Int = consumed.get()
+    }
     data class DirectInitProof(val report:CmafBoxInspector.Report,val digest:String)
     private data class InitEntry(val bytes:ByteArray,val expires:Long,var unusedWarmup:Boolean=false,
                                  var directProof:DirectInitProof?=null)
@@ -93,14 +100,22 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         if(auth?.contentEquals(key)!=true){clearLocked();auth=key}else key.fill(0)
         return Scope(this,generation)
     }
-    class Scope internal constructor(private val owner:FiniteArchiveMetadataReuse,private val epoch:Long){
+    class Scope internal constructor(private val owner:FiniteArchiveMetadataReuse,private val epoch:Long,
+                                     private val warmReceipt: WarmReceipt? = null,
+                                     private val expectedReceipt: WarmReceipt? = null){
+        fun withWarmReceipt(): Pair<Scope, WarmReceipt> {
+            val receipt = WarmReceipt(owner, epoch)
+            return Scope(owner, epoch, warmReceipt = receipt) to receipt
+        }
+        fun expectingReceipt(receipt: WarmReceipt?): Scope = Scope(owner, epoch,
+            expectedReceipt = receipt?.takeIf { it.owner === owner && it.epoch == epoch })
         fun playlist(key:PlaylistKey,speculative:Boolean=false):HlsPlaylist?=owner.playlist(epoch,key,speculative)
         fun playlistHit(key:PlaylistKey,speculative:Boolean=false,networkScope:Any?=null,requireNetworkScope:Boolean=false):PlaylistHit?=
-            owner.playlistHit(epoch,key,speculative,networkScope,requireNetworkScope)
+            owner.playlistHit(epoch,key,speculative,networkScope,requireNetworkScope,expectedReceipt)
         fun rememberPlaylist(key:PlaylistKey,playlist:HlsPlaylist,ttl:Long,warmup:Boolean=false,raw:ByteArray?=null,rawScope:Any?=null)=
-            owner.rememberPlaylist(epoch,key,playlist,ttl,warmup,raw,rawScope,null)
+            owner.rememberPlaylist(epoch,key,playlist,ttl,warmup,raw,rawScope,null,warmReceipt)
         fun rememberPlaylistUntil(key:PlaylistKey,playlist:HlsPlaylist,expiresAtMs:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?)=
-            owner.rememberPlaylist(epoch,key,playlist,0,warmup,raw,rawScope,expiresAtMs)
+            owner.rememberPlaylist(epoch,key,playlist,0,warmup,raw,rawScope,expiresAtMs,warmReceipt)
         fun initialization(key:InitKey,speculative:Boolean=false):ByteArray?=owner.initialization(epoch,key,speculative)
         fun rememberInit(key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean=false)=
             owner.rememberInit(epoch,key,bytes,ttl,warmup)
@@ -115,8 +130,9 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         fun trimFragments()=owner.trimFragments(epoch)
     }
     private fun playlist(epoch:Long,key:PlaylistKey,speculative:Boolean):HlsPlaylist?=
-        playlistHit(epoch,key,speculative,null,false)?.let { hit -> hit.raw?.fill(0); hit.value }
-    @Synchronized private fun playlistHit(epoch:Long,key:PlaylistKey,speculative:Boolean,networkScope:Any?,requireNetworkScope:Boolean):PlaylistHit?{
+        playlistHit(epoch,key,speculative,null,false,null)?.let { hit -> hit.raw?.fill(0); hit.value }
+    @Synchronized private fun playlistHit(epoch:Long,key:PlaylistKey,speculative:Boolean,networkScope:Any?,requireNetworkScope:Boolean,
+                                          expectedReceipt:WarmReceipt?):PlaylistHit?{
         if (epoch != generation) {
             count(Lookup.STALE_SCOPE)
             return null
@@ -127,6 +143,11 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         count(if (entry == null) Lookup.PLAYLIST_MISS else Lookup.PLAYLIST_HIT)
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_PLAYLIST_USED)
+        }
+        if (!speculative && entry != null && !entry.receiptReported && expectedReceipt != null &&
+            entry.receipt === expectedReceipt && requireNetworkScope && networkScope != null && entry.rawScope == networkScope) {
+            entry.receiptReported = true
+            expectedReceipt.consumedPlaylist()
         }
         return entry?.let { PlaylistHit(it.value,it.raw?.copyOf(),it.expires,it.rawScope) }
     }
@@ -230,7 +251,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             }
         }
     }
-    @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?,expiresAtMs:Long?): Boolean {
+    @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?,expiresAtMs:Long?,receipt:WarmReceipt?): Boolean {
         val now=nowMs()
         val expires=if(expiresAtMs!=null) minOf(expiresAtMs,now+MAX_TTL) else now+ttl.coerceAtMost(MAX_TTL)
         if(epoch!=generation||expires<=now)return false
@@ -250,7 +271,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         if(weight>MAX_PLAYLIST_WEIGHT)return false
         prune()
         val safeRaw=raw?.takeIf { rawScope != null }?.takeIf { it.size in 1..512*1024 && playlists.values.sumOf { entry -> entry.raw?.size ?: 0 } + it.size <= 2*1024*1024 }?.copyOf()
-        playlists.put(key,PlaylistEntry(value,expires,weight,safeRaw,rawScope,warmup))
+        playlists.put(key,PlaylistEntry(value,expires,weight,safeRaw,rawScope,warmup,receipt.takeIf { warmup }))
             ?.let { it.raw?.fill(0); if(it.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
         while(playlists.size>24||playlists.values.sumOf{it.weight}>MAX_PLAYLIST_WEIGHT){
             val i=playlists.entries.iterator()

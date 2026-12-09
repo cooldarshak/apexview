@@ -34,6 +34,22 @@ class DriverTimingTest {
 
     private val laps = DriverTimingParser.parse(stream, t0).getValue("16")
 
+    @Test fun outOfOrderCollectionPropagatesCancellation() {
+        val cancelled = java.util.concurrent.CancellationException("retired")
+        var checks = 0
+        try {
+            DriverTimingParser.parseArchiveLines(
+                generateSequence { stream.lineSequence().first() }.take(5000), emptySequence(),
+                t0, false, null, false, checkActive = {
+                    if (++checks == 3) throw cancelled
+                })
+            org.junit.Assert.fail("Expected cancellation")
+        } catch (actual: java.util.concurrent.CancellationException) {
+            org.junit.Assert.assertSame(cancelled, actual)
+        }
+        assertEquals(3, checks)
+    }
+
     @Test
     fun replayStreamMergePreservesRowsAndFallsBackToTimestampOrder() {
         val primary = stream.lines()

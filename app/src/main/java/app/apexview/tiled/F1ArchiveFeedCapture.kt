@@ -16,6 +16,7 @@ internal class F1ArchiveFeedCapture(
     autoPreferredHeight: Int? = null,
     autoBandwidthBps: Long? = null,
     finiteMetadataReuse: FiniteArchiveMetadataReuse? = null,
+    private val actionTrace: app.apexview.SelectionPresentationTrace? = null,
 ) : CmafCaptureLifecycle {
     // Establish the generation when capture is created, not after a delayed
     // coroutine starts. A stop/sign-out invalidates all late publications.
@@ -43,10 +44,11 @@ internal class F1ArchiveFeedCapture(
                            compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
                            startupClock: (suspend () -> ArchiveStartupClock)? = null,
                            startupContext: android.content.Context? = null,
+                           expectedWarmReceipt: FiniteArchiveMetadataReuse.WarmReceipt? = null,
                            ): HevcArchiveVodSession {
         // A cancellation/reset of an older capture cannot zero an in-flight preparation's maps.
         val worker = F1HlsFeedCapture(factory, autoBandwidthBps = autoBandwidthBps,
-            finiteReuse = finiteReuseScope)
+            finiteReuse = finiteReuseScope?.expectingReceipt(expectedWarmReceipt), actionTrace = actionTrace)
         // A context-backed production capture stays strict even when a
         // new caller omits the optional startup/cold-probe context.
         val productionContext = startupContext ?: nativeContext

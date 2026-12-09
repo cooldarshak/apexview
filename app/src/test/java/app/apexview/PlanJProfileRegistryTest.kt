@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanJProfileRegistryTest {
+    @Test fun motionAdmissionIsIndependentAndRejectsUnsupportedOwners() {
+        val candidate = PlanJProfileRegistry.Vector(map=PlanJProfileRegistry.MapBackend.GLES, motionAdmission=true)
+        assertTrue(candidate.productionErrors().isEmpty())
+        assertTrue(candidate.copy(raw=true).productionErrors().contains("MOTION_ADMISSION_REQUIRES_GLES_WITHOUT_RAW_OR_DAMAGE"))
+        assertTrue(candidate.copy(damage=true).productionErrors().contains("MOTION_ADMISSION_REQUIRES_GLES_WITHOUT_RAW_OR_DAMAGE"))
+        assertTrue(candidate.copy(map=PlanJProfileRegistry.MapBackend.COMPOSE).productionErrors().contains("MOTION_ADMISSION_REQUIRES_GLES_WITHOUT_RAW_OR_DAMAGE"))
+        assertTrue(PlanJProfileRegistry.mobile.filter { it.vector != null }.all { it.vector?.motionAdmission == false })
+    }
     @Test fun productionMobileDefaultDoesNotChangeTvProfiles(){
         val policy=PlanJDevicePolicy
         val profiles=PlanJProfileRegistry.mobile+PlanJProfileRegistry.tv

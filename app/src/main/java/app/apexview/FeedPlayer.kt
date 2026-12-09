@@ -151,6 +151,7 @@ class FeedPlayer(
     private val directPreloadOnly: Boolean = false,
     private val onTerminalRelease: ((FeedPlayer) -> Unit)? = null,
     deferClearOrdinaryPrepare: Boolean = false,
+    descriptorOnly: Boolean = false,
 ) {
     /** Authorized per-channel F1 offer used by the DASH segment-only capture path. */
     internal val sourceStream: PlayInfo = stream
@@ -158,7 +159,12 @@ class FeedPlayer(
     var status by mutableStateOf("Starting")
         private set
 
-    val player: ExoPlayer
+    private var ownedPlayer: ExoPlayer? = null
+    internal val playerOrNull: ExoPlayer? get() = ownedPlayer
+    internal val isDescriptorOnly: Boolean get() = ownedPlayer == null && deferredClearOrdinarySource
+    val player: ExoPlayer get() = checkNotNull(ownedPlayer) { "Feed player has not been materialized" }
+    private var initializePlayer: (() -> Unit)? = null
+    private var descriptorDesiredAudible = false
     private var directSourcePreload: DirectSourcePreload? = null
     internal val directPreloadReady get() = directSourcePreload?.ready == true
 
@@ -337,6 +343,26 @@ class FeedPlayer(
     private var archiveAudioChildren: List<Uri> = emptyList()
     private var archiveCaptionChildren: Map<String, Int> = emptyMap()
     private var archiveProgrammeLabel: String? = null
+    private data class CodecActionBinding(val trace:SelectionPresentationTrace,
+        val session:HevcArchiveVodSession, val atlas:app.apexview.scene.InstalledAtlasDescriptor)
+    private val codecActionBinding = java.util.concurrent.atomic.AtomicReference<CodecActionBinding?>(null)
+    internal fun traceInstalledCodec(trace:SelectionPresentationTrace?, session:HevcArchiveVodSession,
+                                     atlas:app.apexview.scene.InstalledAtlasDescriptor) {
+        if (trace == null || archiveVodSession !== session || installedArchiveAtlas !== atlas ||
+            !trace.beginStage(PlanAActionTrace.Stage.CODEC)) return
+        codecActionBinding.set(CodecActionBinding(trace,session,atlas))
+    }
+    internal val installedArchiveProgrammeLabel: String? get() {
+        val label = archiveProgrammeLabel ?: return null
+        val source = archiveSelectedAudioUri ?: return null
+        val child = archiveAudioChildren.indexOf(source) + 1
+        if (child <= 0) return null
+        val tracks = playerOrNull?.currentTracks ?: return null
+        return label.takeIf { tracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_AUDIO && group.isSelected &&
+                ArchiveAudioSelectionPlan.childIndex(group.mediaTrackGroup.id) == child
+        } }
+    }
     private var archiveCaptionSelected by mutableStateOf(false)
     internal val captionOutputReady: Boolean get() = archiveVodSession == null || archiveCaptionSelected
     private lateinit var directSources: () -> androidx.media3.exoplayer.source.MediaSource.Factory
@@ -364,6 +390,7 @@ class FeedPlayer(
 
     /** Apply player CC changes immediately, without tearing down any codec or DRM session. */
     fun setCaptions(enabled: Boolean, language: String) {
+        if (isDescriptorOnly) { captionsSelected = enabled; selectedCaptionLanguage = CaptionPolicy.normalizeLanguage(language); remoteTextWasDisabled = !enabled; return }
         val normalized = CaptionPolicy.normalizeLanguage(language)
         val disabled = !enabled || remotePlaybackSuspended
         if (captionsSelected == enabled && selectedCaptionLanguage == normalized &&
@@ -385,10 +412,11 @@ class FeedPlayer(
         playbackEvent("captions", "enabled=$enabled language=$normalized offered=${availableCaptionTracks.size}")
     }
 
-    internal fun castSenderFields(): String = "playing=${player.isPlaying},playWhenReady=${player.playWhenReady},volume=${player.volume},videoDecoders=$activeVideoDecoderCount,audioDecoders=$activeAudioDecoders,selectedVideo=$selectedVideoTrackCount,allocatorBytes=${playbackAllocator.totalBytesAllocated},remoteSuspended=$remotePlaybackSuspended"
+    internal fun castSenderFields(): String = if (isDescriptorOnly) "playing=UNKNOWN,playWhenReady=UNKNOWN,volume=UNKNOWN,videoDecoders=0,audioDecoders=0,selectedVideo=0,allocatorBytes=0,remoteSuspended=$remotePlaybackSuspended" else "playing=${player.isPlaying},playWhenReady=${player.playWhenReady},volume=${player.volume},videoDecoders=$activeVideoDecoderCount,audioDecoders=$activeAudioDecoders,selectedVideo=$selectedVideoTrackCount,allocatorBytes=${playbackAllocator.totalBytesAllocated},remoteSuspended=$remotePlaybackSuspended"
 
     /** A remote renderer owns playback. Disable tracks as well as pausing to release codec slots. */
     internal fun suspendForRemotePlayback(suspended: Boolean) {
+        if (isDescriptorOnly) { remotePlaybackSuspended = suspended; return }
         if (remotePlaybackSuspended == suspended) {
             if (suspended) {
                 player.playWhenReady = false
@@ -589,12 +617,15 @@ class FeedPlayer(
         player.playWhenReady=true
     }
     private var cachedHardwareDescription: Pair<String, String>? = null
-    internal val selectedVideoTrackCount: Int get() = player.currentTracks.groups.sumOf { group ->
+    internal val selectedVideoTrackCount: Int get() = playerOrNull?.currentTracks?.groups?.sumOf { group ->
         if (group.type == C.TRACK_TYPE_VIDEO) (0 until group.mediaTrackGroup.length).count { group.isTrackSelected(it) } else 0
-    }
+    } ?: 0
     /** Exact selected programme/CC owner at action or system-sample
      * boundaries. Never log raw group IDs, URIs or DRM metadata. */
     internal fun planSProgrammeEvidence(expectedLabel: String?, muted: Boolean, captionsRequested: Boolean): org.json.JSONObject {
+        if (isDescriptorOnly) return org.json.JSONObject().put("expectedProgramme", expectedLabel ?: org.json.JSONObject.NULL)
+            .put("audioVerdict", "UNVERIFIED").put("captionVerdict", "UNVERIFIED")
+            .put("verdict", "UNVERIFIED").put("scope", "DESCRIPTOR_ONLY")
         val tracks = player.currentTracks.groups
         val audio = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
         val captions = tracks.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -638,6 +669,7 @@ class FeedPlayer(
     }
 
     internal fun compositionPlaybackEvidence(): String {
+        if (isDescriptorOnly) return "decoder=none player=UNKNOWN scope=DESCRIPTOR_ONLY"
         val counters = player.videoDecoderCounters
         counters?.ensureUpdated()
         val format = player.videoFormat
@@ -722,6 +754,18 @@ class FeedPlayer(
     internal val planJDrmLevel get()=drmLevel.takeIf{it.isNotBlank()}
 
     init {
+        check(!descriptorOnly || deferClearOrdinaryPrepare)
+        if (descriptorOnly) {
+            check(!offlineHudProof && !startWithVideo && stream.licenseUrl == null && !directPreloadOnly)
+            deferredClearOrdinarySource = true
+            parkedForArchive = true
+            buffering = false
+        }
+        initializePlayer = { initializePlayer = null; initializePlayerImpl(context, stream, ascendon, entitlement, userAgent, forceL3, startWithVideo, startMs, initialArchiveSoftBudgetMiB, deferClearOrdinaryPrepare, if (descriptorOnly) captionsSelected else subtitles, commentary, if (descriptorOnly) selectedCaptionLanguage else captionLanguage, if (descriptorOnly) selectedVideoQuality else videoQuality) }
+        if (!descriptorOnly) initializePlayer?.invoke()
+    }
+
+    private fun initializePlayerImpl(context: Context, stream: PlayInfo, ascendon: String, entitlement: String, userAgent: String, forceL3: Boolean, startWithVideo: Boolean, startMs: Long, initialArchiveSoftBudgetMiB: Int, deferClearOrdinaryPrepare: Boolean, subtitles: Boolean, commentary: String, captionLanguage: String, videoQuality: VideoQuality) {
         check(!offlineHudProof || (BuildConfig.DEBUG && stream.url == "https://offline.invalid/hud.mpd" &&
             stream.licenseUrl == null && ascendon.isEmpty() && entitlement.isEmpty() && !startWithVideo))
         if (stream.allowHevcProfileProbe) {
@@ -834,7 +878,7 @@ class FeedPlayer(
         // for the next one too.
         val renderers = ThinningRenderersFactory(context, outputCadence)
         val bandwidth = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context)
-        player = if (directPreloadOnly) {
+        ownedPlayer = if (directPreloadOnly) {
             // Only one source-prepared candidate, no separate active player.
             // Preserve the normal factory, per-feed allocator and track policy.
             check(!offlineHudProof && !startWithVideo && stream.licenseUrl == null)
@@ -859,6 +903,18 @@ class FeedPlayer(
                 presentationTimeUs: Long, releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?
             ) {
                 val now = System.nanoTime()
+                codecActionBinding.get()?.let { binding ->
+                    val atlas = binding.atlas
+                    val dimensionsMatch = (format.width == atlas.displayWidth && format.height == atlas.displayHeight) ||
+                        (format.width == atlas.codedWidth && format.height == atlas.codedHeight)
+                    if (archiveVodSession === binding.session && installedArchiveAtlas === atlas &&
+                        format.id == atlas.codecFormatId && dimensionsMatch && presentationTimeUs >= 0L) {
+                        val epoch = sceneCodecCorrelation.activeEpochFor(atlas)
+                        if (epoch != null && binding.trace.bindInstalledOwner(this@FeedPlayer,atlas.generation,epoch) &&
+                            codecActionBinding.compareAndSet(binding,null))
+                            binding.trace.endStage(PlanAActionTrace.Stage.CODEC,PlanAActionTrace.End.COMPLETE)
+                    }
+                }
                 sceneCodecCorrelation.atlasFence.codecFrame(format.id, format.width, format.height,
                     presentationTimeUs, releaseTimeNs, now)
                 sceneCodecCorrelation.onCodecFrame(presentationTimeUs, releaseTimeNs, now, format.id)
@@ -1009,6 +1065,7 @@ class FeedPlayer(
             }
 
             override fun onPlayerError(e: PlaybackException) {
+                app.apexview.tiled.HevcArchiveDecoderCapability.invalidateAfterRuntimeRejection()
                 error = "${e.errorCodeName}: ${describe(e)}"
                 playbackEvent("error", "positionMs=${player.currentPosition} $error")
                 val archiveFailure = generateSequence(e as Throwable) { it.cause }
@@ -1205,6 +1262,29 @@ class FeedPlayer(
                 }
                 if (!outputCadence.composedSingle && directLifecycle.tracksSurface &&
                     !directLifecycle.acknowledge(output, renderTimeMs)) return
+                // A codec-output witness is diagnostic only; it does not bypass
+                // platform admission or assert that pixels were physically displayed.
+                if (archive != null && sourceStream.licenseUrl == null && protectedLiveDashSource == null &&
+                    outputCadence.composedSingle && atlasOutput && !remotePlaybackSuspended &&
+                    activeVideoDecoderCount == 1 && activeVideoDecoderHardware == "hardware YES") {
+                    val format = player.videoFormat
+                    val name = activeVideoDecoderName
+                    val route = planSOutputPath()
+                    val profileLevel = format?.let {
+                        runCatching { androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getCodecProfileAndLevel(it) }.getOrNull()
+                    }
+                    val platform = android.os.Build.FINGERPRINT.orEmpty()
+                    if (format != null && name != null && !name.endsWith(".secure", ignoreCase = true) &&
+                        platform.isNotBlank() && route == "COMPOSED_TEXTURE_VIEW" &&
+                        format.sampleMimeType == MimeTypes.VIDEO_H265 && format.id == archive.codecFormatId &&
+                        format.width == archive.codedWidth && format.height == archive.codedHeight &&
+                        archive.frameRate.isFinite() && archive.frameRate > 0 &&
+                        format.frameRate > 0 && archive.frameRate.toFloat() == format.frameRate && profileLevel != null) {
+                        app.apexview.tiled.HevcArchiveDecoderCapability.recordActualOutput(
+                            app.apexview.tiled.ObservedCodecKey(platform, name, profileLevel.first, profileLevel.second,
+                                format.width, format.height, archive.frameRate.toBits(), false, route))
+                    }
+                }
                 archive?.startOptionalProgrammeDiscovery()
                 bufferEpisodes.onSeekSettled()
                 if (archive == null && protectedLiveDashSource == null &&
@@ -1437,7 +1517,25 @@ class FeedPlayer(
         }
     }
 
+    internal fun materializeDeferredSource(positionMs: Long?, playWhenReady: Boolean, enableVideo: Boolean) {
+        check(isDescriptorOnly) { "Source is not descriptor-only" }
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+        try {
+            checkNotNull(initializePlayer).invoke()
+            stopProtectedComposedPlayback(positionMs, playWhenReady, enableVideo)
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(qualityWidth(selectedVideoQuality), qualityHeight(selectedVideoQuality)).build()
+            player.setPlaybackSpeed(baseSpeed * speed)
+            setCaptions(captionsSelected, selectedCaptionLanguage)
+            setAudible(descriptorDesiredAudible)
+        } catch (failure: Exception) {
+            try { release() } catch (retire: Exception) { failure.addSuppressed(retire) }
+            throw failure
+        }
+    }
+
     internal fun seekFromControls(positionMs: Long) {
+        if (isDescriptorOnly) return
         if (!player.isCurrentMediaItemLive && archiveVodSession == null) fit.fastStart = true
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
         player.seekTo(positionMs)
@@ -1465,6 +1563,7 @@ class FeedPlayer(
      * a big screen of small tiles saves most of the bandwidth.
      */
     fun setVideo(on: Boolean, width: Int, height: Int) {
+        if (isDescriptorOnly) return
         // In steps, so a tile being dragged bigger doesn't re-ask for tracks every frame.
         val w = (width.coerceAtLeast(1) + 63) / 64 * 64
         val h = (height.coerceAtLeast(1) + 35) / 36 * 36
@@ -1980,12 +2079,13 @@ class FeedPlayer(
     internal fun prioritizeArchiveSeek(positionMs: Long) { archiveVodSession?.prioritizeSeek(positionMs) }
     internal fun updateArchiveThermalStatus(status: Int) { archiveVodSession?.updateThermalStatus(status) }
 
-    internal val isParkedArchiveProgramme get() = parkedForArchive && player.mediaItemCount == 0
+    internal val isParkedArchiveProgramme get() = parkedForArchive && (playerOrNull?.mediaItemCount ?: 0) == 0
 
     /** Fetch the ordinary playlist/timeline while the finite atlas still owns
      * presentation. No ordinary video, audio or captions may become selected.
      * The caller owns this preparation until a validated handoff or re-parking. */
     internal fun warmParkedArchiveProgramme(positionMs:Long) {
+        if (isDescriptorOnly) { materializeDeferredSource(positionMs, false, false); return }
         check(isParkedArchiveProgramme && archiveVodSession==null &&
             protectedLiveDashSource==null && !remotePlaybackSuspended &&
             activeVideoDecoderCount==0)
@@ -1999,6 +2099,7 @@ class FeedPlayer(
 
     /** Drop the original loaders/audio as well as video once all source decoders are released. */
     internal fun suspendForArchiveComposition() {
+        if (isDescriptorOnly) { parkedForArchive = true; return }
         archiveForwardBuffers.reset(false)
         deferredClearOrdinarySource = false
         parkedForArchive = true
@@ -2191,7 +2292,7 @@ class FeedPlayer(
      * video decoders, avoiding even a short overlap on TVs with one secure HEVC slot.
      */
     suspend fun awaitVideoDecoderRelease(timeoutMs: Long): Boolean =
-        kotlinx.coroutines.withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+        if (isDescriptorOnly) true else kotlinx.coroutines.withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
             while (true) {
                 val revision=decoderReleaseRevision.value
                 val counters = player.videoDecoderCounters
@@ -2270,8 +2371,9 @@ class FeedPlayer(
     fun setVideoQuality(value: VideoQuality) {
         if (selectedVideoQuality == value) return
         selectedVideoQuality = value
-        refreshMissingQualityNotice()
         fit.qualityHeight = if (externalQualityFloor) maxOf(720, value.targetHeight) else value.targetHeight
+        if (isDescriptorOnly) return
+        refreshMissingQualityNotice()
         // The manual preference describes a source feed, not the composed atlas.
         // Remember it for source restoration without constraining the active atlas.
         if (archiveVodSession != null || protectedLiveDashSource != null) return
@@ -2303,6 +2405,7 @@ class FeedPlayer(
     }
 
     fun setAudible(audible: Boolean) {
+        if (isDescriptorOnly) { descriptorDesiredAudible = audible; return }
         val audible = audible && !remotePlaybackSuspended
         if (audioTrackEnabled != audible) {
             audioTrackEnabled = audible
@@ -2319,6 +2422,7 @@ class FeedPlayer(
     fun setBaseSpeed(value: Float) {
         if (value == baseSpeed) return
         baseSpeed = value
+        if (isDescriptorOnly) return
         player.setPlaybackSpeed(baseSpeed * speed)
     }
 
@@ -2329,6 +2433,7 @@ class FeedPlayer(
     fun setSpeed(value: Float) {
         if (value == speed) return
         speed = value
+        if (isDescriptorOnly) return
         player.setPlaybackSpeed(baseSpeed * value)
     }
 
@@ -2343,6 +2448,7 @@ class FeedPlayer(
     // during construction. Use a method-local Window: no later-initialized
     // instance fields may be accessed from that callback.
     fun windowStartMs(): Long? {
+        if (isDescriptorOnly) return null
         archiveVodSession?.let { return it.archiveStartTimeMs }
         val timeline = player.currentTimeline
         val index = player.currentMediaItemIndex
@@ -2354,7 +2460,7 @@ class FeedPlayer(
 
     /** Rebuilds the diagnostics line. Called on player events and once a second by the tile. */
     fun refresh() {
-        if (offlineHudProof) return
+        if (offlineHudProof || isDescriptorOnly) return
         checkDirectPresentation()
         val dropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
         if (dropped >= lastDropped) dropsPerSecond = dropped - lastDropped
@@ -2379,8 +2485,10 @@ class FeedPlayer(
     /** Debug-only verified clear fixture. Reuse the normal Media3 owner,
      * allocator, archive DataSource, codec callbacks and presentation. No
      * synthetic audio/DRM success and no change to authorized source setup. */
-    internal fun installOfflinePlanJArchive(session:HevcArchiveVodSession){
-        check(BuildConfig.DEBUG&&offlineHudProof&&sourceStream.licenseUrl==null&&player.mediaItemCount==0&&archiveVodSession==null)
+    internal fun installOfflinePlanJArchive(session:HevcArchiveVodSession, allowLocalFixture:Boolean = false){
+        check(BuildConfig.DEBUG && (offlineHudProof || allowLocalFixture &&
+            android.net.Uri.parse(sourceStream.url).scheme == "file") &&
+            sourceStream.licenseUrl==null&&player.mediaItemCount==0&&archiveVodSession==null)
         check(sourceStream.profileLabel in session.sourceLabels&&session.audioUri==null&&session.audioUris.isEmpty())
         val candidateAtlas = archiveAtlasDescriptor(session)
         archiveVodSession=session
@@ -2414,6 +2522,18 @@ class FeedPlayer(
         // Media3 (and its DRM session manager) a second time.
         if (!releaseGate.beginRelease()) {
             check(playerReleaseConfirmed){"Previous player release was not confirmed"}
+            return
+        }
+        if (isDescriptorOnly) {
+            initializePlayer = null
+            deferredClearOrdinarySource = false
+            memoryOwnerRetired = true
+            playerReleaseConfirmed = true
+            sceneCodecCorrelation.shutdown()
+            try { retireMediaObserver?.invoke() } catch (error: Exception) {
+                Log.w("PitwallPlayback", "RELEASE_MEDIA_OBSERVER_FAILED type=${error.javaClass.simpleName}")
+            }
+            onTerminalRelease?.invoke(this)
             return
         }
         // A finite replay cache observer is auxiliary to the decoder.

@@ -44,6 +44,37 @@ class F1HlsFeedCaptureTest {
         assertNull(scope.playlistHit(key))
         assertFalse(scope.rememberPlaylistUntil(key,parsed,500L,false,byteArrayOf(1),networkScope))
     }
+    @Test fun warmReceiptRequiresExactForegroundNetworkAndAuthScope() {
+        val cache = FiniteArchiveMetadataReuse { 100L }
+        val scope = cache.scope("ua", "auth", "entitlement")
+        val (warmScope, receipt) = scope.withWarmReceipt()
+        val uri = Uri.parse("https://fixture.test/playlist.m3u8")
+        val raw = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\ns.m4s\n#EXT-X-ENDLIST\n".toByteArray()
+        val playlist = androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser().parse(uri, raw.inputStream())
+        val key = FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(), null)
+        val network = Any()
+        val consumingScope = scope.expectingReceipt(receipt)
+        assertTrue(warmScope.rememberPlaylistUntil(key, playlist, 500, true, raw, network))
+        assertNull(scope.playlistHit(key, networkScope = Any(), requireNetworkScope = true))
+        assertNull(scope.playlistHit(key, networkScope = null, requireNetworkScope = true))
+        assertEquals(0, receipt.consumedPlaylists())
+        assertNotNull(scope.playlistHit(key, speculative = true, networkScope = network, requireNetworkScope = true))
+        assertEquals(0, receipt.consumedPlaylists())
+        // An unrelated foreground can use the entry without claiming this action.
+        assertNotNull(scope.playlistHit(key, networkScope = network, requireNetworkScope = true))
+        assertEquals(0, receipt.consumedPlaylists())
+        assertNotNull(consumingScope.playlistHit(key, networkScope = network, requireNetworkScope = true))
+        assertEquals(1, receipt.consumedPlaylists())
+        assertNotNull(consumingScope.playlistHit(key, networkScope = network, requireNetworkScope = true))
+        assertEquals(1, receipt.consumedPlaylists())
+        val (oldScope, staleReceipt) = scope.withWarmReceipt()
+        assertTrue(oldScope.rememberPlaylistUntil(key, playlist, 500, true, raw, network))
+        cache.scope("ua", "different-auth", "entitlement")
+        assertNull(scope.playlistHit(key, networkScope = network, requireNetworkScope = true))
+        assertEquals(0, staleReceipt.consumedPlaylists())
+        cache.clear()
+    }
+
     @Test fun unrelatedFutureDiscontinuityAndGapDoNotRejectTheCurrentReplayPeriod() = runBlocking {
         val original = network(2)
         val changed = original.files.mapValues { (uri, data) ->
@@ -182,6 +213,72 @@ class F1HlsFeedCaptureTest {
             assertEquals(0L, fragments.count)
             assertEquals(3840, session.width)
         } finally { session.close(); capture.reset() }
+    }
+
+    @Test fun exactArchiveActionRecordsFirstProbeBodyAndInspectionLanes() = runBlocking {
+        val net = network(2)
+        val trace = app.apexview.SelectionPresentationTrace(7, 1, System.nanoTime(),
+            setOf("channel-0", "channel-1"), null)
+        val capture = F1HlsFeedCapture(net.factory, actionTrace = trace)
+        val session = capture.prepareVod(feeds(2), 100, "channel-0")
+        try {
+            val spans = trace.report("IN_PROGRESS").getJSONObject("actionStages").getJSONArray("spans")
+            fun matches(stage: String, lane: Int): Int = (0 until spans.length()).count {
+                val span = spans.getJSONObject(it)
+                span.getString("stage") == stage && span.getInt("lane") == lane && span.getString("result") == "COMPLETE"
+            }
+            for (lane in 0..1) {
+                assertEquals(1, matches("BODY", lane))
+                assertEquals(1, matches("INSPECTION", lane))
+            }
+        } finally { session.close(); capture.reset() }
+    }
+
+    @Test fun eightSourceForegroundJoinsDelayedWarmGroupWithoutDuplicateRequests() = runBlocking {
+        val tileDir = System.getenv("APEXVIEW_HEVC_TILE_FIXTURE_DIR")?.let(::File)
+        assumeTrue("Full-CTB tiled source fixtures are not configured", tileDir != null)
+        val source = File(tileDir!!, "source_vod_tiled_2x2.hevc")
+        val alternate = File(tileDir, "source_vod_alt_tiled_2x2.hevc")
+        assumeTrue("Full-CTB tiled source fixtures are missing", source.isFile && alternate.isFile)
+        val net = network(8, samplesPerFragment = 50, annexBFile = source, alternateAnnexBFile = alternate, repeatIndependentGroups = 2)
+        assertTrue("Fixture needs a second independently decodable group",
+            (0 until 8).all { "https://media.test/f$it/s1.m4s" in net.files })
+        val entered = java.util.concurrent.CountDownLatch(4)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val consumerThread = java.util.concurrent.atomic.AtomicReference<Thread>()
+        val capture = F1HlsFeedCapture(net.factory)
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        var session: HevcArchiveVodSession? = null
+        try {
+            val acquired = capture.prepareVod(feeds(8), 100, "channel-0")
+            session = acquired
+            net.beforeOpen = { spec ->
+                if (spec.uri.toString().endsWith("/s1.m4s")) {
+                    entered.countDown()
+                    check(release.await(8, java.util.concurrent.TimeUnit.SECONDS))
+                }
+            }
+            acquired.segment(0).fill(0) // Actual request permits bounded following warmup.
+            assertTrue("four bounded prefetch workers should reach their source opens",
+                entered.await(8, java.util.concurrent.TimeUnit.SECONDS))
+            val demand = executor.submit<ByteArray> {
+                consumerThread.set(Thread.currentThread())
+                acquired.segment(1)
+            }
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(4)
+            while (consumerThread.get()?.state != Thread.State.WAITING && System.nanoTime() < deadline)
+                Thread.sleep(5)
+            assertEquals("foreground must wait on the existing group", Thread.State.WAITING, consumerThread.get()?.state)
+            release.countDown()
+            demand.get(12, java.util.concurrent.TimeUnit.SECONDS).fill(0)
+            for (i in 0 until 8) assertEquals("source $i must be fetched exactly once", 1,
+                net.requested.count { it == "https://media.test/f$i/s1.m4s" })
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            session?.close()
+            capture.reset()
+        }
     }
 
     @Test fun webDashPlayerTmHlsFeedsReachARealClearComposedOutput() = runBlocking {
@@ -901,7 +998,8 @@ seg.m4s
     private fun feeds(count: Int) = (0 until count).map { F1DashFeedCapture.Feed("channel-$it", "https://media.test/f$it/master.m3u8") }
 
     private fun network(count: Int, decodeOffsetTicks: Long = 0, samplesPerFragment: Int = 25, annexBFile: File? = null,
-                        forceSyncFlags: Boolean = false, alternateAnnexBFile: File? = null): Network {
+                        forceSyncFlags: Boolean = false, alternateAnnexBFile: File? = null,
+                        repeatIndependentGroups: Int = 1): Network {
         val dir = System.getenv("APEXVIEW_HEVC_FIXTURE_DIR")?.let(::File)
         assumeTrue("Independent HEVC source fixtures are not configured", dir != null)
         val files = mutableMapOf<String, ByteArray>()
@@ -924,7 +1022,15 @@ seg.m4s
             }
             val sourceSps = HevcParameterSets.parseSps(nals.first { it.type == 33 }.bytes)
             files["https://media.test/f$i/master.m3u8"] = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS=\"hvc1.1.6.L93.B0\",RESOLUTION=${sourceSps.displayWidth}x${sourceSps.displayHeight}\nvideo.m3u8\n".toByteArray()
-            val chunks = samples.chunked(samplesPerFragment)
+            val originalChunks = samples.chunked(samplesPerFragment)
+            // Repeat a complete synthetic independently decodable group, never
+            // invent random access or mark a dependent picture as sync.
+            val chunks = if (repeatIndependentGroups == 1) originalChunks else {
+                require(repeatIndependentGroups in 2..4 && originalChunks.size == 1 &&
+                    samples.size == samplesPerFragment && !forceSyncFlags &&
+                    HevcBitstream.parseNalHeader(pictures.first().first()).type in 16..23)
+                List(repeatIndependentGroups) { originalChunks.single() }
+            }
             files["https://media.test/f$i/video.m3u8"] = ("#EXTM3U\n#EXT-X-TARGETDURATION:${kotlin.math.ceil(samplesPerFragment * 0.04).toInt()}\n#EXT-X-MAP:URI=\"init.mp4\"\n" +
                 chunks.mapIndexed { index, chunk -> "#EXTINF:${chunk.size * 0.04},\ns$index.m4s\n" }.joinToString("") + "#EXT-X-ENDLIST\n").toByteArray()
             files["https://media.test/f$i/init.mp4"] = init
@@ -957,11 +1063,13 @@ seg.m4s
         val cache=FiniteArchiveMetadataReuse()
         val scope=cache.scope("fixture-agent","fixture-auth","fixture-entitlement")
         val networkScope=Any()
-        val warmer=F1HlsFeedCapture(net.factory,finiteReuse=scope,speculativeMetadata=true,metadataScope={networkScope})
-        val capture=F1HlsFeedCapture(net.factory,finiteReuse=scope,metadataScope={networkScope})
+        val (warmScope, receipt) = scope.withWarmReceipt()
+        val warmer=F1HlsFeedCapture(net.factory,finiteReuse=warmScope,speculativeMetadata=true,metadataScope={networkScope})
+        val capture=F1HlsFeedCapture(net.factory,finiteReuse=scope.expectingReceipt(receipt),metadataScope={networkScope})
         var session:HevcArchiveVodSession?=null
         try {
             assertTrue(warmer.warmMetadata(feeds(2).first(),100,540){true})
+            assertEquals(0, receipt.consumedPlaylists())
             val before=net.requested.groupingBy { it }.eachCount()
             val acquired=capture.prepareVod(feeds(2),100,"channel-0")
             session=acquired
@@ -973,7 +1081,40 @@ seg.m4s
                 assertEquals("Unexpected warm source request: $name",before[uri],after[uri])
             }
             assertTrue(cache.lookupTotals().getValue("WARMED_PLAYLIST_USED")>0)
+            assertTrue(receipt.consumedPlaylists()>0)
             assertTrue(cache.lookupTotals().getValue("WARMED_INIT_USED")>0)
+        } finally { session?.close(); capture.reset(); warmer.reset(); cache.clear() }
+    }
+
+    @Test fun warmRawPlaylistIsActuallyConsumedByPreparedProgrammeLoader() = runBlocking {
+        val net = Network(network(2).files, mapOf("Cache-Control" to listOf("max-age=30")))
+        val cache = FiniteArchiveMetadataReuse()
+        val scope = cache.scope("fixture-agent", "fixture-auth", "fixture-entitlement")
+        val networkScope = Any()
+        val warmer = F1HlsFeedCapture(net.factory, finiteReuse = scope, speculativeMetadata = true,
+            metadataScope = { networkScope })
+        val capture = F1HlsFeedCapture(net.factory, finiteReuse = scope, metadataScope = { networkScope },
+            programmeStoreFactory = { PreparedArchivePlaylistStore(currentScope = { networkScope }) })
+        var session: HevcArchiveVodSession? = null
+        try {
+            assertTrue(warmer.warmMetadata(feeds(2).first(), 100, 540) { true })
+            val acquired = capture.prepareVod(feeds(2), 100, "channel-0")
+            session = acquired
+            val master = "https://media.test/f0/master.m3u8"
+            val before = net.requested.count { it == master }
+            val loader = acquired.preparedProgrammeDataSourceFactory(net.factory).createDataSource()
+            try {
+                val length = loader.open(androidx.media3.datasource.DataSpec(android.net.Uri.parse(master)))
+                val result = ByteArray(length.toInt())
+                var offset = 0
+                while (offset < result.size) {
+                    val count = loader.read(result, offset, result.size - offset)
+                    assertTrue(count > 0)
+                    offset += count
+                }
+                assertArrayEquals(net.files.getValue(master), result)
+                assertEquals(before, net.requested.count { it == master })
+            } finally { loader.close() }
         } finally { session?.close(); capture.reset(); warmer.reset(); cache.clear() }
     }
 

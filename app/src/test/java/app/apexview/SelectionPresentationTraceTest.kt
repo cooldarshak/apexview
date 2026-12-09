@@ -33,6 +33,24 @@ class SelectionPresentationTraceTest {
         assertFalse(trace.observedMovement())
         frame(2,6,105)
         assertTrue(trace.observedMovement())
+        val receipt=trace.report("moving")
+        assertEquals(2L,receipt.getLong("firstMovingCodecEpoch"))
+        assertEquals(5L,receipt.getLong("firstMovingCodecPtsUs"))
+        assertEquals("UNKNOWN",receipt.getString("physicalPictureVerdict"))
+    }
+
+    @Test fun ownerBindingIsExactAndCannotBeRebound(){
+        val trace=SelectionPresentationTrace(1,42,System.nanoTime(),setOf("main"),null)
+        val owner=Any()
+        assertFalse(trace.bindInstalledOwner(owner,-1,1))
+        assertTrue(trace.bindInstalledOwner(owner,2,3))
+        assertTrue(trace.bindInstalledOwner(owner,2,3))
+        assertFalse(trace.bindInstalledOwner(Any(),2,3))
+        assertFalse(trace.bindInstalledOwner(owner,4,3))
+        val stages=trace.report("IN_PROGRESS").getJSONObject("actionStages")
+        assertTrue(stages.getLong("owner")>0);assertEquals(2L,stages.getLong("atlas"));assertEquals(3L,stages.getLong("epoch"))
+        trace.report("SUPERSEDED")
+        assertFalse(trace.bindInstalledOwner(owner,2,3))
     }
 
     @Test fun removalQualifiesOnlyRequestedVisibleSurvivorOnStillInstalledAtlas() {

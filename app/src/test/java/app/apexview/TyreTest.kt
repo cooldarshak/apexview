@@ -5,6 +5,19 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TyreTest {
+    @Test fun tyreHistoryCancellationPropagates() {
+        val cancelled = java.util.concurrent.CancellationException("retired")
+        var checks = 0
+        try {
+            TyreParser.parse("\n".repeat(5000), 0L) {
+                if (++checks == 3) throw cancelled
+            }
+            org.junit.Assert.fail("Expected cancellation")
+        } catch (actual: java.util.concurrent.CancellationException) {
+            org.junit.Assert.assertSame(cancelled, actual)
+        }
+        org.junit.Assert.assertEquals(3, checks)
+    }
     @Test
     fun currentTyreIsTheLastStint() {
         val stream = listOf(

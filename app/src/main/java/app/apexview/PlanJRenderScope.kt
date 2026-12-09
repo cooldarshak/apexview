@@ -24,6 +24,11 @@ internal object PlanJRuntimeSnapshot {
     @Synchronized fun publish(id:Long,value:String){if(id>=owner){owner=id;line=value}}
     @Synchronized fun retire(id:Long){if(owner==id)line="PLAN_J_SCENE generation=$id inactive=true"}
 }
+internal data class PlanJWorkloadKey(val roles: Set<String>, val requested: Set<String>,
+                                     val excluded: Set<String>, val workload: PlanJWorkloadIdentity) {
+    fun matches(roles: Set<String>, requested: Set<String>, excluded: Set<String>, workload: PlanJWorkloadIdentity): Boolean =
+        this.roles == roles && this.requested == requested && this.excluded == excluded && this.workload == workload
+}
 internal class PlanJScene(val selection:PlanJSelection,private val settings:Settings,private val transition:Boolean=false,
     private val attempt:Long=settings.planJRequestEpoch) {
     val generation=nextGeneration.incrementAndGet()
@@ -35,6 +40,7 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     private var excludedRoles=emptySet<String>()
     private val evidence=LinkedHashMap<String,String>()
     private var stateKey=""
+    private var workloadKey: PlanJWorkloadKey? = null
     private var published=""
     private val leases=HashMap<String,Long>()
     private var leaseSequence=0L
@@ -86,19 +92,19 @@ internal class PlanJScene(val selection:PlanJSelection,private val settings:Sett
     val options get()=vector?.let { PlanIHudOptions(it.plainMap,it.plainTower,it.fullTowerRedraw) }
     fun attach(){active=true;publish()}
     fun close(){active=false;main.removeCallbacksAndMessages(null);timeoutArmed=false;pending.clear();pendingFailure=null;failureLease=null;scheduled=false;leases.clear();PlanJRuntimeSnapshot.retire(generation)}
-    fun configure(roles:Set<String>, workload:String,requested:Set<String> = roles,excluded:Set<String> = emptySet(),ready:(String)->Boolean={true}){
+    fun configure(roles:Set<String>, workload:PlanJWorkloadIdentity,requested:Set<String> = roles,excluded:Set<String> = emptySet(),ready:(String)->Boolean={true}){
         if(!active)return
         proofReady=ready
-        val key=roles.sorted().joinToString(",")+" requestedScope="+requested.sorted().joinToString("+").ifEmpty{"OFF"}+" excludedScope="+excluded.sorted().joinToString("+").ifEmpty{"NONE"}+" "+workload
-        if(configured&&key==stateKey)return
+        if(configured && workloadKey?.matches(roles, requested, excluded, workload) == true)return
         configured=true
+        workloadKey=PlanJWorkloadKey(roles.toSet(),requested.toSet(),excluded.toSet(),workload)
         if(roles!=expected){
             // Disabled panel activation cannot qualify later re-enable.
-            evidence.keys.retainAll(roles);pending.keys.retainAll(roles);expected=roles
+            evidence.keys.retainAll(roles);pending.keys.retainAll(roles);expected=checkNotNull(workloadKey).roles
             armTimeout()
         }
-        requestedRoles=requested;excludedRoles=excluded
-        stateKey=key
+        requestedRoles=checkNotNull(workloadKey).requested;excludedRoles=checkNotNull(workloadKey).excluded
+        stateKey=roles.sorted().joinToString(",")+" requestedScope="+requested.sorted().joinToString("+").ifEmpty{"OFF"}+" excludedScope="+excluded.sorted().joinToString("+").ifEmpty{"NONE"}+" "+workload.diagnostic()
         if(pending.isNotEmpty()||pendingFailure!=null)scheduleProof()
         publish();armTimeout()
     }

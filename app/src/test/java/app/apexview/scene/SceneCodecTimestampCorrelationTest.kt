@@ -4,6 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SceneCodecTimestampCorrelationTest {
+    @Test fun codecEpochRequiresTheExactAttachedAtlasAndOwner() {
+        val correlation=SceneCodecTimestampCorrelation { 0L }
+        val owner=Any()
+        fun atlas(id:String)=InstalledAtlasDescriptor(Any(),listOf("camera"),320,180,320,184,
+            1,320,184,320,180,emptyList(),25.0,id)
+        val old=atlas("old")
+        val next=atlas("new")
+        correlation.atlasFence.install(old)
+        assertNull(correlation.activeEpochFor(old))
+        assertTrue(correlation.atlasFence.attach(owner,old.generation))
+        correlation.attach(owner)
+        val oldEpoch=requireNotNull(correlation.activeEpochFor(old))
+        assertNull(correlation.activeEpochFor(next))
+        correlation.atlasFence.install(next)
+        assertNull(correlation.activeEpochFor(old))
+        assertNull(correlation.activeEpochFor(next))
+        correlation.detach(owner)
+        correlation.atlasFence.detach(owner)
+        assertTrue(correlation.atlasFence.attach(owner,next.generation))
+        correlation.attach(owner)
+        assertTrue(requireNotNull(correlation.activeEpochFor(next)) > oldEpoch)
+    }
     @Test fun qualifiedPresentationRejectsWrongOwnerStaleEpochAndDuplicate() {
         var now=100L
         val correlation=SceneCodecTimestampCorrelation { now }
