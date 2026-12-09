@@ -25,7 +25,7 @@ class OriginRecoveryDataSourceTest {
     private val key = "https://fixture:443"
     private fun observe() = OriginRecoveryGate.Observation(sequence.incrementAndGet(), 1L)
     private class Source(private val uri: Uri, private val failure: Exception? = null,
-                         private val onRead: Exception? = null) : DataSource {
+                         var onRead: Exception? = null) : DataSource {
         var opened: DataSpec? = null
         var reads = 0
         var closes = 0
@@ -96,37 +96,79 @@ class OriginRecoveryDataSourceTest {
         assertSame(post, source.opened)
         assertTrue(gate.acquire(key, ::observe).probe)
     }
-    @Test fun failedCloseDoesNotReleaseProbeUntilVerifiedRetry() {
+    @Test fun failedCloseWithoutProgressKeepsProbeUntilCloseAndNewRecovery() {
         val gate = OriginRecoveryGate(cooldownMs = 0)
         gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
         val source = Source(uri)
         val probe = wrap(source, gate)
         probe.open(spec)
-        probe.read(ByteArray(2), 0, 2)
         source.closeFailure = java.io.IOException("fixture close failure")
         assertThrows(java.io.IOException::class.java) { probe.close() }
         assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
         source.closeFailure = null
         probe.close()
         assertEquals(2, source.closes)
+        // A verified close without a body byte does not establish reachability.
+        assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
+        val retry = wrap(Source(uri), gate)
+        retry.open(spec)
+        assertEquals(2, retry.read(ByteArray(2), 0, 2))
+        retry.close()
         assertFalse(gate.acquire(key, ::observe).probe)
     }
 
-    @Test fun eofDoesNotReleaseProbeUntilTransportCloses() {
-        val gate=OriginRecoveryGate(cooldownMs=0)
-        gate.complete(gate.acquire(key,::observe),OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,observe())
-        val source=Source(uri)
-        val probe=wrap(source,gate)
+    @Test fun firstByteReleasesAdmissionAndLaterFailureStartsNewRecovery() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val upstream = Source(uri)
+        val probe = wrap(upstream, gate)
         probe.open(spec)
-        probe.read(ByteArray(2),0,2)
-        assertEquals(C.RESULT_END_OF_INPUT,probe.read(ByteArray(2),0,2))
-        assertThrows(ConnectException::class.java){gate.acquire(key,::observe,speculative=true)}
-        probe.close();probe.close()
-        assertEquals(1,source.closes)
-        assertFalse(gate.acquire(key,::observe).probe)
+        assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
+        assertEquals(2, probe.read(ByteArray(2), 0, 2))
+        assertFalse(gate.acquire(key, ::observe).probe)
+        val timeout = SocketTimeoutException("later failure")
+        upstream.onRead = timeout
+        assertSame(timeout, assertThrows(SocketTimeoutException::class.java) { probe.read(ByteArray(2), 0, 2) })
+        assertEquals(1, upstream.closes)
+        assertThrows(ConnectException::class.java) { gate.acquire(key, ::observe, speculative = true) }
+        assertTrue(gate.acquire(key, ::observe).probe)
     }
 
-    @Test fun realMedia3RedirectKeepsLogicalOriginProbeUntilResponseCloses() {
+    @Test fun mandatoryWaiterProceedsOnBodyProgressBeforeProbeClose() {
+        val gate = OriginRecoveryGate(waitMs = 4_000, cooldownMs = 0)
+        gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val upstream = Source(uri)
+        val probe = wrap(upstream, gate)
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            probe.open(spec)
+            val waiter = pool.submit<OriginRecoveryGate.Permit> { gate.acquire(key, ::observe) }
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
+            while (gate.waitingCount(key) == 0 && System.nanoTime() < deadline) Thread.sleep(5)
+            assertEquals(1, gate.waitingCount(key))
+            assertFalse(waiter.isDone)
+            assertEquals(2, probe.read(ByteArray(2), 0, 2))
+            assertFalse(waiter.get(2, java.util.concurrent.TimeUnit.SECONDS).probe)
+            assertEquals(0, upstream.closes)
+        } finally {
+            probe.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun staleProbeProgressCannotClearNewNetworkOutage() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        var seq = 0L
+        fun observation(network: Long) = OriginRecoveryGate.Observation(++seq, network)
+        gate.complete(gate.acquire(key, { observation(1) }), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observation(1))
+        val old = gate.acquire(key, { observation(1) })
+        gate.complete(gate.acquire(key, { observation(2) }), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observation(2))
+        gate.progressed(old, observation(2))
+        assertThrows(ConnectException::class.java) { gate.acquire(key, { observation(2) }, speculative = true) }
+        assertTrue(gate.acquire(key, { observation(2) }).probe)
+    }
+
+    @Test fun realMedia3RedirectKeepsLogicalOriginProbeUntilBodyProgress() {
         // Two loopback origins, actual DefaultHttpDataSource redirect, no F1 credentials.
         val loopback = java.net.InetAddress.getByName("127.0.0.1")
         val destination = java.net.ServerSocket(0, 1, loopback)
@@ -167,7 +209,7 @@ class OriginRecoveryDataSourceTest {
                 count += n
             }
             assertArrayEquals(byteArrayOf(65, 66), bytes)
-            assertThrows(ConnectException::class.java) { gate.acquire(originalKey, ::observe, speculative = true) }
+            assertFalse(gate.acquire(originalKey, ::observe, speculative = true).probe)
             probe.close()
             assertFalse(gate.acquire(originalKey, ::observe).probe)
             initial.get(5, java.util.concurrent.TimeUnit.SECONDS)

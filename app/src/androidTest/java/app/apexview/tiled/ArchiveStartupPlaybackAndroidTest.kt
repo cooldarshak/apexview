@@ -95,6 +95,44 @@ class ArchiveStartupPlaybackAndroidTest {
         return Fixture(init, fragments, parsed)
     }
 
+    @Test fun preparedLeaseDemandSchedulesBoundedFollowingFragment() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val dir = java.nio.file.Files.createTempDirectory(instrument.targetContext.cacheDir.toPath(), "prepared-warm").toFile()
+        try {
+            val fixture = fixture(dir, repetitions = 2)
+            val secondMs = (fixture.playlist.segments[1].relativeStartTimeUs + 999L) / 1000L
+            fun archive() = HevcArchiveVodSession(CmafHttpReader(FileDataSource.Factory()), listOf(
+                HevcArchiveVodSession.Input("fixture", fixture.playlist, null, fixture.init.copyOf(),
+                    CmafBoxInspector.inspect(fixture.init), requireNotNull(fixture.playlist.segments.first().initializationSegment))
+            ), "fixture").apply { configureNativeBudget(instrument.targetContext) }
+            archive().use { session ->
+                session.prepare(0L)
+                session.prepareHandoffAt(0L, retainForDecoder = true)
+                assertFalse("preflight alone must not fetch a following group", session.hasPreparedSeek(secondMs))
+                val source = session.dataSourceFactory().createDataSource()
+                try {
+                    source.open(androidx.media3.datasource.DataSpec.Builder()
+                        .setUri(Uri.parse("apexview-archive:///s-0.m4s")).build())
+                    val deadline = SystemClock.elapsedRealtime() + 10_000L
+                    while (!session.hasPreparedSeek(secondMs) && SystemClock.elapsedRealtime() < deadline) Thread.sleep(10)
+                    assertTrue("actual prepared media demand starts bounded warmup", session.hasPreparedSeek(secondMs))
+                } finally { source.close() }
+            }
+            archive().use { session ->
+                session.prepare(0L)
+                session.prepareHandoffAt(0L, retainForDecoder = true)
+                session.updateThermalStatus(3)
+                val source = session.dataSourceFactory().createDataSource()
+                try {
+                    source.open(androidx.media3.datasource.DataSpec.Builder()
+                        .setUri(Uri.parse("apexview-archive:///s-0.m4s")).build())
+                    Thread.sleep(250)
+                    assertFalse("thermal admission suppresses optional work", session.hasPreparedSeek(secondMs))
+                } finally { source.close() }
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun matchedActualArchiveHandoffRetainsOnlyOneDecoderAndMeasuresFirstFrame() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val dir = java.nio.file.Files.createTempDirectory(instrument.targetContext.cacheDir.toPath(), "archive-handoff").toFile()

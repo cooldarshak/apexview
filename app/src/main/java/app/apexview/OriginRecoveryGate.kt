@@ -89,6 +89,8 @@ internal class OriginRecoveryGate(
                         complete(permit,Outcome.CANCELLED,observation())
                         throw InterruptedIOException("Media origin admission cancelled")
                     }
+                    if (permit.probe && DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
+                        "ORIGIN_RECOVERY_PROBE admissionWaitMs=${(clockMs() - started).coerceAtLeast(0L)}")
                     return permit
                 }
                 val remaining = waitMs - (clockMs() - started)
@@ -103,6 +105,17 @@ internal class OriginRecoveryGate(
         } finally {
             synchronized(this) { origins[origin]?.waiters?.remove(id) }
         }
+    }
+
+    /** A real body byte proves this elected request can make progress. Keep a
+     * normal permit for reporting any later read failure on the same request. */
+    @Synchronized fun progressed(permit: Permit, observation: Observation): Permit {
+        observe(observation)
+        if (!permit.probe || permit.generation != generation) return permit
+        val state = origins[permit.origin]
+        if (state?.probe != permit.id) return permit
+        origins.remove(permit.origin)
+        return permit.copy(probe = false)
     }
 
     /** HTTP response means reachable, but 429/503 is explicit backpressure.

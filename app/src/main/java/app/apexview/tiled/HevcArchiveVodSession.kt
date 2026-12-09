@@ -376,6 +376,7 @@ internal class HevcArchiveVodSession(
                     synchronized(warmLock) {
                         warmActiveNumber = candidate
                         warmActiveTid = android.os.Process.myTid()
+                        warmPromoted = null
                     }
                     delivery.obtain(candidate, copyForCaller = false) {
                         !closed && productionEpoch == epoch
@@ -389,6 +390,7 @@ internal class HevcArchiveVodSession(
                     synchronized(warmLock) {
                         warmActiveNumber = null
                         warmActiveTid = null
+                        warmPromoted = null
                         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                     }
                 }
@@ -724,6 +726,7 @@ internal class HevcArchiveVodSession(
     private val warmLock = Any()
     private var warmActiveNumber: Int? = null
     private var warmActiveTid: Int? = null
+    @Volatile private var warmPromoted: Pair<Int, Long>? = null
     @Volatile private var warmTask: Future<*>? = null
     @Volatile private var warmLimit = ArchiveBufferPolicy.speculativeWarmLimit(-1)
 
@@ -985,8 +988,8 @@ internal class HevcArchiveVodSession(
     // keep their immutable segment contract even if the local clock changes.
     private fun localSegmentLease(number: Int, epoch: Long): ArchiveFragmentLease {
         // The preflight has already admitted this exact immutable resource.
-        // Do not delay its first Media3 read with optional warmup cancellation,
-        // memory sampling or prefetch admission. Later requests use normal policy.
+        // Queue optional warmup only after transfer; all memory sampling and
+        // speculative admission happen on the background worker.
         val transferStarted = System.nanoTime()
         val prepared = synchronized(cacheLock) {
             checkOpen()
@@ -999,6 +1002,7 @@ internal class HevcArchiveVodSession(
                 startupStage("PREPARED_FRAGMENT_TRANSFER")
                 android.util.Log.i("ApexviewSingleDecoder",
                     "ARCHIVE_VOD_REQUEST number=$number cached=true waitMs=${(System.nanoTime()-transferStarted)/1_000_000L} epoch=$epoch preparedFastPath=true")
+                scheduleFollowingWarmup(number, epoch, trimOnWorker = true)
                 return prepared
             } catch (failure: Throwable) {
                 prepared.close()
@@ -1135,29 +1139,58 @@ internal class HevcArchiveVodSession(
         // sample and makes a real p95 impossible to calculate from exported logs.
         android.util.Log.i("ApexviewSingleDecoder",
             "ARCHIVE_VOD_REQUEST number=$number cached=$wasCached waitMs=$waitMs epoch=$requestEpoch")
+        trimArchivePressure(number)
+        scheduleFollowingWarmup(number, requestEpoch)
+            if (localEpoch != null && localEpoch != productionEpoch) throw ArchiveWarmupCancelledException()
+            return resource
+        } catch (failure: Throwable) {
+            discard(resource)
+            throw failure
+        }
+    }
+
+    private fun trimArchivePressure(number: Int) {
         val headroom = nativeBudgetContext?.let { context ->
             runCatching { NativeStitchingDeviceBudget.sample(context) }.getOrNull()
         }
-        val constrained = NativeStitchingDeviceBudget.observePressure(headroom)
+        NativeStitchingDeviceBudget.observePressure(headroom)
         if (headroom != null && (headroom.lowMemory || headroom.available <= headroom.threshold)) {
             val freed = cache.trimBehind(number)
             if (freed > 0L) android.util.Log.i("ApexviewSingleDecoder",
                 "GC_ARCHIVE_PRESSURE_TRIM behindBytes=$freed foregroundUnchanged=true")
         }
-        val observed = nativeBudgetObservation.sizes()
-        val localLimit = ArchiveBufferPolicy.localWarmLimit(warmLimit, nativeDemand,
-            android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
-        val memoryWarmLimit = if (constrained||!app.apexview.PlanRProduction.prefetch) 0 else ArchiveBufferPolicy.memoryWarmLimit(localLimit, headroom, observed.input, observed.output)
-        val budgetWarmLimit = ArchiveBufferPolicy.optionalWarmLimit(memoryWarmLimit, nativeDemand,
-            android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get(),
-            cache.memorySnapshot().unique, SpeculativeMemoryAdmission.charge(observed.input, observed.output))
-        if (memoryWarmLimit > 0 && budgetWarmLimit == 0)
-            android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_OPTIONAL_PREFETCH_SUPPRESSED reason=QUALIFIED_COMPRESSED_FORECAST foregroundUnchanged=true")
+    }
+
+    /** Optional admission and memory sampling run on the existing background worker. */
+    private fun scheduleFollowingWarmup(number: Int, requestEpoch: Long, trimOnWorker: Boolean = false) {
         synchronized(warmLock) {
-            if (!closed && requestEpoch == productionEpoch && budgetWarmLimit > 0 && number < groups.lastIndex && (warmTask == null || warmTask!!.isDone)) {
-                val next = ArchiveBufferPolicy.warmFollowing(number, groups.lastIndex, budgetWarmLimit)
-                warmer.purge()
+            if (closed || requestEpoch != productionEpoch || number >= groups.lastIndex ||
+                !app.apexview.PlanRProduction.prefetch || warmTask?.isDone == false) return
+            warmer.purge()
+            try {
                 warmTask = warmer.submit {
+                    if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted) return@submit
+                    val headroom = nativeBudgetContext?.let { context ->
+                        runCatching { NativeStitchingDeviceBudget.sample(context) }.getOrNull()
+                    }
+                    if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted) return@submit
+                    val constrained = NativeStitchingDeviceBudget.observePressure(headroom)
+                    if (trimOnWorker && headroom != null && (headroom.lowMemory || headroom.available <= headroom.threshold)) {
+                        val freed = cache.trimBehind(number)
+                        if (freed > 0L) android.util.Log.i("ApexviewSingleDecoder",
+                            "GC_ARCHIVE_PRESSURE_TRIM behindBytes=$freed foregroundUnchanged=true")
+                    }
+                    val observed = nativeBudgetObservation.sizes()
+                    val localLimit = ArchiveBufferPolicy.localWarmLimit(warmLimit, nativeDemand,
+                        android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
+                    val memoryWarmLimit = if (constrained || !app.apexview.PlanRProduction.prefetch) 0 else
+                        ArchiveBufferPolicy.memoryWarmLimit(localLimit, headroom, observed.input, observed.output)
+                    val budgetWarmLimit = ArchiveBufferPolicy.optionalWarmLimit(memoryWarmLimit, nativeDemand,
+                        android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get(),
+                        cache.memorySnapshot().unique, SpeculativeMemoryAdmission.charge(observed.input, observed.output))
+                    if (memoryWarmLimit > 0 && budgetWarmLimit == 0)
+                        android.util.Log.i("ApexviewSingleDecoder", "ARCHIVE_OPTIONAL_PREFETCH_SUPPRESSED reason=QUALIFIED_COMPRESSED_FORECAST foregroundUnchanged=true")
+                    val next = ArchiveBufferPolicy.warmFollowing(number, groups.lastIndex, budgetWarmLimit)
                     for (candidate in next) {
                         val currentLimit = ArchiveBufferPolicy.localWarmLimit(warmLimit, nativeDemand,
                             android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
@@ -1181,8 +1214,11 @@ internal class HevcArchiveVodSession(
                         } else null
                         try {
                             synchronized(warmLock) {
+                                if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted)
+                                    return@submit
                                 warmActiveNumber = candidate
                                 warmActiveTid = android.os.Process.myTid()
+                                warmPromoted = null
                             }
                             // Prefetch populates the bounded cache, not a DataSource reader.
                             // Do NOT allocate a second multi-MB ByteArray just to zero it.
@@ -1206,18 +1242,15 @@ internal class HevcArchiveVodSession(
                             synchronized(warmLock) {
                                 warmActiveNumber = null
                                 warmActiveTid = null
+                                warmPromoted = null
                                 runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                             }
                         }
                     }
                 }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                // Concurrent retirement may close the executor after the lease was taken.
             }
-        }
-            if (localEpoch != null && localEpoch != productionEpoch) throw ArchiveWarmupCancelledException()
-            return resource
-        } catch (failure: Throwable) {
-            discard(resource)
-            throw failure
         }
     }
 
@@ -1233,6 +1266,7 @@ internal class HevcArchiveVodSession(
             if (!cached && warmActiveNumber == number && warmTask?.isDone == false) {
                 // Playback is joining this single-flight producer, not speculative work anymore.
                 // Promote only this group; its finally block restores background priority.
+                warmPromoted = number to productionEpoch
                 warmActiveTid?.let { tid ->
                     runCatching { android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_DEFAULT) }
                         .onFailure { android.util.Log.w("ApexviewSingleDecoder", "ARCHIVE_VOD_PREFETCH_PROMOTION_UNAVAILABLE") }
@@ -1425,6 +1459,10 @@ internal class HevcArchiveVodSession(
             val sourceRate = trackScale.toDouble() / step.toDouble()
             val mixedAtlas = if (mixed) requireNotNull(cachedMixedAtlas ?: HevcMixedArchiveAtlasPlan.choose(mixedInputs,
                 maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT,
+                checkCancelled = {
+                    checkOpen()
+                    if (productionEpoch != epoch) throw ArchiveWarmupCancelledException()
+                },
                 outputEligible = { width, height ->
                     HevcArchiveDecoderCapability.supportsClearAtlas(width, height, sourceRate)
                 })?.also { candidate ->
@@ -1792,6 +1830,10 @@ internal class HevcArchiveVodSession(
         val planRTrial=activeDiagnosticTrial()
         val transportPhase=planRTrial?.comparison?.phaseForSource(transportEpoch)
         val lane = if (Thread.currentThread().name == "ApexviewVodWarm") prefetchFetchers else fetchers
+        val fetchEpoch = productionEpoch
+        // Classification is captured immediately before each new network open.
+        // In-flight requests keep their original admission and are never duplicated.
+        fun speculativeOpen() = lane === prefetchFetchers && warmPromoted != (number to fetchEpoch)
         val retained = mutableListOf<ByteArray>()
         val retainedProofs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1846,7 +1888,7 @@ internal class HevcArchiveVodSession(
                 if (!compatibleMaps.contains(identity)) {
                     val alternate = reader.read(UriUtil.resolveToUri(input.playlist.baseUri, map.url),
                         2 * 1024 * 1024, map.byteRangeOffset, map.byteRangeLength,
-                        speculative = lane === prefetchFetchers).bytes
+                        speculative = speculativeOpen()).bytes
                     try {
                         sourceInitialization.read { inits ->
                             require(alternate.contentEquals(inits[i])) {
@@ -1867,7 +1909,7 @@ internal class HevcArchiveVodSession(
             val cachedSource=reuseKey?.let{finiteReuse?.fragment(it,fragmentBudget)}
             val progressiveFeed=networkCapture?.feed(i)
             val response=if(cachedSource==null)reader.read(uri,8*1024*1024,
-                segment.byteRangeOffset,segment.byteRangeLength,speculative=lane===prefetchFetchers,
+                segment.byteRangeOffset,segment.byteRangeLength,speculative=speculativeOpen(),
                 cacheMetadata=reuseKey!=null&&cacheTicket!=null,validateClearFraming=true,progressive=progressiveFeed,
                 trackClearMemory=planRTrial==null)else null
             val bytes=cachedSource?:requireNotNull(response).bytes

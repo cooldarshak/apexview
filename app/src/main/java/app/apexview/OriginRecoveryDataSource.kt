@@ -35,7 +35,7 @@ internal object MediaOriginRecovery {
 }
 
 /** Admit on the actual request path, not on a retry timer. Hold a probe until
- * its body has made progress and the request is closed, or until it fails.
+ * a body byte proves progress, or until the request closes or fails.
  * Delegate transfer listeners, URIs, headers, byte ranges and all DRM bytes
  * unchanged; no new network request, body buffer or decoder is introduced. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -51,6 +51,7 @@ internal class OriginRecoveryDataSource(
     private var reachable = false
     private var terminal:OriginRecoveryGate.Outcome?=null
     private var upstreamClosed=true
+    private var probeStartedMs = 0L
 
     private fun origin(spec: DataSpec): String? {
         if (spec.httpMethod != DataSpec.HTTP_METHOD_GET && spec.httpMethod != DataSpec.HTTP_METHOD_HEAD) return null
@@ -100,6 +101,7 @@ internal class OriginRecoveryDataSource(
         check(permit == null && upstreamClosed) { "Media origin request not closed" }
         reachable = false;terminal=null;upstreamClosed=true
         origin(dataSpec)?.let { permit = gate.acquire(it, observation, speculative) }
+        if (permit?.probe == true) probeStartedMs = android.os.SystemClock.elapsedRealtime()
         try {
             upstreamClosed=false
             val length = upstream.open(dataSpec)
@@ -115,7 +117,12 @@ internal class OriginRecoveryDataSource(
         try {
             val count = upstream.read(buffer, offset, length)
             if (count > 0 || count == C.RESULT_END_OF_INPUT) reachable = true
-            // Keep admission until the actual request is closed, not EOF.
+            if (count > 0 && permit?.probe == true) permit = permit?.let { owned ->
+                val next = gate.progressed(owned, observation())
+                if (owned.probe && !next.probe && DiagnosticLogs.recording)
+                    android.util.Log.i("PitwallPlayback", "ORIGIN_RECOVERY_PROGRESS bodyWaitMs=${(android.os.SystemClock.elapsedRealtime() - probeStartedMs).coerceAtLeast(0L)}")
+                next
+            }
             return count
         } catch (error: Exception) {
             failed(error)
