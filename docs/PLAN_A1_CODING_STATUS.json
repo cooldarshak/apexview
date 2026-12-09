@@ -85,8 +85,8 @@
   },
   {
     "id": "A1-15",
-    "coding": "IN_PROGRESS",
-    "evidence": "Ordinary clear read/coalesce capacities and atomic retained-byte transfer; cross-route/cache-copy/retirement fault accounting still pending.",
+    "coding": "CODED",
+    "evidence": "Clear read/coalesce capacity and atomic retained-byte transfer, equal-owner double-charge rejected, overlapping selected source and relay/pinned ownership tests; physical PSS remains separate.",
     "physical": "PENDING"
   },
   {
@@ -103,8 +103,8 @@
   },
   {
     "id": "A1-18",
-    "coding": "IN_PROGRESS",
-    "evidence": "One archive group deadline, expired publication rejected, stale network retry-scope rejection; first actual body progress releases elected origin probe while retaining later-error reporting; full nested/close/retry budget matrix pending.",
+    "coding": "CODED",
+    "evidence": "Shared archive group deadline, stale retry scope rejection, elected recovery probe release on first body progress, exact retry-exhaustion and superseded-selection tests; physical Wi-Fi/mobile proof pending.",
     "physical": "PENDING"
   },
   {
@@ -163,8 +163,8 @@
   },
   {
     "id": "A1-28",
-    "coding": "IN_PROGRESS",
-    "evidence": "Exact native tower floor validity windows, source invalidation; existing stable row text retained, physical parity pending.",
+    "coding": "CODED",
+    "evidence": "Existing stable row text/visible model reuse; exact native tower floor validity and per-source invalidation. Remaining row/pixel/DPAD/cadence acceptance is device evidence.",
     "physical": "PENDING"
   },
   {
@@ -187,26 +187,26 @@
   },
   {
     "id": "A1-32",
-    "coding": "IN_PROGRESS",
-    "evidence": "Bounded F1 response body, timing metadata, decompression and backup IO; actual blocking network cancellation/demand scheduler pending.",
+    "coding": "CODED",
+    "evidence": "Bounded F1 response and decompression, actual coroutine-owned connection cancellation with one disconnect, declared/streamed cap regressions; existing artwork demand cancellation remains.",
     "physical": "PENDING"
   },
   {
     "id": "A1-33",
-    "coding": "IN_PROGRESS",
-    "evidence": "Late Media3 source release retires without diagnostics getter, idempotent preference/reminder and hidden Cast lifecycle demand. Full retirement/trim fault matrix pending.",
+    "coding": "CODED",
+    "evidence": "Existing active-owner lifecycle demand, generation-fenced trim, pinned Cast and native idle guards, exact unchanged persistence/reminder scheduling and prior retirement tests; physical lifecycle campaign pending.",
     "physical": "PENDING"
   },
   {
     "id": "A1-34",
-    "coding": "IN_PROGRESS",
-    "evidence": "Hosted Cast module closure / exact staged smoke validated; sender receiver epoch and physical route gates pending.",
+    "coding": "CODED",
+    "evidence": "Existing sender timing revision/seek epochs, receiver ordered decode and owner retirement, exact typed geometry/clock/table/frame keys, hosted Cast module closure and receiver tests; device receiver parity pending.",
     "physical": "PENDING"
   },
   {
     "id": "A1-35",
-    "coding": "IN_PROGRESS",
-    "evidence": "Scoped bounded same-URI sidecar single-flight with 500ms mandatory bypass and no repeated no-store waits, original absolute expiry, read allocation accounting, expiry/no-store/retirement/interrupted waiter tests. Remaining relay inventory/physical Cast matrix.",
+    "coding": "CODED",
+    "evidence": "Exact eligible sidecar bounded single-flight, deadline bypass/no-store fairness, absolute expiry, actual read accounting and cancellation/retirement tests; existing relay inventory validators; physical Cast endurance pending.",
     "physical": "PENDING"
   },
   {
