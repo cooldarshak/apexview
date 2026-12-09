@@ -7,8 +7,8 @@
   },
   {
     "id": "A1-02",
-    "coding": "IN_PROGRESS",
-    "evidence": "EGL unsupported versus missing context, exact current clear renderer callbacks, missing Edge/Pit media timestamps. Independent actual display witnesses still required.",
+    "coding": "CODED",
+    "evidence": "Exact installed EGL owner/epoch/PTS correlation and terminal unsupported classification; independent external marked or exact layer receipt matrix, no callback-to-physical substitution. Actual device display acceptance pending.",
     "physical": "PENDING"
   },
   {
@@ -19,8 +19,8 @@
   },
   {
     "id": "A1-04",
-    "coding": "IN_PROGRESS",
-    "evidence": "Full frame distribution, separate deadline status and qualified overlay window counts; matched core/system/energy attribution and A/A pending.",
+    "coding": "CODED",
+    "evidence": "Bounded off-main per-thread schedstat endpoint CPU/queue sampler with TID start identity, lifecycle/focus/suspend fence and explicit SF/GPU unknown; optional detailed mode only.",
     "physical": "PENDING"
   },
   {
@@ -37,14 +37,14 @@
   },
   {
     "id": "A1-07",
-    "coding": "IN_PROGRESS",
-    "evidence": "Finite-canvas guards, success-only layout completion, rejected-preset panel rollback, moving direct/clear five-crop fixture tests. Actual composed-to-direct AppState five\u2192one proof pending.",
+    "coding": "CODED",
+    "evidence": "Finite geometry/atomic fit, marked direct and five-crop renderer tests; new actual AppState five-to-one local HLS/PDT fixture with normal timeline and decoder gates, named phone/TV full-fixture regression. Instrumented runtime pending.",
     "physical": "PENDING"
   },
   {
     "id": "A1-08",
-    "coding": "IN_PROGRESS",
-    "evidence": "Verified retained finite clear host skips redundant ordinary silent preparation (idle shell retains descriptor); exact installed mapping is validated before retirement. Initial direct-to-multi route still requires ordinary timeline proof. Full shell elimination and fallback fault matrix pending.",
+    "coding": "CODED",
+    "evidence": "PlayInfo-only staging until exact commit; independently selectable default-off descriptor-only FeedPlayer owner, no ExoPlayer until explicit materialization, exact scope/live timeline fallback fences and no-player lifecycle tests. Default idle shell retained pending device qualification.",
     "physical": "PENDING"
   },
   {
@@ -55,8 +55,8 @@
   },
   {
     "id": "A1-10",
-    "coding": "IN_PROGRESS",
-    "evidence": "Obsolete geometry search cancellation and optional ahead work retirement; moving-clock candidate predictive handoff/full input reuse qualification remains. Prepared first Media3 lease now starts bounded optional following demand without delaying its transfer.",
+    "coding": "CODED",
+    "evidence": "Bounded moving-clock handoff and obsolete-candidate cancellation retained, optional ahead admission/first lease improvements; independent rolling shadow forecast instrumentation, no unmeasured policy change.",
     "physical": "PENDING"
   },
   {
@@ -67,20 +67,20 @@
   },
   {
     "id": "A1-12",
-    "coding": "IN_PROGRESS",
-    "evidence": "Indexed/reused submitted painter projection, bounded off-main layout backup IO, aggregate shares and atomic fit snapshot, no unnecessary sync clock lookup; full UI allocation/profile parity pending.",
+    "coding": "CODED",
+    "evidence": "Indexed/atomic geometry, bounded persistence IO, typed workload before formatting including receiver-only route identity; physical allocation/geometry parity pending.",
     "physical": "PENDING"
   },
   {
     "id": "A1-13",
-    "coding": "IN_PROGRESS",
-    "evidence": "Typed warm job result and count/rung/replay-anchor scope. True UI consumption, exact re-evaluation/owner receipts and warm comparison pending.",
+    "coding": "CODED",
+    "evidence": "Typed warm receipt per cache/auth/network/source identity and explicitly expected foreground action, only actual exact consumption counts; ordinary picker and warm-to-prepare tests.",
     "physical": "PENDING"
   },
   {
     "id": "A1-14",
-    "coding": "IN_PROGRESS",
-    "evidence": "Absolute raw/parsed HLS freshness, acquisition scope rejection, warm-to-prepare request integration fixture. Exact child loader consumption and device requests pending.",
+    "coding": "CODED",
+    "evidence": "Raw/parsed playlist absolute freshness and exact acquisition scope, real prepared programme child consumption fixture; no guessed expiry or no-store reuse.",
     "physical": "PENDING"
   },
   {
@@ -91,14 +91,14 @@
   },
   {
     "id": "A1-16",
-    "coding": "IN_PROGRESS",
-    "evidence": "Retire nonmatching optional ahead work before foreground admission; actual foreground join promotes unopened network reads of exact same active warm group/epoch to mandatory. Delayed eight-source proof pending.",
+    "coding": "CODED",
+    "evidence": "Mandatory promotion of matching unopened warm-group lanes and retirement of unrelated optional work; delayed full-CTB eight-source single-flight fixture, no duplicate requests expected.",
     "physical": "PENDING"
   },
   {
     "id": "A1-17",
-    "coding": "IN_PROGRESS",
-    "evidence": "All selected-lane and production samples must be fresh before optional archive lead gate; prepared first lease now schedules bounded warm following asynchronously. Direct reserve and delegate start unchanged; no forced extra group. Actual warm handoff and nonregression proof pending.",
+    "coding": "CODED",
+    "evidence": "Selected actual lane/production freshness qualification, first prepared lease asynchronous bounded warm scheduling; direct reserve and delegate start unchanged, no forced extra group.",
     "physical": "PENDING"
   },
   {
@@ -109,8 +109,8 @@
   },
   {
     "id": "A1-19",
-    "coding": "IN_PROGRESS",
-    "evidence": "Sequenced retry observations and stale transfer bandwidth fence. Exact observed codec capability cache conditional; no forced claim.",
+    "coding": "CODED",
+    "evidence": "Shared serialized default-network lifecycle generation including stale loss/unknown/same-handle tests, fail-closed cache scope and retry observation. Bounded codec inventory + diagnostic exact actual clear hardware output witness, no unmeasured positive cache admission.",
     "physical": "PENDING"
   },
   {
@@ -157,8 +157,8 @@
   },
   {
     "id": "A1-27",
-    "coding": "IN_PROGRESS",
-    "evidence": "Exact retained Edge moving safety-car source key and sample media timestamps; broader shared clock and demand qualification pending.",
+    "coding": "CODED",
+    "evidence": "Exact retired-state cache, observed clock epoch/owner fences, shared badge/radio/map/tower demand with bounded paused fallback and existing sampling cadence.",
     "physical": "PENDING"
   },
   {
@@ -169,20 +169,20 @@
   },
   {
     "id": "A1-29",
-    "coding": "IN_PROGRESS",
-    "evidence": "Demand-gated rich composition diagnostics and frame distributions; bounded off-main full observer A/A and trace still pending.",
+    "coding": "CODED",
+    "evidence": "Typed workload/role equality before formatting, demand-gated row timing and optional probes, retained critical health and exact frame distributions.",
     "physical": "PENDING"
   },
   {
     "id": "A1-30",
-    "coding": "IN_PROGRESS",
-    "evidence": "Exact saved preview acceptance, index flags, immutable rolling tails, cooperative cache/geometry cancellation and bounded timing input. Control-history decoder propagates cooperative cancellation; full ingest/circuit profiling and cancellation pending.",
+    "coding": "CODED",
+    "evidence": "Bounded timing inputs/decompression and cooperative cancellation during control/tyre, out-of-order collection/sort, per-driver and pit history scans; preserves stable projections.",
     "physical": "PENDING"
   },
   {
     "id": "A1-31",
-    "coding": "IN_PROGRESS",
-    "evidence": "Catalogue generation owner, home single-flight, weekend stale guard, resume metadata before stop; remaining full state race matrix.",
+    "coding": "CODED",
+    "evidence": "Actual keyed catalogue flights wired into home/weekend/live refresh and exact API generation owner, cancellation and same-key/stale completion tests; visible prior data preserved.",
     "physical": "PENDING"
   },
   {
@@ -211,26 +211,26 @@
   },
   {
     "id": "A1-36",
-    "coding": "IN_PROGRESS",
-    "evidence": "Exact CI test inventory and role-aware diagnostics, process owner fixes, native source change contract. Full exact candidate release gate not yet executed.",
+    "coding": "CODED",
+    "evidence": "Exact named instrumentation/ABI/source/fixture/provenance gate and measured pre-upload candidate runner duration, no claim of entire workflow under 20 minutes.",
     "physical": "PENDING"
   },
   {
     "id": "A1-37",
-    "coding": "IN_PROGRESS",
-    "evidence": "H3 observed protocol and advertised support classification; keep Standard default; controlled actual provider/transport comparison pending.",
+    "coding": "CODED",
+    "evidence": "Actual protocol/advertisement/strict provider classification, existing controlled TLS/QUIC fixture and no fallback-as-H3. Production transport default unchanged; actual carrier/CDN H3 unqualified.",
     "physical": "PENDING"
   },
   {
     "id": "A1-38",
-    "coding": "IN_PROGRESS",
-    "evidence": "Focused short screen with advanced historical controls, admission deadline reserve, private sealed export/checkpoint retry. Cross-fingerprint sealed attempt recovery closes private seal-to-cursor crash window; exact owned finalized Downloads bytes skip duplicate insertion where query supported. Provider-fallback/concurrent insertion stays at-least-once; process-kill and device actual deadline proof pending.",
+    "coding": "CODED",
+    "evidence": "Focused balanced campaign and owner/deadline predicates, private sealed cursor recovery, bounded zero-queue external export worker with late reconciliation and exact finalized receipt matching; actual 30-minute end-to-end device deadline remains unverified.",
     "physical": "PENDING"
   },
   {
     "id": "A1-39",
-    "coding": "IN_PROGRESS",
-    "evidence": "Fail-closed mobile resilience comparator and physical evidence prerequisites, direct and five-source marked fixtures; full 1/4/8, 56 actions and phone/TV qualification not run.",
+    "coding": "CODED",
+    "evidence": "Explicit physical evidence inventory including 56 directed transitions and 48 device/network/feed/HUD cells, fail-closed mobile nonregression, marked fixtures and exact review-only witnesses, unknown remains unknown.",
     "physical": "PENDING"
   },
   {
