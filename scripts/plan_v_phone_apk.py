@@ -134,6 +134,35 @@ def unchanged(base, head, paths):
             "Reused inputs changed; use full regression build: " + ", ".join(paths))
 
 
+# Only the precise already-reviewed test-runtime SDK filter change is outside
+# the Swappy production recipe. Do not ignore arbitrary Gradle edits, compiler
+# flags, packaging, SDK version, CMake or dependency changes.
+SWAPPY_TEST_ONLY_OLD = """            // Robolectric 4.16.1 supports Android 16 / API 36 on JDK 21. Some
+            // tests inherit an older maximum SDK from Compose test libraries.
+            // Run the application test runtime on API 36 explicitly instead
+            // of downgrading the shipping targetSdk or skipping tests.
+            it.systemProperty("robolectric.enabledSdks", "36")"""
+SWAPPY_TEST_ONLY_NEW = """            // Default is API 36 (robolectric.properties). Explicit API
+            // 33/34 device coverage must also execute: filtering to 36
+            // alone produces misleading zero-duration class placeholders
+            // rather than actually running those annotated tests.
+            it.systemProperty("robolectric.enabledSdks", "33,34,36")"""
+
+
+def unchanged_swappy_inputs(base, head):
+    changed=ci.git("diff","--name-only","--no-renames",base,head,"--",*SWAPPY_INPUTS)
+    if not changed:
+        return "EXACT_SWAPPY_RECIPE"
+    require(changed.splitlines()==["app/build.gradle.kts"],
+            "Reused Swappy inputs changed; use full regression build")
+    old=ci.git("show",f"{base}:app/build.gradle.kts")
+    new=ci.git("show",f"{head}:app/build.gradle.kts")
+    require(old.count(SWAPPY_TEST_ONLY_OLD)==1 and
+            old.replace(SWAPPY_TEST_ONLY_OLD,SWAPPY_TEST_ONLY_NEW,1)==new,
+            "Reused Swappy Gradle recipe changed outside exact test-only SDK filter")
+    return "EXACT_SWAPPY_RECIPE_EXCEPT_ROBOLECTRIC_TEST_SDK_FILTER"
+
+
 def unique(root, name):
     paths = list(root.rglob(name))
     require(len(paths) == 1 and paths[0].is_file(), "Missing or ambiguous input: " + name)
@@ -215,7 +244,7 @@ def prepare(root, run_id):
     base = run["head_sha"]
     require_current_namespace(base)
     subprocess.run(["git", "merge-base", "--is-ancestor", base, head], check=True)
-    unchanged(base, head, SWAPPY_INPUTS)
+    unchanged_swappy_inputs(base, head)
     unchanged(base, head, FIXTURE_INPUTS)
     artifacts = ci.artifact_catalog(ci.list_all(repo, run_id, "artifacts"))
     root.mkdir(parents=True, exist_ok=False)
@@ -357,7 +386,8 @@ def retry(root, kind, value):
         base = release["head_sha"]
         require_current_namespace(base)
         subprocess.run(["git", "merge-base", "--is-ancestor", base, sha], check=True)
-        unchanged(base, head, SWAPPY_INPUTS + FIXTURE_INPUTS)
+        unchanged_swappy_inputs(base, head)
+        unchanged(base, head, FIXTURE_INPUTS)
         proof = ci.read(root/"candidate.json")
         require(proof["sourceSha"] == sha and proof["fixtureSourceSha"] == proof["swappySourceSha"] == base
                 and proof["fixtureSourceRun"] == baseline and proof["qualification"] == "UNBUILT_PHYSICAL_CANDIDATE",

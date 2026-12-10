@@ -99,6 +99,18 @@ class PlanVPhoneApkTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Reused inputs changed"):
                 v.unchanged("a", "b", v.SWAPPY_INPUTS)
 
+    def test_only_exact_robolectric_filter_change_preserves_swappy_recipe(self):
+        old="prefix\n"+v.SWAPPY_TEST_ONLY_OLD+"\nsuffix"
+        new="prefix\n"+v.SWAPPY_TEST_ONLY_NEW+"\nsuffix"
+        with patch.object(v.ci,"git",side_effect=["app/build.gradle.kts",old,new]):
+            self.assertEqual("EXACT_SWAPPY_RECIPE_EXCEPT_ROBOLECTRIC_TEST_SDK_FILTER",
+                             v.unchanged_swappy_inputs("a","b"))
+        with patch.object(v.ci,"git",side_effect=["app/build.gradle.kts",old,new+"\ncompileSdk=38"]):
+            with self.assertRaisesRegex(ValueError,"outside exact test-only"):
+                v.unchanged_swappy_inputs("a","b")
+        with patch.object(v.ci,"git",return_value="app/src/main/cpp/hud/CMakeLists.txt"):
+            with self.assertRaises(ValueError):v.unchanged_swappy_inputs("a","b")
+
     def test_retry_requires_exact_explicit_pair_and_unchanged_native_recipe(self):
         self.assertEqual(("12", "34"), v.split_runs("12:34"))
         self.assertEqual(("12", ""), v.split_runs("12"))
