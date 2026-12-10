@@ -1,33 +1,39 @@
 #!/usr/bin/env bash
-# Reuse the same audited FFmpeg distribution for all proof hosts.
+# Use the runner's capable FFmpeg or its signed Ubuntu distribution packages.
+# Do not depend on rotating third-party autobuild release assets.
 set -euo pipefail
 ready() {
-  command -v ffprobe >/dev/null &&
+  command -v ffmpeg >/dev/null &&
+    command -v ffprobe >/dev/null &&
     ffmpeg -hide_banner -decoders | grep -w hevc >/dev/null &&
     ffmpeg -hide_banner -encoders | grep -w libx265 >/dev/null &&
+    ffmpeg -hide_banner -encoders | grep -w libx264 >/dev/null &&
     ffmpeg -hide_banner -filters | grep -w drawtext >/dev/null
 }
 if ! ready; then
-  dir="${RUNNER_TEMP:?}/pitwall-ffmpeg"
-  archive="$RUNNER_TEMP/pitwall-ffmpeg-cache/ffmpeg.tar.xz"
-  mkdir -p "$dir" "$(dirname "$archive")"
-  release=autobuild-2026-11-18-12-39
-  asset=ffmpeg-n8.1.3-36-ge22a4510c9-linux64-gpl-8.1.tar.xz
-  sha=fce424851b0a982bdd4ac4e96f0e7b32cf29de999e54500676d41ad175ed0c79
-  check() { printf '%s  %s\n' "$sha" "$1" | sha256sum --check --status; }
-  if ! check "$archive"; then
-    rm -f "$archive" "$archive.partial"
-    curl --fail --location --retry 2 --retry-max-time 180 --max-time 120 \
-      "https://github.com/BtbN/FFmpeg-Builds/releases/download/$release/$asset" -o "$archive.partial"
-    check "$archive.partial"
-    mv "$archive.partial" "$archive"
+  # GitHub's ubuntu-24.04 runner supplies sudo and signed apt sources.
+  # Bound network retries and leave the workflow's total step timeout intact.
+  apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+  # Keep configured runner proxies across sudo (also supports cloud testing).
+  as_root=(sudo --preserve-env=http_proxy,https_proxy,no_proxy,HTTP_PROXY,HTTPS_PROXY,NO_PROXY)
+  "${as_root[@]}" apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
+  "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --no-install-recommends ffmpeg
+  hash -r
+  if ! ready; then
+    # Prefer the installed distribution binaries if another copy shadows them.
+    dir="${RUNNER_TEMP:?}/pitwall-ffmpeg-bin"
+    mkdir -p "$dir"
+    ln -sf /usr/bin/ffmpeg "$dir/ffmpeg"
+    ln -sf /usr/bin/ffprobe "$dir/ffprobe"
+    export PATH="$dir:$PATH"
+    hash -r
+    echo "$dir" >> "${GITHUB_PATH:?}"
   fi
-  check "$archive"
-  tar -xJf "$archive" -C "$dir" --strip-components=1
-  export PATH="$dir/bin:$PATH"
-  echo "$dir/bin" >> "${GITHUB_PATH:?}"
 fi
-ready
-ffmpeg -version > "$RUNNER_TEMP/ffmpeg-version.txt"
+if ! ready; then
+  echo "FFmpeg prerequisite failed: HEVC decoding, libx265/libx264, drawtext and ffprobe are required." >&2
+  exit 1
+fi
+ffmpeg -version > "${RUNNER_TEMP:?}/ffmpeg-version.txt"
 head -n 1 "$RUNNER_TEMP/ffmpeg-version.txt"
 ffprobe -version | sed -n '1p'

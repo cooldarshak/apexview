@@ -135,12 +135,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/pitwall-kvazaar-tool
           key: pitwall-kvazaar-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.m75_runner_image.outputs.version }}-c997f08c805bd7ec82233654e417e06fe7c83cba
-      - name: Restore verified FFmpeg distribution archive
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/pitwall-ffmpeg-cache
-          key: pitwall-ffmpeg-static-v1-${{ runner.os }}-${{ runner.arch }}-fce424851b0a982bdd4ac4e96f0e7b32cf29de999e54500676d41ad175ed0c79
-      - name: Prepare bounded checksum-pinned FFmpeg tools
+      - name: Prepare verified FFmpeg tools from runner or Ubuntu packages
         timeout-minutes: 8
         run: bash scripts/ci_ffmpeg.sh
       - name: Install pinned host Rust compiler and HEVC tools
@@ -700,12 +695,7 @@ jobs:
             echo "Google Cast receiver ID configured. The browser layout receiver displays video geometry only; native timing overlays remain Pitwall Cast-only for protected streams." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Restore verified FFmpeg distribution archive
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/pitwall-ffmpeg-cache
-          key: pitwall-ffmpeg-static-v1-${{ runner.os }}-${{ runner.arch }}-fce424851b0a982bdd4ac4e96f0e7b32cf29de999e54500676d41ad175ed0c79
-      - name: Prepare bounded checksum-pinned FFmpeg tools
+      - name: Prepare verified FFmpeg tools from runner or Ubuntu packages
         timeout-minutes: 8
         run: bash scripts/ci_ffmpeg.sh
 
@@ -4486,13 +4476,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASELINE_RUN: ${{ inputs.resume_run_id }}
         run: python3 scripts/plan_v_phone_apk.py retry-inputs "$RUNNER_TEMP/plan-v-candidate"
-      - name: Restore verified FFmpeg distribution archive
-        if: ${{ !contains(inputs.resume_run_id, ':') }}
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/pitwall-ffmpeg-cache
-          key: pitwall-ffmpeg-static-v1-${{ runner.os }}-${{ runner.arch }}-fce424851b0a982bdd4ac4e96f0e7b32cf29de999e54500676d41ad175ed0c79
-      - name: Prepare bounded checksum-pinned FFmpeg tools
+      - name: Prepare verified FFmpeg tools from runner or Ubuntu packages
         if: ${{ !contains(inputs.resume_run_id, ':') }}
         timeout-minutes: 8
         run: bash scripts/ci_ffmpeg.sh
