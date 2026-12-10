@@ -184,6 +184,9 @@ class MemoryGateTest(unittest.TestCase):
         self.assertEqual("CLEAR_PUBLICATION_TO_CODEC_ONLY",result["monotonic_event_binding"])
         self.assertEqual(1,len(result["clear_codec_bindings"]))
         self.assertEqual("NOT_ELIGIBLE",result["physical_release"])
+        # Historical capture tags are recognized without changing its scope.
+        path.write_text(header+atlas.replace("GrandVisorSingleDecoder","ApexviewSingleDecoder")+codec)
+        self.assertEqual("NOT_ELIGIBLE",inspect_atlas_log([path],42)["physical_release"])
         for bad in (codec.replace("atlasSession=7","atlasSession=8"),
                     codec.replace("a"*64,"d"*64),
                     codec.replace("coded=128x64","coded=64x128"),

@@ -12,3 +12,20 @@ Current regression control: [Build 1174](https://github.com/cooldarshak/apexview
 - A2-02 current PlanRBenchmarkQualification and prior A2 infra annex read for existing result qualifications; additional Plan R/V integration review still needed. No promotion of experimental optimization absent matched physical A/A and candidate evidence.
 
 A2-00 remains OPEN globally: all unreviewed lines in the baseline annexes must receive scoped manual review before migration. This reconciled inventory establishes current work denominator; it does not assert full manual audit. Carry A2 checkpoint states separately and do not publish a partially implemented engine as complete.
+
+## Later residual review
+
+Rechecked all non-mechanical textual hunk categories of the historical
+production-tree comparison. Visible product labels/log tags and assets are
+branding-only. PitWindow lane-estimate type/function and all references were
+renamed together; the body is unchanged. Updater asset matching agrees with
+official-release workflow's new grandvisor-tv filename. Rust cfg guards in
+clear_atlas/engine are Android-or-test only; fresh actual four-ABI links and
+full host suite pass. Current producer/consumer log tag names agree. Found
+one host evidence regression: historical exported header and atlas tags
+were no longer accepted after rename, making prior benchmarks unparseable.
+Restore exact historical aliases in host analysis only, preserve individual
+version boundaries and all physical gates. No prior app/package branding
+is restored in the Android or native production tree. This is residual
+semantic reconciliation, not a fresh complete manual line read of all 555
+production files; A2-00 remains open.

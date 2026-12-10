@@ -239,6 +239,10 @@ def inspect_atlas_log(paths, pid):
                     continue
                 stamp, line_pid, tag, message = match.groups()
                 kind = message.split(" ", 1)[0]
+                # Historical capture compatibility, not a new production tag.
+                tag = tag.strip()
+                if tag in {"ApexviewSingleDecoder","ApexViewSingleDecoder","GrandVisorviewSingleDecoder","PitlaneSingleDecoder","PitLaneSingleDecoder"}:
+                    tag = "GrandVisorSingleDecoder"
                 allowed = {
                     ("GrandVisorSingleDecoder", "ARCHIVE_VOD_ATLAS"): ATLAS_KEYS,
                     ("GrandVisorSingleDecoder", "ARCHIVE_ATLAS_FILLER"): ATLAS_FILLER_KEYS,

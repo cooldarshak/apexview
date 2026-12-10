@@ -11,6 +11,12 @@ class RuntimeLogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app_session(log, "1.0.574")
 
+    def test_mixed_historical_brand_capture_splits_without_merging_versions(self):
+        log = "Apexview 1.0.2332 · phone\nold\nGrandVisor 1.0.2340 · phone\ncurrent\n"
+        self.assertNotIn("current", app_session(log,"1.0.2332"))
+        self.assertNotIn("old", app_session(log,"1.0.2340"))
+        self.assertIn("old", app_session(log,"1.0.2332"))
+
     def test_sums_deduplicated_queue_warnings_and_hwui_intervals(self):
         log = """11-20 I PitwallFrames: role=player intervalMs=2000 frames=100 slow=60 frozen700ms=1
 11-20 I PitwallFrames: role=player intervalMs=3000 frames=150 slow=75 frozen700ms=0
