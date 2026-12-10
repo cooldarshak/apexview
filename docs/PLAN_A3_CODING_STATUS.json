@@ -7,8 +7,8 @@
   "physical": "PENDING",
   "items": {
     "A3-01": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "IMPLEMENTED",
+      "evidence": "Exact successful CI 1175 APK downloaded, digest equals physical run 123739097; see docs/evidence/plan-a3-2026-12-10/control-1175.json. Not full physical acceptance."
     },
     "A3-02": {
       "coding": "IN_PROGRESS",
