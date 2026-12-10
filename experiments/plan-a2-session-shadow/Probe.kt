@@ -133,6 +133,58 @@ private fun replayModels(lines:Sequence<String>):Int {
     }
 }
 
+/** One process's complete observed lane transcripts: reject fallback,
+ * unconfirmed retirement, omitted transitions, and incomplete active work. */
+private fun replayLanes(lines:Sequence<String>):Int {
+    data class Lane(val handle:Long,var seq:Int=0,var closing:Boolean=false,var retired:Boolean=false,
+                    var active:Long?=null,val queued:MutableSet<Long> = mutableSetOf())
+    val lanes=mutableMapOf<Long,Lane>()
+    val version=NativeSessionShadow.VERSION
+    try {
+        for(line in lines) {
+            if("A2_NATIVE_ARCHIVE_LANE" !in line)continue
+            val pairs=line.substringAfter("A2_NATIVE_ARCHIVE_LANE").trim().split(' ').map {
+                val p=it.split('=',limit=2);check(p.size==2);p[0] to p[1]
+            }
+            val fields=pairs.toMap();check(fields.size==pairs.size)
+            fun n(k:String)=fields.getValue(k).toLong()
+            fun int(k:String)=Math.toIntExact(n(k))
+            val id=n("trace");check(id>0)
+            if(fields["op"]=="OPEN"){
+                check(fields.keys==setOf("trace","op","cap","verdict"))
+                check(id !in lanes&&lanes.size<64&&fields["verdict"]=="ACTIVE")
+                val cap=int("cap");check(cap in 0..16)
+                val handle=NativeSessionShadow.nativeLaneOpen(version,cap);check(handle>0)
+                lanes[id]=Lane(handle);continue
+            }
+            val lane=lanes.getValue(id);check(!lane.retired)
+            if(fields.containsKey("close")){
+                check(fields.keys==setOf("trace","events","close","scope"))
+                check(fields["close"]=="CONFIRMED"&&fields["scope"]=="SCALAR_MODEL_ONLY")
+                check(int("events")==lane.seq&&lane.closing&&lane.active==null&&lane.queued.isEmpty())
+                check(NativeSessionShadow.nativeLaneRetire(version,lane.handle)==1)
+                lane.retired=true;continue
+            }
+            check(fields.keys==setOf("trace","seq","op","ticket","expected","actual","verdict"))
+            check(fields["verdict"]=="APPLIED"&&int("seq")==++lane.seq&&lane.seq<=4096)
+            val op=int("op");val ticket=n("ticket");val expected=int("expected")
+            check(expected in 1..7&&int("actual")==expected)
+            check(NativeSessionShadow.nativeLaneEvent(version,lane.handle,op,ticket)==expected)
+            when(op){
+                1->when(expected){1->{check(lane.active==null);lane.active=ticket};2->check(lane.queued.add(ticket));3,4->Unit;else->error("bad enter")}
+                2->check(ticket in lane.queued&&expected in setOf(4,5,6))
+                3->{check(expected==1&&lane.active==null&&lane.queued.remove(ticket));lane.active=ticket}
+                4->check(expected==7&&lane.queued.remove(ticket))
+                5->{check(expected==7&&lane.active==ticket);lane.active=null}
+                6->{check(expected==7&&ticket==0L&&!lane.closing);lane.closing=true}
+                else->error("unknown lane operation")
+            }
+        }
+        check(lanes.isNotEmpty()&&lanes.values.all{it.retired}){"missing complete lane terminal receipt"}
+        return lanes.values.sumOf{it.seq}
+    } finally { lanes.values.filterNot{it.retired}.forEach{NativeSessionShadow.nativeLaneRetire(version,it.handle)} }
+}
+
 /** Actual production Kotlin lane owner plus actual native candidate, with
  * controlled local callable effects only (no provider/physical claim). */
 private fun probeArchiveLaneOwner() {
@@ -190,6 +242,9 @@ private fun probeArchiveLaneOwner() {
         check(normalLogs.any{"op=4 " in it && "verdict=APPLIED" in it})
         check(normalLogs.count{"close=CONFIRMED" in it}==2)
         check(normalLogs.none{"FALLBACK" in it || "UNAVAILABLE" in it || "UNCONFIRMED" in it})
+        check(replayLanes(normalLogs.asSequence())==normalLogs.count{"seq=" in it})
+        check(runCatching{replayLanes(normalLogs.dropLast(1).asSequence())}.isFailure)
+        check(runCatching{replayLanes(normalLogs.map{if("seq=1 " in it)it.replace("actual=1","actual=2")else it}.asSequence())}.isFailure)
         // Deliberately corrupt the JNI return after its real native mutation.
         // The validated Kotlin owner must retire that model and run once.
         var modelCalls=0
@@ -208,6 +263,7 @@ private fun probeArchiveLaneOwner() {
         val divergenceLogs=android.util.Log.events.drop(logsStart+normalLogs.size)
         check(divergenceLogs.any{"verdict=FALLBACK" in it})
         check(divergenceLogs.any{"close=CONFIRMED" in it})
+        check(runCatching{replayLanes(divergenceLogs.asSequence())}.isFailure)
     } finally {
         candidate.enabled=previous
         pool.shutdownNow()
@@ -217,6 +273,11 @@ private fun probeArchiveLaneOwner() {
 }
 
 fun main(args:Array<String>) {
+    if(args.size==2&&args[0]=="--lanes"){
+        val events=File(args[1]).useLines { replayLanes(it) }
+        println("A2_ARCHIVE_LANE_REPLAY_PASS events=$events scope=SCALAR_LANE_DECISIONS_NOT_PHYSICAL")
+        return
+    }
     if(args.size==2&&args[0]=="--models"){
         val events=File(args[1]).useLines { replayModels(it) }
         println("A2_ARCHIVE_MODEL_REPLAY_PASS events=$events scope=SCALAR_MODEL_NOT_PHYSICAL")
