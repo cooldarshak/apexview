@@ -53,6 +53,7 @@ REQUIRED_CLASSES = {
     "app.grandvisor.InstalledClearTileBindingTest",
     "app.grandvisor.LatestPreferenceSnapshotTest",
     "app.grandvisor.LiveTimingTest",
+    "app.grandvisor.LiveTimingNegotiationTest",
     "app.grandvisor.MediaMemoryAccountingTest",
     "app.grandvisor.MediaRequestRoleTest",
     "app.grandvisor.NativeSeekCandidateTest",
