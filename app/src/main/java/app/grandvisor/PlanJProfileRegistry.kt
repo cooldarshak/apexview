@@ -147,7 +147,10 @@ internal object PlanJProfileRegistry {
         "gl-extras" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,atlas=true,instancing=true,coordinated=true,fineTower=true,damage=true,swappy=true,adpf=true),
         "raw-map-hwui-tower" to independentGlesHwui.copy(raw=true),
         "hwui-map-raw-tower" to Vector(map=MapBackend.RETAINED_COMPOSE,tower=TowerBackend.GLES,panel=PanelStrategy.MAP_ONLY,raw=true)
-    ) + rendererQualification
+    // The A3 marker reference is the same exact vector as the A2 GLES/HWUI
+    // reference above. Keep it in rendererQualification for its paired study,
+    // but list the vector once in this distinct-vector coverage set.
+    ) + rendererQualification.filterNot { it.first == "a3-gles2-marker-reference" }
     // Historical explicit Compose is deliberately not the saved legacy choice.
     private val oldCompose = Entry("J-TV-06","Explicit Compose reference","explicit-compose",Kind.FIXED,Vector())
     fun find(id: String?): Entry? = (mobile + tv + oldCompose).firstOrNull { it.id == id }

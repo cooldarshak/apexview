@@ -32,7 +32,7 @@
     },
     "A3-07": {
       "coding": "PARTIAL",
-      "evidence": "ab1828ae, 781613cd: retained native pose and exact bound/alias checks; 1200-frame parity before final hardening, final probe pending."
+      "evidence": "ab1828ae, 781613cd: retained native pose and exact bound/alias checks; 1200-frame parity before final hardening, final probe pending. d964feb2: scoped lazy snapshot projection, helper test passed; route-specific zero-work proof pending. Host map probe 1200 frames/19074 commands/zero coordinate error."
     },
     "A3-08": {
       "coding": "PARTIAL",
@@ -55,8 +55,8 @@
       "evidence": "Not yet verified"
     },
     "A3-13": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-14": {
       "coding": "PARTIAL",
@@ -68,7 +68,7 @@
     },
     "A3-16": {
       "coding": "PARTIAL",
-      "evidence": "16dcb03d, 419d45f6, e8cb5f6e: op6 native lookup avoids full key copies between reconciled mutations; scope-rejected LRU correction; Rust metadata 5/5 passed, host probe pass before new 24-entry assertion. Kotlin payload/expiry/eviction still owns bytes; final assertion/Android pending."
+      "evidence": "16dcb03d, 419d45f6, e8cb5f6e: op6 native lookup avoids full key copies between reconciled mutations; scope-rejected LRU correction; Rust metadata 5/5 passed, host probe pass before new 24-entry assertion. Kotlin payload/expiry/eviction still owns bytes; final assertion/Android pending. d473d916: cold first-insert candidate attachment fixed and metadata expiry scans bounded; focused JVM cache/index 18/18 passed. Kotlin retains payload/validation ownership; physical warm proof pending."
     },
     "A3-17": {
       "coding": "PARTIAL",
@@ -99,36 +99,36 @@
       "evidence": "Not yet verified"
     },
     "A3-24": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-25": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-26": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-27": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-28": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-29": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-30": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-31": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "CONDITIONAL",
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-32": {
       "coding": "PLANNED",
@@ -151,8 +151,8 @@
       "evidence": "Not yet verified"
     },
     "A3-37": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "2bd24536: manual fresh Plan V path for native-rust, exact source and no branch retry; 14 Python tests pass. Local four-ABI link passed native tree 4768c784bd6acf8cbecf40d823aa295911191fa0; no APK or physical qualification."
     },
     "A3-38": {
       "coding": "PARTIAL",
@@ -196,5 +196,5 @@
     }
   },
   "progressPolicy": "Report disposition counts, not estimated Rust implementation percent. IMPLEMENTED requires actual active scoped path and tests; CONDITIONAL/DECLINED are distinct; physical qualification always separate. No build dispatch until available implementation and tests are complete.",
-  "verificationInfrastructure": "Cloud PID1 tail owns ~32k unreaped zombies. Repeated local Android compile/test failures EAGAIN/native-thread OOM, git/fork intermittently fail. Constrained host tests partly pass; final integrated Android/native ABI qualification blocked until fresh healthy workspace. No CI dispatch."
+  "verificationInfrastructure": "Fresh toolchain/SDK restored; Rust host 182, actual Kotlin/JNI session/index/lane probe, four-ABI link, 651 Python tests and focused JVM 19 passed. Integrated Android and physical qualification remain open."
 }
