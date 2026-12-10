@@ -481,6 +481,23 @@ fun main(args:Array<String>) {
         check(divergent.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=true,prunedAt=50)==true)
         check(divergent.lookup(1,"missing","wifi",true,false,true,retained,none,candidate=true,prunedAt=50)==false)
     }
+    // Reproduce the real scope-rejected access-order corner case: Kotlin
+    // does not touch a payload after native rejects its network scope.
+    val lruTraceStart=android.util.Log.events.size
+    app.grandvisor.tiled.MetadataIndexShadow().use { index ->
+        val retained=linkedSetOf<String>()
+        val none=emptySet<String>()
+        for (n in 1..24) {
+            val key="playlist-$n";retained.add(key)
+            index.put(1,key,"wifi",100,1,false,retained,none)
+        }
+        check(index.lookup(1,"playlist-1","mobile",true,false,false,retained,none,candidate=true,prunedAt=50)==false)
+        retained.remove("playlist-1");retained.add("playlist-25")
+        index.put(1,"playlist-25","wifi",100,1,false,retained,none)
+        check(index.lookup(1,"playlist-1","wifi",true,false,false,retained,none,candidate=true,prunedAt=50)==false)
+        check(index.lookup(1,"playlist-2","wifi",true,false,true,retained,none,candidate=true,prunedAt=50)==true)
+    }
+    check(android.util.Log.events.drop(lruTraceStart).none { "UNQUALIFIED" in it || "UNAVAILABLE" in it })
     println("A2_METADATA_INDEX_CANDIDATE_HOST_PASS scope=VALIDATED_LOOKUP_TRACE_AND_FALLBACK")
 
     check(NativeSessionShadow.nativeLaneOpen(v+1,1)==0L)
