@@ -36,6 +36,26 @@ fn write_f32(dst: &mut [u8], at: usize, value: f32) {
     dst[at..at + 4].copy_from_slice(&value.to_bits().to_le_bytes());
 }
 
+/// Apply a validated compact-position batch to the same generation-scoped
+/// pose owner used by `nativeRetainedMapPoseFrame`. The output is borrowed and
+/// never retained, so the fused JNI bridge can keep one frame in Rust without
+/// rebuilding an interleaved Kotlin packet.
+pub(crate) fn retained_pose_frame(
+    id: i64,
+    time: i64,
+    epoch: u64,
+    lag: f32,
+    inputs: &[Input],
+    output: &mut [Command],
+) -> Option<usize> {
+    if id <= 0 || inputs.len() > MAX_DRIVERS {
+        return None;
+    }
+    let mut table = owners().lock().ok()?;
+    let owner = table.get_mut(&id)?;
+    owner.owner.frame(time, epoch, lag, inputs, output)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateRetainedMapPose(
     mut env: JNIEnv<'_>,

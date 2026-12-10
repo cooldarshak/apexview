@@ -6,14 +6,14 @@ import java.nio.ByteOrder
 
 /**
  * A3 retained pose state candidate. Rust keeps the immutable projection and
- * temporal smoothing history in a generation-scoped owner. Kotlin supplies
- * the current roster's positions and draws returned commands in the existing
- * renderer; this is deliberately not reported as a Rust GLES renderer.
+ * temporal smoothing history in a generation-scoped owner. Compact local-map
+ * frames sample and project in one Rust call; the renderer and its scene remain
+ * Android-owned, with the legacy packet path retained as a guarded fallback.
  */
 internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection<String>) : AutoCloseable {
     private val slots = roster.distinct().sorted().mapIndexed { index, number -> number to index }.toMap()
-    private val input = ByteBuffer.allocateDirect(INPUT_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-    private val output = ByteBuffer.allocateDirect(OUTPUT_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+    private var input:ByteBuffer?=null
+    private var output:ByteBuffer?=null
     private val owner = if (projection.size == 7 && slots.size <= MAX_DRIVERS)
         NativeHotPath.createRetainedMapPose(projection.copyOf()) else 0L
     private var closed = false
@@ -22,6 +22,11 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
     private var qualityControl = false
     private var successfulFrames = 0L
     private var submittedCommands = 0L
+    private var kotlinPacketCalls = 0L
+    private var fusedFrames = 0L
+
+    internal val nativeOwner:Long get()=owner
+    internal fun slotFor(number:String):Int=slots[number]?:-1
 
     init {
         if (owner == 0L) reportFallback(if (projection.size != 7 || slots.size > MAX_DRIVERS) "INITIAL_GEOMETRY_OR_ROSTER" else "NATIVE_OWNER_UNAVAILABLE")
@@ -36,20 +41,23 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
         // draw() for the sampled frame. Clear that one-frame marker here.
         qualityControl = false
         if (cars.size > MAX_DRIVERS) return unavailable("CAPACITY")
-        input.clear()
+        val inputBuffer=input?:ByteBuffer.allocateDirect(INPUT_BYTES).order(ByteOrder.LITTLE_ENDIAN).also{input=it}
+        val outputBuffer=output?:ByteBuffer.allocateDirect(OUTPUT_BYTES).order(ByteOrder.LITTLE_ENDIAN).also{output=it}
+        inputBuffer.clear()
         for (i in cars.indices) {
             val car = cars[i]
             val slot = slots[car.number] ?: return unavailable("ROSTER")
             val at = i * INPUT_STRIDE
-            input.putInt(at, slot)
-            input.putFloat(at + 4, car.x)
-            input.putFloat(at + 8, car.y)
+            inputBuffer.putInt(at, slot)
+            inputBuffer.putFloat(at + 4, car.x)
+            inputBuffer.putFloat(at + 8, car.y)
         }
-        if (!NativeHotPath.retainedMapPoseFrame(owner, time, epoch, lag, cars.size, input, output))
+        kotlinPacketCalls++
+        if (!NativeHotPath.retainedMapPoseFrame(owner, time, epoch, lag, cars.size, inputBuffer, outputBuffer))
             return unavailable("NATIVE_REJECTED")
         for (i in cars.indices) {
             val at = i * OUTPUT_STRIDE
-            present(cars[i], output.getFloat(at), output.getFloat(at + 4))
+            present(cars[i], outputBuffer.getFloat(at), outputBuffer.getFloat(at + 4))
         }
         successfulFrames++
         submittedCommands += cars.size
@@ -57,6 +65,33 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
         if (successfulFrames == 1L || successfulFrames % 600L == 0L) {
             android.util.Log.i(TAG, "MAP_POSE owner=RUST_RETAINED_STATE active_frames=$successfulFrames commands=$submittedCommands renderer=EXISTING_ANDROID")
         }
+        return true
+    }
+
+    /** Consume output from nativeSampleBoundMapPose. This route has already
+     * sampled compact timing and projected inside Rust, so it deliberately
+     * skips the legacy Kotlin ByteBuffer packing and second pose JNI call. */
+    @Synchronized fun drawFused(cars:List<OverlayDrawCar>,projectedBySource:FloatArray,
+            present:(OverlayMotionCar,Float,Float)->Unit):Boolean {
+        if(closed||owner==0L||nativeFailed||cars.size>MAX_DRIVERS)return false
+        qualityControl=false
+        for(car in cars){
+            val slot=slots[car.number]?:return unavailable("ROSTER")
+            val source=car.sourceIndex
+            val at=source*2
+            if(source<0||at+1>=projectedBySource.size||!projectedBySource[at].isFinite()||
+                !projectedBySource[at+1].isFinite())return unavailable("FUSED_OUTPUT")
+            // Slot is checked even though output is source-indexed; this keeps
+            // roster replacement and timing-order changes fail-closed.
+            if(slot !in 0 until MAX_DRIVERS)return unavailable("ROSTER_SLOT")
+        }
+        for(car in cars){val at=car.sourceIndex*2;present(car,projectedBySource[at],projectedBySource[at+1])}
+        successfulFrames++
+        submittedCommands+=cars.size
+        if(cars.isNotEmpty())PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_NATIVE_DRAW)
+        fusedFrames++
+        if(fusedFrames==1L||fusedFrames%600L==0L)
+            android.util.Log.i(TAG,"MAP_POSE owner=RUST_RETAINED_STATE active_frames=$successfulFrames commands=$submittedCommands renderer=EXISTING_ANDROID fused_frames=$fusedFrames kotlin_pose_packet_calls=$kotlinPacketCalls last_frame_kotlin_pose_packets=0 last_frame_kotlin_interpolation=0 last_frame_kotlin_projection=0")
         return true
     }
 
@@ -74,6 +109,8 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
     @Synchronized override fun close() {
         if (closed) return
         closed = true
+        input=null
+        output=null
         if (owner > 0L && !NativeHotPath.destroyRetainedMapPose(owner)) {
             android.util.Log.w(TAG, "MAP_POSE owner=RUST_RETAINED_STATE retirement=UNVERIFIED")
         } else if (owner > 0L) {

@@ -10,6 +10,26 @@ def source(relative):
     return (APP / relative).read_text(encoding="utf-8")
 
 class LiveOverlayWiringTest(unittest.TestCase):
+    def test_retained_map_pose_uses_one_fused_compact_sample_route(self):
+        track=source("TrackMap.kt")
+        frame=track.split("val fusedMoving=",1)[1].split("if (moving != null)",1)[0]
+        self.assertLess(frame.index("motion?.drawNativePose"),frame.index("motion?.carsAt(mediaTime)"))
+        self.assertIn("drawSampler.drawForNativePose(at,candidate,epoch,lag,present)",track)
+        sampler=source("OverlayPositionSampler.kt")
+        fused=sampler.split("internal fun drawForNativePose",1)[1].split("fun sample(atMs: Long)",1)[0]
+        self.assertIn("batch.sampleMapPose",fused)
+        self.assertIn("candidate.drawFused",fused)
+        self.assertIn("batch.setPoseEligible(index,!batch.retired(index))",fused)
+        self.assertIn("private var fusedSlots=IntArray(0)",sampler)
+        candidate=source("NativeMapPoseCandidate.kt")
+        fused_candidate=candidate.split("fun drawFused",1)[1].split("fun qualityTraceControl",1)[0]
+        self.assertNotIn("retainedMapPoseFrame",fused_candidate)
+        self.assertIn("last_frame_kotlin_pose_packets=0",candidate)
+        bridge=(ROOT/"app/src/main/java/app/grandvisor/tiled/NativeHotPath.java").read_text()
+        self.assertIn("nativeSampleBoundMapPose",bridge)
+        jni=(ROOT/"native/architecture-g/src/jni_bridge.rs").read_text()
+        self.assertIn("Input{slot,active:eligible[i]!=0,x,y}",jni)
+
     def test_live_tower_uses_cached_sampler_and_native_rows(self):
         laptop = source("Laptop.kt")
         self.assertIn("var sampler = OverlayTowerSampler(currentTiming", laptop)
@@ -88,7 +108,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn('OverlayPerformanceProbe("edge-flag-pulse-draw")', track)
         # Both real map variants now use the allocation-bounded draw-only cursor.
         # UI hit targets and Cast sender must continue publishing immutable snapshots.
-        self.assertEqual(track.count("OverlayMotionSource(drawClock){at->"), 2)
+        self.assertEqual(track.count("OverlayMotionSource(drawClock"), 2)
         self.assertEqual(track.count("hitSampler?.cachedSnapshot(at)?:drawSampler.sampleForDraw(at)"), 2)
         self.assertEqual(track.count("sampler.sample(now,drawSampler)"), 2)
         self.assertEqual(track.count("timingOverlayKey(app.timingOverlayOwner, timing, timing.radioBase,"), 2)

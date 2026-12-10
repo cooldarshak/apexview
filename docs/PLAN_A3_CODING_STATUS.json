@@ -32,7 +32,7 @@
     },
     "A3-07": {
       "coding": "PARTIAL",
-      "evidence": "ab1828ae, 781613cd: retained native pose and exact bound/alias checks; 1200-frame parity before final hardening, final probe pending. d964feb2: scoped lazy snapshot projection, helper test passed; route-specific zero-work proof pending. Host map probe 1200 frames/19074 commands/zero coordinate error."
+      "evidence": "ab1828ae, 781613cd, fb3de1b6+: opted-in compact local-map route fuses bound Rust position sampling and retained pose in one JNI call; NativeMapPoseCandidate.drawFused skips the Kotlin packet and second pose call, fallback remains guarded. All 4 Android ABIs compiled and every declared NativeHotPath symbol validated; selected JVM 49/49; wiring 26/26; host pose 1200 frames/19074 commands/0 px error and fused consumer adapter 1200/19074. Fused JNI not executed in APK/device; pixel/thermal/live route receipts pending."
     },
     "A3-08": {
       "coding": "PARTIAL",
@@ -156,15 +156,15 @@
     },
     "A3-38": {
       "coding": "PARTIAL",
-      "evidence": "Guarded native selection and candidate lane/index/GL owner, exact complete ownership manifest pending."
+      "evidence": "Scoped authority manifest updated: compact local map fused sampling/pose, selection, lane, index, HUD and fallbacks with exact current owner boundaries. Full responsibility and runtime single-owner receipts remain open; see authority-manifest.md."
     },
     "A3-39": {
       "coding": "PARTIAL",
-      "evidence": "9d101639, bb432c67, 7317689d: exact attempted HUD wrapper calls/packet/bitmap bytes and placement counts, batched presence; no total JNI/copy/memory/latency proof. Kotlin raster/placement retained."
+      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain."
     },
     "A3-40": {
       "coding": "PARTIAL",
-      "evidence": "Selected native scalar decision and GLES submission replace portions of existing work, complete duplicate elimination unverified."
+      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified."
     },
     "A3-41": {
       "coding": "PLANNED",

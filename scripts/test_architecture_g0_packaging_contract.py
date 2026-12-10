@@ -59,6 +59,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         java = (ROOT/"app/src/main/java/app/grandvisor/tiled/NativeHotPath.java").read_text()
         symbols = required(java)
         self.assertIn("Java_app_grandvisor_tiled_NativeHotPath_nativeSamplePositionsPacked", symbols)
+        self.assertIn("Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBoundMapPose", symbols)
         self.assertNotIn("Java_app_grandvisor_tiled_NativeHotPath_nativeSamplePositions", symbols)
         self.assertIn("Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompactTelemetry", symbols)
         verify(java, "\n".join("000000 T " + symbol for symbol in symbols))

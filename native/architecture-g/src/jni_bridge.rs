@@ -1136,6 +1136,74 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
     }));
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
+
+/// Fused compact-history sampling and retained map projection. The accepted
+/// route keeps position interpolation and pose projection in one JNI call;
+/// Kotlin receives only the raw draw coordinates plus the already projected
+/// positions needed by the existing Android marker scene.
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBoundMapPose(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,pose:jlong,now:jlong,epoch:jlong,lag:f32,
+    state:jni::objects::JLongArray<'_>,slots:jni::objects::JIntArray<'_>,
+    eligibility:jni::objects::JIntArray<'_>,
+    xy:jni::objects::JFloatArray<'_>,active:jni::objects::JIntArray<'_>,
+    projected:jni::objects::JFloatArray<'_>,
+)->jint{
+    use crate::map_pose::{Command,Input,MAX_DRIVERS};
+    use crate::hot_path::PositionCursor;
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()> {
+        let binding=position_bindings().lock().ok()?.owners.get(&handle)?.clone();
+        let mut drivers=binding.lock().ok()?;
+        let n=drivers.len();
+        if n==0||n>MAX_DRIVERS||pose<=0||now<0||epoch<0||!lag.is_finite()||lag<0.0||
+            env.get_array_length(&state).ok()? as usize!=3*n||
+            env.get_array_length(&slots).ok()? as usize!=n||
+            env.get_array_length(&eligibility).ok()? as usize!=n||
+            env.get_array_length(&xy).ok()? as usize!=2*n||
+            env.get_array_length(&active).ok()? as usize!=n||
+            env.get_array_length(&projected).ok()? as usize!=2*n{return None;}
+        let mut cursors=[0i64;3*MAX_DRIVERS];
+        let mut slot_values=[0i32;MAX_DRIVERS];
+        let mut eligible=[0i32;MAX_DRIVERS];
+        env.get_long_array_region(&state,0,&mut cursors[..3*n]).ok()?;
+        env.get_int_array_region(&slots,0,&mut slot_values[..n]).ok()?;
+        env.get_int_array_region(&eligibility,0,&mut eligible[..n]).ok()?;
+        let mut seen=0u32;
+        let mut coords=[0f32;2*MAX_DRIVERS];
+        let mut visible=[0i32;MAX_DRIVERS];
+        let mut inputs=[Input{slot:0,active:false,x:0.0,y:0.0};MAX_DRIVERS];
+        for (i,driver) in drivers.iter_mut().enumerate(){
+            if eligible[i]!=0&&eligible[i]!=1{return None;}
+            let slot=u8::try_from(slot_values[i]).ok()?;
+            let mask=1u32.checked_shl(u32::from(slot))?;
+            if seen&mask!=0{return None;}
+            seen|=mask;
+            let mut cursor=PositionCursor{lower:i32::try_from(cursors[3*i]).ok()?,
+                previous:cursors[3*i+1],seeks:cursors[3*i+2]};
+            let point=driver.sample(now,&mut cursor)?;
+            if let Some((x,y))=point{
+                if !x.is_finite()||!y.is_finite(){return None;}
+                coords[2*i]=x;coords[2*i+1]=y;visible[i]=1;
+                inputs[i]=Input{slot,active:eligible[i]!=0,x,y};
+            }else{inputs[i]=Input{slot,active:false,x:0.0,y:0.0};}
+            cursors[3*i]=cursor.lower as i64;cursors[3*i+1]=cursor.previous;cursors[3*i+2]=cursor.seeks;
+        }
+        let mut commands=[Command::default();MAX_DRIVERS];
+        let command_count=crate::hud_jni::retained_pose_frame(pose,now,epoch as u64,lag,
+            &inputs[..n],&mut commands[..n])?;
+        let mut projected_values=[0f32;2*MAX_DRIVERS];
+        for command in &commands[..command_count]{
+            let source=(0..n).find(|&i|slot_values[i]==i32::from(command.slot))?;
+            projected_values[2*source]=command.x;projected_values[2*source+1]=command.y;
+        }
+        env.set_long_array_region(&state,0,&cursors[..3*n]).ok()?;
+        env.set_float_array_region(&xy,0,&coords[..2*n]).ok()?;
+        env.set_int_array_region(&active,0,&visible[..n]).ok()?;
+        env.set_float_array_region(&projected,0,&projected_values[..2*n]).ok()?;
+        Some(())
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReleasePositionSampler(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong){

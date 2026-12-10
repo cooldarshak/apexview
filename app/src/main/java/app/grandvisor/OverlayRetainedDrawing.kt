@@ -166,6 +166,10 @@ internal class OverlayMotionSource(
     // List is covariant: both allocation-bounded local draw markers and the
     // immutable Cast packet car snapshots execute on this same motion path.
     val carsAt: (Long) -> List<OverlayMotionCar>,
+    /** Optional single-owner local map fast path. Kept separate from Cast and
+     * other consumers whose platform semantics do not use retained map pose. */
+    val drawNativePose: ((Long,NativeMapPoseCandidate,Long,Float,
+        (OverlayMotionCar,Float,Float)->Unit)->List<OverlayMotionCar>?)? = null,
 )
 
 /** Three independently recorded tower regions: lap/telemetry, sectors and tyres. */

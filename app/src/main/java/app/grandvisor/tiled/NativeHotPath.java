@@ -82,6 +82,16 @@ public final class NativeHotPath {
             catch (LinkageError | RuntimeException failed) { return false; }
             finally { Reference.reachabilityFence(this); }
         }
+        /** One native frame samples compact histories and applies the retained
+         * map pose owner. Kotlin receives both raw draw coordinates and the
+         * projected output for the current indexed roster. */
+        public synchronized boolean sampleMapPose(long pose,long now,long epoch,float lag,
+                long[] state,int[] slots,int[] poseEligible,float[] xy,int[] active,float[] projected) {
+            if(handle==0)return false;
+            try { return nativeSampleBoundMapPose(handle,pose,now,epoch,lag,state,slots,poseEligible,xy,active,projected)==1; }
+            catch(LinkageError|RuntimeException failed){return false;}
+            finally { Reference.reachabilityFence(this); }
+        }
         @Override public synchronized void close() {
             if(handle==0)return;
             long token=handle;handle=0;
@@ -118,6 +128,8 @@ public final class NativeHotPath {
     }
     private static native long nativeBindPositionSampler(long[] times,long[] coordinates,int[] counts);
     private static native int nativeSampleBoundPositions(long handle,long now,long[] state,float[] xy,int[] active);
+    private static native int nativeSampleBoundMapPose(long handle,long pose,long now,long epoch,float lag,
+            long[] state,int[] slots,int[] poseEligible,float[] xy,int[] active,float[] projected);
     private static native void nativeReleasePositionSampler(long handle);
     private static native int nativeFloorIndicesWithWindow(long[][] times,int[] counts,long[] handles,long now,int[] indices,long[] validity);
 

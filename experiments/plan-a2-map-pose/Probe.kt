@@ -5,6 +5,12 @@ package app.grandvisor
 // directly from their production source, not reimplemented here.
 internal enum class LapState { UNKNOWN }
 internal interface OverlayMotionCar { val number:String; val x:Float; val y:Float; val state:LapState }
+internal class OverlayDrawCar(override val number:String):OverlayMotionCar {
+    override var x=0f
+    override var y=0f
+    override var state=LapState.UNKNOWN
+    internal var sourceIndex=-1
+}
 internal data class ProbeCar(override val number:String,override val x:Float,override val y:Float):OverlayMotionCar {
     override val state=LapState.UNKNOWN
 }
@@ -22,9 +28,13 @@ fun main(){
     check(!app.grandvisor.tiled.NativeHotPath.retainedMapPoseFrame(aliasOwner,100,1,1.5f,1,shared,overlappingOutput))
     check(app.grandvisor.tiled.NativeHotPath.destroyRetainedMapPose(aliasOwner))
     val candidate=NativeMapPoseCandidate(projection,roster)
+    val slotByNumber=roster.withIndex().associate{it.value to it.index}
+    val projectedBySource=FloatArray(roster.size*2)
+    val fusedCars=ArrayList<OverlayDrawCar>(roster.size)
     var reference=MapDotMotion()
     val rng=java.util.Random(172)
     var commands=0L
+    var fusedAdapterCommands=0L
     var maxError=0f
     var time=100L
     var epoch=1L
@@ -43,15 +53,28 @@ fun main(){
             val error=maxOf(kotlin.math.abs(expected.x-x),kotlin.math.abs(expected.y-y))
             check(error<=0.001f){"frame=$frame driver=${car.number} error=$error"}
             check(car===cars[count++]);commands++;maxError=maxOf(maxError,error)
+            val source=slotByNumber.getValue(car.number)*2
+            projectedBySource[source]=x;projectedBySource[source+1]=y
         }){"valid frame rejected $frame"}
         check(count==cars.size)
+        fusedCars.clear()
+        for(car in cars)fusedCars.add(OverlayDrawCar(car.number).also{
+            it.x=car.x;it.y=car.y;it.sourceIndex=slotByNumber.getValue(car.number)
+        })
+        var fusedCount=0
+        check(candidate.drawFused(fusedCars,projectedBySource){car,x,y->
+            val at=slotByNumber.getValue(car.number)*2
+            check(x==projectedBySource[at]&&y==projectedBySource[at+1])
+            fusedCount++;fusedAdapterCommands++
+        }){"fused projected adapter rejected $frame"}
+        check(fusedCount==cars.size)
     }
     val a=ProbeCar("1",1f,2f)
     check(!candidate.draw(listOf(a,a),time+16,epoch,1.5f){_,_,_->error("duplicate produced a command")})
     check(!candidate.draw(listOf(a),time+32,epoch,1.5f){_,_,_->error("failed owner reentered")})
     val invalid=NativeMapPoseCandidate(floatArrayOf(Float.NaN,1f,2f,10f,20f,-5f,30f),roster)
     check(!invalid.draw(listOf(a),time,epoch,1.5f){_,_,_->error("invalid projection drew")})
-    println("A2_MAP_POSE_HOST_JNI_PASS frames=1200 commands=$commands maxErrorPx=$maxError duplicate=REJECTED invalid=REJECTED scope=ACTUAL_COMMANDS_NOT_ANDROID_DISPLAY")
+    println("A2_MAP_POSE_HOST_JNI_PASS frames=1200 commands=$commands fusedAdapterFrames=1200 fusedAdapterCommands=$fusedAdapterCommands maxErrorPx=$maxError duplicate=REJECTED invalid=REJECTED scope=JNI_POSE_AND_FUSED_CONSUMER_ADAPTER_NOT_ANDROID_DISPLAY")
     candidate.close()
     invalid.close()
 }

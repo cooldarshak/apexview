@@ -98,6 +98,7 @@ internal class OverlayPositionCursor(private val track: DriverTrack) {
  * immutable 10Hz hit-target / Cast snapshots retained by sample().
  */
 internal class OverlayDrawCar(override val number: String) : OverlayMotionCar {
+    internal var sourceIndex: Int = -1
     override var x = 0f
         internal set
     override var y = 0f
@@ -123,6 +124,7 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
     private val metadataIndices = IntArray(metadataTimes.size)
     private val retiredCache = OverlayRetiredSnapshotCache(laps.size)
     private val validity = LongArray(3)
+    private val poseEligibility = IntArray(tracks.size) { 1 }
     private var metadataValid = false
     internal var metadataFloorBatches = 0L
         private set
@@ -136,6 +138,8 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
         retiredCache.read(index, metadataIndices[states.size + index]) { snapshot ->
             laps[index]?.retiredAtSnapshot(snapshot) == true
         }
+    fun setPoseEligible(index:Int,eligible:Boolean){poseEligibility[index]=if(eligible)1 else 0}
+    fun poseEligible(index:Int):Boolean=poseEligibility[index]!=0
     private val timeOwners = tracks.map { it.timeline }.toTypedArray()
     private val times = timeOwners.map { it.array }.toTypedArray()
     private val compactHandles = LongArray(timeOwners.size) { timeOwners[it].handle }
@@ -153,8 +157,11 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
     private var attemptedBinding = false
     val xy = FloatArray(counts.size * 2)
     val active = IntArray(counts.size)
+    val projected = FloatArray(counts.size * 2)
     private var failed = false
     private var reported = false
+    private var fusedPoseSamples = 0L
+    private var fusedPoseReported = false
     fun sample(now: Long, includeMetadata: Boolean = true): Boolean {
         if (failed) return false
         if (!attemptedBinding) {
@@ -205,12 +212,50 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
         }
         return true
     }
+    /** Fused map candidate route: no Kotlin draw-car packet is sent back to
+     * Rust. The native owner samples compact histories and applies projection
+     * in one call; Kotlin still resolves small metadata indexes for labels. */
+    fun sampleMapPose(now:Long,poseOwner:Long,epoch:Long,lag:Float,slots:IntArray):Boolean {
+        if(failed||slots.size!=counts.size)return false
+        if(!metadataValid||now<validity[0]||(validity[2]==0L&&now>=validity[1]))return false
+        if(!attemptedBinding){
+            attemptedBinding=true
+            if(counts.isNotEmpty()&&compactHandles.all{it!=0L}&&positionHandles.all{it!=0L})
+                boundPositions=NativeHotPath.bindPositionSampler(compactHandles,positionHandles,counts,
+                    arrayOf(timeOwners,pointOwners))
+        }
+        val bound=boundPositions?:return false
+        val positionOk=try{
+            bound.sampleMapPose(poseOwner,now,epoch,lag,cursors,slots,poseEligibility,xy,active,projected).also{
+                if(it)boundSamples++
+            }
+        }finally{
+            java.lang.ref.Reference.reachabilityFence(timeOwners)
+            java.lang.ref.Reference.reachabilityFence(pointOwners)
+        }
+        if(!positionOk)return false
+        fusedPoseSamples++
+        if(!fusedPoseReported){
+            fusedPoseReported=true
+            android.util.Log.i("PitwallNativeHotPath","MAP_ENGINE requested=RUST actual=RUST reason=FUSED_POSITION_POSE")
+        }
+        return true
+    }
+    fun prepareMapMetadata(now:Long):Boolean {
+        if(failed)return false
+        val inInterval=metadataValid&&now>=validity[0]&&(validity[2]!=0L||now<validity[1])
+        return if(inInterval){metadataIntervalHits++;true}else try{
+            metadataFloorBatches++
+            NativeHotPath.floorIndicesWithCompactWindow(metadataTimes,metadataCounts,metadataHandles,
+                now,metadataIndices,validity).also{metadataValid=it}
+        }finally{java.lang.ref.Reference.reachabilityFence(metadataOwners)}
+    }
     private var closed = false
     override fun close() {
         if (closed) return
         closed = true
         if (DiagnosticLogs.recording) android.util.Log.i("PitwallOverlayPerf",
-            "MAP_SAMPLER_RETIRED boundSamples=$boundSamples metadataFloorBatches=$metadataFloorBatches metadataIntervalHits=$metadataIntervalHits")
+            "MAP_SAMPLER_RETIRED boundSamples=$boundSamples fusedPoseSamples=$fusedPoseSamples metadataFloorBatches=$metadataFloorBatches metadataIntervalHits=$metadataIntervalHits")
         failed = true
         boundPositions?.close()
         boundPositions = null
@@ -228,7 +273,10 @@ internal class OverlayPositionSampler(
     private val probe: OverlayPerformanceProbe? = null,
     nativeRequested: Boolean = false,
 ) : AutoCloseable {
-    override fun close() { native?.close() }
+    override fun close() {
+        native?.close()
+        fusedCandidate=null
+    }
 
     private class Entry(val id: String, val cursor: OverlayPositionCursor,
         private val states: StateLog?, private val laps: DriverLaps?) {
@@ -250,6 +298,8 @@ internal class OverlayPositionSampler(
     private val drawCars = ArrayList<OverlayDrawCar>(entries.size)
     private var lastDrawMs = Long.MIN_VALUE
     private var lastDrawBeforePositions = false
+    private var fusedCandidate:NativeMapPoseCandidate?=null
+    private var fusedSlots=IntArray(0)
 
     /**
      * Called ONLY from the map's Canvas draw lambda. Entries remain mutable for this
@@ -273,6 +323,7 @@ internal class OverlayPositionSampler(
                 if (native!!.active[index] == 0) continue
             } else if (!entry.cursor.sample(atMs)) continue
             val car = entry.drawCar
+            car.sourceIndex = index
             car.x = if (sampledNative) native!!.xy[2 * index] else entry.cursor.x
             car.y = if (sampledNative) native!!.xy[2 * index + 1] else entry.cursor.y
             car.state = if (sampledNative) native!!.state(index) else entry.state(atMs)
@@ -287,6 +338,39 @@ internal class OverlayPositionSampler(
         previous.takeIf{lastMs==atMs&&lastBeforePositions==timing.beforePositions(atMs)}
     private fun cachedDraw(atMs:Long,source:SessionTiming):List<OverlayDrawCar>? =
         drawCars.takeIf{timing===source&&lastDrawMs==atMs&&lastDrawBeforePositions==timing.beforePositions(atMs)}
+
+    /** Draw the map from one native compact-sample + retained-pose frame.
+     * If any owner is unavailable, caller uses the established sampler and
+     * packet path for the same timestamp. */
+    internal fun drawForNativePose(atMs:Long,candidate:NativeMapPoseCandidate,epoch:Long,lag:Float,
+            present:(OverlayMotionCar,Float,Float)->Unit):List<OverlayMotionCar>? {
+        if(closedOrBefore(atMs))return null
+        if(fusedCandidate!==candidate){
+            fusedCandidate=candidate
+            fusedSlots=IntArray(entries.size){candidate.slotFor(entries[it].id)}
+        }
+        val slots=fusedSlots
+        val batch=native?:return null
+        if(candidate.nativeOwner<=0L||slots.any{it<0}||!batch.prepareMapMetadata(atMs))return null
+        for(index in entries.indices)batch.setPoseEligible(index,!batch.retired(index))
+        if(!batch.sampleMapPose(atMs,candidate.nativeOwner,epoch,lag,slots))return null
+        lastDrawMs=atMs
+        lastDrawBeforePositions=false
+        drawCars.clear()
+        for(index in entries.indices){
+            val entry=entries[index]
+            if(!batch.poseEligible(index)||batch.active[index]==0)continue
+            val car=entry.drawCar
+            car.sourceIndex=index
+            car.x=batch.xy[2*index];car.y=batch.xy[2*index+1]
+            car.state=batch.state(index)
+            drawCars.add(car)
+        }
+        if(candidate.drawFused(drawCars,batch.projected,present))return drawCars
+        return null
+    }
+
+    private fun closedOrBefore(atMs:Long)=timing.beforePositions(atMs)||native==null
 
     fun sample(atMs: Long): List<Car> = sample(atMs,null)
 

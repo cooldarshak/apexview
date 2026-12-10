@@ -887,10 +887,12 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
     val drawClock = LocalHudMediaClock.current?.motion ?: rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
         "phone-map-motion-clock")
     val motion = remember(timing, drawSampler, drawClock,hitSampler) {
-        OverlayMotionSource(drawClock){at->
+        OverlayMotionSource(drawClock,{at->
             // Reuse an exact immutable hit sample, never a nearby timestamp.
             hitSampler?.cachedSnapshot(at)?:drawSampler.sampleForDraw(at)
-        }
+        },{at,candidate,epoch,lag,present->
+            drawSampler.drawForNativePose(at,candidate,epoch,lag,present)
+        })
     }
     val stop = app.pitDriver?.let { driver ->
         val projection = remember(timing.geometry, app.settings.nativeRustStitching) {
@@ -1189,7 +1191,6 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             mapSpriteSource({ motion?.positionMs?.value ?: now }, background?.let { layers ->
                 { sprites -> layers.prepend(sprites, pulse.value) }
             }) { mediaTime, markers, labels ->
-                val moving = motion?.carsAt(mediaTime)
                 dotMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
                 val maxLag = with(density) { 1.5.dp.toPx() }
                 fun present(number:String,state:LapState,x:Float,y:Float) {
@@ -1205,11 +1206,20 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     val p = dotMotion.sample(number, raw.x, raw.y, maxLag)
                     present(number,state,p.x,p.y)
                 }
-                if (moving != null) {
-                    val nativeDrawn=if(rustPose==null)false else if(PlanIHudTrace.enabled()){
-                        rustPose.qualityTraceControl();false
-                    }else rustPose.draw(moving,mediaTime,sharedClock?.epoch?.value?:0L,maxLag){car,x,y->
+                val fusedMoving=if(rustPose!=null&&!PlanIHudTrace.enabled())
+                    motion?.drawNativePose?.invoke(mediaTime,rustPose,sharedClock?.epoch?.value?:0L,maxLag){car,x,y->
                         present(car.number,car.state,x,y)
+                    }
+                else null
+                val moving=fusedMoving?:motion?.carsAt(mediaTime)
+                if (moving != null) {
+                    val nativeDrawn=if(fusedMoving!=null)true else if(rustPose==null)false else if(PlanIHudTrace.enabled()){
+                        rustPose.qualityTraceControl();false
+                    }else {
+                        val epoch=sharedClock?.epoch?.value?:0L
+                        rustPose.draw(moving,mediaTime,epoch,maxLag){car,x,y->
+                            present(car.number,car.state,x,y)
+                        }
                     }
                     if(!nativeDrawn) moving.forEach { car -> add(car.number, car.state, fit.map(car.x, car.y)) }
                     if (flags.track.safetyCar) moving.firstOrNull { it.number == currentSafetyLeader }?.let { car ->
@@ -1725,10 +1735,10 @@ private fun EdgeMapContents(app:AppState,timing:SessionTiming,width:Float,height
     val drawClock = LocalHudMediaClock.current?.motion ?: rememberOverlayDrawClock(motionOwner, { app.mapTimeMs() ?: 0L },
         "phone-map-motion-clock")
     val motion = remember(timing, drawSampler, drawClock,hitSampler) {
-        OverlayMotionSource(drawClock){at->
+        OverlayMotionSource(drawClock,carsAt={at->
             // Reuse an exact immutable hit sample, never a nearby timestamp.
             hitSampler?.cachedSnapshot(at)?:drawSampler.sampleForDraw(at)
-        }
+        })
     }
     val stop = app.pitDriver?.let { driver ->
         val projection = remember(timing.geometry, app.settings.nativeRustStitching) {
