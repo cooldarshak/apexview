@@ -35,17 +35,17 @@ def review(report, submitted, root):
     effect_key="observerEffects" if mode=="A2_OBSERVER_AA" else "rendererEffects"
     effects=report.get(effect_key,{}).get("pairs",[])
     require(len(effects)==3 and {p["pair"] for p in effects}=={0,1,2},"missing internal pair verdicts")
-    by_cell={r["cell"]:r for r in rows};witnesses={};raw_hashes=set();video_hashes=set()
+    by_cell={r["cell"]:r for r in rows};witnesses={};artifact_hashes=set()
     require(len(submitted)<=6,"excess receipts")
     for witness in submitted:
         cell=witness["cell"]
         require(cell in by_cell and cell not in witnesses,"unknown or duplicate receipt")
         raw_sha=witness["windowSha256"];video_sha=witness["videoSha256"]
-        require(raw_sha not in raw_hashes and video_sha not in video_hashes and raw_sha!=video_sha,
+        require(raw_sha not in artifact_hashes and video_sha not in artifact_hashes and raw_sha!=video_sha,
                 "capture reused between independent arms")
         raw_path=artifact(root,witness["windowArtifact"],raw_sha)
         artifact(root,witness["videoArtifact"],video_sha)
-        raw_hashes.add(raw_sha);video_hashes.add(video_sha)
+        artifact_hashes.update((raw_sha,video_sha))
         exported=json.loads(raw_path.read_text())
         require(exported.get("kind")=="OVERLAY_CPU_WINDOW" and
                 all(exported.get(k)==report.get(k) for k in ("sourceSha","apkSha256","device","run","orderSeed")),
@@ -77,6 +77,13 @@ def review(report, submitted, root):
             require(previous_end is None or start>=previous_end,"out-of-order or overlapping actual windows")
             require(abs((end-start)/1_000_000-raw["durationMs"])<=250,"monotonic/elapsed interval mismatch")
             previous_end=end
+    # The three blocks are repeat observations of one physical workload, not
+    # three interchangeable phones/TVs or semantically different streams.
+    # Keep within-pair mismatch distinct, and decline any whole-campaign
+    # verdict when the independently reviewed scope changes between blocks.
+    external_scopes = {(w["scopeSha256"],w["physicalDeviceTag"]) for w,_ in witnesses.values()}
+    external_campaign_scope = ("MISMATCH" if len(external_scopes)>1 else
+                               "MATCHED" if len(witnesses)==len(rows) else "INCOMPLETE")
     pairs=[]
     for block in range(3):
         b=[r for r in rows if r["block"]==block]
@@ -96,6 +103,7 @@ def review(report, submitted, root):
                 or report.get("result")!="COMPLETE" or any(r.get("qualification")!="QUALIFIED_INTERNAL" for r in (a,c)) or any(a.get(k) is None or a.get(k)!=c.get(k) for k in SCOPES)
                 else "RAW_OR_WITNESS_MISSING" if not wa or not wc
                 else "EXTERNAL_SCOPE_MISMATCH" if any(wa[0][k]!=wc[0][k] for k in ("scopeSha256","physicalDeviceTag"))
+                else "EXTERNAL_CAMPAIGN_SCOPE_MISMATCH" if external_campaign_scope=="MISMATCH"
                 else "PICTURE_NOT_ATTESTED" if any(w[0]["pictureVerdict"]!="CORRECT_MOVING" for w in (wa,wc))
                 else "PAIRED_REVIEW_INPUT_COMPLETE")
         item={"pair":block,"status":status,"reference":a["cell"],"comparison":c["cell"]}
@@ -105,6 +113,7 @@ def review(report, submitted, root):
         pairs.append(item)
     complete=all(p["status"]=="PAIRED_REVIEW_INPUT_COMPLETE" for p in pairs)
     return {"schema":1,"kind":mode,"pairs":pairs,"sourceSha":report["sourceSha"],"apkSha256":report["apkSha256"],
+            "externalCampaignScope":external_campaign_scope,
             "reviewedObserverMaxAbsCpuPercentagePoints":max(abs(p["cpuDeltaPercentagePoints"]) for p in pairs)
                 if complete and mode=="A2_OBSERVER_AA" else None,
             "scope":"EXTERNAL_REVIEW_INPUT_NOT_AUTHENTICATED_SCANOUT_OR_RELEASE",
