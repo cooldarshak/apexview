@@ -46,8 +46,10 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
             if (texturePresence.getInt(index * Int.SIZE_BYTES)==0 && uploadedInFrame.add(id)) {
                 val pixels = IntArray(asset.width * asset.height)
                 retained.bitmap(asset).getPixels(pixels, 0, asset.width, 0, 0, asset.width, asset.height)
-                check(NativeHotPath.hudGlUploadTexture(owner, id, asset.width, asset.height, pixels)) {
-                    "Native GLES asset upload failed"
+                pixels.indices.forEach { pixels[it] = premultiplyArgb(pixels[it]) }
+                if(!NativeHotPath.hudGlUploadTexture(owner,id,asset.width,asset.height,pixels)){
+                    android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=ASSET_UPLOAD_REJECTED before_clear=true assetBytes=${asset.bytes}")
+                    error("Native GLES asset upload failed before frame clear")
                 }
                 uploadedAssets++
                 uploadedBytes += asset.bytes
@@ -69,7 +71,10 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
             packet.putFloat(at + 48, clip?.bottom ?: frame.height.toFloat())
         }
         val draws = NativeHotPath.hudGlDraw(owner, frame.width, frame.height, packet, frame.sprites.size)
-        check(draws >= 0) { "Native GLES draw failed" }
+        if(draws<0){
+            android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=UNRESOLVED_ASSET_BEFORE_CLEAR=true sprites=${frame.sprites.size}")
+            error("Native GLES draw validation failed before frame clear")
+        }
         frames++
         lastDrawCalls = draws
         if (frames == 1L || frames % 600L == 0L) {
@@ -123,5 +128,10 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
         private const val TAG = "GrandVisorA3HUD"
         private const val MAX_PLACEMENTS = 1024
         private const val SPRITE_BYTES = 52
+        internal fun premultiplyArgb(color:Int):Int {
+            val alpha=color ushr 24
+            fun channel(shift:Int)=(((color ushr shift) and 255)*alpha+127)/255
+            return (alpha shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+        }
     }
 }

@@ -3,6 +3,7 @@
 #![deny(unsafe_code)]
 
 mod annex_b;
+mod jni_buffers;
 mod atlas_job;
 #[cfg(any(target_os="android",test))]
 mod progressive_network;

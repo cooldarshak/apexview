@@ -15,6 +15,12 @@ internal object PlanIHudTrace {
 fun main(){
     val projection=floatArrayOf(0f,1f,2f,10f,20f,-5f,30f)
     val roster=(1..32).map{it.toString()}
+    val aliasOwner=app.grandvisor.tiled.NativeHotPath.createRetainedMapPose(projection)
+    check(aliasOwner>0L)
+    val shared=java.nio.ByteBuffer.allocateDirect(32*12).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    val overlappingOutput=shared.duplicate().apply { position(0); limit(32*8) }.slice()
+    check(!app.grandvisor.tiled.NativeHotPath.retainedMapPoseFrame(aliasOwner,100,1,1.5f,1,shared,overlappingOutput))
+    check(app.grandvisor.tiled.NativeHotPath.destroyRetainedMapPose(aliasOwner))
     val candidate=NativeMapPoseCandidate(projection,roster)
     var reference=MapDotMotion()
     val rng=java.util.Random(172)

@@ -518,7 +518,8 @@ public final class NativeHotPath {
     private static native long nativeHudGlCreate(int width,int height);
     public static boolean hudGlTexturePresence(long owner,ByteBuffer assetIds,int count,ByteBuffer output) {
         if (!available() || owner<=0 || count<0 || !assetIds.isDirect() || !output.isDirect() ||
-                assetIds.isReadOnly() || output.isReadOnly() || assetIds.capacity()!=count*8 || output.capacity()!=count*4) return false;
+                count>1024 || assetIds.isReadOnly() || output.isReadOnly() ||
+                (long)assetIds.capacity()<(long)count*8L || (long)output.capacity()<(long)count*4L) return false;
         try { return nativeHudGlTexturePresence(owner,assetIds,count,output)==1; }
         catch (LinkageError | RuntimeException failed) { return false; }
     }

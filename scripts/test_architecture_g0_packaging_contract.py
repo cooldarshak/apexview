@@ -248,6 +248,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
 
     def test_retained_hud_jni_is_owner_thread_bounded_and_part_of_the_probe(self):
         rust=(ROOT/"native/architecture-g/src/hud_gl_jni.rs").read_text()
+        bounds=(ROOT/"native/architecture-g/src/jni_buffers.rs").read_text()
         kotlin=(ROOT/"app/src/main/java/app/grandvisor/NativeRetainedHudGl.kt").read_text()
         bridge=(ROOT/"app/src/main/java/app/grandvisor/tiled/NativeHotPath.java").read_text()
         probe=(ROOT/"scripts/plan_a2_map_pose_host_probe.sh").read_text()
@@ -258,6 +259,15 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("MAX_ASSETS: usize = 128",rust)
         self.assertIn("MAX_TEXTURE_BYTES: usize = 4 * 1024 * 1024",rust)
         self.assertIn("nativeHudGlTexturePresence",rust)
+        self.assertIn("texture_presence_extents(count,input_len,output_len)",rust.replace(" ",""))
+        self.assertIn("MAX_PLACEMENTS: usize = 1024",bounds)
+        self.assertIn("ranges_disjoint",bounds)
+        self.assertIn("if !ranges_disjoint",rust)
+        pose=(ROOT/"native/architecture-g/src/hud_jni.rs").read_text()
+        self.assertIn("!ranges_disjoint(",pose)
+        self.assertIn("ranges_disjoint(0x1000, 384, 0x1000, 256)",bounds)
+        self.assertIn("bounded_presence_extents_cover_single_normal_and_max_batches",bounds)
+        self.assertIn("direct_buffer_aliases_are_rejected_before_mutable_slices",bounds)
         self.assertIn("nativeHudGlAbandon",rust)
         self.assertIn("abandonAfterContextDestroyed",kotlin)
         self.assertIn("hudGlMetrics",bridge)
@@ -265,6 +275,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertNotIn("hudGlHasTexture(owner",kotlin)
         renderer=(ROOT/"app/src/main/java/app/grandvisor/OverlaySpriteRenderer.kt").read_text()
         self.assertIn("if(vector.nativeRetainedHudCandidate)OverlayRendererProofWindows.RUST_HUD else 0",renderer)
+        self.assertIn("premultiplyArgb(pixels[it])",kotlin)
         self.assertIn('cp "$native/src/hud_jni.rs"',probe)
         self.assertIn("mod hud_jni;",probe)
 

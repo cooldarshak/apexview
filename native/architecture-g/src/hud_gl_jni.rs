@@ -2,6 +2,7 @@
 //! current Android EGL owner thread; it never creates an EGL context/surface.
 //! The Kotlin raster producer supplies immutable ARGB assets and ordered
 //! transforms. Rust retains bounded GL textures, topology and vertex geometry.
+use crate::jni_buffers::{ranges_disjoint, texture_presence_extents};
 use jni::{
     objects::{JByteBuffer, JClass, JIntArray, JLongArray},
     sys::{jint, jlong},
@@ -17,7 +18,7 @@ use std::{
     thread::ThreadId,
 };
 
-const MAX_PLACEMENTS: usize = 1024;
+const MAX_PLACEMENTS: usize = crate::jni_buffers::MAX_PLACEMENTS;
 const MAX_ASSETS: usize = 128;
 const MAX_TEXTURE_BYTES: usize = 4 * 1024 * 1024;
 const SPRITE_BYTES: usize = 52;
@@ -683,19 +684,18 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTextur
     output: JByteBuffer<'_>,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| -> Option<()> {
-        let n = usize::try_from(count).ok()?;
-        if id <= 0 || n > MAX_PLACEMENTS {
-            return None;
-        }
         let input_len = env.get_direct_buffer_capacity(&ids).ok()?;
         let output_len = env.get_direct_buffer_capacity(&output).ok()?;
-        if input_len != n.checked_mul(8)?
-            || output_len != n.checked_mul(4)?
-            || env
-                .call_method(&ids, "isReadOnly", "()Z", &[])
-                .ok()?
-                .z()
-                .ok()?
+        let (input_needed, output_needed) = texture_presence_extents(count, input_len, output_len)?;
+        let n = usize::try_from(count).ok()?;
+        if id <= 0 {
+            return None;
+        }
+        if env
+            .call_method(&ids, "isReadOnly", "()Z", &[])
+            .ok()?
+            .z()
+            .ok()?
             || env
                 .call_method(&output, "isReadOnly", "()Z", &[])
                 .ok()?
@@ -709,10 +709,18 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTextur
         if input_ptr.is_null() || output_ptr.is_null() {
             return None;
         }
+        if !ranges_disjoint(
+            input_ptr as usize,
+            input_needed,
+            output_ptr as usize,
+            output_needed,
+        ) {
+            return None;
+        }
         // SAFETY: both direct buffers are synchronously leased for this call;
         // exact extents are validated and neither pointer escapes JNI.
-        let input = unsafe { slice::from_raw_parts(input_ptr, input_len) };
-        let output = unsafe { slice::from_raw_parts_mut(output_ptr, output_len) };
+        let input = unsafe { slice::from_raw_parts(input_ptr, input_needed) };
+        let output = unsafe { slice::from_raw_parts_mut(output_ptr, output_needed) };
         let mut table = owners().lock().ok()?;
         let renderer = table.get_mut(&id)?;
         for index in 0..n {

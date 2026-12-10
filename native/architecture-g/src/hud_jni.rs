@@ -1,6 +1,7 @@
 //! Generation-scoped retained map pose JNI owner. Rust owns projection and
 //! interpolation history between frames; direct buffers are synchronous,
 //! bounded command ingress/egress only and are never retained.
+use crate::jni_buffers::ranges_disjoint;
 use crate::map_pose::{Command, Input, PoseOwner, Projection, MAX_DRIVERS};
 use jni::{
     objects::{JByteBuffer, JClass, JFloatArray},
@@ -122,7 +123,10 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedMap
         }
         let in_ptr = env.get_direct_buffer_address(&input).ok()?;
         let out_ptr = env.get_direct_buffer_address(&output).ok()?;
-        if in_ptr.is_null() || out_ptr.is_null() {
+        if in_ptr.is_null()
+            || out_ptr.is_null()
+            || !ranges_disjoint(in_ptr as usize, in_len, out_ptr as usize, out_len)
+        {
             return None;
         }
         // SAFETY: private buffers owned by the synchronized Kotlin frame owner;
