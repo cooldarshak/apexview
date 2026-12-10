@@ -11,16 +11,16 @@
       "evidence": "Exact successful CI 1175 APK downloaded, digest equals physical run 123739097; see docs/evidence/plan-a3-2026-12-10/control-1175.json. Not full physical acceptance."
     },
     "A3-02": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "ad7bac7e, 24087c6f: exact embedded HWUI receipt, measured metadata worker cap, descriptor eligibility, stable quality. Initial test failure corrected; latest integrated JVM blocked by native thread exhaustion."
     },
     "A3-03": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "24087c6f, 5d0eaa25: stable rendition, exact promoted warm receipt, focused matched A3 screen; actual device confirmation and partial resume open."
     },
     "A3-04": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "24087c6f: timestamped per-thread CPU boundaries; GPU/physical witness incomplete."
     },
     "A3-05": {
       "coding": "IN_PROGRESS",
@@ -31,12 +31,12 @@
       "evidence": "Not yet verified"
     },
     "A3-07": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "ab1828ae, 781613cd retained native pose owner; prior 1200-frame parity passed, final alias checks not retested. Existing Kotlin frame inputs remain."
     },
     "A3-08": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "80d53382, 781613cd actual Rust GLES marker-layer candidate, same EGL owner, batched texture presence and premultiplied upload; base circuit/tower and raster/placement still platform-owned. Android activation unverified."
     },
     "A3-09": {
       "coding": "IN_PROGRESS",
@@ -59,20 +59,20 @@
       "evidence": "Not yet verified"
     },
     "A3-14": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "acf8cd73, a746df8b, 2657fb54: eligible clear scalar selection authority and exact retirement/route gate; generic controls remain Kotlin, physical proof and integrated regression pending."
     },
     "A3-15": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "a746df8b: native lane ENTER/POLL/CLAIM actual candidate decision, Kotlin lock/queue/platform deadline owner remains; native demand consolidation incomplete."
     },
     "A3-16": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "a746df8b: native index hit/miss authority in selected path; Kotlin bytes/eviction/scope owner remains; warm physical hits pending."
     },
     "A3-17": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "24087c6f exact warm-consumption receipt, inherited eligible path; further native consolidation and device tests pending."
     },
     "A3-18": {
       "coding": "PLANNED",
@@ -143,8 +143,8 @@
       "evidence": "Not yet verified"
     },
     "A3-35": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "5d0eaa25 focused A3 screen under Layout diagnostics; physical activation not yet tested."
     },
     "A3-36": {
       "coding": "PLANNED",
@@ -155,16 +155,16 @@
       "evidence": "Not yet verified"
     },
     "A3-38": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Guarded native selection and candidate lane/index/GL owner, exact complete ownership manifest pending."
     },
     "A3-39": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Batched texture presence JNI removes per-sprite query; Kotlin placement/raster/packet still present; broader hot-loop accounting pending."
     },
     "A3-40": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Selected native scalar decision and GLES submission replace portions of existing work, complete duplicate elimination unverified."
     },
     "A3-41": {
       "coding": "PLANNED",
@@ -175,16 +175,16 @@
       "evidence": "Not yet verified"
     },
     "A3-43": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "5d0eaa25 runtime exact proof and explicit unqualified status; new device receipt pending."
     },
     "A3-44": {
       "coding": "PLANNED",
       "evidence": "Not yet verified"
     },
     "A3-45": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "781613cd JNI overlap/capacity/alpha checks and a746df8b retirement corrections; complete failure matrix pending."
     },
     "A3-46": {
       "coding": "PLANNED",
@@ -195,5 +195,6 @@
       "evidence": "Not yet verified"
     }
   },
-  "progressPolicy": "Report disposition counts, not estimated Rust implementation percent. IMPLEMENTED requires actual active scoped path and tests; CONDITIONAL/DECLINED are distinct; physical qualification always separate. No build dispatch until available implementation and tests are complete."
+  "progressPolicy": "Report disposition counts, not estimated Rust implementation percent. IMPLEMENTED requires actual active scoped path and tests; CONDITIONAL/DECLINED are distinct; physical qualification always separate. No build dispatch until available implementation and tests are complete.",
+  "verificationInfrastructure": "At 17:05 UTC cloud PID1 tail owns ~32063 unreaped zombies; Rust/JVM native-thread EAGAIN blocks final tests. Do not dispatch CI until healthy local integrated verification. Terra continues source work; Sol critical review."
 }
