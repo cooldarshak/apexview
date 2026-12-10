@@ -20,17 +20,29 @@ class PlanA2QualificationTest {
         assertEquals(2,schedule.filterIndexed { i,_->i%2==0 }.count{it.arm==PlanA2Qualification.Arm.REFERENCE})
         assertEquals(8,schedule.distinct().size)
         val result=PlanA2Qualification.compare(PlanA2Qualification.Mode.OBSERVER_AA,5,4,identity,identity,receipts(),60_000)
-        assertEquals(10L,result.observerNoiseCpuMs!!)
+        assertEquals(1L,result.observerNoiseCpuBasisPoints!!)
         assertEquals(5L,result.observerNoisePictureMs!!)
+    }
+
+    @Test fun unequalMeasuredWindowsUseCpuRateNotRawDelta() {
+        val rows=receipts().map {
+            if(it.cell.arm==PlanA2Qualification.Arm.COMPARISON)
+                it.copy(durationMs=120_000L,cpuMs=200L)
+            else it
+        }
+        val result=PlanA2Qualification.compare(PlanA2Qualification.Mode.OBSERVER_AA,5,4,identity,identity,rows,60_000)
+        assertEquals(0L,result.observerNoiseCpuBasisPoints!!)
+        assertEquals(15_000L,PlanA2Qualification.cpuBasisPoints(90_000,60_000))
+        assertNull(PlanA2Qualification.cpuBasisPoints(1,0))
     }
 
     @Test fun failedMissingUnmatchedAndUnknownRemainUnqualified() {
         val rows=receipts()
         fun compare(value:List<PlanA2Qualification.Receipt>)=PlanA2Qualification.compare(
             PlanA2Qualification.Mode.OBSERVER_AA,5,4,identity,identity,value,60_000)
-        assertNull(compare(rows.drop(1)).observerNoiseCpuMs)
-        assertNull(compare(rows+rows[0]).observerNoiseCpuMs)
-        assertNull(compare(rows.reversed()).observerNoiseCpuMs)
+        assertNull(compare(rows.drop(1)).observerNoiseCpuBasisPoints)
+        assertNull(compare(rows+rows[0]).observerNoiseCpuBasisPoints)
+        assertNull(compare(rows.reversed()).observerNoiseCpuBasisPoints)
         val failure=rows.toMutableList().apply{this[0]=this[0].copy(outcome=PlanA2Qualification.Outcome.FAILED)}
         assertTrue(compare(failure).pairs.any{it.status=="FAILED_OR_UNAVAILABLE"})
         val notVisible=rows.toMutableList().apply{this[0]=this[0].copy(visiblePictureWitness=false)}

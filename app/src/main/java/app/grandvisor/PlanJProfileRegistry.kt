@@ -101,6 +101,13 @@ internal object PlanJProfileRegistry {
         Entry("J-TV-05","Native + HWUI","native-hwui",Kind.FIXED,nativeHwui,"plan_pair_native_hwui"),
         Entry("J-TV-07","Custom Configuration","custom",Kind.CUSTOM),
     )
+    // A2 intentionally changes one renderer feature at a time. Keep this
+    // experiment separate from the existing automatic named-profile inventory.
+    val atlasQualification:List<Pair<String,Vector>> = listOf(
+        "a2-gles-reference" to glesHwui,
+        "a2-gles-atlas-only" to glesHwui.copy(atlas=true),
+        "a2-gles-atlas-instancing" to glesHwui.copy(atlas=true,instancing=true)
+    )
     /** Finite representative dependency/feature coverage, not an infinite Custom Cartesian product. */
     val representativeCustom:List<Pair<String,Vector>> = listOf(
         "explicit-compose" to Vector(),
@@ -117,7 +124,7 @@ internal object PlanJProfileRegistry {
         "gl-extras" to Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,atlas=true,instancing=true,coordinated=true,fineTower=true,damage=true,swappy=true,adpf=true),
         "raw-map-hwui-tower" to independentGlesHwui.copy(raw=true),
         "hwui-map-raw-tower" to Vector(map=MapBackend.RETAINED_COMPOSE,tower=TowerBackend.GLES,panel=PanelStrategy.MAP_ONLY,raw=true)
-    )
+    ) + atlasQualification
     // Historical explicit Compose is deliberately not the saved legacy choice.
     private val oldCompose = Entry("J-TV-06","Explicit Compose reference","explicit-compose",Kind.FIXED,Vector())
     fun find(id: String?): Entry? = (mobile + tv + oldCompose).firstOrNull { it.id == id }

@@ -333,6 +333,23 @@ class PlanVTransportComparisonTest {
         assertTrue(restore());assertFalse(restore(dispatched=false));assertFalse(restore(owner=false))
         assertFalse(restore(config=false));assertFalse(restore(network=false));assertFalse(restore(thermal=-1));assertFalse(restore(thermal=3))
     }
+    @Test fun steadyCpuComparisonNormalizesRealWindowAndRejectsMissingDuration(){
+        val cfg=PlanVTransportConfig(PlanVTransportArm.RUST_H2,PlanVTransportArm.RUST_H3)
+        fun row(arm:PlanVTransportArm,ms:Long,cpu:Long)=JSONObject()
+            .put("block",0).put("arm",arm.name).put("result","OBSERVED").put("route","same")
+            .put("thermalStart",1).put("thermalChanged",false).put("steadyQualified",true)
+            .put("steadyEntityProof",true).put("steadyCohort","same")
+            .put("steadyRetiredOptionalCount",0).put("steadyRetiredOptionalCohort","empty")
+            .put("steadyGroups","same").put("cpuMs",cpu).put("steadyDurationMs",ms)
+        val a=row(cfg.reference,60_000,90_000)
+        val b=row(cfg.candidate!!,80_000,120_000)
+        fun pair()=PlanVTransportComparisonResults.compare(JSONArray().put(a).put(b),cfg)
+            .getJSONObject(0).getJSONArray("blocks").getJSONObject(0)
+        assertEquals(0L,pair().getLong("cpuBasisPointsDelta"))
+        b.remove("steadyDurationMs")
+        assertEquals("MISSING_METRIC",pair().getString("steadyVerdict"))
+    }
+
     @Test fun thermalDriftDoesNotQualifyMatchedTransportPairs(){
         val cfg=PlanVTransportConfig(PlanVTransportArm.RUST_H2,PlanVTransportArm.RUST_H3)
         fun row(arm:PlanVTransportArm,thermal:Int,changed:Boolean)=JSONObject()

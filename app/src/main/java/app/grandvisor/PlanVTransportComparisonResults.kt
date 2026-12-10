@@ -43,10 +43,14 @@ internal object PlanVTransportComparisonResults {
                         a.optInt("thermalStart",-1)!=b.optInt("thermalStart",-1) -> "UNMATCHED_THERMAL_STATE"
                     else -> null
                 }
+                fun metric(row:JSONObject?,key:String):Long? {
+                    val value=row?.takeIf{it.has(key)&&!it.isNull(key)}?.optLong(key,-1L)?.takeIf{it>=0} ?: return null
+                    return if(key=="cpuMs") PlanA2Qualification.cpuBasisPoints(value,row.optLong("steadyDurationMs",0L)) else value
+                }
                 fun diff(phase:String,key:String,list:MutableList<Long>) {
                     val why=common ?: when {
                         !a!!.optBoolean("${phase}Qualified") || !b!!.optBoolean("${phase}Qualified") -> "UNQUALIFIED_REQUESTS"
-                        !a.has(key) || a.isNull(key) || !b.has(key) || b.isNull(key) -> "MISSING_METRIC"
+                        metric(a,key)==null || metric(b,key)==null -> "MISSING_METRIC"
                         !a.optBoolean("${phase}EntityProof") || !b.optBoolean("${phase}EntityProof") -> "UNVERIFIED_ENTITY_BYTES"
                         a.optString("${phase}Cohort").isBlank() || b.optString("${phase}Cohort").isBlank() ||
                             a.isNull("${phase}Cohort") || b.isNull("${phase}Cohort") ||
@@ -68,8 +72,9 @@ internal object PlanVTransportComparisonResults {
                         pair.put("${phase}IsIdenticalOkHttpH2Control",why==null &&
                             a?.optJSONArray("${phase}Protocols")?.toString()=="[\"h2\"]")
                     if (why==null) {
-                        val delta=b!!.getLong(key)-a!!.getLong(key)
-                        list.add(delta);pair.put("${key}Delta",delta)
+                        val delta=metric(b,key)!!-metric(a,key)!!
+                        val deltaKey=if(key=="cpuMs")"cpuBasisPointsDelta"else "${key}Delta"
+                        list.add(delta);pair.put(deltaKey,delta)
                     }
                 }
                 diff("cold","coldCodecMs",cold)
@@ -80,7 +85,7 @@ internal object PlanVTransportComparisonResults {
             results.put(JSONObject().put("pipeline",config.pipeline.name).put("reference",reference.name).put("candidate",candidate.name)
                 .put("deltaScope","CANDIDATE_MINUS_REFERENCE").put("blocks",pairs)
                 .put("coldCodecMs",distribution(cold)).put("warmCodecMs",distribution(warm))
-                .put("steadyCpuMs",distribution(cpu))
+                .put("steadyCpuBasisPoints",distribution(cpu))
                 .put("releaseDecision","PHYSICAL_PICTURE_AND_RESOURCE_REVIEW_REQUIRED"))
         }
         return results

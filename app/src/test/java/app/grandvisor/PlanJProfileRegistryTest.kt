@@ -107,6 +107,19 @@ class PlanJProfileRegistryTest {
             assertEquals(setOf("map"),app.grandvisor.cast.receiverExcludedRoles(vector,MapMode.PIT,requested))
         }
     }
+    @Test fun a2AtlasAndInstancingChangeOnlyOneFeatureAtATime(){
+        val cases=PlanJProfileRegistry.atlasQualification
+        assertEquals(3,cases.size)
+        val baseline=cases[0].second
+        val atlas=cases[1].second
+        val instance=cases[2].second
+        assertFalse(baseline.atlas)
+        assertFalse(baseline.instancing)
+        assertEquals(baseline.copy(atlas=true),atlas)
+        assertEquals(atlas.copy(instancing=true),instance)
+        assertTrue(cases.all{it.second.productionErrors().isEmpty()})
+        assertTrue(PlanJProfileRegistry.representativeCustom.containsAll(cases))
+    }
     @Test fun versionedAutomaticInventoryMatchesCanonicalPhoneAndTvRows(){
         assertEquals(1,PlanJProfileRegistry.VERSION)
         assertEquals(listOf("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06"),

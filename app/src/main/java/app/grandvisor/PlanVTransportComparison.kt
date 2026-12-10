@@ -451,7 +451,7 @@ internal object PlanVTransportComparison {
                         .put("steadyPssKiB",steady.getInt("pssEndKiB"))
                         .put("coldCodecMs",row.getJSONObject("cold").getLong("codecFirstFrameMs"))
                         .put("warmCodecMs",row.getJSONObject("warm").getLong("codecFirstFrameMs"))
-                        .put("cpuMs",steady.getLong("cpuMs")).put("bufferingMs",steady.getLong("bufferingMs"))
+                        .put("cpuMs",steady.getLong("cpuMs")).put("steadyDurationMs",steady.getLong("durationMs")).put("bufferingMs",steady.getLong("bufferingMs"))
                         .put("dropped",steady.getInt("dropped"))
                     }
                 }

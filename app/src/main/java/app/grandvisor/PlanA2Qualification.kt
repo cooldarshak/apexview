@@ -1,6 +1,7 @@
 package app.grandvisor
 
 import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlin.random.Random
 
 /** A2 comparison contract, independent of provider and existing Plan J same-APK
@@ -40,9 +41,9 @@ internal object PlanA2Qualification {
                 (firstPictureMs==null||firstPictureMs>=0))
         }
     }
-    data class PairResult(val pair:Int,val status:String,val cpuDeltaMs:Long?=null,
+    data class PairResult(val pair:Int,val status:String,val cpuDeltaBasisPoints:Long?=null,
                           val pictureDeltaMs:Long?=null)
-    data class Result(val pairs:List<PairResult>,val observerNoiseCpuMs:Long?,
+    data class Result(val pairs:List<PairResult>,val observerNoiseCpuBasisPoints:Long?,
                       val observerNoisePictureMs:Long?)
 
     /** Balanced AB/BA order, with at most one extra first arm on an odd count.
@@ -56,6 +57,12 @@ internal object PlanA2Qualification {
         return first.flatMapIndexed { pair,arm->listOf(Cell(pair,arm),Cell(pair,other(arm))) }
     }
     private fun other(arm:Arm)=if(arm==Arm.REFERENCE)Arm.COMPARISON else Arm.REFERENCE
+
+    /** One fully occupied logical core is 10,000 basis points (100%). */
+    fun cpuBasisPoints(cpuMs:Long,durationMs:Long):Long? =
+        if(cpuMs<0||durationMs<=0)null else (cpuMs.toDouble()/durationMs*10_000).let{
+            if(it.isFinite()&&it<Long.MAX_VALUE.toDouble())it.roundToLong()else null
+        }
 
     fun compare(mode:Mode,seed:Long,pairs:Int,reference:Identity,comparison:Identity,
                 collected:List<Receipt>,durationMs:Long):Result {
@@ -79,17 +86,18 @@ internal object PlanA2Qualification {
                 mode==Mode.CANDIDATE_AB && a.detailObserver!=b.detailObserver->"UNMATCHED_OBSERVER"
                 !a.visiblePictureWitness||!b.visiblePictureWitness->"PICTURE_UNKNOWN"
                 a.durationMs<durationMs||b.durationMs<durationMs->"INCOMPLETE_WINDOW"
-                a.cpuMs==null||b.cpuMs==null||a.firstPictureMs==null||b.firstPictureMs==null->"METRIC_UNKNOWN"
+                a.cpuMs==null||b.cpuMs==null||a.firstPictureMs==null||b.firstPictureMs==null||
+                    cpuBasisPoints(a.cpuMs,a.durationMs)==null||cpuBasisPoints(b.cpuMs,b.durationMs)==null->"METRIC_UNKNOWN"
                 else->null
             }
             if(reason!=null)PairResult(pair,reason)
-            else PairResult(pair,"OBSERVED",b!!.cpuMs!!-a!!.cpuMs!!,b.firstPictureMs!!-a.firstPictureMs!!)
+            else PairResult(pair,"OBSERVED",cpuBasisPoints(b!!.cpuMs!!,b.durationMs)!!-cpuBasisPoints(a!!.cpuMs!!,a.durationMs)!!,b.firstPictureMs!!-a.firstPictureMs!!)
         }
         // With small N report every pair and the worst absolute A/A delta;
         // do not invent p95 or a physical release decision.
         val allObserved=results.all{it.status=="OBSERVED"} && collected.map{it.cell}==expected
         return Result(results,
-            if(mode==Mode.OBSERVER_AA&&allObserved)results.maxOf{abs(it.cpuDeltaMs!!)}else null,
+            if(mode==Mode.OBSERVER_AA&&allObserved)results.maxOf{abs(it.cpuDeltaBasisPoints!!)}else null,
             if(mode==Mode.OBSERVER_AA&&allObserved)results.maxOf{abs(it.pictureDeltaMs!!)}else null)
     }
 }
