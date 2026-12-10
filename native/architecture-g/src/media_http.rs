@@ -308,19 +308,21 @@ pub(crate) fn metadata(id:i64)->Result<Vec<u8>>{
     if owner.closing.load(Ordering::Acquire){return Err(CANCELLED);}
     Ok(guard.as_ref().ok_or(CANCELLED)?.metadata.clone())
 }
-pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Result<usize>{
-    if cancelled(){return Err(CANCELLED);}
-    if out.is_empty()||out.len()>MAX_READ{return Err(INVALID);}
+pub(crate) fn read<C>(id:i64,maximum:usize,context:&mut C,
+    mut cancelled:impl FnMut(&mut C)->bool,
+    deliver:impl FnOnce(&mut C,&[u8])->Result<()>)->Result<usize>{
+    if cancelled(context){return Err(CANCELLED);}
+    if maximum==0||maximum>MAX_READ{return Err(INVALID);}
     let owner=body(id)?;
     let mut guard=owner.body.lock().map_err(|_|IO)?;
     if owner.closing.load(Ordering::Acquire){return Err(CANCELLED);}
     let b=guard.as_mut().ok_or(CANCELLED)?;
-    let mut cancelled=||owner.closing.load(Ordering::Acquire)||cancelled();
-    if cancelled(){return Err(CANCELLED);}
+    let mut cancelled=|context:&mut C|owner.closing.load(Ordering::Acquire)||cancelled(context);
+    if cancelled(context){return Err(CANCELLED);}
     if b.remaining==Some(0){return Err(EOF);}
     while b.offset==b.pending.len(){
         b.pending.fill(0);b.pending.clear();b.offset=0;
-        let chunk=catch_unwind(AssertUnwindSafe(||interruptible(async {b.response.chunk().await},&mut cancelled))).map_err(|_|PANIC)??;
+        let chunk=catch_unwind(AssertUnwindSafe(||interruptible(async {b.response.chunk().await},||cancelled(context)))).map_err(|_|PANIC)??;
         match chunk{
             Some(bytes) if bytes.is_empty()=>continue,
             Some(bytes)=>{
@@ -331,10 +333,15 @@ pub(crate) fn read(id:i64,out:&mut [u8],mut cancelled:impl FnMut()->bool)->Resul
             None=>return if b.remaining.is_none(){Err(EOF)}else{Err(INVALID)},
         }
     }
-    if cancelled(){return Err(CANCELLED);}
-    let count=out.len().min(b.pending.len()-b.offset);
-    out[..count].copy_from_slice(&b.pending[b.offset..b.offset+count]);
-    b.offset+=count;
+    if cancelled(context){return Err(CANCELLED);}
+    // Borrow the existing bounded pending buffer directly for the short JNI
+    // copy; do not hold a Java array pin during network I/O. Advance the
+    // cursor only after the destination confirms the copy.
+    let count=crate::media_delivery::deliver_pending(&b.pending,&mut b.offset,maximum,
+        |bytes|deliver(context,bytes)).map_err(|error|match error{
+            crate::media_delivery::DeliveryError::Extent=>INVALID,
+            crate::media_delivery::DeliveryError::Destination(code)=>code,
+        })?;
     b.metrics.delivered.fetch_add(count as u64,Ordering::Relaxed);
     if let Some(n)=b.remaining.as_mut(){*n-=count as u64;}
     Ok(count)

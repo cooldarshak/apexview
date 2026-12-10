@@ -8,6 +8,8 @@ mod atlas_job;
 mod progressive_network;
 #[cfg(target_os = "android")]
 mod media_http;
+#[cfg(any(target_os = "android", test))]
+mod media_delivery;
 mod bmff;
 pub mod clear_atlas;
 pub mod cbcs_metadata;

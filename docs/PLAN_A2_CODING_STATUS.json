@@ -63,6 +63,10 @@
     "A2-17": {
       "coding": "PARTIAL",
       "scope": "versioned bounded native registry, monotonic opaque handles, fixed primitive snapshot JNI, nonblocking admission, explicit close/mismatch, optional live shadow and Android test sources; Android ABI execution and any native authority candidate remain pending"
+    },
+    "A2-19": {
+      "coding": "IMPLEMENTED",
+      "scope": "remove per-read JNI scratch allocation and intermediate copy; exact native body borrow/transactional cursor; Rust unit and real locked JNI H1/H2/H3 4 MiB fixture pass; Android four-ABI and device performance qualification pending"
     }
   },
   "unlistedItems": "NOT_STARTED",

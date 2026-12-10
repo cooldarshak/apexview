@@ -2044,19 +2044,17 @@ pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_read(
     let result=guarded(||{
         let Ok(n)=env.get_array_length(&data)else{return -1;};
         if offset<0||!(1..=65536).contains(&count)||offset.checked_add(count).is_none_or(|end|end>n){return -1;}
-        let mut bytes=vec![0u8;count as usize];
         let Ok(thread)=env.call_static_method("java/lang/Thread","currentThread","()Ljava/lang/Thread;",&[]).and_then(|v|v.l())else{return -1;};
-        let result=crate::media_http::read(id,&mut bytes,||
-            env.call_method(&thread,"isInterrupted","()Z",&[]).and_then(|v|v.z()).unwrap_or(true));
-        let value=match result{
-            Ok(n)=>{
-                // SAFETY: exclusive scratch, same byte alignment and layout.
-                let src=unsafe{slice::from_raw_parts(bytes.as_ptr().cast::<i8>(),n)};
-                if env.set_byte_array_region(&data,offset,src).is_ok(){n as i64}else{-1}
-            }
-            Err(e)=>e
-        };
-        bytes.fill(0);value
+        let result=crate::media_http::read(id,count as usize,&mut env,|env|
+            env.call_method(&thread,"isInterrupted","()Z",&[]).and_then(|v|v.z()).unwrap_or(true),
+            |env,bytes|{
+                // SAFETY: borrowed native storage is held by the body mutex
+                // until this synchronous copy completes. Same byte alignment
+                // and layout; Java never retains the address or pins its array.
+                let src=unsafe{slice::from_raw_parts(bytes.as_ptr().cast::<i8>(),bytes.len())};
+                env.set_byte_array_region(&data,offset,src).map_err(|_|-1i64)
+            });
+        match result{Ok(n)=>n as i64,Err(e)=>e}
     });
     result as jint
 }
