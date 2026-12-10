@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {validateScene,quads,fitScene} from '../app/src/main/assets/cast/receiver-model.mjs';
+import {validateScene,quads,fitScene,sameSceneGeometry} from '../app/src/main/assets/cast/receiver-model.mjs';
 const base={version:1,width:1920,height:1080,atlasWidth:2880,atlasHeight:540,sources:3,windows:[
  {id:1,source:2,x:0,y:0,width:1280,height:720,z:3},
  {id:2,source:0,x:100,y:100,width:640,height:360,z:9},
@@ -36,3 +36,18 @@ const {quads:webQuads}=await import('../web/cast/receiver-model.mjs');
 assert.deepEqual(webQuads(mixed),mixedQuads);
 assert.deepEqual(webQuads(rows),rowQuads);
 console.log('CAST_SCENE_PROTOCOL_PASS: layout, crop boundaries, overlap, portrait, mixed and multi-row geometry');
+
+// Paused/control-only scene updates must not invalidate the retained mesh.
+const copied=JSON.parse(JSON.stringify(mixed));
+assert(sameSceneGeometry(mixed,{...copied,revision:5,positionMs:120,speed:1.5,playing:false}));
+for(const field of ['width','height','atlasWidth','atlasHeight','sources','atlasColumns','sourceCodedWidth','sourceCodedHeight','sourceDisplayWidth','sourceDisplayHeight'])
+  assert(!sameSceneGeometry(mixed,{...copied,[field]:(mixed[field]??0)+1}));
+for(const field of ['id','source','x','y','width','height','z'])
+  assert(!sameSceneGeometry(mixed,{...copied,windows:copied.windows.map((w,i)=>i? w:{...w,[field]:w[field]+1})}));
+for(const field of ['x','y','width','height'])
+  assert(!sameSceneGeometry(mixed,{...copied,sourceRects:copied.sourceRects.map((r,i)=>i?r:{...r,[field]:r[field]+1})}));
+assert(!sameSceneGeometry(mixed,{...copied,windows:copied.windows.slice().reverse()}));
+assert(!sameSceneGeometry(null,mixed));
+const {sameSceneGeometry:webSame}=await import('../web/cast/receiver-model.mjs');
+assert(webSame(mixed,copied));
+console.log('RETAINED_SCENE_GEOMETRY_PASS');

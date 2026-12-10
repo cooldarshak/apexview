@@ -1,4 +1,4 @@
-import {validateScene,quads,fitScene,packTriangles} from './receiver-model.mjs';
+import {validateScene,quads,fitScene,packTriangles,sameSceneGeometry} from './receiver-model.mjs';
 const video=document.querySelector('#video'),canvas=document.querySelector('#videoScene'),ui=document.querySelector('#ui'),stage=document.querySelector('#stage'),status=document.querySelector('#status');
 const gl=canvas.getContext('webgl',{alpha:false,preserveDrawingBuffer:false});
 let scene=null,hls=null,revision=-1,loading=false,overlayUrl=null,started=false,misses=0;
@@ -15,7 +15,7 @@ const attributes=gl?[gl.getAttribLocation(program,'p'),gl.getAttribLocation(prog
 if(gl){gl.bindTexture(gl.TEXTURE_2D,texture);for(const p of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.LINEAR);
  for(const p of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
  gl.uniform1i(gl.getUniformLocation(program,'frame'),0);attributes.forEach(a=>gl.enableVertexAttribArray(a));}
-let geometryKey='',layout=null,layoutDirty=true,viewportDirty=true,lastFrame=null,
+let layout=null,layoutDirty=true,viewportDirty=true,lastFrame=null,
   loadEpoch=0,frameSerial=0,ready=false,frameRequest=null,renderRequest=null;
 let textureWidth=0,textureHeight=0,subImageEnabled=true;
 const videoCallbacks=typeof video.requestVideoFrameCallback==='function';
@@ -79,11 +79,10 @@ async function poll(){
  if(loading)return;loading=true;
  try{
   const next=validateScene(await(await fetch('scene.json',{cache:'no-store'})).json());misses=0;
-  const geometry=quads(next),key=JSON.stringify([next.width,next.height,geometry]);
-  if(key!==geometryKey){layout=packTriangles(geometry);geometryKey=key;layoutDirty=true;viewportDirty=true;}
+  if(!layout||!sameSceneGeometry(scene,next)){layout=packTriangles(quads(next));layoutDirty=true;viewportDirty=true;}
   const previous=scene;scene=next;
   if(!started)load();
-  requestDraw();
+  if(layoutDirty||viewportDirty)requestDraw();
   if(revision!==scene.revision){
    if(previous&&previous.audioRevision!==scene.audioRevision){load();}
    else if(video.readyState>=1&&Math.abs(video.currentTime-scene.positionMs/1000)>.75)video.currentTime=scene.positionMs/1000;

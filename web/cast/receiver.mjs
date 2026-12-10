@@ -1,4 +1,4 @@
-import {quads,fitScene,packTriangles} from './receiver-model.mjs';
+import {quads,fitScene,packTriangles,sameSceneGeometry} from './receiver-model.mjs';
 import {attachCastScene,ReceiverDrawGate} from './cast-scene-controller.mjs';
 import {panelBounds,panelKey,paintTimingPanel} from './timing-receiver.mjs';
 import {OvertakePresentation} from './overtake-receiver.mjs';
@@ -199,9 +199,8 @@ function render(){
 const context=cast.framework.CastReceiverContext.getInstance();
 channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
   if(newLoad){reported=false;canvas.hidden=true;resetFrameOwner();hudPanels.forEach(hideHud);hideOvertakes(true);}
-  const nextGeometry=quads(next);
-  if(newLoad||!scene||next.width!==scene.width||next.height!==scene.height||JSON.stringify(nextGeometry)!==JSON.stringify(geometry)){
-    geometry=nextGeometry;layoutRevision++;
+  if(newLoad||!sameSceneGeometry(scene,next)){
+    geometry=quads(next);layoutRevision++;
   }
   scene=next;
   if(!reported)message('Loading video with the phone layout…');

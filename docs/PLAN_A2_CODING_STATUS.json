@@ -119,6 +119,10 @@
     "A2-30": {
       "coding": "PARTIAL",
       "scope": "catalogue generation invalidation detaches old tickets before synchronous cancellation callbacks; stale and replacement flights remain exact; remaining timing/telemetry work and measured overtake/caption attribution pending"
+    },
+    "A2-31": {
+      "coding": "PARTIAL",
+      "scope": "audited receiver geometry and retained relay identity/reader accounting; local and CAF receiver compare exact draw dependencies before generating new mesh/JSON; local paused steady poll no redundant draw; CAF RAF/timing, actual route and producer/retired/disk qualification pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
