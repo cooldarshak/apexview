@@ -2922,30 +2922,42 @@ class AppState(
     }
 
     fun close() {
-        cancelDeferredModeRestore()
-        cancelDeferredRouteRestore()
-        updateRustMapPose(false)
-        updateRustSelectionShadow(false)
-        updateRustArchiveSchedulerShadow(false)
+        // Terminal only: a partially failed stopAll must not strand registered
+        // staged feeds, radio, native observers, platform listeners or updater.
+        val cleanup=app.grandvisor.tiled.ArchiveRetirementSteps()
         catalogueClosed=true
-        invalidateCatalogue()
-        flushWatchPreferences(retire=true)
-        playbackWork.cancelOffer()
-        timingWork.close()
-        playbackWork.cancelControlSeek()
-        playbackWork.cancelRetry()
-        stopCasting(false)
-        stopLocalDiscovery()
-        googleCastRemoteClient?.unregisterCallback(googleRemoteCallback)
-        stopProtectedCompositionPresentation(restorePlayer = false)
-        compositionBandwidthMeter.removeEventListener(compositionBandwidthListener)
+        cleanup.run { cancelDeferredModeRestore() }
+        cleanup.run { cancelDeferredRouteRestore() }
+        cleanup.run { updateRustMapPose(false) }
+        cleanup.run { updateRustSelectionShadow(false) }
+        cleanup.run { updateRustArchiveSchedulerShadow(false) }
+        cleanup.run { invalidateCatalogue() }
+        cleanup.run { flushWatchPreferences(retire=true) }
+        cleanup.run { playbackWork.cancelOffer() }
+        cleanup.run { timingWork.close() }
+        cleanup.run { playbackWork.cancelControlSeek() }
+        cleanup.run { playbackWork.cancelRetry() }
+        cleanup.run { stopCasting(false) }
+        cleanup.run { stopLocalDiscovery() }
+        cleanup.run { googleCastRemoteClient?.unregisterCallback(googleRemoteCallback) }
+        cleanup.run { stopProtectedCompositionPresentation(restorePlayer = false) }
+        cleanup.run { playbackWork.cancelCapture() }
+        cleanup.run { finiteArchiveMetadataReuse.clear() }
+        // release() removes successful owners from the live registry. Take a
+        // snapshot and preserve failures rather than mutating it while iterating.
+        val owners=(playbackOwners.toList()+tiles.map{it.feed}).distinct()
+        owners.filterNot{it.terminalPlayerReleased}.forEach { owner -> cleanup.run { owner.release() } }
+        cleanup.run { tiles.clear() }
+        cleanup.run { retireRadioPlayer() }
+        cleanup.run { compositionBandwidthMeter.removeEventListener(compositionBandwidthListener) }
         if (compositionNetworkRegistered) {
-            runCatching { compositionConnectivity?.unregisterNetworkCallback(compositionNetworkCallback) }
+            cleanup.run { compositionConnectivity?.unregisterNetworkCallback(compositionNetworkCallback) }
             compositionNetworkRegistered = false
         }
-        compositionBandwidthEvidence.clear()
-        power?.removeThermalStatusListener(thermalListener)
-        updater.close()
+        cleanup.run { compositionBandwidthEvidence.clear() }
+        cleanup.run { power?.removeThermalStatusListener(thermalListener) }
+        cleanup.run { updater.close() }
+        cleanup.finish()
     }
 
     /**
