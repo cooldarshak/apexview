@@ -66,7 +66,7 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
         val active=owner
         if(workerReady && active!=null && frame.width==active.width && frame.height==active.height) {
             active.submit(frame)
-        }
+        }else false
     },"$role-raw-sample",failed,profile?.coordinated?:OverlayAtlasExperiment.coordinated,
         if(profile!=null)DiagnosticLogs.recording else OverlayAtlasExperiment.recording)
     init {
@@ -263,7 +263,7 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
         worker=null
         return true
     }
-    fun submit(frame:OverlaySpriteFrame){if(!closing.get())worker?.submit(frame)}
+    fun submit(frame:OverlaySpriteFrame):Boolean=!closing.get()&&worker?.submit(frame)==true
     fun atlasProof()=worker?.atlasProof()?:OverlayAtlasProof()
     fun close(){
         if(!closing.compareAndSet(false,true))return

@@ -169,7 +169,7 @@ internal data class OverlaySpriteFrame(val width: Int, val height: Int, val spri
     // Incomplete layout/capture is not an intentional transparent picture.
     val ready: Boolean = true, val stamp:HudFrameStamp?=null)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame) {
-    var leasedBuild: ((OverlayPoseSlots, Long, Int, Int) -> OverlaySpriteFrame)? = null
+    var leasedBuild: ((OverlayPoseSlots, Long, Int, Int) -> OverlaySpriteFrame?)? = null
     var frameClock: HudMediaClock? = null
         private set
     var hasIndependentMotion = false
@@ -200,6 +200,11 @@ internal class OverlayFrameDedup<T : Any>(private val retain: (T) -> Unit = {}, 
     private var submitted: T? = null
     fun needsSubmission(frame: T): Boolean = submitted != frame
     fun markSubmitted(frame: T) { retain(frame); submitted?.let(release); submitted = frame }
+    fun submitIfAccepted(frame:T,submit:()->Boolean):Boolean {
+        if(!submit())return false
+        markSubmitted(frame)
+        return true
+    }
     fun invalidate() { submitted?.let(release); submitted = null }
 }
 
@@ -217,17 +222,20 @@ internal class OverlayLayoutRevision {
 internal class OverlayLatestFrame<T : Any>(private val discarded:(T)->Unit={}) {
     private val terminal = Any()
     private val latest = AtomicReference<Any?>(null)
-    fun publish(frame: T): Boolean {
+    enum class Offer { ACCEPTED_NEW, ACCEPTED_REPLACED, CLOSED }
+    fun offer(frame:T):Offer {
         while (true) {
             val previous = latest.get()
-            if (previous === terminal) { discarded(frame);return false }
+            if (previous === terminal) { discarded(frame);return Offer.CLOSED }
             if (latest.compareAndSet(previous, frame)) {
                 @Suppress("UNCHECKED_CAST")
                 if(previous!=null)discarded(previous as T)
-                return previous != null
+                return if(previous!=null)Offer.ACCEPTED_REPLACED else Offer.ACCEPTED_NEW
             }
         }
     }
+    /** Legacy overwrite count; admission-sensitive producers use offer(). */
+    fun publish(frame:T):Boolean=offer(frame)==Offer.ACCEPTED_REPLACED
     @Suppress("UNCHECKED_CAST")
     fun take(): T? {
         while (true) {
@@ -251,12 +259,13 @@ internal fun deferOverlayMotion(dirty: Boolean, revised: Boolean, epochChanged: 
     !dirty && !revised && !epochChanged && !workerAvailable
 
 internal class OverlayFrameTicker(private val view: View,
-    private val present: (OverlaySpriteFrame) -> Unit, private val owner: String, private val failure: () -> Unit,
+    private val present: (OverlaySpriteFrame) -> Boolean, private val owner: String, private val failure: () -> Unit,
     private val coordinated:Boolean=OverlayAtlasExperiment.coordinated,
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     private val leasedPoses: Boolean = false,
     private val motionAdmission: (() -> Boolean)? = null,
     private val transition: (() -> Unit)? = null,
+    private val requestMotionWake:(()->Unit)?=null,
 ) : Choreographer.FrameCallback {
     private var source: OverlaySpriteSource? = null
     private var attached = false
@@ -267,6 +276,12 @@ internal class OverlayFrameTicker(private val view: View,
     private var lastEpoch=Long.MIN_VALUE
     private var lastFrameNs = Long.MIN_VALUE
     private var unchangedFrames = 0
+    private var motionDeferred=false
+    private var transitionApplied=false
+    private var transitionRevision=Long.MIN_VALUE
+    private var transitionEpoch=Long.MIN_VALUE
+    private var transitionWidth=0
+    private var transitionHeight=0
     private val readiness=HudFrameReadiness()
     private var frameSequence=0L
     private var scheduler:OverlayHudScheduler?=null
@@ -306,7 +321,7 @@ internal class OverlayFrameTicker(private val view: View,
         } finally { frameAssets.clear() }
     }
     fun update(value: OverlaySpriteSource) {
-        if (source !== value) { poseSlots?.clearIdle(); source = value; dirty = true; wake() }
+        if (source !== value) { poseSlots?.clearIdle(); source = value; dirty = true; transitionApplied=false;wake() }
     }
     fun attach() {
         if (attached) return
@@ -317,6 +332,8 @@ internal class OverlayFrameTicker(private val view: View,
     fun release(){detach();source=null;frameAssets.clear()}
     fun detach() {
         attached = false
+        motionDeferred=false
+        transitionApplied=false
         unpark()
         submissions.invalidate()
         poseSlots?.clearIdle()
@@ -357,7 +374,15 @@ internal class OverlayFrameTicker(private val view: View,
         unchangedFrames = 0
         if (attached) schedule(0L)
     }
-    fun invalidateScene() { dirty = true; submissions.invalidate(); wake() }
+    fun invalidateScene() { dirty = true; transitionApplied=false;submissions.invalidate(); wake() }
+    fun onMotionAvailable() {
+        if(motionDeferred&&attached&&visible){motionDeferred=false;wake()}
+    }
+    private fun deferMotion() {
+        deferredMotionFrames++
+        motionDeferred=true
+        requestMotionWake?.invoke()
+    }
     override fun doFrame(frameTimeNanos: Long) {
         if (!attached||!visible) return
         try {
@@ -374,11 +399,15 @@ internal class OverlayFrameTicker(private val view: View,
                 if (dirty || revised || epochChanged || (changedClock && isOverlayDrawFrameDue(frameTimeNanos, lastFrameNs))) {
                     val structural = dirty || revised || epochChanged
                     if (motionAdmission != null && deferOverlayMotion(dirty, revised, epochChanged, motionAdmission.invoke())) {
-                        deferredMotionFrames++
+                        deferMotion()
                         return
                     }
-                    if (structural && transition != null) {
+                    if (structural && transition != null && (!transitionApplied ||
+                        transitionRevision!=revision || transitionEpoch!=epoch ||
+                        transitionWidth!=view.width || transitionHeight!=view.height)) {
                         transition.invoke()
+                        transitionApplied=true;transitionRevision=revision;transitionEpoch=epoch
+                        transitionWidth=view.width;transitionHeight=view.height
                         // An identical queued frame may have been retired with the old owner.
                         submissions.invalidate()
                     }
@@ -386,6 +415,8 @@ internal class OverlayFrameTicker(private val view: View,
                     val builder = if (leasedPoses) current.leasedBuild else null
                     val frame = if (builder == null) current.build(now, view.width, view.height)
                         else builder(poseSlots ?: OverlayPoseSlots().also { poseSlots = it }, now, view.width, view.height)
+                            ?: if(structural||motionAdmission==null)current.build(now,view.width,view.height)
+                            else {deferMotion();return}
                     try {
                         // Exact dedup still checks ordered immutable placements;
                         // validate only frames that can actually enter a producer.
@@ -401,9 +432,15 @@ internal class OverlayFrameTicker(private val view: View,
                             validate(frame)
                             val stamped=if(recording)
                                 frame.copy(stamp=HudFrameStamp(++frameSequence,now,revision,current.mediaTime(now))) else frame
-                            present(stamped)
-                            submissions.markSubmitted(frame)
+                            if(!submissions.submitIfAccepted(frame){present(stamped)}) {
+                                // No false dedup acceptance or clock progress.
+                                // Structural readiness still bypasses motion admission.
+                                if(structural)dirty=true
+                                else if(motionAdmission!=null)deferMotion()
+                                return
+                            }
                         }
+                        motionDeferred=false
                         probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0, mediaTimeMs=if(changed)current.mediaTime(now)else null)
                         lastTime = now;lastRevision=revision;lastEpoch=epoch; lastFrameNs = frameTimeNanos; dirty = false
                     } finally { OverlaySpriteTopology.release(frame.sprites) }
@@ -427,8 +464,13 @@ internal class OverlayFrameTicker(private val view: View,
                     unchangedFrames >= 4 && !dirty) {
                     parkedClock = clock
                     clock.park(demandWake)
-                } else schedule(overlayProducerRearmDelayMs(frameTimeNanos,lastFrameNs,
-                    System.nanoTime(),unchangedFrames,dirty))
+                } else {
+                    val delay=overlayProducerRearmDelayMs(frameTimeNanos,lastFrameNs,
+                        System.nanoTime(),unchangedFrames,dirty)
+                    // Worker drain wakes a deferred motion frame; bounded
+                    // fallback recheck still observes structural revisions.
+                    schedule(if(motionDeferred)maxOf(16L,delay)else delay)
+                }
             }
         }
     }
@@ -483,7 +525,7 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
     private var drew=false
     private val retained = if(retainSprites) OverlayNativeSpriteCache() else null
     private var frame: OverlaySpriteFrame? = null
-    private val ticker = OverlayFrameTicker(this, { frame = it; invalidate() }, "$role-native-sample", failed,coordinated,recording)
+    private val ticker = OverlayFrameTicker(this, { frame = it; invalidate();true }, "$role-native-sample", failed,coordinated,recording)
     private val probe = OverlayPerformanceProbe(if(retainSprites)"$role-native-record-replay" else "$role-native-direct-draw")
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; isFocusable = false }
     fun update(source: OverlaySpriteSource) = ticker.update(source)
@@ -540,10 +582,11 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     // A skipped pre-swap draw must not interfere with partial-damage bookkeeping.
     private val motionAdmissionEnabled = motionAdmissionRequested && !damageRequested
     private val ticker = OverlayFrameTicker(this, { frame ->
-        worker?.submit(frame)
+        worker?.submit(frame)==true
     }, "$role-gl-sample-submit", failed,coordinated,recording,leasedPoses=true,
         motionAdmission = if (motionAdmissionEnabled) ({ worker?.canAcceptMotion() == true }) else null,
-        transition = if (motionAdmissionEnabled) ({ worker?.advanceGeneration() }) else null)
+        transition = if (motionAdmissionEnabled) ({ worker?.advanceGeneration() }) else null,
+        requestMotionWake=if(motionAdmissionEnabled)({worker?.requestMotionWake()})else null)
     init {
         isOpaque = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -599,6 +642,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
             worker = OverlayGlWorker(context.applicationContext, window?:surface, role, atlasRequested, instancingRequested, damageRequested,
                 releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,
                 recording=recording,hintRequested=hintRequested,motionAdmission=motionAdmissionEnabled,
+                motionAvailable=if(motionAdmissionEnabled)({if(surfaceEpoch==epoch&&!released)ticker.onMotionAvailable()})else null,
                 firstEffective=firstEffective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean->
                     if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h)
                 }},
@@ -670,6 +714,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     hintRequested:Boolean?=null,
     private val motionAdmission:Boolean=false,
     private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
+    private val motionAvailable:(()->Unit)?=null,
     private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context,hintRequested)
     private val thread:HandlerThread = run {
@@ -734,24 +779,40 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     fun requestedGeneration(): Long = generation.current()
     fun acknowledgedGeneration(): Long = generation.acknowledged()
     fun canAcceptMotion(): Boolean = !closed.get() && !failureReported.get() && !mailbox.hasFrame()
+    private val motionWakeWanted=AtomicBoolean(false)
+    fun requestMotionWake(){
+        if(motionAvailable==null||closed.get()||failureReported.get())return
+        motionWakeWanted.set(true)
+        if(!scheduled.get()&&!mailbox.hasFrame())notifyMotionAvailable()
+    }
+    private fun notifyMotionAvailable(){
+        val callback=motionAvailable?:return
+        if(!closed.get()&&!failureReported.get()&&motionWakeWanted.compareAndSet(true,false))
+            main.post{if(!closed.get()&&!failureReported.get())callback()}
+    }
     fun advanceGeneration() {
         generation.request()
         mailbox.clear()
     }
-    fun submit(frame: OverlaySpriteFrame) {
-        if (!frame.ready || closed.get() || failureReported.get()) return
+    fun submit(frame: OverlaySpriteFrame):Boolean {
+        if (!frame.ready || closed.get() || failureReported.get()) return false
         submittedRevision.incrementAndGet()
-        val retained=try { rasterCache.acquire(frame) ?: return } catch(error:Exception) {
+        val retained=try { rasterCache.acquire(frame) ?: return false } catch(error:Exception) {
             Log.w("PitwallOverlayPerf","HUD_RASTER_ADMISSION_FAILED",error)
             if(failureReported.compareAndSet(false,true)){mailbox.close();rasterCache.close();main.post{if(!closed.get())failed()}}
-            return
+            return false
         }
         val submitted: Any = if (motionAdmission) PendingFrame(generation.current(), retained) else retained
-        if (mailbox.publish(submitted)) overwritten.incrementAndGet()
-        schedule()
+        when(mailbox.offer(submitted)){
+            OverlayLatestFrame.Offer.CLOSED->return false
+            OverlayLatestFrame.Offer.ACCEPTED_REPLACED->overwritten.incrementAndGet()
+            OverlayLatestFrame.Offer.ACCEPTED_NEW->Unit
+        }
+        return schedule()
     }
-    private fun schedule() {
-        if (closed.get() || failureReported.get() || !scheduled.compareAndSet(false, true)) return
+    private fun schedule():Boolean {
+        if (closed.get() || failureReported.get()) return false
+        if (!scheduled.compareAndSet(false, true))return true
         val accepted = handler.post {
             try {
                 if (!closed.get()) mailbox.take()?.let { item ->
@@ -852,6 +913,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
             } finally {
                 scheduled.set(false)
                 if (mailbox.hasFrame()) schedule()
+                else notifyMotionAvailable()
             }
         }
         if (!accepted) {
@@ -861,6 +923,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                 main.post { if (!closed.get()) failed() }
             }
         }
+        return accepted
     }
     private fun quarantine() {
         app.grandvisor.scene.SceneGraphicsOwners.process.retirementFailure()

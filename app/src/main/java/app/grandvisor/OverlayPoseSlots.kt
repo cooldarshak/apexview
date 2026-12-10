@@ -98,7 +98,7 @@ internal fun mapSpriteSource(clock: () -> Long, prepend: ((MutableList<OverlaySp
     // A combined raw background can insert scaled/clipped assets. It keeps
     // the ordinary immutable frame path, as do native, Canvas and baked hosts.
     if (prepend == null) source.leasedBuild = { pool, time, width, height ->
-        pool.capture(topology, time, width, height, draw) ?: source.build(time, width, height)
+        pool.capture(topology, time, width, height, draw)
     }
     return source
 }

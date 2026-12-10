@@ -27,6 +27,31 @@ class OverlayMotionAdmissionTest {
         assertEquals(listOf("pending", "late"), released)
     }
 
+    @Test fun rejectedSubmissionNeverAdvancesDedupAndIdenticalRetryCanEnter() {
+        val retained=mutableListOf<String>()
+        val released=mutableListOf<String>()
+        val gate=OverlayFrameDedup<String>({retained.add(it)},{released.add(it)})
+        assertFalse(gate.submitIfAccepted("candidate"){false})
+        assertTrue(gate.needsSubmission("candidate"))
+        assertTrue(retained.isEmpty())
+        assertTrue(gate.submitIfAccepted("candidate"){true})
+        assertFalse(gate.needsSubmission("candidate"))
+        assertEquals(listOf("candidate"),retained)
+        gate.invalidate()
+        assertEquals(listOf("candidate"),released)
+    }
+
+    @Test fun mailboxSeparatesNewAcceptedOverwriteAndClosed() {
+        val released=mutableListOf<String>()
+        val mailbox=OverlayLatestFrame<String>{released.add(it)}
+        assertEquals(OverlayLatestFrame.Offer.ACCEPTED_NEW,mailbox.offer("one"))
+        assertEquals(OverlayLatestFrame.Offer.ACCEPTED_REPLACED,mailbox.offer("two"))
+        assertEquals("two",mailbox.take())
+        mailbox.close()
+        assertEquals(OverlayLatestFrame.Offer.CLOSED,mailbox.offer("three"))
+        assertEquals(listOf("one","three"),released)
+    }
+
     @Test fun eglOwnerAcknowledgesOnlyCurrentGeneration() {
         val generation = OverlayWorkerGeneration()
         val first = generation.current()
