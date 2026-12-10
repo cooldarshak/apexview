@@ -1478,8 +1478,7 @@ internal object PlanRProductionBenchmark {
                             .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a3)"-a3-$index" else "-a2-$index")
                     }})
                 if(!finished)result="PARTIAL: TIME_BUDGET"
-                else if((0 until rows.length()).any{rows.optJSONObject(it)?.optString("result")!="OBSERVED"})
-                    result="COMPLETE_WITH_UNAVAILABLE_OR_UNQUALIFIED_ARMS"
+                else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
             }
             else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,

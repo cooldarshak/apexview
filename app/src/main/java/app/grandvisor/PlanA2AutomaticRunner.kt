@@ -242,6 +242,30 @@ internal object PlanA2AutomaticRunner {
         }
     }
 
+    /** Completion describes whether each scheduled arm actually produced an
+     * observation and the intended candidate was exercised. Matched scope,
+     * physical presentation and production promotion remain separate gates. */
+    internal fun screeningCompletion(rows:JSONArray,pairs:List<PlanA2AutomaticSchedule.Pairing>):String {
+        val all=(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}
+        val complete=pairs.all{pair->
+            val control=all.singleOrNull{it.optString("cell")==pair.armId(false)}
+            val candidate=all.singleOrNull{it.optString("cell")==pair.armId(true)}
+            val controlProof=when {
+                pair.factor.rendererPair!=null -> "RENDERER_WINDOW_VERIFIED"
+                pair.factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL -> "OBSERVER_WINDOW_RECORDED"
+                else -> "CONTROL_REQUEST_ONLY"
+            }
+            val candidateProof=when {
+                pair.factor.rendererPair!=null -> "RENDERER_WINDOW_VERIFIED"
+                pair.factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL -> "OBSERVER_WINDOW_RECORDED"
+                else -> "ACTUAL_PROCESS_EVENT_OBSERVED"
+            }
+            control?.optString("result")=="OBSERVED" && candidate?.optString("result")=="OBSERVED" &&
+                control.optString("activationEvidence")==controlProof && candidate.optString("activationEvidence")==candidateProof
+        }
+        return if(complete) "COMPLETE" else "COMPLETE_WITH_UNAVAILABLE_OR_UNQUALIFIED_ARMS"
+    }
+
     internal fun selectionCandidateBaseline(factor:PlanA2AutomaticSchedule.Factor,count:Int):Int =
         if(factor==PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE&&count>1)2 else 1
 

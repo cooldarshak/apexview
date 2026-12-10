@@ -111,6 +111,20 @@ class PlanA2AutomaticScheduleTest {
             receipt("DESCRIPTOR_CREATED" to 1),factor,true))
     }
 
+    @Test fun screenCompletionRejectsObservedButUnactivatedCandidatesAndDuplicateArms() {
+        val pair=PlanA2AutomaticSchedule.Pairing(PlanA2AutomaticSchedule.Factor.NATIVE_LANE,4,false)
+        fun row(candidate:Boolean,proof:String)=JSONObject().put("cell",pair.armId(candidate))
+            .put("result","OBSERVED").put("activationEvidence",proof)
+        val control=row(false,"CONTROL_REQUEST_ONLY")
+        val unavailable=row(true,"REQUEST_RETAINED_NOT_ACTIVATION_PROOF")
+        val active=row(true,"ACTUAL_PROCESS_EVENT_OBSERVED")
+        assertEquals("COMPLETE_WITH_UNAVAILABLE_OR_UNQUALIFIED_ARMS",
+            PlanA2AutomaticRunner.screeningCompletion(JSONArray().put(control).put(unavailable),listOf(pair)))
+        assertEquals("COMPLETE_WITH_UNAVAILABLE_OR_UNQUALIFIED_ARMS",
+            PlanA2AutomaticRunner.screeningCompletion(JSONArray().put(control).put(active).put(active),listOf(pair)))
+        assertEquals("COMPLETE",PlanA2AutomaticRunner.screeningCompletion(JSONArray().put(control).put(active),listOf(pair)))
+    }
+
     @Test fun missingOrUnmatchedRowsNeverYieldAnEffect() {
         val pair=PlanA2AutomaticSchedule.Pairing(PlanA2AutomaticSchedule.Factor.MAP_POSE,1,false)
         fun row(candidate:Boolean,display:Int=0,proof:String=if(candidate)"ACTUAL_PROCESS_EVENT_OBSERVED" else "CONTROL_REQUEST_ONLY"):JSONObject{
