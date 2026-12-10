@@ -4,8 +4,18 @@
   "audit": "docs/evidence/plan-a2-2026-12-09/post-rename-reconciliation.md",
   "physical": "PENDING",
   "items": {
-    "A2-00": {"coding": "OPEN", "scope": "post-rename tree reconciled; remaining per-module manual reads required"},
-    "A2-01": {"coding": "IMPLEMENTED", "scope": "exact green 1174 regression control frozen; historical 1166 explicitly distinct; physical pairing pending"}
+    "A2-00": {
+      "coding": "OPEN",
+      "scope": "post-rename tree reconciled; remaining per-module manual reads required"
+    },
+    "A2-01": {
+      "coding": "IMPLEMENTED",
+      "scope": "exact green 1174 regression control frozen; historical 1166 explicitly distinct; physical pairing pending"
+    },
+    "A2-02": {
+      "coding": "PARTIAL",
+      "scope": "pure balanced schedule and fail-closed A/A/AB evidence model implemented, actual Plan R/V collector and bounded export pending; no physical measurements"
+    }
   },
   "unlistedItems": "NOT_STARTED",
   "totalItems": 37

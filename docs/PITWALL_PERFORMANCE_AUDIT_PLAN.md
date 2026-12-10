@@ -7144,3 +7144,7 @@ Local host regression: 618/618 passed; focused fixture/receipt contract and shel
 ### A2-00/01 — post-rename audit and immutable control
 
 See GrandVisor Plan A2 post-rename reconciliation; 1,348 paths compared, no blanket manual audit claim. A2-01 pins green Build 1174 app/test/bundle identities plus all 11 marked fixture cells and the separate historical 1166 reference in grandvisor-control-1174.json. The downloaded app's SHA matches the sealed publication report. New host validator rejects mismatched APK, missing coverage/relayout devices and inconsistent independent reuse lineage. Physical control collection remains pending; no A2 optimization promoted.
+
+### A2-02 first coding checkpoint — controlled qualification model
+
+Read current Plan R qualification, frame accumulator, Plan V config and result comparator boundaries. Added separate pure PlanA2Qualification model: balanced seeded AB/BA order, identical APK required for observer A/A, exact paired scope/identity, matched thermal/network/observer, actual visible-picture witness and metrics. Missing/duplicate/failed/unordered arms remain explicitly unqualified. Small-N A/A reports worst absolute paired deltas, not invented percentiles. Two local real Kotlin/JUnit tests PASS. This is the deterministic model only; Plan R/V collection and bounded export integration, repeat calibration, and physical measurement are still pending. No production candidate activated.
