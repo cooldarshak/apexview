@@ -228,10 +228,12 @@ class PlanVPhoneApkTest(unittest.TestCase):
         job = (root / v.ci.WORKFLOW).read_text().split("\n  plan_v_phone:\n", 1)[1]
         sdk = re.search(r"\bcompileSdk\s*=\s*(\d+)\b", (root / "app/build.gradle.kts").read_text()).group(1)
         self.assertIn(f'sdkmanager "platforms;android-{sdk}"', job)
-        self.assertIn("sdkmanager --list | grep -E", job)
+        self.assertIn(f'sdkmanager "platforms;android-{sdk}.0"',job)
+        self.assertIn('platforms="$(sdkmanager --list)"',job)
+        self.assertIn('grep -E',job)
         self.assertIn(":app:checkDebugAarMetadata", job)
         self.assertLess(job.index(":app:checkDebugAarMetadata"),
-                        job.index(f'test -s "$sdk/platforms/android-{sdk}/android.jar"'))
+                        job.index(f'test -s "$sdk/platforms/android-{sdk}.0/android.jar" || test -s "$sdk/platforms/android-{sdk}/android.jar"'))
         self.assertIn('test -x "$sdk/build-tools/35.0.0/apksigner"', job)
 
     def test_candidate_runner_timing_is_sealed_before_upload_with_narrow_scope(self):
