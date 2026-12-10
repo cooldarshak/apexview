@@ -19,10 +19,10 @@ internal object ArchiveDashSegmentSelector {
             // One scan validates every adjusted start, even for an unordered
             // playlist. An overflow is not a valid unordered fallback.
             var sorted=true
-            var previous:Long?=null
+            var previous=0L
             for(i in starts.indices){
                 val next=try{start(i)}catch(_:ArithmeticException){return@lazy -1}
-                if(previous!=null&&next<previous)sorted=false
+                if(i>0&&next<previous)sorted=false
                 previous=next
             }
             if(sorted)1 else 0
