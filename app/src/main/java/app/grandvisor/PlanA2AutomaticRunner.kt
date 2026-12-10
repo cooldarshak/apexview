@@ -153,10 +153,16 @@ internal object PlanA2AutomaticRunner {
         return !budgetExhausted
     }
 
-    private fun activation(row:JSONObject,factor:PlanA2AutomaticSchedule.Factor,candidate:Boolean):String {
+    internal fun activation(row:JSONObject,factor:PlanA2AutomaticSchedule.Factor,candidate:Boolean):String {
         val evidence=row.optJSONObject("nativeActivation")?:return "NOT_OBSERVED"
         val counts=evidence.optJSONObject("counts")?:return "NOT_OBSERVED"
         fun any(vararg keys:String)=keys.any{counts.optLong(it)>0}
+        // A late experimental event in an ostensibly disabled arm is
+        // contamination, not a clean control. Zero counters alone do not
+        // prove all native work retired; these are process event receipts.
+        val expectNoNative = !candidate || factor.overlayOnly
+        if(expectNoNative && counts.keys().asSequence().any{counts.optLong(it)>0})
+            return "UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM"
         if(factor.rendererPair!=null)return if(row.optBoolean("rendererVerified"))"RENDERER_WINDOW_VERIFIED" else "UNVERIFIED_RENDERER"
         if(factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL)return if(row.has("overlayWork"))"OBSERVER_WINDOW_RECORDED" else "UNVERIFIED_OBSERVER"
         if(!candidate)return "CONTROL_REQUEST_ONLY"
@@ -183,7 +189,8 @@ internal object PlanA2AutomaticRunner {
 
     /** Conservative pair report: an observed event is not owner-level
      * activation, and unmatched routes/renditions never receive a score. */
-    fun comparisons(rows:JSONArray,pairs:List<PlanA2AutomaticSchedule.Pairing>):JSONArray {
+    fun comparisons(rows:JSONArray,pairs:List<PlanA2AutomaticSchedule.Pairing>,
+                    networkStable:Boolean,identityVerified:Boolean):JSONArray {
         val all=(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}
         fun scope(row:JSONObject):String?{
             if(row.optString("result")!="OBSERVED"||row.optString("geometryVerdict")!="PASS")return null
@@ -226,11 +233,18 @@ internal object PlanA2AutomaticRunner {
             val b=all.singleOrNull{it.optString("cell")==pair.armId(true)}
             val aScope=a?.let(::scope);val bScope=b?.let(::scope)
             val proof=b?.optString("activationEvidence")
-            val qualified=proof in listOf("ACTUAL_PROCESS_EVENT_OBSERVED","RENDERER_WINDOW_VERIFIED","OBSERVER_WINDOW_RECORDED") &&
-                (pair.factor.rendererPair==null || a?.optString("activationEvidence")=="RENDERER_WINDOW_VERIFIED") &&
+            val controlProof=when{
+                pair.factor.rendererPair!=null->"RENDERER_WINDOW_VERIFIED"
+                pair.factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL->"OBSERVER_WINDOW_RECORDED"
+                else->"CONTROL_REQUEST_ONLY"
+            }
+            val qualified=networkStable && identityVerified &&
+                proof in listOf("ACTUAL_PROCESS_EVENT_OBSERVED","RENDERER_WINDOW_VERIFIED","OBSERVER_WINDOW_RECORDED") &&
+                a?.optString("activationEvidence")==controlProof &&
                 aScope!=null && aScope==bScope && a!!.optLong("cpuMs",-1)>=0 && b!!.optLong("cpuMs",-1)>=0
             output.put(JSONObject().put("pair",pair.id).put("status",if(qualified)"MATCHED_SCREENING_ONLY" else "UNVERIFIED_OR_INCOMPLETE")
-                .put("candidateActivation",proof?:JSONObject.NULL)
+                .put("candidateActivation",proof?:JSONObject.NULL).put("controlActivation",a?.optString("activationEvidence")?:JSONObject.NULL)
+                .put("networkRouteStable",networkStable).put("artifactIdentityVerified",identityVerified)
                 .put("cpuPercentagePointDelta",if(qualified)b!!.optLong("cpuMs")*100.0/b.optLong("durationMs")-
                     a!!.optLong("cpuMs")*100.0/a.optLong("durationMs") else JSONObject.NULL)
                 .put("physicalAcceptance","UNVERIFIED"))

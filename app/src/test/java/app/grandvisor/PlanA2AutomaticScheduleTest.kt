@@ -49,6 +49,17 @@ class PlanA2AutomaticScheduleTest {
         }
     }
 
+    @Test fun actualLateNativeEventContaminatesDisabledControl() {
+        val factor=PlanA2AutomaticSchedule.Factor.MAP_POSE
+        fun receipt(draws:Int,failures:Int)=JSONObject().put("nativeActivation",JSONObject().put("counts",
+            JSONObject().put("MAP_NATIVE_DRAW",draws).put("MAP_FALLBACK",failures)))
+        assertEquals("CONTROL_REQUEST_ONLY",PlanA2AutomaticRunner.activation(receipt(0,0),factor,false))
+        assertEquals("UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM",PlanA2AutomaticRunner.activation(receipt(1,0),factor,false))
+        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(receipt(1,0),factor,true))
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(receipt(1,1),factor,true))
+        assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(receipt(0,0),factor,true))
+    }
+
     @Test fun missingOrUnmatchedRowsNeverYieldAnEffect() {
         val pair=PlanA2AutomaticSchedule.Pairing(PlanA2AutomaticSchedule.Factor.MAP_POSE,1,false)
         fun row(candidate:Boolean,display:Int=0,proof:String=if(candidate)"ACTUAL_PROCESS_EVENT_OBSERVED" else "CONTROL_REQUEST_ONLY"):JSONObject{
@@ -63,10 +74,14 @@ class PlanA2AutomaticScheduleTest {
                 .put("start",state).put("end",state).put("samples",JSONArray().put(state))
                 .put("systemSamples",JSONArray().put(sample))
         }
-        fun compare(vararg rows:JSONObject)=PlanA2AutomaticRunner.comparisons(JSONArray(rows.toList()),listOf(pair)).getJSONObject(0)
+        fun compare(vararg rows:JSONObject,networkStable:Boolean=true,identityVerified:Boolean=true)=
+            PlanA2AutomaticRunner.comparisons(JSONArray(rows.toList()),listOf(pair),networkStable,identityVerified).getJSONObject(0)
         assertTrue(compare(row(false)).isNull("cpuPercentagePointDelta"))
         assertTrue(compare(row(false),row(true,display=1)).isNull("cpuPercentagePointDelta"))
         assertTrue(compare(row(false),row(true,proof="REQUEST_RETAINED_NOT_ACTIVATION_PROOF")).isNull("cpuPercentagePointDelta"))
+        assertTrue(compare(row(false,proof="UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM"),row(true)).isNull("cpuPercentagePointDelta"))
+        assertTrue(compare(row(false),row(true),networkStable=false).isNull("cpuPercentagePointDelta"))
+        assertTrue(compare(row(false),row(true),identityVerified=false).isNull("cpuPercentagePointDelta"))
         assertEquals(-50.0,compare(row(false),row(true)).getDouble("cpuPercentagePointDelta"),0.001)
         assertEquals("UNVERIFIED",compare(row(false),row(true)).getString("physicalAcceptance"))
     }

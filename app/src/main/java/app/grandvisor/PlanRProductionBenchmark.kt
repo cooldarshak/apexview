@@ -1045,23 +1045,7 @@ internal object PlanRProductionBenchmark {
             .put("originalTransientFlags",originalA2Flags.json())
             .put("excluded",JSONArray().also{out->PlanA2AutomaticSchedule.excluded.forEach{(name,reason)->
                 out.put(JSONObject().put("factor",name).put("result","NOT_RUN").put("reason",reason))}})
-        val observerApkSha=if(overlay?.observerFeeds!=null||rendererExperiment)withContext(Dispatchers.IO){
-            if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
-                val digest=java.security.MessageDigest.getInstance("SHA-256")
-                java.io.File(context.applicationInfo.sourceDir).inputStream().use{input->
-                    val buffer=ByteArray(64*1024)
-                    while(true){
-                        coroutineContext.ensureActive()
-                        val count=input.read(buffer)
-                        if(count<0)break
-                        digest.update(buffer,0,count)
-                    }
-                }
-                digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
-            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
-            catch(_:Exception){null}
-        }else null
-        if(overlay?.observerFeeds!=null||rendererExperiment)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
+        var observerApkSha:String?=null
         val trial=PlanRProduction.select(if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD)
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
         val startingNetwork=if(progressive||deviceWindows||overlay!=null||picker||a2)PlanSProgressiveNetwork.observe(context)else null
@@ -1410,6 +1394,24 @@ internal object PlanRProductionBenchmark {
         try{
             checkNotNull(contentId);checkNotNull(originalChannel)
             guard()
+            observerApkSha=if(overlay?.observerFeeds!=null||rendererExperiment)withContext(Dispatchers.IO){
+                if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
+                    val digest=java.security.MessageDigest.getInstance("SHA-256")
+                    java.io.File(context.applicationInfo.sourceDir).inputStream().use{input->
+                        val buffer=ByteArray(64*1024)
+                        while(true){
+                            coroutineContext.ensureActive()
+                            val count=input.read(buffer)
+                            if(count<0)break
+                            digest.update(buffer,0,count)
+                        }
+                    }
+                    digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+                }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+                catch(_:Exception){null}
+            }else null
+            if(overlay?.observerFeeds!=null||rendererExperiment)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
+            guard()
             val catalog=if(a2)kotlinx.coroutines.withTimeout(60_000L){app.planRScenarioChannels(contentId)}
                 else app.planRScenarioChannels(contentId)
             guard()
@@ -1520,10 +1522,16 @@ internal object PlanRProductionBenchmark {
                         .put("factor",pair.factor.name).put("candidate",candidate).put("feeds",pair.count)
                         .put("result","NOT_RUN").put("reason",result))
                 }
+                val endingNetwork=PlanSProgressiveNetwork.observe(context)
+                val networkStable=startingNetwork?.validated==true && startingNetwork==endingNetwork &&
+                    DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
+                val identityVerified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true &&
+                    BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))
                 report.put("physicalAcceptance","UNVERIFIED").put("promotion","NONE")
-                    .put("networkAtEnd",PlanSProgressiveNetwork.observe(context).json())
+                    .put("networkAtEnd",endingNetwork.json()).put("networkRouteStable",networkStable)
+                    .put("artifactIdentityVerified",identityVerified)
                     .put("scheduledArms",a2Pairs.size*2).put("attemptedArms",reported.size)
-                    .put("comparisons",PlanA2AutomaticRunner.comparisons(rows,a2Pairs))
+                    .put("comparisons",PlanA2AutomaticRunner.comparisons(rows,a2Pairs,networkStable,identityVerified))
                     .put("observedArms",(0 until rows.length()).count{rows.optJSONObject(it)?.optString("result")=="OBSERVED"})
             }
             if(rendererExperiment){
