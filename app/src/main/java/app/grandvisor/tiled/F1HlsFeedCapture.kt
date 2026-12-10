@@ -75,7 +75,6 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     private fun publishFiniteMetadata(warmup: Boolean = false): Boolean {
         val reuse=finiteReuse?:return false
         var stored = false
-        val now=android.os.SystemClock.elapsedRealtime()
         synchronized(pendingFiniteMetadata){
             pendingFiniteMetadata.forEach{(key,pending)->
                 try {
@@ -86,8 +85,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         }
         initializations.values.forEach{init->
             if(init.report.tracks.isNotEmpty() && init.report.tracks.none{it.encrypted} &&
-                reuse.rememberInit(FiniteArchiveMetadataReuse.InitKey(init.uri.toString(),init.offset,init.length),
-                    init.bytes,init.reuseExpiresMs-now,warmup,init.reuseNetworkScope)) stored = true
+                reuse.rememberInitUntil(FiniteArchiveMetadataReuse.InitKey(init.uri.toString(),init.offset,init.length),
+                    init.bytes,init.reuseExpiresMs,warmup,init.reuseNetworkScope)) stored = true
         }
         return stored
     }
@@ -1316,8 +1315,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             reader.read(uri,initCap,map.byteRangeOffset,map.byteRangeLength,
                 speculative=speculativeMetadata,cacheMetadata=finiteReuse!=null&&playlist.hasEndTag)
         }else null
-        val expiresAt = response?.takeIf { it.uri == uri && it.metadataTtlMs > 0 }
-            ?.let { android.os.SystemClock.elapsedRealtime() + it.metadataTtlMs } ?: 0L
+        // Preserve the original server freshness deadline through parsing
+        // and sidecar/video preparation. Never recreate a fresh relative TTL.
+        val expiresAt = response?.takeIf { it.uri == uri }?.metadataExpiresAtMs ?: 0L
         val bytes=reused?:requireNotNull(response).bytes
         try {
             val report = CmafBoxInspector.inspect(bytes)

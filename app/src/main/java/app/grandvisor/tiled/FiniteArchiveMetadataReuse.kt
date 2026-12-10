@@ -158,6 +158,8 @@ internal class FiniteArchiveMetadataReuse(
             owner.initializationHit(epoch,key,speculative,networkScope,expectedReceipt)
         fun rememberInit(key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean=false,networkScope:Any?=null)=
             owner.rememberInit(epoch,key,bytes,ttl,warmup,receipt=warmReceipt,networkScope=networkScope)
+        fun rememberInitUntil(key:InitKey,bytes:ByteArray,expiresAtMs:Long,warmup:Boolean=false,networkScope:Any?=null)=
+            owner.rememberInit(epoch,key,bytes,0,warmup,receipt=warmReceipt,networkScope=networkScope,expiresAtMs=expiresAtMs)
         fun directInitProof(key:InitKey, inspect:(ByteArray)->DirectInitProof?): DirectInitProof? =
             owner.directInitProof(epoch,key,inspect)
         fun rememberDirectInit(key:InitKey,bytes:ByteArray,ttl:Long,proof:DirectInitProof): Boolean =
@@ -376,13 +378,15 @@ internal class FiniteArchiveMetadataReuse(
         return true
     }
     @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean,proof:DirectInitProof?=null,
-            receipt:WarmReceipt?=null,networkScope:Any?=null): Boolean {
-        if(epoch!=generation||ttl<=0||bytes.size !in 1..64*1024)return false
+            receipt:WarmReceipt?=null,networkScope:Any?=null,expiresAtMs:Long?=null): Boolean {
+        if(epoch!=generation||(expiresAtMs==null&&ttl<=0)||bytes.size !in 1..64*1024)return false
         // Fail closed even if protection metadata was outside the parsed track.
         if((0..bytes.size-4).any{i->bytes[i]==112.toByte()&&bytes[i+1]==115.toByte()&&
             bytes[i+2]==115.toByte()&&bytes[i+3]==104.toByte()})return false
         prune()
-        val expires=nowMs()+ttl.coerceAtMost(MAX_TTL)
+        val now=nowMs()
+        val expires=if(expiresAtMs!=null)minOf(expiresAtMs,now+MAX_TTL)else now+ttl.coerceAtMost(MAX_TTL)
+        if(expires<=now)return false
         inits.put(key,InitEntry(bytes.copyOf(),expires,warmup,proof,
             receipt.takeIf{warmup},networkScope))?.let{
             if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)

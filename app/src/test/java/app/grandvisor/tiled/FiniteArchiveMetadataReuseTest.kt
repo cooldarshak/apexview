@@ -105,6 +105,30 @@ class FiniteArchiveMetadataReuseTest{
         assertNotNull(scope.initialization(keys[1]))
     }
 
+    @Test fun delayedInitPublicationRetainsAbsoluteDeadlineAndNeverRevivesExpiredEntry(){
+        var now=100L
+        val cache=FiniteArchiveMetadataReuse{now}
+        val scope=cache.scope("ua","token","entitlement")
+        val key=FiniteArchiveMetadataReuse.InitKey("fixture",0,3)
+        val raw=byteArrayOf(1,2,3)
+        // Response originally expires at 150; parse/sidecar work delays publication.
+        now=140L
+        assertTrue(scope.rememberInitUntil(key,raw,150L))
+        now=149L
+        assertArrayEquals(raw,scope.initialization(key))
+        now=150L
+        assertNull(scope.initialization(key))
+        assertFalse(scope.rememberInitUntil(key,raw,150L))
+        assertFalse(scope.rememberInitUntil(key,raw,0L))
+        assertNull(scope.initialization(key))
+        // Pruning and insertion themselves may cross the original deadline.
+        var first=true
+        val crossing=FiniteArchiveMetadataReuse{if(first){first=false;149L}else 151L}
+        val crossingScope=crossing.scope("ua","token","entitlement")
+        assertFalse(crossingScope.rememberInitUntil(key,raw,150L))
+        assertNull(crossingScope.initialization(key))
+    }
+
     @Test fun exactAuthenticationGenerationAndExpiry(){
         var now=1000L
         val cache=FiniteArchiveMetadataReuse{now}
