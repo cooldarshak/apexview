@@ -122,8 +122,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("PACKAGED_AND_REPARSED_IDR_NOT_PLAYBACK",stream)
         self.assertIn("NativeProgressiveDownload.finishOwned(owned,incremental)",stream)
         reader = contents(base + "CmafHttpReader.kt")
-        self.assertIn("progressive?.declaredBuffer(candidate,false)",reader)
-        self.assertIn("progressive?.declaredBuffer(exact,",reader)
+        self.assertIn("declare(candidate,false)",reader)
+        self.assertIn("declare(exact,",reader)
+        declaration=reader.split("fun declare(",1)[1].split("fun offerProtected(",1)[0]
+        self.assertLess(declaration.index("progressiveBorrow=bytes"),declaration.index("progressive.declaredBuffer(bytes,exact)"))
 
     def test_screenshot_production_composition_api_has_no_reference_callback(self):
         base = "app/src/main/java/app/grandvisor/tiled/"
@@ -1563,7 +1565,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("val parts = accept(entry.prefix, i.tail)",plan)
         self.assertIn("pending.values.forEach{it.fill(0)}",plan)
         reader=contents(prefix+"CmafHttpReader.kt")
-        self.assertIn("protectedPrefix?.invoke(exact,readAt)",reader)
+        self.assertIn("offerProtected(exact,readAt)",reader)
+        protected_offer=reader.split("fun offerProtected(",1)[1].split("fun declineProgressive(",1)[0]
+        self.assertLess(protected_offer.index("protectedBorrow=bytes"),protected_offer.index("protectedPrefix.invoke(bytes,committed)"))
         for name in ("F1DashFeedCapture.kt","F1HlsFeedCapture.kt"):
             self.assertIn("tx.prefix(",contents(prefix+name))
         benchmark=contents("app/src/main/java/app/grandvisor/PlanRProductionBenchmark.kt")
@@ -1572,10 +1576,17 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("for((key,label) in evidence)if(steady(key)>0L)return if(startupFallbacks>0L)",qualification)
         self.assertIn('{key->steadyDelta.optLong(key)}, {key->startupNetwork.optLong(key)}',benchmark)
         self.assertIn("(protectedPrefix!=null||progressive!=null&&validateClearFraming)",reader)
-        self.assertIn("progressive?.declaredBuffer(candidate,false)",reader)
+        self.assertIn("declare(candidate,false)",reader)
         self.assertIn("progressive?.read(candidate,total,count,readAt)",reader)
-        self.assertIn("provisionalTransferred=true",reader)
-        self.assertLess(reader.index("if(!provisionalTransferred)progressive?.decline()"),reader.index("active?.let(::release)"))
+        self.assertIn("return response(source.uri?:uri,candidate,provisionalCopyBytes",reader)
+        decline=reader.split("fun declineProgressive(",1)[1].split("fun free(",1)[0]
+        self.assertLess(decline.index("declineAttempted=true"),decline.index("progressive.decline()"))
+        self.assertLess(decline.index("progressive.decline()"),decline.index("progressiveBorrow=null"))
+        cleanup=reader.split("var cleanupFailure:Throwable?",1)[1]
+        self.assertLess(cleanup.index("cleanup(::declineProgressive)"),cleanup.index("cleanup{free(bytes)}"))
+        self.assertIn("if(result==null||progressiveBorrow!==result)",cleanup)
+        self.assertIn("if(bytes===result)continue",cleanup)
+        self.assertIn("if(bytes===progressiveBorrow||bytes===protectedBorrow)",reader)
 
     def test_plan_r_early_protected_feed_preparation_is_transactional(self):
         prefix="app/src/main/java/app/grandvisor/tiled/"
@@ -2274,8 +2285,16 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("ByteArrayOutputStream(", dash)
         self.assertIn("val size = source.open(spec)", reader)
         self.assertIn("source.read(probe, 0, 1)", reader)
-        self.assertIn("release(exact)", reader)
-        self.assertIn("fun release(bytes:ByteArray) { bytes.fill(0); charge?.remove(bytes.size) }",reader)
+        self.assertIn("val exact = allocate(expectedSize.toInt())", reader)
+        allocation=reader.split("fun allocate(",1)[1].split("fun declare(",1)[0]
+        self.assertLess(allocation.index("charge?.add(size)"),allocation.index("ByteArray(size).also { check(owned.add(it)) }"))
+        free=reader.split("fun free(",1)[1].split("fun release(",1)[0]
+        self.assertIn("if(bytes===progressiveBorrow||bytes===protectedBorrow)",free)
+        self.assertIn("MediaMemoryAccounting.process.record(bytes,kind,bytes.size.toLong())",free)
+        self.assertIn("else{\n                bytes.fill(0)\n                charge?.remove(bytes.size)",free)
+        self.assertIn("catch(failure:Throwable)",reader)
+        self.assertIn("cleanup{free(bytes)}",reader)
+        self.assertIn("runCatching { source.close() }",reader)
         self.assertIn("compositionBandwidthMeter.addEventListener(", app)
         self.assertIn("compositionBandwidthMeter.removeEventListener(compositionBandwidthListener)", app)
         self.assertIn("compositionBandwidthEvidence.current(compositionConnectivity?.activeNetwork)", app)
