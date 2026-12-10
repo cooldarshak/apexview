@@ -410,7 +410,10 @@ internal class BoundedArchiveFragmentCache(
  * queued producers immediately; active producers retain their normal cancellation
  * and ownership checks. No network or composition work executes under this lock.
  */
-internal class ArchiveWorkAdmission(private val maxWaiters: Int) : AutoCloseable {
+internal class ArchiveWorkAdmission(
+    private val maxWaiters: Int,
+    private val nativeLane:ArchiveLaneCandidate?=if(ArchiveLaneCandidate.enabled)ArchiveLaneCandidate(maxWaiters)else null,
+) : AutoCloseable {
     init { require(maxWaiters >= 0) }
     private val lock = java.util.concurrent.locks.ReentrantLock(true)
     private val changed = lock.newCondition()
@@ -428,43 +431,69 @@ internal class ArchiveWorkAdmission(private val maxWaiters: Int) : AutoCloseable
 
     fun <T> run(timeoutNs: Long, work: () -> T): T {
         require(timeoutNs >= 0)
+        var nativeTicket=0L
         lock.lockInterruptibly()
         try {
             if (closed) throw IOException("Archive work admission closed")
             if(timeoutNs==0L)throw ArchiveVodMediaException("Archive work admission timed out",retryable=true)
-            if (busy || waiting.isNotEmpty()) {
-                if (waiting.size >= maxWaiters) throw ArchiveVodMediaException(
-                    "Archive work admission queue full", retryable = true)
+            val expected=if(busy||waiting.isNotEmpty()){
+                if(waiting.size>=maxWaiters)ArchiveLaneCandidate.FULL else ArchiveLaneCandidate.QUEUED
+            }else ArchiveLaneCandidate.ACTIVE
+            nativeTicket=nativeLane?.ticket()?:0L
+            val admission=nativeLane?.decide(ArchiveLaneCandidate.ENTER,nativeTicket,expected)?:expected
+            if(admission==ArchiveLaneCandidate.FULL)throw ArchiveVodMediaException(
+                "Archive work admission queue full",retryable=true)
+            if(admission==ArchiveLaneCandidate.QUEUED){
                 val ticket = Any()
                 waiting.addLast(ticket)
+                var claimed=false
                 try {
                     var remaining = timeoutNs
-                    while (!closed && (busy || waiting.peekFirst() !== ticket)) {
-                        if (remaining <= 0L) throw ArchiveVodMediaException(
-                            "Archive work admission timed out", retryable = true)
-                        remaining = changed.awaitNanos(remaining)
+                    while(true){
+                        val eligible=when{
+                            closed->ArchiveLaneCandidate.CLOSED
+                            busy||waiting.peekFirst()!==ticket->ArchiveLaneCandidate.WAIT
+                            else->ArchiveLaneCandidate.READY
+                        }
+                        val actual=nativeLane?.decide(ArchiveLaneCandidate.POLL,nativeTicket,eligible)?:eligible
+                        if(actual==ArchiveLaneCandidate.CLOSED)throw IOException("Archive work admission closed")
+                        if(remaining<=0L)throw ArchiveVodMediaException(
+                            "Archive work admission timed out",retryable=true)
+                        if(actual==ArchiveLaneCandidate.READY)break
+                        remaining=changed.awaitNanos(remaining)
                     }
-                    if (closed) throw IOException("Archive work admission closed")
-                    if (remaining <= 0L) throw ArchiveVodMediaException(
-                        "Archive work admission timed out", retryable = true)
+                    val granted=nativeLane?.decide(ArchiveLaneCandidate.CLAIM,nativeTicket,ArchiveLaneCandidate.ACTIVE)
+                        ?:ArchiveLaneCandidate.ACTIVE
+                    check(granted==ArchiveLaneCandidate.ACTIVE)
+                    claimed=true
                 } finally {
+                    if(!claimed)nativeLane?.decide(ArchiveLaneCandidate.CANCEL,nativeTicket,ArchiveLaneCandidate.OK)
                     check(waiting.remove(ticket))
-                    // A canceled/timed-out first waiter releases its successor.
                     changed.signalAll()
+                    if(closed&&!busy&&waiting.isEmpty())nativeLane?.retire()
                 }
             }
-            if (closed) throw IOException("Archive work admission closed")
             busy = true
         } finally { lock.unlock() }
         try { return work() } finally {
             lock.lock()
-            try { busy = false; changed.signalAll() } finally { lock.unlock() }
+            try {
+                nativeLane?.decide(ArchiveLaneCandidate.RELEASE,nativeTicket,ArchiveLaneCandidate.OK)
+                busy = false
+                changed.signalAll()
+                if(closed&&waiting.isEmpty())nativeLane?.retire()
+            } finally { lock.unlock() }
         }
     }
 
     override fun close() {
         lock.lock()
-        try { closed = true; changed.signalAll() } finally { lock.unlock() }
+        try {
+            if(!closed)nativeLane?.decide(ArchiveLaneCandidate.CLOSE,0,ArchiveLaneCandidate.OK)
+            closed = true
+            changed.signalAll()
+            if(!busy&&waiting.isEmpty())nativeLane?.retire()
+        } finally { lock.unlock() }
     }
 }
 

@@ -131,7 +131,7 @@ internal object PlanVTransportComparison {
         app.settings.clearSceneSurfaceExperiment,app.settings.independentTextureLatch,
         app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
         app.settings.thermalPlaybackAdaptation,app.settings.planJSelection.canonicalized().id,
-        app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,
+        app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,app.rustArchiveLaneCandidateEnabled,
         app.settings.descriptorOnlyClearTrial,app.playbackSpeed
     ).joinToString("|")
     private fun route(app: AppState): String? {

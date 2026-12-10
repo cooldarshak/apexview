@@ -140,22 +140,26 @@ class AppState(
         private set
     var rustArchiveCacheCandidateEnabled by mutableStateOf(false)
         private set
+    var rustArchiveLaneCandidateEnabled by mutableStateOf(false)
+        private set
     fun updateRustArchiveSchedulerShadow(value:Boolean) {
         val enabled=value&&DiagnosticLogs.recording
         rustArchiveSchedulerShadowEnabled=enabled
         app.grandvisor.tiled.ArchiveSchedulerShadow.enabled=enabled
-        if(!enabled){
-            rustArchiveCacheCandidateEnabled=false
-            app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=false
-            finiteArchiveMetadataReuse.retireIndexObservation()
-        }
+        if(!enabled&&!rustArchiveCacheCandidateEnabled)finiteArchiveMetadataReuse.retireIndexObservation()
     }
 
     fun updateRustArchiveCacheCandidate(value:Boolean) {
         val enabled=value&&DiagnosticLogs.recording
-        if(enabled&&!rustArchiveSchedulerShadowEnabled)updateRustArchiveSchedulerShadow(true)
         rustArchiveCacheCandidateEnabled=enabled
         app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=enabled
+        if(!enabled&&!rustArchiveSchedulerShadowEnabled)finiteArchiveMetadataReuse.retireIndexObservation()
+    }
+
+    fun updateRustArchiveLaneCandidate(value:Boolean) {
+        val enabled=value&&DiagnosticLogs.recording
+        rustArchiveLaneCandidateEnabled=enabled
+        app.grandvisor.tiled.ArchiveLaneCandidate.enabled=enabled
     }
 
     /** Independent shadow and guarded native scalar candidate. Both are
@@ -2969,6 +2973,8 @@ class AppState(
         cleanup.run { updateRustMapPose(false) }
         cleanup.run { updateRustSelectionShadow(false) }
         cleanup.run { updateRustArchiveSchedulerShadow(false) }
+        cleanup.run { updateRustArchiveCacheCandidate(false) }
+        cleanup.run { updateRustArchiveLaneCandidate(false) }
         cleanup.run { invalidateCatalogue() }
         cleanup.run { flushWatchPreferences(retire=true) }
         cleanup.run { playbackWork.cancelOffer() }
