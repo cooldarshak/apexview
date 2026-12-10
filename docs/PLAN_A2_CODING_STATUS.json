@@ -38,7 +38,7 @@
     },
     "A2-08": {
       "coding": "PARTIAL",
-      "scope": "Async fresh silent exact-owner descriptor restoration for selection/mode/failure/rolling/Cast, Cast route cancellation and descriptor cleanup fencing; shared actual timeline listener awaiter with partial-registration cleanup and final ownership check, actual Media3 timeline fault fixture execution pending; physical restoration qualification separate"
+      "scope": "Async exact descriptor restoration across selection, mode, renderer/failure and rolling/Cast, route cancellation and cleanup; actual Media3 event-channel timeline gate (local previous snapshotFlow-only fixture failed, diagnosed and fixed); rerun pending; physical route qualification separate"
     },
     "A2-09": {
       "coding": "PARTIAL",
@@ -98,7 +98,7 @@
     },
     "A2-23": {
       "coding": "PARTIAL",
-      "scope": "isolated existing GLES/HWUI reference, atlas-only, then instancing-only custom vectors with exact single-feature assertions and renderer activation scope; automated pair collector and physical pixels/CPU/packing evidence pending"
+      "scope": "Three isolated GLES/HWUI reference/atlas/instancing vectors, actual independent six-window pair collectors with exact runtime feature evidence, transient renderer state restores without saving experiment, rejects fallback/scope/identity; new regression/physical pixel and CPU qualification pending"
     },
     "A2-24": {
       "coding": "IMPLEMENTED",

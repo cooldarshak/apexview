@@ -40,6 +40,31 @@ class PlanVOverlayComparisonTest {
         rows.getJSONObject(0).put("thermal",2)
         assertTrue(result().isNull("internalObserverMaxAbsCpuPercentagePoints"))
     }
+    @Test fun rendererPairsChangeExactlyOneFeatureAndRejectMissingActivation() {
+        for(pair in A2RendererPair.entries){
+            val config=PlanVOverlayConfig(rendererFeeds=4,rendererPair=pair)
+            val entries=PlanVOverlayComparison.schedule(config,original,21)
+            assertEquals(6,entries.size);assertEquals(6,entries.map{it.id}.distinct().size)
+            for(block in 0..2)assertEquals(setOf(pair.reference,pair.candidate),entries.filter{it.block==block}.map{it.rendererArm}.toSet())
+            val rows=JSONArray()
+            for(entry in entries){
+                val arm=requireNotNull(entry.rendererArm)
+                val vector=PlanJProfileRegistry.atlasQualification[arm].second
+                val status="ACTIVATED · map GLES swap_observed atlas=${vector.atlas} instancing=${vector.instancing} damage=false"
+                assertTrue(PlanVOverlayComparison.rendererQualified(status,arm))
+                rows.put(JSONObject().put("cell",entry.id).put("qualification","QUALIFIED_INTERNAL")
+                    .put("feeds",4).put("map",true).put("tower",true).put("routeEvidence","same")
+                    .put("displayEvidence","same60").put("thermal",1).put("playbackSpeed",1.0)
+                    .put("targetMeasurementStartMs",20_000).put("requestedWindowMs",120_000).put("detailedObserver",false)
+                    .put("rendererArm",entry.rendererArm).put("rendererVerified",true).put("rendererStart",status).put("rendererEnd",status)
+                    .put("cpuPercentOneCore",110.0+arm))
+            }
+            fun result()=PlanVOverlayComparison.rendererEffects(rows,entries,config,true,true).getJSONArray("pairs")
+            assertTrue((0..2).all{result().getJSONObject(it).optString("status")=="MATCHED_INTERNAL_ONLY"})
+            rows.getJSONObject(0).put("rendererEnd","FALLBACK_OR_INCONCLUSIVE")
+            assertEquals("RENDERER_NOT_VERIFIED",result().getJSONObject(0).optString("status"))
+        }
+    }
     @Test fun enduranceUsesOnlyRequestedConfiguration(){
         val config=PlanVOverlayConfig(8)
         val cell=PlanVOverlayComparison.schedule(config,original,12).single().cell

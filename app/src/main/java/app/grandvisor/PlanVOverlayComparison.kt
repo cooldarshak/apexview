@@ -5,12 +5,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
+internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2) }
 internal data class PlanVOverlayConfig(val enduranceFeeds:Int?=null,val detailed:Boolean=false,
-                                       val observerFeeds:Int?=null) {
+                                       val observerFeeds:Int?=null,val rendererFeeds:Int?=null,val rendererPair:A2RendererPair?=null) {
     init {
         require(enduranceFeeds==null||enduranceFeeds in PlanRScenarioSchedule.counts)
         require(observerFeeds==null||observerFeeds in PlanRScenarioSchedule.counts)
-        require(enduranceFeeds==null||observerFeeds==null)
+        require(listOfNotNull(enduranceFeeds,observerFeeds,rendererFeeds).size<=1)
+        require((rendererFeeds==null)==(rendererPair==null))
+        require(rendererFeeds==null||rendererFeeds in PlanRScenarioSchedule.counts)
     }
     val windowMs = if(enduranceFeeds==null)120_000L else 600_000L
     val warmupMs = 10_000L
@@ -18,10 +21,16 @@ internal data class PlanVOverlayConfig(val enduranceFeeds:Int?=null,val detailed
 }
 
 internal object PlanVOverlayComparison {
-    data class Entry(val block:Int,val cell:PlanRScenarioSchedule.Cell,val observer:Boolean?=null){
-        val id get()="B${block+1}_${cell.id}"+when(observer){true->"_AA_DETAIL";false->"_AA_LEAN";null->""}
+    data class Entry(val block:Int,val cell:PlanRScenarioSchedule.Cell,val observer:Boolean?=null,val rendererArm:Int?=null){
+        val id get()="B${block+1}_${cell.id}"+(rendererArm?.let{"_A2_RENDER_$it"}?:when(observer){true->"_AA_DETAIL";false->"_AA_LEAN";null->""})
     }
     fun schedule(config:PlanVOverlayConfig, current:PlanRScenarioSchedule.Overlay, seed:Long):List<Entry>{
+        config.rendererFeeds?.let{count->
+            val cell=PlanRScenarioSchedule.Cell(count,current)
+            val comparison=checkNotNull(config.rendererPair)
+            return PlanA2Qualification.schedule(seed,3).map{Entry(it.pair,cell,rendererArm=
+                if(it.arm==PlanA2Qualification.Arm.COMPARISON)comparison.candidate else comparison.reference)}
+        }
         config.observerFeeds?.let{count->
             val cell=PlanRScenarioSchedule.Cell(count,current)
             return PlanA2Qualification.schedule(seed,3).map{Entry(it.pair,cell,it.arm==PlanA2Qualification.Arm.COMPARISON)}
@@ -44,7 +53,8 @@ internal object PlanVOverlayComparison {
                     guard:()->Unit,select:suspend(List<Channel>,String)->Unit,
                     visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,seek:suspend(Long,String)->Unit,
                     observe:suspend(PlanRScenarioSchedule.Cell,JSONObject,Boolean)->String,
-                    publish:suspend(Int,JSONObject)->Unit) {
+                    publish:suspend(Int,JSONObject)->Unit,
+                    renderer:suspend(Entry)->Unit={}) {
         val speed=app.playbackSpeed
         val target=anchor+(speed*config.warmupMs).toLong()
         for ((index,entry) in entries.withIndex()) {
@@ -53,6 +63,7 @@ internal object PlanVOverlayComparison {
             val row=JSONObject().put("cell",entry.id).put("feeds",cell.count).put("block",entry.block)
                 .put("map",cell.overlay.map).put("tower",cell.overlay.tower).put("warmupReplayAnchorMs",anchor)
                 .put("targetMeasurementStartMs",target).put("playbackSpeed",speed).put("detailedObserver",detailed)
+            entry.rendererArm?.let{row.put("rendererArm",it)}
             var result="INCOMPLETE"
             try {
                 guard()
@@ -60,8 +71,14 @@ internal object PlanVOverlayComparison {
                 select(channels.take(cell.count),"SELECT_${entry.id}")
                 val map=if(!cell.overlay.map)MapMode.OFF else if(config.enduranceFeeds==null&&config.observerFeeds==null)MapMode.TRACK else original.second
                 visuals(Triple(original.first,map,cell.overlay.tower),"OVERLAYS_${entry.id}")
+                renderer(entry)
                 seek(anchor,"SEEK_${entry.id}")
+                entry.rendererArm?.let{row.put("rendererStart",app.settings.planJRuntimeStatus)}
                 result=observe(cell,row,detailed)
+                entry.rendererArm?.let{arm->
+                    val end=app.settings.planJRuntimeStatus
+                    row.put("rendererEnd",end).put("rendererVerified",rendererQualified(row.optString("rendererStart"),arm)&&rendererQualified(end,arm))
+                }
                 if(config.enduranceFeeds==1) {
                     val tile=app.tiles.singleOrNull()
                     if(tile!=null) row.put("requestedQuality",app.settings.videoQualityForFeed(tile.feed.sourceStream.profileLabel).name)
@@ -82,7 +99,7 @@ internal object PlanVOverlayComparison {
         val out=JSONObject()
         for(key in listOf("cell","feeds","block","map","tower","result","playbackSpeed","detailedObserver",
             "durationMs","cpuMs","advancedMs","renderedBuffers","uniqueComposedFrameSubmissions","geometryVerdict",
-            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation","threadCpuEvidence"))if(row.has(key))out.put(key,row.get(key))
+            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation","threadCpuEvidence","rendererArm","rendererStart","rendererEnd","rendererVerified"))if(row.has(key))out.put(key,row.get(key))
         fun route(sample:JSONObject):String? {
             val sizes=sample.optJSONObject("sourceRenditions") ?: return null
             if(sizes.length()!=row.optInt("feeds") || sizes.keys().asSequence().any { sizes.isNull(it) })return null
@@ -129,6 +146,7 @@ internal object PlanVOverlayComparison {
             startOffset==null || abs(startOffset)>500 -> "UNMATCHED_REPLAY_START"
             routes.size!=1 || null in routes || display.size!=1 || null in display -> "UNVERIFIED_OUTPUT_OR_RENDITION"
             thermal.size!=1 || thermal.single() !in 0..3 -> "UNMATCHED_THERMAL"
+            row.has("rendererArm")&&!row.optBoolean("rendererVerified") -> "RENDERER_FALLBACK_OR_UNVERIFIED"
             row.optString("geometryVerdict")!="PASS" -> "UNVERIFIED_GEOMETRY"
             row.optBoolean("map") && !mapEvidence || row.optBoolean("tower") && !towerEvidence -> "UNVERIFIED_OVERLAY_WORK"
             else -> "QUALIFIED_INTERNAL"
@@ -191,6 +209,43 @@ internal object PlanVOverlayComparison {
         return JSONObject().put("pairs",results).put("internalObserverMaxAbsCpuPercentagePoints",
             if(deltas.size==3)deltas.maxOf{abs(it)}else JSONObject.NULL)
             .put("sampleScope","INTERNAL_OBSERVER_COST_NOT_PHYSICAL_NOISE_BAND").put("physicalPictureWitness","UNKNOWN")
+    }
+
+    fun rendererQualified(status:String,arm:Int):Boolean {
+        val vector=PlanJProfileRegistry.atlasQualification.getOrNull(arm)?.second?:return false
+        return status.startsWith("ACTIVATED ·")&&status.contains("map GLES swap_observed")&&
+            status.contains(" atlas=${vector.atlas} instancing=${vector.instancing} ")
+    }
+    fun rendererEffects(rows:JSONArray,entries:List<Entry>,config:PlanVOverlayConfig,networkStable:Boolean,identityVerified:Boolean):JSONObject {
+        val pair=checkNotNull(config.rendererPair)
+        require(entries.size==6&&entries.map{it.id}.distinct().size==6&&entries.all{it.rendererArm in listOf(pair.reference,pair.candidate)})
+        val all=(0 until rows.length()).map{rows.getJSONObject(it)}
+        val ordered=all.map{it.optString("cell")}==entries.map{it.id}
+        val scope=listOf("feeds","map","tower","routeEvidence","displayEvidence","thermal","playbackSpeed","targetMeasurementStartMs","requestedWindowMs","detailedObserver")
+        val results=JSONArray()
+        for(block in 0..2){
+            fun arm(n:Int)=all.singleOrNull{it.optString("cell")==entries.singleOrNull{e->e.block==block&&e.rendererArm==n}?.id}
+            val a=arm(pair.reference);val b=arm(pair.candidate)
+            val reason=when{
+                a==null||b==null->"MISSING_OR_DUPLICATE"
+                !ordered->"OUT_OF_ORDER_OR_INCOMPLETE"
+                !networkStable||!identityVerified->"IDENTITY_OR_NETWORK_UNKNOWN"
+                a.optString("qualification")!="QUALIFIED_INTERNAL"||b.optString("qualification")!="QUALIFIED_INTERNAL"->"UNQUALIFIED_WINDOW"
+                a.optInt("rendererArm",-1)!=pair.reference||b.optInt("rendererArm",-1)!=pair.candidate||
+                    !a.optBoolean("rendererVerified")||!b.optBoolean("rendererVerified")||
+                    !rendererQualified(a.optString("rendererStart"),pair.reference)||!rendererQualified(a.optString("rendererEnd"),pair.reference)||
+                    !rendererQualified(b.optString("rendererStart"),pair.candidate)||!rendererQualified(b.optString("rendererEnd"),pair.candidate)->"RENDERER_NOT_VERIFIED"
+                a.optInt("feeds")!=config.rendererFeeds||!a.optBoolean("map")||
+                    a.optBoolean("tower")!=entries.first().cell.overlay.tower||scope.any{!a.has(it)||a.isNull(it)||!b.has(it)||b.isNull(it)||a.optString(it)!=b.optString(it)}->"SCOPE_MISMATCH"
+                !a.optDouble("cpuPercentOneCore",Double.NaN).isFinite()||!b.optDouble("cpuPercentOneCore",Double.NaN).isFinite()->"CPU_UNKNOWN"
+                else->null
+            }
+            val row=JSONObject().put("pair",block).put("status",reason?:"MATCHED_INTERNAL_ONLY")
+            if(reason==null)row.put("cpuPercentagePointDelta",b!!.getDouble("cpuPercentOneCore")-a!!.getDouble("cpuPercentOneCore"))
+            results.put(row)
+        }
+        return JSONObject().put("comparison",pair.name).put("pairs",results).put("physicalPictureWitness","UNKNOWN")
+            .put("scope","SINGLE_RENDERER_FEATURE_INTERNAL_SCREEN_NOT_PROMOTION")
     }
 
     fun effects(rows:JSONArray): JSONArray {

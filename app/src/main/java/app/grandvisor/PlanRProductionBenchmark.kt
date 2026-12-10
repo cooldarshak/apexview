@@ -139,8 +139,9 @@ internal object PlanRProductionBenchmark {
         val reason=when{
             !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
-            overlay?.observerFeeds!=null && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustArchiveSchedulerShadowEnabled||app.settings.descriptorOnlyClearTrial)->
-                "Turn off A2 experimental playback/map/selection options before the same-engine observer comparison"
+            (overlay?.observerFeeds!=null||overlay?.rendererPair!=null) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustArchiveSchedulerShadowEnabled||app.settings.descriptorOnlyClearTrial)->
+                "Turn off other A2 experimental playback/map/selection options before the controlled comparison"
+            overlay?.rendererPair!=null&&app.mapMode!=MapMode.TRACK->"Enable the Track map before comparing renderer features"
             overlay!=null && overlaySpeed==null->"Select 1x or 1.5x for the overlay comparison"
             overlay!=null && app.durationMs<overlay.replayRequiredMs(app.playbackSpeed)->"Choose a longer replay for the selected measurement window"
             !app.playing||app.durationMs<120_000L||app.isLive->"Start a recorded replay"
@@ -985,18 +986,18 @@ internal object PlanRProductionBenchmark {
         val originalChannel=origin?.channel
         val originalPosition=app.castFramePositionMs
         val originalVisual=Triple(app.layoutMode,app.mapMode,app.towerOpen)
-        val configuration=listOf(app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
+        val rendererExperiment=overlaySuite?.rendererPair!=null
+        val rendererOwner=Any()
+        val originalRenderer=app.settings.planJSelection
+        var expectedRenderer=originalRenderer
+        var expectedRendererEpoch=app.settings.planJRequestEpoch
+        fun configurationNow()=listOf(if(rendererExperiment)"A2_RENDERER_PAIR" else app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
-            app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustArchiveSchedulerShadowEnabled,
+            if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustArchiveSchedulerShadowEnabled,
             app.settings.descriptorOnlyClearTrial).joinToString("|")
-        fun configurationNow()=listOf(app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
-            app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
-            app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
-            app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
-            app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustArchiveSchedulerShadowEnabled,
-            app.settings.descriptorOnlyClearTrial).joinToString("|")
+        val configuration=configurationNow()
         val requestedClearSurface=app.settings.clearSceneSurfaceExperiment
         val overlay=overlaySuite
         val picker=pickerSuite
@@ -1011,6 +1012,7 @@ internal object PlanRProductionBenchmark {
         val actions=JSONArray()
         val reported=mutableSetOf<String>()
         val report=JSONObject().put("schema",5).put("kind",when{
+            overlay?.rendererPair!=null->"A2_RENDERER_FEATURE_PAIR"
             overlay?.observerFeeds!=null->"A2_OBSERVER_AA"
             overlay!=null->"MATCHED_OVERLAY_CPU"
             picker->"ORDINARY_PICKER_TIMING"
@@ -1025,7 +1027,7 @@ internal object PlanRProductionBenchmark {
             .put("physicalVisualVerdict","UNVERIFIED")
             .put("physicalGateManifest",PlanAPhysicalGateMatrix.report())
             .put("physicalPresentation","NOT_MEASURED").put("startupPercentileQualified",false)
-        val observerApkSha=if(overlay?.observerFeeds!=null)withContext(Dispatchers.IO){
+        val observerApkSha=if(overlay?.observerFeeds!=null||rendererExperiment)withContext(Dispatchers.IO){
             if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
                 val digest=java.security.MessageDigest.getInstance("SHA-256")
                 java.io.File(context.applicationInfo.sourceDir).inputStream().use{input->
@@ -1041,10 +1043,11 @@ internal object PlanRProductionBenchmark {
             }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
             catch(_:Exception){null}
         }else null
-        if(overlay?.observerFeeds!=null)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
+        if(overlay?.observerFeeds!=null||rendererExperiment)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
         val trial=PlanRProduction.select(if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD)
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
         val startingNetwork=if(progressive||deviceWindows||overlay!=null||picker)PlanSProgressiveNetwork.observe(context)else null
+        val startingNetworkEpoch=DefaultNetworkEpoch.snapshot().generation
         report.put("profile",trial.profile.name)
         if(startingNetwork!=null)report.put("networkAtStart",startingNetwork.json())
         var result="COMPLETE"
@@ -1063,6 +1066,7 @@ internal object PlanRProductionBenchmark {
             if(stopRequested||!view.isShown||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||
                 contentId==null||originalChannel==null||!app.planRScenarioRouteAllowed(contentId)||
                 app.playbackSpeed!=initialSpeed||configurationNow()!=configuration||app.settings.clearSceneSurfaceExperiment!=requestedClearSurface||app.playing!=expectedPlaying||
+                rendererExperiment&&(app.settings.planJSelection!=expectedRenderer||app.settings.planJRequestEpoch!=expectedRendererEpoch)||
                 Triple(app.layoutMode,app.mapMode,app.towerOpen)!=visual||
                 (!ownSeek&&app.benchmarkSeekDispatch!=seekDispatch)||
                 app.tiles.none{it.channel==originalChannel&&it.audible})
@@ -1079,7 +1083,8 @@ internal object PlanRProductionBenchmark {
             val now=SystemClock.elapsedRealtime()
             if(startingNetwork!=null && now>=nextNetworkCheck){
                 nextNetworkCheck=now+1_000L
-                if(!startingNetwork.validated || PlanSProgressiveNetwork.observe(context)!=startingNetwork)
+                if(!startingNetwork.validated || PlanSProgressiveNetwork.observe(context)!=startingNetwork ||
+                    overlay!=null&&DefaultNetworkEpoch.snapshot().generation!=startingNetworkEpoch)
                     throw Stopped("Active network changed; run the suite separately on the new network")
                 if((deviceWindows || overlay!=null) && (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: -1) >=
                     PowerManager.THERMAL_STATUS_CRITICAL) throw Stopped("Device thermal status critical")
@@ -1373,11 +1378,26 @@ internal object PlanRProductionBenchmark {
             await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
             if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,
-                observe={ cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,overlay.windowMs,!detailed) },
+                observe={ cell,row,detailed->
+                    val arm=row.optInt("rendererArm",-1)
+                    if(arm>=0)await("Exact renderer activation was not observed",10_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm)}
+                    if(arm>=0)row.put("rendererStart",app.settings.planJRuntimeStatus)
+                    observeOverlayWithCpu(app,view,context,trial,cell,row,{
+                        guard()
+                        if(arm>=0&&!PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm))throw Stopped("Renderer activation changed during window")
+                    },overlay.windowMs,!detailed)
+                },
                 publish={ index,row->withContext(NonCancellable+Dispatchers.IO){
                     save(context,run,JSONObject().put("kind","OVERLAY_CPU_WINDOW").put("sourceSha",BuildConfig.SOURCE_SHA)
                         .put("run",run).put("device",Build.FINGERPRINT).put("orderSeed",run)
                         .put("apkSha256",observerApkSha?:JSONObject.NULL).put("window",row),"-overlay-${index+1}")
+                }},renderer={entry->entry.rendererArm?.let{arm->
+                    guard()
+                    val vector=PlanJProfileRegistry.atlasQualification[arm].second
+                    val selection=PlanJSelection(if(app.isTv)"J-TV-07" else "J-MOB-07",vector).canonicalized()
+                    check(app.settings.applyDiagnosticPlanJSelection(rendererOwner,selection)){"Renderer trial admission failed"}
+                    expectedRenderer=selection;expectedRendererEpoch=app.settings.planJRequestEpoch
+                    await("Renderer feature did not activate",15_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm)}
                 }})
             else if(picker)PlanVPickerComparison.run(app,::guard,channels,anchor,actions,::seek){ selected,name,input->
                 pickerAction=input
@@ -1417,6 +1437,11 @@ internal object PlanRProductionBenchmark {
             if(pausedByRunner&&!app.playing&&app.tiles.map{it.channel}.toSet()==expected&&
                 Triple(app.layoutMode,app.mapMode,app.towerOpen)==visual&&configurationNow()==configuration)
                 runCatching{app.togglePlay()}
+            if(rendererExperiment){
+                val owned=app.settings.ownsDiagnosticPlanJSelection(rendererOwner)
+                app.settings.endDiagnosticPlanJSelection(rendererOwner)
+                report.put("rendererRestoreRequest",if(owned&&app.settings.planJSelection==originalRenderer)"RESTORED_SAVED_REQUEST_NOT_ACTIVATION_PROOF" else "NOT_OWNED_OR_NOT_STARTED")
+            }
             diagnosticRun?.let{PlanSProgressiveDiagnostics.end(it)}
             PlanRProduction.reset();PlanRMediaTransport.retireHttp3();PlanRMediaTransport.retireNative()
             plannedCells.filter{it.id !in reported}.forEach{
@@ -1428,14 +1453,16 @@ internal object PlanRProductionBenchmark {
                 }
                 report.put("orderSeed",run).put("detailedObserver",if(overlay.observerFeeds==null)overlay.detailed else JSONObject.NULL)
                     .put("windowCounts",PlanVOverlayComparison.windowCounts(rows))
-                    .put("cpuEffects",if(overlay.enduranceFeeds==null&&overlay.observerFeeds==null)PlanVOverlayComparison.effects(rows) else JSONObject.NULL)
+                    .put("cpuEffects",if(overlay.enduranceFeeds==null&&overlay.observerFeeds==null&&overlay.rendererPair==null)PlanVOverlayComparison.effects(rows) else JSONObject.NULL)
                     .put("physicalAcceptance","UNVERIFIED")
-                if(overlay.observerFeeds!=null){
+                if(overlay.observerFeeds!=null||rendererExperiment){
                     val endingNetwork=PlanSProgressiveNetwork.observe(context)
-                    val stable=startingNetwork?.validated==true&&startingNetwork==endingNetwork
+                    val stable=startingNetwork?.validated==true&&startingNetwork==endingNetwork&&
+                        DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
+                    val identity=observerApkSha!=null&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))
                     report.put("networkAtEnd",endingNetwork.json()).put("networkRouteStable",stable)
-                        .put("observerEffects",PlanVOverlayComparison.observerEffects(rows,overlayEntries,stable,
-                            observerApkSha!=null&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))))
+                    if(rendererExperiment)report.put("rendererEffects",PlanVOverlayComparison.rendererEffects(rows,overlayEntries,overlay,stable,identity))
+                    else report.put("observerEffects",PlanVOverlayComparison.observerEffects(rows,overlayEntries,stable,identity))
                 }
             }
             report.put("result",result).put("restoredOriginalSelectionAndVisualMode",restored)

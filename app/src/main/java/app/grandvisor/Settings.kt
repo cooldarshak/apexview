@@ -76,11 +76,32 @@ class Settings(context: Context) {
         private set
     internal var planJRuntimeStatus by mutableStateOf("No local viewer activation recorded")
         private set
+    private var planJDiagnosticOwner:Any?=null
+    private var planJDiagnosticPrior:PlanJSelection?=null
+    private var planJDiagnosticRestoreEpoch:Long?=null
+    internal fun applyDiagnosticPlanJSelection(owner:Any,selection:PlanJSelection):Boolean {
+        if(selection.errors().isNotEmpty()||planJDiagnosticOwner!=null&&planJDiagnosticOwner!==owner)return false
+        if(planJDiagnosticOwner==null){planJDiagnosticOwner=owner;planJDiagnosticPrior=planJSelection}
+        planJSelection=selection.canonicalized()
+        planJRequestEpoch++
+        planJRuntimeStatus="Requested; diagnostic renderer transition"
+        return true
+    }
+    internal fun ownsDiagnosticPlanJSelection(owner:Any)=planJDiagnosticOwner===owner
+    internal fun endDiagnosticPlanJSelection(owner:Any) {
+        if(planJDiagnosticOwner!==owner)return
+        val prior=planJDiagnosticPrior
+        planJDiagnosticOwner=null;planJDiagnosticPrior=null
+        if(prior!=null){planJSelection=prior;planJRequestEpoch++;planJDiagnosticRestoreEpoch=planJRequestEpoch;planJRuntimeStatus="Requested; restoring saved renderer"}
+    }
     internal fun applyPlanJSelection(selection:PlanJSelection):Boolean {
         if(selection.errors().isNotEmpty())return false
+        // A user request supersedes transient diagnostics, never vice versa.
+        val wasDiagnostic=planJDiagnosticOwner!=null
+        planJDiagnosticOwner=null;planJDiagnosticPrior=null;planJDiagnosticRestoreEpoch=null
         val candidate=selection.canonicalized()
         val canonical=if(candidate.entry.kind==PlanJProfileRegistry.Kind.CUSTOM)candidate else candidate.copy(custom=planJCustom)
-        if(planJSelection==canonical && (planJRuntimeStatus.startsWith("ACTIVATED") || planJRuntimeStatus.startsWith("ORIGINAL") || planJRuntimeStatus.startsWith("NO_ACTIVE_HUD")))return true
+        if(!wasDiagnostic&&planJSelection==canonical && (planJRuntimeStatus.startsWith("ACTIVATED") || planJRuntimeStatus.startsWith("ORIGINAL") || planJRuntimeStatus.startsWith("NO_ACTIVE_HUD")))return true
         val editor=prefs.edit().putString(planJKey("planJSelection"),PlanJSelectionCodec.encode(canonical))
         if(canonical.entry.kind==PlanJProfileRegistry.Kind.CUSTOM){
             planJCustom=canonical.custom
@@ -104,7 +125,7 @@ class Settings(context: Context) {
         planJRuntimeStatus=status
         // Original remains separately restorable; do not erase the last
         // confirmed candidate when the user chooses the original renderer.
-        if(working && selection.vector!=null && planJLastWorking!=selection){
+        if(planJDiagnosticOwner==null&&planJDiagnosticRestoreEpoch!=attempt&&working && selection.vector!=null && planJLastWorking!=selection){
             planJLastWorking=selection
             prefs.edit().putString(planJKey("planJLastWorking"),PlanJSelectionCodec.encode(selection)).apply()
         }
