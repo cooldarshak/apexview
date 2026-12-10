@@ -28,9 +28,10 @@ internal class OriginRecoveryGate(
     data class Observation(val sequence: Long, val handle: Long?)
     enum class Outcome { REACHABLE, TRANSIENT_FAILURE, CANCELLED }
     data class Permit internal constructor(val origin: String, val generation: Long, val id: Long, val probe: Boolean)
+    private data class Waiter(val id:Long,val deadlineMs:Long)
     private class Outage(var lastFailure: Long, var nextProbe: Long) {
         var probe: Long? = null
-        val waiters = ArrayDeque<Long>()
+        val waiters = mutableListOf<Waiter>()
     }
     private val origins = linkedMapOf<String, Outage>()
     private val overloadUntil = linkedMapOf<String,Long>()
@@ -39,6 +40,20 @@ internal class OriginRecoveryGate(
     private var lastObservation = Long.MIN_VALUE
     private var networkHandle: Long? = null
     private var overflowUntil = Long.MIN_VALUE
+    private var revision = 0L
+
+    /** All state transitions and waits share the same monitor. A revision
+     * closes the check→wait race without holding it across user callbacks. */
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private fun signal() {
+        revision++
+        (this as java.lang.Object).notifyAll()
+    }
+    private data class Admission(val permit:Permit?,val revision:Long,val nextWakeMs:Long)
+
+    /** Android default-network callback provides an event even when every
+     * media loader is waiting and no request can observe the new epoch. */
+    @Synchronized fun networkChanged(observation:Observation) { observe(observation) }
 
     // A delayed observation must not roll a newer network epoch backwards.
     private fun observe(observation: Observation) {
@@ -51,6 +66,7 @@ internal class OriginRecoveryGate(
             origins.clear()
             overloadUntil.clear()
             overflowUntil = Long.MIN_VALUE
+            signal()
         }
     }
 
@@ -61,7 +77,7 @@ internal class OriginRecoveryGate(
         }
     }
 
-    @Synchronized private fun attempt(origin: String, id: Long, observation: Observation,
+    @Synchronized private fun attempt(origin: String, id: Long, deadlineMs:Long, observation: Observation,
                                       speculative: Boolean): Permit? {
         observe(observation)
         val now = clockMs()
@@ -75,25 +91,46 @@ internal class OriginRecoveryGate(
         }
         // Optional prefetch must not consume the only foreground recovery probe.
         if (speculative) throw OriginAdmissionException(OriginAdmissionReason.SPECULATIVE_RECOVERY,"Speculative media request deferred during origin recovery")
-        if (id !in state.waiters) {
+        if (state.waiters.none{it.id==id}) {
             if (state.waiters.size >= maxWaiters) throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full")
-            state.waiters.add(id)
+            val oldHead=state.waiters.firstOrNull()?.id
+            val next=Waiter(id,deadlineMs)
+            val index=state.waiters.indexOfFirst{it.deadlineMs>next.deadlineMs ||
+                it.deadlineMs==next.deadlineMs && it.id>next.id}
+            state.waiters.add(if(index<0)state.waiters.size else index,next)
+            if(oldHead!=null && state.waiters.first().id!=oldHead)signal()
         }
-        if (state.probe != null || now < state.nextProbe || state.waiters.firstOrNull() != id) return null
+        if (state.probe != null || now < state.nextProbe || state.waiters.firstOrNull()?.id != id) return null
         state.waiters.removeAt(0)
         state.probe = id
         return Permit(origin, generation, id, true)
     }
 
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     fun acquire(origin: String, observation: () -> Observation, speculative: Boolean = false,
-                cancelled:()->Boolean={false}): Permit {
+                cancelled:(()->Boolean)?=null): Permit {
         val id = ids.incrementAndGet()
         val started = clockMs()
+        val deadline=if(started>Long.MAX_VALUE-waitMs)Long.MAX_VALUE else started+waitMs
+        var waited=false
+        fun isCancelled()=cancelled?.invoke()==true||Thread.currentThread().isInterrupted
         try {
             while (true) {
-                if (cancelled() || Thread.currentThread().isInterrupted) throw OriginAdmissionCancelledException()
-                attempt(origin, id, observation(), speculative)?.let { permit ->
-                    if(cancelled()||Thread.currentThread().isInterrupted){
+                if (isCancelled()) throw OriginAdmissionCancelledException()
+                // Network reads and cancellation callbacks must never run
+                // while the recovery monitor is held.
+                val observed=observation()
+                val admission=synchronized(this){
+                    if(waited && clockMs()-started>=waitMs)
+                        throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out")
+                    val permit=attempt(origin,id,deadline,observed,speculative)
+                    val state=origins[origin]
+                    val wake=if(state!=null&&state.probe==null&&state.waiters.firstOrNull()?.id==id)
+                        state.nextProbe else Long.MAX_VALUE
+                    Admission(permit,revision,wake)
+                }
+                admission.permit?.let { permit ->
+                    if(isCancelled()){
                         complete(permit,Outcome.CANCELLED,observation())
                         throw OriginAdmissionCancelledException()
                     }
@@ -101,17 +138,29 @@ internal class OriginRecoveryGate(
                         "ORIGIN_RECOVERY_PROBE admissionWaitMs=${(clockMs() - started).coerceAtLeast(0L)}")
                     return permit
                 }
-                val remaining = waitMs - (clockMs() - started)
-                if (remaining <= 0) throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out")
-                // No I/O, user callbacks or sleeps while holding the monitor.
-                try { Thread.sleep(minOf(25L, remaining)) }
-                catch (cancelled: InterruptedException) {
+                waited=true
+                val now=clockMs()
+                val remaining=waitMs-(now-started)
+                if(remaining<=0)throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out")
+                val untilCooldown=if(admission.nextWakeMs==Long.MAX_VALUE)remaining
+                    else (admission.nextWakeMs-now).coerceAtLeast(1L)
+                // Interrupted waits wake immediately. An optional external
+                // cancellation predicate has no event channel, so only those
+                // callers retain the bounded cancellation check interval.
+                val sleepMs=minOf(remaining,untilCooldown,if(cancelled!=null)25L else remaining)
+                try {
+                    synchronized(this){
+                        if(revision==admission.revision)(this as java.lang.Object).wait(sleepMs.coerceAtLeast(1L))
+                    }
+                }catch(interrupted:InterruptedException){
                     Thread.currentThread().interrupt()
-                    throw OriginAdmissionCancelledException().apply { initCause(cancelled) }
+                    throw OriginAdmissionCancelledException().apply{initCause(interrupted)}
                 }
             }
-        } finally {
-            synchronized(this) { origins[origin]?.waiters?.remove(id) }
+        }finally{
+            synchronized(this){
+                if(origins[origin]?.waiters?.removeAll{it.id==id}==true)signal()
+            }
         }
     }
 
@@ -123,6 +172,7 @@ internal class OriginRecoveryGate(
         val state = origins[permit.origin]
         if (state?.probe != permit.id) return permit
         origins.remove(permit.origin)
+        signal()
         return permit.copy(probe = false)
     }
 
@@ -152,6 +202,7 @@ internal class OriginRecoveryGate(
                 Outcome.TRANSIENT_FAILURE -> { state.lastFailure = now; state.nextProbe = now + cooldownMs }
                 Outcome.CANCELLED -> { state.lastFailure = now; state.nextProbe = now }
             }
+            signal()
             return
         }
         // A request started before an outage is not its elected recovery
@@ -166,6 +217,7 @@ internal class OriginRecoveryGate(
             // Never silently become unbounded when all tracked slots are live.
             overflowUntil = maxOf(overflowUntil, now + cooldownMs.coerceAtLeast(1L))
         }
+        signal()
     }
 
     @Synchronized internal fun waitingCount(origin: String): Int = origins[origin]?.waiters?.size ?: 0

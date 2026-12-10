@@ -56,6 +56,7 @@ internal object DefaultNetworkEpoch {
                         else if (actual == 0L) reducer.unknown()
                         else reducer.observed(actual)
                     }
+                    MediaOriginRecovery.networkChanged(reducer.observe())
                 }
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                     synchronized(lock) {
@@ -64,9 +65,11 @@ internal object DefaultNetworkEpoch {
                         else if (actual == 0L) reducer.unknown()
                         else reducer.observed(actual)
                     }
+                    MediaOriginRecovery.networkChanged(reducer.observe())
                 }
                 override fun onLost(network: Network) {
                     synchronized(lock) { reducer.lost(network.networkHandle, read(service)) }
+                    MediaOriginRecovery.networkChanged(reducer.observe())
                 }
             }
             try {
@@ -78,6 +81,7 @@ internal object DefaultNetworkEpoch {
                 reducer.unknown()
             }
         }
+        MediaOriginRecovery.networkChanged(reducer.observe())
     }
     private fun read(service: ConnectivityManager): Long? = runCatching {
         service.activeNetwork?.networkHandle ?: 0L

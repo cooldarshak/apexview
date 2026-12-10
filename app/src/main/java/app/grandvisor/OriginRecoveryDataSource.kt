@@ -18,6 +18,9 @@ internal object MediaOriginRecovery {
         PlanRMediaTransport.configure(context)
         DefaultNetworkEpoch.configure(context)
     }
+    fun networkChanged(observed:DefaultNetworkEpochReducer.Observation) {
+        gate.networkChanged(OriginRecoveryGate.Observation(observed.sequence,observed.snapshot.generation))
+    }
     private fun observe(): OriginRecoveryGate.Observation {
         val observed = DefaultNetworkEpoch.observe()
         // Include unknown transitions as a distinct conservative generation.

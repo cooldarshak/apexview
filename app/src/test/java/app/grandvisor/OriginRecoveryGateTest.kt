@@ -156,4 +156,78 @@ class OriginRecoveryGateTest {
         assertTrue(gate.acquire(origin, { OriginRecoveryGate.Observation(8, 20) }).probe)
     }
 
+    @Test fun queuedLoaderWaitsForProgressRatherThanPolling() {
+        val gate=OriginRecoveryGate(waitMs=3_000,cooldownMs=0)
+        outage(gate)
+        val probe=gate.acquire(origin,::observe)
+        val observed=AtomicInteger()
+        val pool=Executors.newSingleThreadExecutor()
+        try {
+            val task=pool.submit<OriginRecoveryGate.Permit>{gate.acquire(origin,{
+                observed.incrementAndGet();observe()
+            })}
+            val until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1)
+            while(gate.waitingCount(origin)!=1&&System.nanoTime()<until)Thread.sleep(2)
+            assertEquals(1,gate.waitingCount(origin))
+            Thread.sleep(150)
+            assertTrue("no periodic network reads while waiting: ${observed.get()}",observed.get()<=2)
+            gate.progressed(probe,observe())
+            assertFalse(task.get(1,TimeUnit.SECONDS).probe)
+        }finally{pool.shutdownNow()}
+    }
+
+    @Test fun networkCallbackRetiresOldGenerationAndWakesBlockedLoader() {
+        val gate=OriginRecoveryGate(waitMs=3_000,cooldownMs=0)
+        outage(gate)
+        val old=gate.acquire(origin,::observe)
+        val pool=Executors.newSingleThreadExecutor()
+        try {
+            val task=pool.submit<OriginRecoveryGate.Permit>{gate.acquire(origin,::observe)}
+            val until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1)
+            while(gate.waitingCount(origin)!=1&&System.nanoTime()<until)Thread.sleep(2)
+            assertEquals(1,gate.waitingCount(origin))
+            network.set(2)
+            gate.networkChanged(observe())
+            val next=task.get(1,TimeUnit.SECONDS)
+            assertFalse(next.probe)
+            assertNotEquals(old.generation,next.generation)
+            gate.complete(old,OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,observe())
+            assertFalse(gate.acquire(origin,::observe).probe)
+        }finally{pool.shutdownNow()}
+    }
+
+    @Test fun earliestDeadlineWinsEvenWhenItsNetworkObservationFinishesLater() {
+        val gate=OriginRecoveryGate(waitMs=3_000,cooldownMs=0)
+        outage(gate)
+        val probe=gate.acquire(origin,::observe)
+        val firstStarted=CountDownLatch(1)
+        val releaseObservation=CountDownLatch(1)
+        val reads=AtomicInteger()
+        val pool=Executors.newFixedThreadPool(2)
+        try {
+            val first=pool.submit<OriginRecoveryGate.Permit>{gate.acquire(origin,{
+                if(reads.incrementAndGet()==1){
+                    firstStarted.countDown()
+                    check(releaseObservation.await(1,TimeUnit.SECONDS))
+                }
+                observe()
+            })}
+            assertTrue(firstStarted.await(1,TimeUnit.SECONDS))
+            val second=pool.submit<OriginRecoveryGate.Permit>{gate.acquire(origin,::observe)}
+            var until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1)
+            while(gate.waitingCount(origin)!=1&&System.nanoTime()<until)Thread.sleep(2)
+            assertEquals(1,gate.waitingCount(origin))
+            releaseObservation.countDown()
+            until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1)
+            while(gate.waitingCount(origin)!=2&&System.nanoTime()<until)Thread.sleep(2)
+            assertEquals(2,gate.waitingCount(origin))
+            gate.complete(probe,OriginRecoveryGate.Outcome.CANCELLED,observe())
+            val elected=first.get(1,TimeUnit.SECONDS)
+            assertTrue(elected.probe)
+            assertFalse(second.isDone)
+            gate.complete(elected,OriginRecoveryGate.Outcome.REACHABLE,observe())
+            assertFalse(second.get(1,TimeUnit.SECONDS).probe)
+        }finally{releaseObservation.countDown();pool.shutdownNow()}
+    }
+
 }

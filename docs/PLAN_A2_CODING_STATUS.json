@@ -19,6 +19,10 @@
     "A2-03": {
       "coding": "PARTIAL",
       "scope": "typed origin/native admission and distinct network/error classification, request-stage trace with pre-wire proof implemented; provider wire/connection event correlation and physical mobile validation pending"
+    },
+    "A2-04": {
+      "coding": "PARTIAL",
+      "scope": "deadline-prioritized notification wait, network epoch wake, cancellation and existing close ownership implemented; independent retry timer unification and physical fault tests pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
