@@ -365,9 +365,13 @@ class LiveOverlayWiringTest(unittest.TestCase):
         )
         self.assertLess(
             rolling.index("showProtectedCompositionPresentation(host, selectedTiles,"),
-            rolling.index("protectedRollingScene = installedRollingScene(host.feed, labels, scene)")
+            rolling.index("publishInstalledRollingScene(host.feed, labels, scene, selectedTiles, rollingTileBinding)")
         )
         self.assertIn("check(protectedCompositionHost === host)", rolling)
+        publication=app.split("private fun publishInstalledRollingScene(",1)[1].split("private fun sameRollingAtlasGeometry",1)[0]
+        self.assertLess(publication.index("check(mapping.matches("),publication.index("host::commitRollingAtlas"))
+        self.assertLess(publication.index("host::commitRollingAtlas"),publication.index("protectedRollingScene=ProtectedRollingScene"))
+        self.assertLess(publication.index("protectedRollingScene=ProtectedRollingScene"),publication.index("selectionTransitions.publishInstalled(binding)"))
         self.assertIn("F1_SCENE_UI_ACTIVATED", rolling)
         self.assertIn("F1_SCENE_UI_BOUND", viewer)
         self.assertIn("AndroidView(factory = { context ->", viewer)
@@ -427,7 +431,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
         live = live[-1]
         self.assertLess(
             live.index("showProtectedCompositionPresentation(host, selectedTiles, audioTile,"),
-            live.index("protectedRollingScene = installedRollingScene(host.feed, labels, layout)")
+            live.index("publishInstalledRollingScene(host.feed, labels, layout, selectedTiles, rollingTileBinding)")
         )
         self.assertIn("F1_SCENE_UI_ACTIVATED path=PROTECTED_LIVE", live)
         self.assertIn("F1_SCENE_UI_ACTIVATED path=PROTECTED_ARCHIVE", app)

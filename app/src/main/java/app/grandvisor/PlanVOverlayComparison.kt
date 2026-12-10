@@ -91,6 +91,7 @@ internal object PlanVOverlayComparison {
                 val summary=summary(row)
                 rows.put(summary)
                 reported.add(entry.id)
+                if(config.observerFeeds!=null||config.rendererPair!=null)row.put("a2Summary",summary)
                 publish(index,row)
             }
         }
@@ -100,7 +101,7 @@ internal object PlanVOverlayComparison {
     private fun summary(row:JSONObject):JSONObject {
         val out=JSONObject()
         for(key in listOf("cell","feeds","block","map","tower","result","playbackSpeed","detailedObserver",
-            "durationMs","cpuMs","advancedMs","renderedBuffers","uniqueComposedFrameSubmissions","geometryVerdict",
+            "durationMs","cpuMs","windowStartElapsedMs","windowEndElapsedMs","windowStartMonoNs","windowEndMonoNs","advancedMs","renderedBuffers","uniqueComposedFrameSubmissions","geometryVerdict",
             "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation","threadCpuEvidence","rendererArm","rendererStart","rendererEnd","rendererVerified"))if(row.has(key))out.put(key,row.get(key))
         fun route(sample:JSONObject):String? {
             val sizes=sample.optJSONObject("sourceRenditions") ?: return null

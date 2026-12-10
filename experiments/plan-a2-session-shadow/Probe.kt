@@ -104,5 +104,34 @@ fun main(args:Array<String>) {
     event(2,queued,0);event(2,warm,1);event(1,newer,4);event(2,demand,1);event(2,newer,1);event(3,0,0)
     check(NativeSessionShadow.nativeSchedulerEvent(v,owner,1,warm,5)==0)
     println("A2_SCHEDULER_HOST_JNI_PASS scope=GROUP_FORECAST_NO_WIRE_EFFECTS")
+    val meta=NativeSessionShadow.nativeSchedulerOpenMetadata(v,1)
+    check(meta>0)
+    val manifest=NativeSessionShadow.nativeSchedulerAdmitMetadata(v,meta,1,1,8,false,10,2048)
+    val init=NativeSessionShadow.nativeSchedulerAdmitMetadata(v,meta,1,2,8,false,10,2048)
+    check(manifest>0&&init>0&&manifest!=init)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,meta,1,manifest,10)==1)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,meta,1,init,10)==1)
+    check(NativeSessionShadow.nativeSchedulerAdmitMetadata(v,meta,1,1,8,false,10,2048)==0L)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,meta,2,manifest,1)==1)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,meta,2,init,1)==1)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,meta,3,0,0)==1)
+    println("A2_METADATA_SCHEDULER_HOST_JNI_PASS scope=CALLABLE_LANE_ONLY")
+    app.grandvisor.tiled.ArchiveSchedulerShadow.enabled=true
+    app.grandvisor.tiled.ArchiveMetadataSchedulerShadow().use { actual->
+        val scope=Any()
+        val first=actual.begin(1,"exact-key",scope,false,2048)
+        check(first>0)
+        actual.end(1,"exact-key",first)
+        actual.cacheHit(1,false)
+        val next=actual.begin(2,"exact-init",scope,false,2048)
+        check(next>0)
+        check(actual.begin(2,"exact-init",scope,false,2048)==0L)
+        actual.end(2,"exact-init",next)
+    }
+    val receipts=android.util.Log.events
+    check(receipts.any{"LOCAL_CACHE_HIT" in it||"FINITE_CACHE_HIT" in it})
+    check(receipts.any{"CALLABLE_EXIT" in it&&"MATCH" in it})
+    check(receipts.any{"ADMISSION_OR_LANE" in it&&"UNQUALIFIED" in it})
+    println("A2_METADATA_ADAPTER_HOST_PASS scope=EXACT_KOTLIN_JNI_OBSERVATION")
 
 }

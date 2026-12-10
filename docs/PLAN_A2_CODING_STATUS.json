@@ -14,7 +14,7 @@
     },
     "A2-02": {
       "coding": "PARTIAL",
-      "scope": "balanced pure fail-closed A/A/AB model, actual PlanV transport normalized CPU and six-window same-APK observer A/A collector with exact source/APK, route/device/network/thermal/overlay/quality/observer fences; internal observer cost only, independent physical picture witness and final A/A variance/full AB collector integration pending"
+      "scope": "Balanced fail-closed A/A/AB model and actual same-APK observer/renderer pairs, raw exact monotonic/CPU window and terminal summary binding to independently reviewed video, physical witness manifest and observer noise review helper; latest Kotlin compile pending, real physical A/A variance/full candidate approval pending"
     },
     "A2-03": {
       "coding": "IMPLEMENTED",
@@ -78,7 +78,7 @@
     },
     "A2-18": {
       "coding": "PARTIAL",
-      "scope": "Actual bounded generation-fenced Kotlin archive flights and expiry guard; opt-in native demand scheduler group lane shadow via versioned JNI, exact epoch/ticket/queued-retirement, reports mismatch without platform effects; six native tests and clippy pass; actual Android runtime and manifest/init/cache ownership parity pending"
+      "scope": "Actual bounded group and metadata callable lane shadow, exact opaque manifest/init kind and local authorized scope, duplicate producer/optional reserve mismatch and actual Kotlin cache consumption receipts; native group+metadata JNI and actual metadata Kotlin adapter host probes pass; actual network deadlines/close and cache ownership/promotion still conditional"
     },
     "A2-19": {
       "coding": "IMPLEMENTED",
@@ -146,7 +146,7 @@
     },
     "A2-35": {
       "coding": "PARTIAL",
-      "scope": "sealed balanced A/B physical inventory and raw artifact receipt checker, retains failures/unavailable/missing; 96 resource,112 directed,48 preparation and additional action/endurance/route cells; real authorized device capture/independent review not yet present"
+      "scope": "Sealed balanced A/B inventory and raw artifact receipt checker including exact device/boot, sealed capture ordinal and monotonic nonoverlap, no individual raw artifact reuse; 96 resource,112 directed,48 preparation and additional action/endurance/route cells; actual physical capture/independent review pending"
     },
     "A2-36": {
       "coding": "PARTIAL",

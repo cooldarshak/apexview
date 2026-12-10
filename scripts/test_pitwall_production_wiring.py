@@ -1631,7 +1631,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(state.index("if(!host.feed.publishProtectedComposedOutput(updated, pssh))"),
                         state.index("rollingPublication.published(requireNotNull(outputVersion))"))
         live=state.split("private fun startTvLiveCompositionIfEligible(",1)[1].split("private suspend fun acquireLocalCompositionWindow(",1)[0]
-        self.assertLess(live.index("if (labels.distinct().size != labels.size) return"),
+        self.assertLess(live.index("if (labels.distinct().size != labels.size || sessionTiles.map{it.feed.sourceStream.profileLabel}!=labels) return"),
                         live.index("stopProtectedCompositionPresentation()"))
         self.assertIn("return protectedLiveDashSource === source",contents(prefix+"FeedPlayer.kt"))
         cast=contents(prefix+"cast/NativeComposedCastSession.kt")

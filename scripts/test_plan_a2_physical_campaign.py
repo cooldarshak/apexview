@@ -25,7 +25,7 @@ class A2PhysicalCampaignTest(unittest.TestCase):
             for i,entry in enumerate(c["schedule"][:2]):
                 p=root/f"capture-{i}.txt";p.write_text(f"sample-{i}")
                 rows.append(dict(entry,**c[entry["arm"].lower()],scopeSha256="e"*64,
-                                 outcome="OBSERVED",artifacts={p.name:digest(p)}))
+                                 outcome="OBSERVED",captureOrdinal=i,physicalDeviceTag="device",bootEpochTag="boot",startMonotonicNs=i*1000,endMonotonicNs=i*1000+500,artifacts={p.name:digest(p)}))
             result=review(c,rows,root)
             self.assertEqual("NOT_ESTABLISHED",result["physicalAcceptance"])
             self.assertEqual("RAW_CAPTURE_PAIR_READY_FOR_INDEPENDENT_REVIEW",result["pairs"][0]["status"])

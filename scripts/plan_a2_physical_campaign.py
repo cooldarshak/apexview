@@ -86,12 +86,18 @@ def review(sealed, receipts, root):
     require(sealed==expected,"campaign changed after seal")
     require(len(receipts)<=len(expected["schedule"]),"too many receipts")
     keys=[(r["cell"],r["pair"],r["arm"]) for r in expected["schedule"]]
+    ordinals={key:i for i,key in enumerate(keys)}
     observed={}
     artifact_hashes=set()
     for row in receipts:
         key=(row["cell"],row["pair"],row["arm"])
         require(key in keys and key not in observed,"unknown or duplicate receipt")
         require(row["outcome"] in OUTCOMES,"invalid outcome")
+        require(type(row.get("captureOrdinal")) is int and row["captureOrdinal"]==ordinals[key],"receipt order differs from sealed schedule")
+        require(isinstance(row.get("physicalDeviceTag"),str) and 0<len(row["physicalDeviceTag"])<=128 and
+                isinstance(row.get("bootEpochTag"),str) and 0<len(row["bootEpochTag"])<=128,"missing device/boot identity")
+        start,end=row.get("startMonotonicNs"),row.get("endMonotonicNs")
+        require(type(start) is int and type(end) is int and 0<=start<end,"missing capture monotonic interval")
         identity=expected[row["arm"].lower()]
         require(row.get("apkSha256")==identity["apkSha256"] and row.get("appSourceSha")==identity["appSourceSha"],
                 "wrong APK/source identity")
@@ -102,10 +108,11 @@ def review(sealed, receipts, root):
             p=(root/name).resolve()
             require(p.is_relative_to(root.resolve()) and p.is_file() and hex_id(sha,64) and digest(p)==sha,
                     "missing/changed/outside capture")
-        # A single prior raw capture cannot qualify two independent arms.
-        capture=hashlib.sha256(canonical(sorted(artifacts.values()))).hexdigest()
-        require(capture not in artifact_hashes,"reused capture")
-        artifact_hashes.add(capture)
+        # No individual raw capture may be reused, even with a second
+        # unique ancillary artifact. Shared fixture identity belongs in scope.
+        require(len(set(artifacts.values()))==len(artifacts) and not artifact_hashes.intersection(artifacts.values()),
+                "reused capture artifact")
+        artifact_hashes.update(artifacts.values())
         observed[key]=row
     results=[]
     for cell in expected["inventory"]:
@@ -113,12 +120,15 @@ def review(sealed, receipts, root):
             a=observed.get((cell["id"],pair,"CONTROL"));b=observed.get((cell["id"],pair,"CANDIDATE"))
             if a is None or b is None: status="MISSING"
             elif a["outcome"]!="OBSERVED" or b["outcome"]!="OBSERVED": status="FAILED_OR_UNAVAILABLE"
-            elif a["scopeSha256"]!=b["scopeSha256"]: status="UNMATCHED_SCOPE"
+            elif a["scopeSha256"]!=b["scopeSha256"] or any(a[k]!=b[k] for k in ("physicalDeviceTag","bootEpochTag")):
+                status="UNMATCHED_SCOPE"
+            elif sorted((a,b),key=lambda row:row["captureOrdinal"])[0]["endMonotonicNs"]>sorted((a,b),key=lambda row:row["captureOrdinal"])[1]["startMonotonicNs"]:
+                status="OUT_OF_ORDER_OR_OVERLAP"
             else: status="RAW_CAPTURE_PAIR_READY_FOR_INDEPENDENT_REVIEW"
             results.append(dict(cell=cell["id"],pair=pair,status=status))
     return dict(requiredReceipts=len(keys),submittedReceipts=len(observed),pairs=results,
                 physicalAcceptance="NOT_ESTABLISHED",releaseDecision="OWNER_REVIEW_REQUIRED",
-                note="Receipt completeness only; verify actual device, picture identity/motion, elapsed order and metrics independently.")
+                note="Receipt completeness only; verify actual device, picture identity/motion, operator scope and metrics independently.")
 
 
 def main():

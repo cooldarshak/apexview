@@ -92,6 +92,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         return stored
     }
     private val reader = CmafHttpReader(factory)
+    private val metadataSchedulerShadow=if(ArchiveSchedulerShadow.enabled)ArchiveMetadataSchedulerShadow() else null
+    private inline fun <T> observeMetadataRead(kind:Int,key:Any,scope:Any?,cap:Int,read:()->T):T {
+        val shadow=metadataSchedulerShadow
+        val ticket=shadow?.begin(kind,key,scope,speculativeMetadata,cap.toLong())?:0L
+        return try{read()}finally{shadow?.end(kind,key,ticket)}
+    }
     private val offers = java.util.concurrent.ConcurrentHashMap<String, List<Offer>>()
     private val advertised = java.util.concurrent.ConcurrentHashMap<String, List<Pair<Int, Int>>>()
     val offeredSourceDimensions: Map<String, List<Pair<Int, Int>>> get() = advertised.toMap()
@@ -1044,6 +1050,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     fun widevinePssh(): ByteArray? = pssh?.copyOf()
 
     fun reset() {
+        metadataSchedulerShadow?.close()
         programmes = emptyMap()
         initializations.values.forEach { it.bytes.fill(0) }; initializations.clear()
         synchronized(pendingFiniteMetadata){pendingFiniteMetadata.values.forEach { it.raw.fill(0) }; pendingFiniteMetadata.clear()}
@@ -1116,12 +1123,14 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             } finally { raw?.fill(0) }
             if (store != null && app.grandvisor.DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
                 "ARCHIVE_PROGRAMME_PLAYLIST_STAGE store=${store.observationId} resource=${store.observationKey(uri)} result=${admission ?: "RAW_UNAVAILABLE"}")
+            metadataSchedulerShadow?.cacheHit(1,false)
             return hit.value
         }
         val acquisitionScope = store?.acquisitionScope() ?: metadataScope()
-        val response = reader.read(uri, MAX_MANIFEST_BYTES,
-            speculative = speculativeMetadata,
-            cacheMetadata = finiteReuse!=null || acquisitionScope!=null)
+        val response = observeMetadataRead(1,key,acquisitionScope,MAX_MANIFEST_BYTES) {
+            reader.read(uri, MAX_MANIFEST_BYTES,
+                speculative = speculativeMetadata,cacheMetadata = finiteReuse!=null || acquisitionScope!=null)
+        }
         val expiresAt = response.metadataExpiresAtMs
         try {
             if (ManifestProtocol.fromBody(response.bytes) == ManifestProtocol.DASH) throw ArchiveVodBackendRequired("DASH offer uses the existing CMAF/Widevine backend")
@@ -1294,13 +1303,19 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     private fun loadInit(offer: Offer, playlist: HlsMediaPlaylist, segment: HlsMediaPlaylist.Segment): Init {
         val map = segment.initializationSegment ?: throw PermanentCaptureException("${offer.feed.label}: HLS has no EXT-X-MAP; MPEG-TS is not HEVC CMAF")
         val uri = UriUtil.resolveToUri(playlist.baseUri, map.url)
-        initializations[offer.feed.label]?.let { if (it.uri == uri && it.offset == map.byteRangeOffset && it.length == map.byteRangeLength) return it }
+        initializations[offer.feed.label]?.let { if (it.uri == uri && it.offset == map.byteRangeOffset && it.length == map.byteRangeLength) {
+            metadataSchedulerShadow?.cacheHit(2,true)
+            return it
+        } }
         val key=FiniteArchiveMetadataReuse.InitKey(uri.toString(),map.byteRangeOffset,map.byteRangeLength)
         val acquisitionScope=metadataScope()
         val hit=if(playlist.hasEndTag)finiteReuse?.initializationHit(key,speculativeMetadata,acquisitionScope)else null
         val reused=hit?.bytes
-        val response=if(reused==null)reader.read(uri,if(speculativeMetadata)64*1024 else MAX_INIT_BYTES,map.byteRangeOffset,map.byteRangeLength,
-            speculative = speculativeMetadata, cacheMetadata=finiteReuse!=null&&playlist.hasEndTag)else null
+        val initCap=if(speculativeMetadata)64*1024 else MAX_INIT_BYTES
+        val response=if(reused==null)observeMetadataRead(2,key,acquisitionScope,initCap) {
+            reader.read(uri,initCap,map.byteRangeOffset,map.byteRangeLength,
+                speculative=speculativeMetadata,cacheMetadata=finiteReuse!=null&&playlist.hasEndTag)
+        }else null
         val expiresAt = response?.takeIf { it.uri == uri && it.metadataTtlMs > 0 }
             ?.let { android.os.SystemClock.elapsedRealtime() + it.metadataTtlMs } ?: 0L
         val bytes=reused?:requireNotNull(response).bytes
@@ -1308,6 +1323,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             val report = CmafBoxInspector.inspect(bytes)
             if (report.errors.isNotEmpty() || !report.initializationSegmentPresent) throw PermanentCaptureException("${offer.feed.label}: invalid HLS CMAF initialization")
             hit?.confirmValidated(metadataScope())
+            if(hit!=null)metadataSchedulerShadow?.cacheHit(2,false)
             initializations.put(offer.feed.label, Init(uri, map.byteRangeOffset, map.byteRangeLength, bytes, report,
                 expiresAt,acquisitionScope.takeIf{it!=null && it==metadataScope()}))?.bytes?.fill(0)
             return initializations.getValue(offer.feed.label)

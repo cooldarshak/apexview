@@ -20,9 +20,22 @@ use std::panic::{catch_unwind,AssertUnwindSafe};
 RS
 sed -n '/^fn a2_session_channel()/,$p' "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
 java="$root/app/src/main/java/app/grandvisor"
-javac -d "$work/classes" "$java/NativeSessionShadow.java"
+cat > "$work/Clock.java.tmp" <<'JAVA'
+package android.os;
+public final class SystemClock { public static long elapsedRealtime(){ return System.nanoTime()/1000000L; } }
+JAVA
+mv "$work/Clock.java.tmp" "$work/SystemClock.java"
+cat > "$work/Log.java" <<'JAVA'
+package android.util;
+public final class Log { public static final java.util.List<String> events=new java.util.ArrayList<>(); public static int i(String tag,String text){events.add(text);return 0;} }
+JAVA
+cat > "$work/DiagnosticLogs.kt" <<'KT'
+package app.grandvisor
+internal object DiagnosticLogs { const val recording=true }
+KT
+javac -d "$work/classes" "$java/NativeSessionShadow.java" "$work/SystemClock.java" "$work/Log.java"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--cfg reqwest_unstable"
 cargo +1.91.1 build --locked --lib --manifest-path "$work/Cargo.toml"
-kotlinc -cp "$work/classes" "$java/NativeSelectionShadowObserver.kt" "$java/SelectionTransitionCoordinator.kt" "$java/ControlSeekBatch.kt" "$java/PlaybackControlEffectPolicy.kt" "$root/experiments/plan-a2-session-shadow/Probe.kt" -include-runtime -d "$work/probe.jar"
+kotlinc -cp "$work/classes" "$java/NativeSelectionShadowObserver.kt" "$java/SelectionTransitionCoordinator.kt" "$java/ControlSeekBatch.kt" "$java/PlaybackControlEffectPolicy.kt" "$java/tiled/ArchiveSchedulerShadow.kt" "$java/tiled/ArchiveMetadataSchedulerShadow.kt" "$work/DiagnosticLogs.kt" "$root/experiments/plan-a2-session-shadow/Probe.kt" -include-runtime -d "$work/probe.jar"
 java -Djava.library.path="$CARGO_TARGET_DIR/debug" -cp "$work/classes:$work/probe.jar" app.grandvisor.ProbeKt "$@"

@@ -501,12 +501,13 @@ struct ShadowSession {
     retired_queued: std::collections::BTreeSet<u64>,
 }
 impl ShadowChannel {
-    pub fn open(&self, epoch: i64) -> Option<i64> {
+    pub fn open(&self, epoch: i64) -> Option<i64> {self.open_with_lanes(epoch,2)}
+    pub fn open_with_lanes(&self, epoch: i64, workers:usize) -> Option<i64> {
         if epoch <= 0 { return None; }
         let mut registry = self.0.try_lock().ok()?;
         if registry.sessions.len() >= 8 { return None; }
         let handle = registry.next.checked_add(1)?;
-        registry.sessions.insert(handle, ShadowSession{scheduler:DemandScheduler::new(epoch as u64,2,32,i64::MAX as u64)?,retired_queued:Default::default()});
+        registry.sessions.insert(handle, ShadowSession{scheduler:DemandScheduler::new(epoch as u64,workers,32,i64::MAX as u64)?,retired_queued:Default::default()});
         registry.next = handle;
         Some(handle)
     }
@@ -514,16 +515,29 @@ impl ShadowChannel {
     /// actual group identity and forecast; memory/worker authority remains Kotlin.
     #[allow(clippy::too_many_arguments)]
     pub fn admit(&self, handle:i64, epoch:i64, number:i32, optional:bool, now:i64, deadline:i64, charge:i64)->Option<i64> {
-        if handle<=0 || epoch<=0 || number<0 || now<0 || deadline<=now || charge<=0 {return None;}
+        if epoch<=0||number<0{return None;}
+        self.admit_key(handle,Key{epoch:epoch as u64,kind:Kind::Group,source:1,number:number as u32},optional,now,deadline,charge)
+    }
+    // Metadata caller has already acquired its actual Kotlin bounded lane;
+    // no observed deadline is available, so only source identity/lane
+    // parity is checked. The native model does not start a request.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_metadata(&self,handle:i64,epoch:i64,kind:i32,source:i64,optional:bool,now:i64,charge:i64)->Option<i64>{
+        if epoch<=0||source<=0{return None;}
+        let kind=match kind{1=>Kind::Manifest,2=>Kind::Initialization,_=>return None};
+        self.admit_key(handle,Key{epoch:epoch as u64,kind,source:source as u64,number:0},optional,now,i64::MAX,charge)
+    }
+    fn admit_key(&self,handle:i64,key:Key,optional:bool,now:i64,deadline:i64,charge:i64)->Option<i64>{
+        if handle<=0||now<0||deadline<=now||charge<=0{return None;}
         let mut registry=self.0.try_lock().ok()?;
         let session=registry.sessions.get_mut(&handle)?;
         let scheduler=&mut session.scheduler;
-        if epoch as u64>scheduler.epoch {
-            let retired=scheduler.advance_epoch(epoch as u64)?;
+        if key.epoch>scheduler.epoch {
+            let retired=scheduler.advance_epoch(key.epoch)?;
             if session.retired_queued.len()+retired.queued().len()>32{return None;}
             session.retired_queued.extend(retired.queued().iter().copied());
         }
-        match scheduler.admit(Key{epoch:epoch as u64,kind:Kind::Group,source:1,number:number as u32},
+        match scheduler.admit(key,
             if optional{Role::Optional}else{Role::Mandatory},deadline as u64,now as u64,charge as u64).ok()? {
             Admission::New(ticket)=>Some(ticket as i64),
             Admission::Joined{..}=>None, // actual single-flight calls only the producer
@@ -572,6 +586,24 @@ mod shadow_tests {
         assert!(channel.finish(h,c,true));
         assert!(channel.close(h));
         assert!(!channel.start(h,c,10));
+    }
+    #[test]
+    fn metadata_exact_keys_and_lane_reserve() {
+        let channel=ShadowChannel::default();
+        let h=channel.open_with_lanes(1,4).unwrap();
+        let a=channel.admit_metadata(h,1,1,7,true,10,2048).unwrap();
+        assert!(channel.start(h,a,10));
+        // Same source identity but init kind is distinct from manifest.
+        let b=channel.admit_metadata(h,1,2,7,true,10,2048).unwrap();
+        assert!(channel.start(h,b,10));
+        let c=channel.admit_metadata(h,1,1,8,true,10,2048).unwrap();
+        assert!(channel.start(h,c,10));
+        let d=channel.admit_metadata(h,1,1,9,false,10,2048).unwrap();
+        assert!(channel.start(h,d,10));
+        assert!(channel.admit_metadata(h,1,1,7,true,11,2048).is_none());
+        assert!(channel.admit_metadata(h,1,3,9,true,11,2048).is_none());
+        for ticket in [a,b,c,d]{assert!(channel.finish(h,ticket,true));}
+        assert!(channel.close(h));
     }
     #[test]
     fn incompatible_actual_order_is_not_reported_as_parity() {

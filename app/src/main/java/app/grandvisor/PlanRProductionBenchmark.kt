@@ -774,6 +774,7 @@ internal object PlanRProductionBenchmark {
         val decoderStart=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
         val positionStart=app.castFramePositionMs
         val begin=SystemClock.elapsedRealtime()
+        val beginMonoNs=System.nanoTime()
         val cpuBegin=Process.getElapsedCpuTime()
         val frames=JSONArray()
         val system=JSONArray().put(first.json())
@@ -793,6 +794,7 @@ internal object PlanRProductionBenchmark {
         }
         guard()
         val ended=SystemClock.elapsedRealtime()
+        val endMonoNs=System.nanoTime()
         val cpuEnd=Process.getElapsedCpuTime()
         val final=app.planRObservationFields()
         val decoderEnd=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
@@ -816,6 +818,8 @@ internal object PlanRProductionBenchmark {
             .put("renderedBuffers",rendered).put("advancedMs",advanced)
             .put("systemSamples",system).put("samples",frames).put("overlayWork",overlay)
             .put("networkStart",networkStart).put("networkEndCumulative",networkEnd)
+            .put("windowStartElapsedMs",begin).put("windowEndElapsedMs",ended)
+            .put("windowStartMonoNs",beginMonoNs).put("windowEndMonoNs",endMonoNs)
             .put("cpuMs",cpuEnd-cpuBegin)
             .put("cpuObservationMs",ended-begin)
             .put("cpuMeasurementScope","STEADY_PLAYBACK_BOUNDARY")
