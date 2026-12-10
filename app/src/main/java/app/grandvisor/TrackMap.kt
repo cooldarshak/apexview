@@ -1023,7 +1023,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val staticValidity = remember(staticLayer) { OverlayRecordingValidity() }
     val eventLayer = rememberGraphicsLayer()
     val eventValidity = remember(eventLayer) { OverlayRecordingValidity() }
-    val cars = remember(fit, currentCars) { currentCars.map { it to fit.map(it.x, it.y) } }
+    // The motion renderer supplies its own projected poses. Compute this
+    // metadata snapshot only for its fallback or explicit hit targets.
+    val cars by remember(fit, currentCars) { lazyProjectedSnapshot(currentCars) { it to fit.map(it.x, it.y) } }
     val pitLabel = remember(measurer) { measurer.label("PIT", 8.sp) }
     val stopLine = stop?.let { pitStopLine(timing, it) } ?: noPositionsLine(timing, now)
     val stopText = remember(stopLine, measurer) { stopLine?.let { measurer.label(it, 13.sp) } }
@@ -1035,7 +1037,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         if (flags.track.safetyCar) leader ?: leaderAt(timing, now) else null
     }
     val safetyCar = if (!flags.track.safetyCar) null else currentSafetyLeader
-        ?.let { leader -> cars.firstOrNull { it.first.number == leader }?.first }
+        ?.let { leader -> currentCars.firstOrNull { it.number == leader } }
         ?.let { lapPoint(progress(it.x, it.y) + SAFETY_CAR_AHEAD) }
     // Only a changed event/flag/pit marker re-records this middle layer.
     val eventKey = remember(fit, nativeGeometry, measurer, sectors, flags.track, flags.yellow,
