@@ -34,8 +34,7 @@ cat "$out/instrumentation.txt"
 # when instrumentation stops before its first case ledger is emitted.
 adb logcat -d -v threadtime -s PitwallOverlayPerf:W AndroidRuntime:E > "$out/renderer-errors.log" || true
 test "$rc" = 0
-grep -F 'OK (1 test)' "$out/instrumentation.txt"
-if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/instrumentation.txt"; then exit 1; fi
+python3 -c 'import sys;sys.path.insert(0,"scripts");from plan_j_release_gate import verify_plan_j_playback;from pathlib import Path;verify_plan_j_playback(Path(sys.argv[1]).read_text(errors="replace"))' "$out/instrumentation.txt"
 python3 scripts/plan_j_playback_coverage.py "$n" "$out/plan-j-playback.log" "$out/coverage.json" "$device"
 # A1 full-fixture gate on both device classes, separate from the existing
 # profile matrix/footer and the short phone-candidate build.

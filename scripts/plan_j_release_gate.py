@@ -12,13 +12,19 @@ def require(ok,why):
     if not ok:raise ValueError(why)
 def digest(path):
     with Path(path).open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
-def verify_a1_relayout(text):
-    expected=("app.grandvisor.A1ComposedRelayoutAndroidTest",
-              "fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture","0")
-    require(parse_statuses(text)==[expected],"missing/failed/duplicate A1 composed relayout")
+def verify_named_case(text, class_name, method, label):
+    require(parse_statuses(text)==[(class_name,method,"0")],"missing/failed/duplicate "+label)
     require(len(re.findall(r"(?m)^OK \(1 test\)\s*$",text))==1 and
             not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed",text),
-            "invalid A1 composed relayout footer")
+            "invalid "+label+" footer")
+
+def verify_a1_relayout(text):
+    verify_named_case(text,"app.grandvisor.A1ComposedRelayoutAndroidTest",
+                      "fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture","A1 composed relayout")
+
+def verify_plan_j_playback(text):
+    verify_named_case(text,"app.grandvisor.PlanJPlaybackMatrixAndroidTest",
+                      "oneDecoderSurvivesEveryProfileAndScope","Plan J playback instrumentation")
 
 def verify(root,source,bundle,apk_root=Path(".")):
     require(re.fullmatch(r"[0-9a-f]{40}",source),"invalid source")
@@ -36,8 +42,7 @@ def verify(root,source,bundle,apk_root=Path(".")):
             sha,name=row.split("  ",1)
             require(name not in observed,"duplicate APK identity");observed[name]=sha
         require(observed==identities,"playback tested a different APK")
-        footer=(folder/"instrumentation.txt").read_text()
-        require(len(re.findall(r"(?m)^OK \(1 test\)\s*$",footer))==1 and not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed",footer),"invalid instrumentation footer")
+        verify_plan_j_playback((folder/"instrumentation.txt").read_text())
         parsed=coverage.audit(n,(folder/"plan-j-playback.log").read_text().splitlines(),device)
         require(parsed==json.loads((folder/"coverage.json").read_text()),"reported coverage differs from raw")
         results.append(parsed)
