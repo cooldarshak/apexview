@@ -1,0 +1,488 @@
+//! A2 demand-first scheduling candidate. Forecast/admission accounting only;
+//! actual bytes and reader leases remain owned by the proven fragment arena.
+//! An adapter cannot claim a producer closed merely because cancellation was
+//! requested. No network, Android, media validation or authorization effects.
+const CAPACITY: usize = 32;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Manifest,
+    Initialization,
+    Group,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Key {
+    pub epoch: u64,
+    pub kind: Kind,
+    /// Opaque exact source/rendition or ordered group identity.
+    pub source: u64,
+    pub number: u32,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Role {
+    Mandatory,
+    Optional,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum State {
+    Queued,
+    Running,
+    Retiring,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Work {
+    ticket: u64,
+    key: Key,
+    role: Role,
+    deadline: u64,
+    charge: u64,
+    state: State,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Admission {
+    New(u64),
+    Joined { ticket: u64, promoted: bool },
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Rejection {
+    Invalid,
+    Stale,
+    Deadline,
+    Capacity,
+    OptionalHeadroom,
+    Retiring,
+    Overflow,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Dispatch {
+    Start { ticket: u64, key: Key, role: Role },
+    Expired { ticket: u64 },
+    OptionalDeclined { ticket: u64 },
+    Idle,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Snapshot {
+    pub queued: usize,
+    pub running: usize,
+    pub retiring: usize,
+    pub optional_running: usize,
+    pub forecast: u64,
+}
+
+/// Exact owners to cancel on the adapter after advancing a generation. A
+/// queued work item has no producer; running work still needs close proof.
+#[derive(Debug, Eq, PartialEq)]
+pub struct EpochRetirement {
+    queued: [u64; CAPACITY],
+    queued_count: usize,
+    running: [u64; CAPACITY],
+    running_count: usize,
+}
+impl EpochRetirement {
+    pub fn queued(&self) -> &[u64] {
+        &self.queued[..self.queued_count]
+    }
+    pub fn running(&self) -> &[u64] {
+        &self.running[..self.running_count]
+    }
+}
+
+pub struct DemandScheduler {
+    epoch: u64,
+    next: u64,
+    workers: usize,
+    capacity: usize,
+    optional_limit: u64,
+    slots: [Option<Work>; CAPACITY],
+}
+
+impl DemandScheduler {
+    pub fn new(epoch: u64, workers: usize, capacity: usize, optional_limit: u64) -> Option<Self> {
+        if epoch == 0 || !(1..=8).contains(&workers) || !(workers..=CAPACITY).contains(&capacity) {
+            return None;
+        }
+        Some(Self {
+            epoch,
+            next: 0,
+            workers,
+            capacity,
+            optional_limit,
+            slots: [None; CAPACITY],
+        })
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let mut result = Snapshot::default();
+        for item in self.slots.iter().flatten() {
+            // Admission uses checked accumulation; cancel/close only subtract.
+            result.forecast += item.charge;
+            match item.state {
+                State::Queued => result.queued += 1,
+                State::Running => result.running += 1,
+                State::Retiring => result.retiring += 1,
+            }
+            if item.state != State::Queued && item.role == Role::Optional {
+                result.optional_running += 1;
+            }
+        }
+        result
+    }
+
+    pub fn admit(
+        &mut self,
+        key: Key,
+        role: Role,
+        deadline: u64,
+        now: u64,
+        charge: u64,
+    ) -> Result<Admission, Rejection> {
+        if key.source == 0 {
+            return Err(Rejection::Invalid);
+        }
+        if key.epoch != self.epoch {
+            return Err(Rejection::Stale);
+        }
+        if deadline <= now {
+            return Err(Rejection::Deadline);
+        }
+        if let Some(item) = self.slots.iter_mut().flatten().find(|item| item.key == key) {
+            if item.state == State::Retiring {
+                return Err(Rejection::Retiring);
+            }
+            let promoted = item.role == Role::Optional && role == Role::Mandatory;
+            if promoted {
+                item.role = Role::Mandatory;
+                // An optional timeout must not govern a later actual demand.
+                item.deadline = deadline;
+            } else if item.role == role {
+                item.deadline = item.deadline.min(deadline);
+            }
+            return Ok(Admission::Joined {
+                ticket: item.ticket,
+                promoted,
+            });
+        }
+        let snapshot = self.snapshot();
+        let outstanding = snapshot.queued + snapshot.running + snapshot.retiring;
+        // Reserve one admission slot for an arriving mandatory group and
+        // never reject mandatory solely because a byte forecast was high.
+        if outstanding >= self.capacity
+            || (role == Role::Optional && outstanding >= self.capacity.saturating_sub(1))
+        {
+            return Err(Rejection::Capacity);
+        }
+        let forecast = snapshot
+            .forecast
+            .checked_add(charge)
+            .ok_or(Rejection::Overflow)?;
+        if role == Role::Optional && (charge == 0 || forecast > self.optional_limit) {
+            return Err(Rejection::OptionalHeadroom);
+        }
+        let next = self
+            .next
+            .checked_add(1)
+            .filter(|v| *v <= i64::MAX as u64)
+            .ok_or(Rejection::Overflow)?;
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .ok_or(Rejection::Capacity)?;
+        *slot = Some(Work {
+            ticket: next,
+            key,
+            role,
+            deadline,
+            charge,
+            state: State::Queued,
+        });
+        self.next = next;
+        Ok(Admission::New(next))
+    }
+
+    pub fn update_optional_limit(&mut self, limit: u64) {
+        self.optional_limit = limit;
+    }
+
+    pub fn dispatch(&mut self, now: u64) -> Dispatch {
+        // Emit expiration explicitly before starting something else. A queued
+        // caller must receive its own deadline result, not disappear.
+        if let Some(index) = self.slots.iter().position(|slot| {
+            slot.is_some_and(|item| item.state == State::Queued && item.deadline <= now)
+        }) {
+            return Dispatch::Expired {
+                ticket: self.slots[index].take().unwrap().ticket,
+            };
+        }
+        let snapshot = self.snapshot();
+        if snapshot.forecast > self.optional_limit {
+            if let Some(index) = self.slots.iter().position(|slot| {
+                slot.is_some_and(|item| item.state == State::Queued && item.role == Role::Optional)
+            }) {
+                return Dispatch::OptionalDeclined {
+                    ticket: self.slots[index].take().unwrap().ticket,
+                };
+            }
+        }
+        if snapshot.running + snapshot.retiring >= self.workers {
+            return Dispatch::Idle;
+        }
+        let best = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let item = slot.as_ref()?;
+                if item.state != State::Queued
+                    || (item.role == Role::Optional
+                        && snapshot.optional_running >= self.workers.saturating_sub(1))
+                {
+                    return None;
+                }
+                Some((
+                    index,
+                    (
+                        u8::from(item.role == Role::Optional),
+                        item.deadline,
+                        item.ticket,
+                    ),
+                ))
+            })
+            .min_by_key(|(_, priority)| *priority)
+            .map(|(index, _)| index);
+        let Some(index) = best else {
+            return Dispatch::Idle;
+        };
+        let item = self.slots[index].as_mut().unwrap();
+        item.state = State::Running;
+        Dispatch::Start {
+            ticket: item.ticket,
+            key: item.key,
+            role: item.role,
+        }
+    }
+
+    pub fn cancel(&mut self, ticket: u64) -> bool {
+        let Some(slot) = self
+            .slots
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|item| item.ticket == ticket))
+        else {
+            return false;
+        };
+        let item = slot.as_mut().unwrap();
+        if item.state == State::Queued {
+            *slot = None;
+        } else {
+            item.state = State::Retiring;
+        }
+        true
+    }
+
+    /// Called only when actual producer/body retirement has been confirmed.
+    pub fn close_confirmed(&mut self, ticket: u64) -> bool {
+        let Some(slot) = self.slots.iter_mut().find(|slot| {
+            slot.is_some_and(|item| item.ticket == ticket && item.state != State::Queued)
+        }) else {
+            return false;
+        };
+        *slot = None;
+        true
+    }
+
+    /// Old executing owners continue consuming lanes and forecasts until close.
+    pub fn advance_epoch(&mut self, epoch: u64) -> Option<EpochRetirement> {
+        if epoch <= self.epoch {
+            return None;
+        }
+        self.epoch = epoch;
+        let mut retired = EpochRetirement {
+            queued: [0; CAPACITY],
+            queued_count: 0,
+            running: [0; CAPACITY],
+            running_count: 0,
+        };
+        for slot in &mut self.slots {
+            if let Some(item) = slot.as_mut() {
+                match item.state {
+                    State::Queued => {
+                        retired.queued[retired.queued_count] = item.ticket;
+                        retired.queued_count += 1;
+                        *slot = None;
+                    }
+                    State::Running => {
+                        retired.running[retired.running_count] = item.ticket;
+                        retired.running_count += 1;
+                        item.state = State::Retiring;
+                    }
+                    State::Retiring => {}
+                }
+            }
+        }
+        Some(retired)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn key(epoch: u64, number: u32) -> Key {
+        Key {
+            epoch,
+            kind: Kind::Group,
+            source: 1,
+            number,
+        }
+    }
+
+    #[test]
+    fn selected_lane_and_forecast_headroom_survive_optional_pressure() {
+        let mut scheduler = DemandScheduler::new(1, 2, 4, 100).unwrap();
+        let a = key(1, 1);
+        let b = key(1, 2);
+        let c = key(1, 3);
+        assert_eq!(
+            scheduler.admit(a, Role::Optional, 20, 0, 40),
+            Ok(Admission::New(1))
+        );
+        assert_eq!(
+            scheduler.admit(b, Role::Optional, 21, 0, 40),
+            Ok(Admission::New(2))
+        );
+        assert_eq!(
+            scheduler.admit(c, Role::Optional, 22, 0, 40),
+            Err(Rejection::OptionalHeadroom)
+        );
+        assert_eq!(
+            scheduler.dispatch(1),
+            Dispatch::Start {
+                ticket: 1,
+                key: a,
+                role: Role::Optional
+            }
+        );
+        assert_eq!(scheduler.dispatch(1), Dispatch::Idle);
+        assert_eq!(
+            scheduler.admit(c, Role::Mandatory, 50, 1, 90),
+            Ok(Admission::New(3))
+        );
+        assert_eq!(
+            scheduler.dispatch(1),
+            Dispatch::OptionalDeclined { ticket: 2 }
+        );
+        assert_eq!(
+            scheduler.dispatch(1),
+            Dispatch::Start {
+                ticket: 3,
+                key: c,
+                role: Role::Mandatory
+            }
+        );
+        assert_eq!(scheduler.snapshot().forecast, 130);
+    }
+
+    #[test]
+    fn exact_demand_promotes_existing_producer_and_uses_mandatory_deadline() {
+        let mut scheduler = DemandScheduler::new(1, 2, 4, 100).unwrap();
+        let k = key(1, 2);
+        assert_eq!(
+            scheduler.admit(k, Role::Optional, 10, 0, 10),
+            Ok(Admission::New(1))
+        );
+        assert_eq!(
+            scheduler.admit(k, Role::Mandatory, 50, 1, 10),
+            Ok(Admission::Joined {
+                ticket: 1,
+                promoted: true
+            })
+        );
+        assert_eq!(
+            scheduler.dispatch(15),
+            Dispatch::Start {
+                ticket: 1,
+                key: k,
+                role: Role::Mandatory
+            }
+        );
+        assert!(scheduler.cancel(1));
+        assert_eq!(
+            scheduler.admit(k, Role::Mandatory, 100, 20, 10),
+            Err(Rejection::Retiring)
+        );
+        assert_eq!(scheduler.snapshot().forecast, 10);
+        assert!(scheduler.close_confirmed(1));
+        assert!(!scheduler.close_confirmed(1));
+        assert_eq!(
+            scheduler.admit(k, Role::Mandatory, 100, 20, 10),
+            Ok(Admission::New(2))
+        );
+    }
+
+    #[test]
+    fn seek_fences_old_work_without_releasing_executing_owners() {
+        let mut scheduler = DemandScheduler::new(1, 2, 4, 100).unwrap();
+        for n in 1..=3 {
+            scheduler
+                .admit(key(1, n), Role::Mandatory, 100, 0, 10)
+                .unwrap();
+        }
+        scheduler.dispatch(1);
+        scheduler.dispatch(1);
+        let retired = scheduler.advance_epoch(2).unwrap();
+        assert_eq!(retired.queued(), &[3]);
+        assert_eq!(retired.running(), &[1, 2]);
+        assert_eq!(
+            scheduler.snapshot(),
+            Snapshot {
+                queued: 0,
+                running: 0,
+                retiring: 2,
+                optional_running: 0,
+                forecast: 20
+            }
+        );
+        assert_eq!(
+            scheduler.admit(key(1, 1), Role::Mandatory, 100, 1, 10),
+            Err(Rejection::Stale)
+        );
+        scheduler
+            .admit(key(2, 1), Role::Mandatory, 100, 1, 20)
+            .unwrap();
+        assert_eq!(scheduler.dispatch(1), Dispatch::Idle);
+        assert!(scheduler.close_confirmed(1));
+        assert_eq!(
+            scheduler.dispatch(1),
+            Dispatch::Start {
+                ticket: 4,
+                key: key(2, 1),
+                role: Role::Mandatory
+            }
+        );
+    }
+
+    #[test]
+    fn earliest_mandatory_deadline_and_stable_tie_then_expiry() {
+        let mut s = DemandScheduler::new(1, 2, 4, 100).unwrap();
+        s.admit(key(1, 1), Role::Mandatory, 20, 0, 1).unwrap();
+        s.admit(key(1, 2), Role::Mandatory, 10, 0, 1).unwrap();
+        s.admit(key(1, 3), Role::Mandatory, 10, 0, 1).unwrap();
+        assert_eq!(
+            s.dispatch(1),
+            Dispatch::Start {
+                ticket: 2,
+                key: key(1, 2),
+                role: Role::Mandatory
+            }
+        );
+        assert_eq!(
+            s.dispatch(1),
+            Dispatch::Start {
+                ticket: 3,
+                key: key(1, 3),
+                role: Role::Mandatory
+            }
+        );
+        assert_eq!(s.dispatch(20), Dispatch::Expired { ticket: 1 });
+        assert_eq!(s.snapshot().forecast, 2);
+    }
+}
