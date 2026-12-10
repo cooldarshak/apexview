@@ -47,6 +47,7 @@ internal class ExternalDisplayController(private val activity: FragmentActivity,
     private var presentation: TvPresentation? = null
     private var requestedDisplay = -1
     private var closed = false
+    private var retirementUnverified = false
     private var checkJob: Job
     private val callback = object : MediaRouter.SimpleCallback() {
         override fun onRouteSelected(router: MediaRouter, type: Int, route: MediaRouter.RouteInfo) = update()
@@ -57,7 +58,10 @@ internal class ExternalDisplayController(private val activity: FragmentActivity,
         app.stopExternalDisplay = ::stop
         router.addCallback(MediaRouter.ROUTE_TYPE_LIVE_VIDEO, callback)
         checkJob = activity.lifecycleScope.launch {
-            snapshotFlow { app.externalDisplayRequested && app.tiles.isNotEmpty() }.collectLatest { requested ->
+            snapshotFlow {
+                val requested = app.externalDisplayRequested && app.tiles.isNotEmpty()
+                requested to (requested && requiresProtectedExternalVideo(app))
+            }.collectLatest { (requested, _) ->
                 update()
                 // Route callbacks handle idle devices; retain watchdog only
                 // for an active/requested Presentation.
@@ -73,12 +77,21 @@ internal class ExternalDisplayController(private val activity: FragmentActivity,
             if (presentation != null) stop()
             return
         }
-        if (presentation?.display?.displayId == display.displayId) return
+        if (retirementUnverified) {
+            app.reportExternalDisplayStatus("Previous wireless display could not be safely released. Restart GrandVisor before connecting again.")
+            return
+        }
+        val protectedVideo = requiresProtectedExternalVideo(app)
+        val existing = presentation
+        if (existing != null && canRetainPresentation(existing.display.displayId, existing.protectedVideo,
+                display.displayId, protectedVideo, display.flags)) return
+        // Same-display protection changes are actual presentation changes:
+        // withdraw the old window before validating/installing the new one.
+        if (existing != null && !dismiss()) return
         if (requestedDisplay != display.displayId) {
-            dismiss(); requestedDisplay = display.displayId
+            requestedDisplay = display.displayId
             Log.i("PitwallMiracast", "EXTERNAL_DISPLAY id=${display.displayId} name=${display.name} size=${display.mode.physicalWidth}x${display.mode.physicalHeight} flags=${display.flags}")
         }
-        val protectedVideo = app.tiles.any { it.feed.sourceStream.licenseUrl != null && !it.feed.usesSoftwareDrm }
         if (protectedVideo && !supportsProtectedDisplay(display.flags)) {
             app.reportExternalDisplayStatus("This wireless display does not advertise protected video support. Use the signed-in GrandVisor TV receiver.")
             return
@@ -92,24 +105,44 @@ internal class ExternalDisplayController(private val activity: FragmentActivity,
             next.show()
             app.reportExternalDisplayStatus("Video moved to ${display.name}. This phone controls playback. Miracast encoding quality is negotiated by the devices.")
         } catch (error: RuntimeException) {
-            presentation = null; app.setExternalDisplay(false)
+            if (!dismiss()) return
             app.reportExternalDisplayStatus("Android could not open a separate wireless display. Use normal screen mirroring or the GrandVisor TV receiver.")
             Log.w("PitwallMiracast", "PRESENTATION_REJECTED ${error.javaClass.simpleName}")
         }
     }
-    private fun dismiss() { val previous = presentation; presentation = null; previous?.dismiss(); app.setExternalDisplay(false) }
+    private fun dismiss(): Boolean {
+        val previous = presentation
+        presentation = null
+        app.setExternalDisplay(false)
+        return try { previous?.dismiss(); true }
+        catch (failure: RuntimeException) {
+            retirementUnverified = true
+            app.clearExternalDisplayRequest()
+            app.reportExternalDisplayStatus("Previous wireless display could not be safely released. Restart GrandVisor before connecting again.")
+            Log.w("PitwallMiracast", "PRESENTATION_RELEASE_FAILED ${failure.javaClass.simpleName}")
+            false
+        }
+    }
     fun stop() { dismiss(); requestedDisplay = -1; app.clearExternalDisplayRequest() }
     override fun close() {
         closed = true; checkJob.cancel(); router.removeCallback(callback); stop(); app.stopExternalDisplay = {}
     }
     companion object {
         internal fun supportsProtectedDisplay(flags: Int) = flags and Display.FLAG_SECURE != 0 && flags and Display.FLAG_SUPPORTS_PROTECTED_BUFFERS != 0
+        internal fun canRetainPresentation(ownedDisplay: Int, ownedProtected: Boolean,
+                                           requestedDisplay: Int, requestedProtected: Boolean, flags: Int) =
+            ownedDisplay == requestedDisplay && ownedProtected == requestedProtected &&
+                (!requestedProtected || supportsProtectedDisplay(flags))
     }
 }
 
+private fun requiresProtectedExternalVideo(app: AppState) =
+    app.tiles.any { it.feed.sourceStream.licenseUrl != null && !it.feed.usesSoftwareDrm }
+
 private class TvPresentation(private val activity: FragmentActivity, display: Display, private val app: AppState,
-                             private val protectedVideo: Boolean) : Presentation(activity, display) {
+                             val protectedVideo: Boolean) : Presentation(activity, display) {
     private val owner = PresentationOwner()
+    private var retired by mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -117,11 +150,24 @@ private class TvPresentation(private val activity: FragmentActivity, display: Di
         setContentView(ComposeView(context).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
-            setContent { AppTheme { ExternalCanvas(activity, app) } }
+            setContent {
+                AppTheme {
+                    // A source change can recompose before the route watchdog.
+                    // Do not attach video to a window with an obsolete mode.
+                    if (!retired && app.externalDisplayRequested && app.externalDisplayActive &&
+                        requiresProtectedExternalVideo(app) == protectedVideo &&
+                        (!protectedVideo || ExternalDisplayController.supportsProtectedDisplay(this@TvPresentation.display.flags)))
+                        ExternalCanvas(activity, app)
+                }
+            }
         })
     }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = app.onRemoteKey(event) || super.onKeyDown(keyCode, event)
-    override fun dismiss() { super.dismiss(); owner.registry.currentState = Lifecycle.State.DESTROYED }
+    override fun dismiss() {
+        retired = true
+        try { super.dismiss() }
+        finally { owner.registry.currentState = Lifecycle.State.DESTROYED }
+    }
 }
 
 /** The external window stays active when the phone opens system controls or turns its display off. */

@@ -118,6 +118,7 @@ REQUIRED_CLASSES = {
 }
 REQUIRED_METHODS = {
     ("app.grandvisor.CastHandoffTest", "diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline"),
+    ("app.grandvisor.CastHandoffTest", "protectedExternalOutputRequiresBothSecureAndProtectedBufferFlags"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "noStoreMetadataCannotReportASuccessfulWarmup"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "obsoleteWarmupStopsBeforeTheNextRequest"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia"),

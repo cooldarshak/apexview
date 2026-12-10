@@ -51,6 +51,14 @@ class CastHandoffTest {
         assertFalse(app.grandvisor.cast.local.ExternalDisplayController.supportsProtectedDisplay(secure))
         assertFalse(app.grandvisor.cast.local.ExternalDisplayController.supportsProtectedDisplay(buffers))
         assertTrue(app.grandvisor.cast.local.ExternalDisplayController.supportsProtectedDisplay(secure or buffers))
+        val controller = app.grandvisor.cast.local.ExternalDisplayController
+        assertTrue(controller.canRetainPresentation(2, false, 2, false, 0))
+        assertFalse(controller.canRetainPresentation(2, false, 2, true, secure or buffers))
+        assertFalse(controller.canRetainPresentation(2, true, 2, false, secure or buffers))
+        assertFalse(controller.canRetainPresentation(2, true, 2, true, secure))
+        assertFalse(controller.canRetainPresentation(2, true, 2, true, buffers))
+        assertTrue(controller.canRetainPresentation(2, true, 2, true, secure or buffers))
+        assertFalse(controller.canRetainPresentation(2, true, 3, true, secure or buffers))
     }
     @Test fun handoffDisablesActualMedia3TracksAndBudgetOrAudioChangesCannotReactivateThem() {
         val feed = FeedPlayer(RuntimeEnvironment.getApplication(),

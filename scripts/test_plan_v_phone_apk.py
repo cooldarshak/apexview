@@ -223,6 +223,25 @@ class PlanVPhoneApkTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "classes missing"):
                 v.focused_jvm_count(report_dir)
 
+    def test_external_display_route_revalidates_same_owner_protection_before_replacement(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "app/src/main/java/app/grandvisor/cast/local/ExternalDisplayController.kt").read_text()
+        update = source.split("fun update() {", 1)[1].split("private fun dismiss()", 1)[0]
+        self.assertLess(update.index("val protectedVideo = requiresProtectedExternalVideo(app)"),
+                        update.index("canRetainPresentation"))
+        self.assertLess(update.index("if (existing != null && !dismiss()) return"),
+                        update.index("if (protectedVideo && !supportsProtectedDisplay(display.flags))"))
+        self.assertLess(update.index("if (protectedVideo && !supportsProtectedDisplay(display.flags))"),
+                        update.index("val next = TvPresentation"))
+        self.assertIn("ownedProtected == requestedProtected", source)
+        self.assertIn("(!requestedProtected || supportsProtectedDisplay(flags))", source)
+        self.assertIn("requiresProtectedExternalVideo(app) == protectedVideo", source)
+        self.assertIn("if (!retired && app.externalDisplayRequested && app.externalDisplayActive", source)
+        self.assertIn("retired = true", source)
+        self.assertIn("retirementUnverified = true", source)
+        self.assertIn(("app.grandvisor.CastHandoffTest", "protectedExternalOutputRequiresBothSecureAndProtectedBufferFlags"),
+                      v.REQUIRED_METHODS)
+
     def test_focused_compile_sdk_preparation_matches_declared_api(self):
         root = Path(__file__).resolve().parents[1]
         job = (root / v.ci.WORKFLOW).read_text().split("\n  plan_v_phone:\n", 1)[1]
