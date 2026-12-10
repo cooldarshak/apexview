@@ -76,10 +76,18 @@ internal object PlanVOverlayComparison {
                 renderer(entry)
                 seek(anchor,"SEEK_${entry.id}")
                 entry.rendererArm?.let{row.put("rendererStart",app.settings.planJRuntimeStatus)}
-                result=observe(cell,row,detailed)
+                val proofWindow=entry.rendererArm?.let{OverlayRendererProofWindows.begin()}
+                try {
+                    result=observe(cell,row,detailed)
+                } finally {
+                    if(proofWindow!=null)row.put("rendererWindowEvidence",OverlayRendererProofWindows.finish(proofWindow,
+                        row.optLong("windowStartMonoNs",0L),row.optLong("windowEndMonoNs",0L)))
+                }
                 entry.rendererArm?.let{arm->
                     val end=app.settings.planJRuntimeStatus
-                    row.put("rendererEnd",end).put("rendererVerified",rendererQualified(row.optString("rendererStart"),arm,config.rendererPair?.needsTower==true)&&rendererQualified(end,arm,config.rendererPair?.needsTower==true))
+                    val needsTower=cell.overlay.tower||config.rendererPair?.needsTower==true
+                    row.put("rendererEnd",end).put("rendererVerified",rendererQualified(row.optString("rendererStart"),arm,needsTower)&&
+                        rendererQualified(end,arm,needsTower)&&rendererWindowQualified(row,arm))
                 }
                 if(config.enduranceFeeds==1) {
                     val tile=app.tiles.singleOrNull()
@@ -102,7 +110,7 @@ internal object PlanVOverlayComparison {
         val out=JSONObject()
         for(key in listOf("cell","feeds","block","map","tower","result","playbackSpeed","detailedObserver",
             "durationMs","cpuMs","windowStartElapsedMs","windowEndElapsedMs","windowStartMonoNs","windowEndMonoNs","advancedMs","renderedBuffers","uniqueComposedFrameSubmissions","geometryVerdict",
-            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation","threadCpuEvidence","rendererArm","rendererStart","rendererEnd","rendererVerified"))if(row.has(key))out.put(key,row.get(key))
+            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation","threadCpuEvidence","rendererArm","rendererStart","rendererEnd","rendererVerified","rendererWindowEvidence"))if(row.has(key))out.put(key,row.get(key))
         fun route(sample:JSONObject):String? {
             val sizes=sample.optJSONObject("sourceRenditions") ?: return null
             if(sizes.length()!=row.optInt("feeds") || sizes.keys().asSequence().any { sizes.isNull(it) })return null
@@ -227,11 +235,38 @@ internal object PlanVOverlayComparison {
         }
         if(!gl("map",false))return false
         return when(arm){
-            0,3->roles.any{it.startsWith("tower HWUI:composition=")&&
-                it.contains(" rowOffscreen=${vector.rowOffscreen} fineTower=OFF")} || arm==0 && !needsTower && roles.none{it.startsWith("tower ")}
+            0,1,2,3->roles.any{it.startsWith("tower HWUI:composition=")&&
+                it.contains(" rowOffscreen=${vector.rowOffscreen} fineTower=OFF")} || arm!=3 && !needsTower && roles.none{it.startsWith("tower ")}
             4,5->gl("tower",vector.fineTower)
             else->true
         }
+    }
+    /** Status activation is necessary, but cannot prove an entire CPU
+     * window: a transient atlas/instancing fallback may be hidden by
+     * cumulative options. Qualify against every recorded, non-empty
+     * successful swap in the actual monotonic measurement boundaries.
+     * This is internal evidence, not a physical presentation witness.
+     * HWUI row layers still use role-specific composition evidence. */
+    fun rendererWindowQualified(row:JSONObject,arm:Int):Boolean {
+        val vector=PlanJProfileRegistry.rendererQualification.getOrNull(arm)?.second?:return false
+        val start=row.optLong("windowStartMonoNs",0L)
+        val end=row.optLong("windowEndMonoNs",0L)
+        if(start<=0L||end<=start)return false
+        val evidence=row.optJSONObject("rendererWindowEvidence")?:return false
+        if(evidence.optString("scope")!="NONEMPTY_GLES_SWAPS_NOT_PHYSICAL_PRESENTATION"||
+            evidence.optLong("startMonoNs")!=start||evidence.optLong("endMonoNs")!=end)return false
+        fun role(name:String,expected:Boolean,fine:Boolean):Boolean {
+            val facts=evidence.optJSONObject(name)?:return false
+            if(!facts.has("overflow")||facts.optBoolean("overflow")||
+                !facts.has("ownerChanged")||facts.optBoolean("ownerChanged")||facts.optInt("staleFrames",-1)!=0)return false
+            val frames=facts.optInt("frames",-1)
+            if(!expected)return frames==0
+            if(frames<=0)return false
+            return facts.optInt("atlasFrames",-1)==(if(vector.atlas)frames else 0) &&
+                facts.optInt("instancedFrames",-1)==(if(vector.instancing)frames else 0) &&
+                facts.optInt("fineFrames",-1)==(if(fine)frames else 0)
+        }
+        return role("map",true,false)&&role("tower",vector.tower==PlanJProfileRegistry.TowerBackend.GLES,vector.fineTower)
     }
     fun rendererEffects(rows:JSONArray,entries:List<Entry>,config:PlanVOverlayConfig,networkStable:Boolean,identityVerified:Boolean):JSONObject {
         val pair=checkNotNull(config.rendererPair)
@@ -250,8 +285,11 @@ internal object PlanVOverlayComparison {
                 a.optString("qualification")!="QUALIFIED_INTERNAL"||b.optString("qualification")!="QUALIFIED_INTERNAL"->"UNQUALIFIED_WINDOW"
                 a.optInt("rendererArm",-1)!=pair.reference||b.optInt("rendererArm",-1)!=pair.candidate||
                     !a.optBoolean("rendererVerified")||!b.optBoolean("rendererVerified")||
-                    !rendererQualified(a.optString("rendererStart"),pair.reference,pair.needsTower)||!rendererQualified(a.optString("rendererEnd"),pair.reference,pair.needsTower)||
-                    !rendererQualified(b.optString("rendererStart"),pair.candidate,pair.needsTower)||!rendererQualified(b.optString("rendererEnd"),pair.candidate,pair.needsTower)->"RENDERER_NOT_VERIFIED"
+                    !rendererQualified(a.optString("rendererStart"),pair.reference,a.optBoolean("tower")||pair.needsTower)||
+                    !rendererQualified(a.optString("rendererEnd"),pair.reference,a.optBoolean("tower")||pair.needsTower)||
+                    !rendererQualified(b.optString("rendererStart"),pair.candidate,b.optBoolean("tower")||pair.needsTower)||
+                    !rendererQualified(b.optString("rendererEnd"),pair.candidate,b.optBoolean("tower")||pair.needsTower)||
+                    !rendererWindowQualified(a,pair.reference)||!rendererWindowQualified(b,pair.candidate)->"RENDERER_NOT_VERIFIED"
                 a.optInt("feeds")!=config.rendererFeeds||!a.optBoolean("map")||pair.needsTower&&!a.optBoolean("tower")||
                     a.optBoolean("tower")!=entries.first().cell.overlay.tower||scope.any{!a.has(it)||a.isNull(it)||!b.has(it)||b.isNull(it)||a.optString(it)!=b.optString(it)}->"SCOPE_MISMATCH"
                 !a.optDouble("cpuPercentOneCore",Double.NaN).isFinite()||!b.optDouble("cpuPercentOneCore",Double.NaN).isFinite()->"CPU_UNKNOWN"

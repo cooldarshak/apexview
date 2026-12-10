@@ -708,6 +708,106 @@ internal object HudWorkerAdmission {
     @Synchronized fun fields()=" hudWorkers=$active hudQuarantinedWorkers=${quarantined.size}"
 }
 
+/** Activation bits belong to a single surface proof revision and motion
+ * generation. An earlier successful swap cannot prove a newly sized or
+ * reattached texture. Some optional capabilities (damage, ADPF) need
+ * several frames to become observable, so accumulate only within this owner. */
+internal class OverlayEffectiveProofAccumulator {
+    private var revision=Long.MIN_VALUE
+    private var generation=Long.MIN_VALUE
+    private var observed=-1
+    fun observe(revision:Long,generation:Long,flags:Int):Int? {
+        if(this.revision!=revision||this.generation!=generation){
+            this.revision=revision;this.generation=generation;observed=-1
+        }
+        val next=flags or observed.coerceAtLeast(0)
+        if(next==observed)return null
+        observed=next
+        return next
+    }
+}
+
+/** Diagnostic-only evidence from each actual non-empty successful GLES
+ * swap, not from the cumulative status text. Primitive storage is bounded;
+ * no logging, allocation or clock sampling on ordinary playback. */
+internal object OverlayRendererProofWindows {
+    const val ATLAS=1
+    const val INSTANCING=2
+    const val FINE=32
+    const val FEATURE_MASK=ATLAS or INSTANCING or FINE
+    private const val STALE=64
+    private val owners=java.util.concurrent.atomic.AtomicLong()
+    fun ownerId():Long=owners.incrementAndGet()
+    enum class Role { MAP,TOWER }
+    fun role(name:String):Role?=when(name){
+        "map","track","edge"->Role.MAP
+        "tower"->Role.TOWER
+        else->null
+    }
+    @Volatile private var active:Window?=null
+    @Synchronized fun begin():Window {
+        check(active==null){"Renderer proof window already active"}
+        return Window().also{active=it}
+    }
+    @Synchronized fun finish(window:Window,startNs:Long,endNs:Long):org.json.JSONObject {
+        check(active===window)
+        active=null
+        return window.evidence(startNs,endNs)
+    }
+    fun current():Window?=active
+
+    internal class Window(private val capacity:Int=32_768) {
+        private class Frames(capacity:Int){
+            val time=LongArray(capacity)
+            val owner=LongArray(capacity)
+            val revision=LongArray(capacity)
+            val generation=LongArray(capacity)
+            val flags=IntArray(capacity)
+            var count=0
+            var overflow=false
+        }
+        private val map=Frames(capacity)
+        private val tower=Frames(capacity)
+        private var closed=false
+        @Synchronized fun record(role:Role,ownerId:Long,revision:Long,generation:Long,flags:Int,
+                                 stale:Boolean=false,timeNs:Long=System.nanoTime()){
+            if(closed)return
+            val values=if(role==Role.MAP)map else tower
+            val index=values.count
+            if(index==capacity){values.overflow=true;return}
+            values.time[index]=timeNs;values.owner[index]=ownerId;values.revision[index]=revision
+            values.generation[index]=generation;values.flags[index]=(flags and FEATURE_MASK) or if(stale) STALE else 0
+            values.count++
+        }
+        @Synchronized fun evidence(startNs:Long,endNs:Long):org.json.JSONObject {
+            closed=true
+            fun summarize(values:Frames):org.json.JSONObject {
+                var count=0;var atlas=0;var instancing=0;var fine=0;var stale=0
+                var first=-1
+                var ownerChanged=false
+                for(i in 0 until values.count){
+                    if(values.time[i]<startNs||values.time[i]>endNs)continue
+                    if(first<0)first=i
+                    else if(values.owner[i]!=values.owner[first]||values.revision[i]!=values.revision[first]||
+                        values.generation[i]!=values.generation[first])ownerChanged=true
+                    count++
+                    val flags=values.flags[i]
+                    if(flags and ATLAS!=0)atlas++
+                    if(flags and INSTANCING!=0)instancing++
+                    if(flags and FINE!=0)fine++
+                    if(flags and STALE!=0)stale++
+                }
+                return org.json.JSONObject().put("frames",count).put("atlasFrames",atlas)
+                    .put("instancedFrames",instancing).put("fineFrames",fine).put("staleFrames",stale)
+                    .put("ownerChanged",ownerChanged).put("overflow",values.overflow)
+            }
+            return org.json.JSONObject().put("scope","NONEMPTY_GLES_SWAPS_NOT_PHYSICAL_PRESENTATION")
+                .put("startMonoNs",startNs).put("endMonoNs",endNs)
+                .put("map",summarize(map)).put("tower",summarize(tower))
+        }
+    }
+}
+
 internal class OverlayGlWorker(context: Context, private val surface: Any, private val role: String,
     private val atlasRequested: Boolean, private val instancingRequested: Boolean,
     private val damageRequested: Boolean,
@@ -743,10 +843,10 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     @Volatile private var retiredSuccessfully=false
     private var presented=false
     private var presentedGeneration = Long.MIN_VALUE
-    private var proofGeneration = Long.MIN_VALUE
-    private var observedOptions=-1
+    private val effectiveProof=OverlayEffectiveProofAccumulator()
     private val proofRevision=java.util.concurrent.atomic.AtomicLong()
-    private var reportedRevision=-1L
+    private val proofOwnerId=OverlayRendererProofWindows.ownerId()
+    private val proofRole=OverlayRendererProofWindows.role(role)
     fun requestEffectiveProof(){proofRevision.incrementAndGet()}
     fun hasFailed():Boolean=failureReported.get()
     fun trimHidden(){
@@ -824,11 +924,6 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     val raster = pending?.retained ?: item as OverlayRasterFrame
                     raster.use { retained ->
                     if (pending != null && !generation.isCurrent(pending.generation)) return@use
-                    if (pending != null && proofGeneration != pending.generation) {
-                        proofGeneration = pending.generation
-                        observedOptions = -1
-                        reportedRevision = -1L
-                    }
                     val frame=retained.frame
                     val sampleTotal=probe.wantsSample()
                     val sampleSubmit=submitProbe.wantsSample()
@@ -870,22 +965,22 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                             main.post{if(!closed.get()&&!failureReported.get() &&
                                 (pending == null || generation.isCurrent(pending.generation)))firstPresented()}
                         }
-                        // EGL damage usually cannot be used on the first full
-                        // redraw. Count observed activation during this owner
-                        // generation, not only the first swap. At most six
-                        // option publications; no per-frame allocation.
                         val notify=firstEffective
-                        if(notify!=null){
+                        val proofWindow=OverlayRendererProofWindows.current()
+                        if(notify!=null||proofWindow!=null){
                             val flags=(if(renderer.lastUsedAtlas)1 else 0) or
                                 (if(renderer.lastUsedInstancing)2 else 0) or
                                 (if(renderer.lastUsedDamage)4 else 0) or
                                 (if(renderer.lastUsedSwappy)8 else 0) or
                                 (if(hint.active)16 else 0) or
                                 (if(role=="tower" && frame.sprites.any{it.asset.fineTowerRegion})32 else 0)
-                            val next=flags or observedOptions.coerceAtLeast(0)
-                            if(next!=observedOptions||reportedRevision!=revision){
-                                observedOptions=next;reportedRevision=revision
-                                main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision &&
+                            val motionGeneration=pending?.generation?:Long.MIN_VALUE
+                            val stale=proofRevision.get()!=revision ||
+                                (pending!=null&&!generation.isCurrent(pending.generation))
+                            if(proofRole!=null)proofWindow?.record(proofRole,proofOwnerId,revision,motionGeneration,flags,stale)
+                            if(notify!=null&&!stale){
+                                val next=effectiveProof.observe(revision,motionGeneration,flags)
+                                if(next!=null)main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision &&
                                     (pending == null || generation.isCurrent(pending.generation)))
                                     notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0,next and 32!=0)}
                             }
