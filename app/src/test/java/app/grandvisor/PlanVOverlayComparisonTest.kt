@@ -51,13 +51,14 @@ class PlanVOverlayComparisonTest {
                 val arm=requireNotNull(entry.rendererArm)
                 val vector=PlanJProfileRegistry.rendererQualification[arm].second
                 fun gl(role:String,fine:Boolean)="$role GLES:swap_observed atlas=${vector.atlas} instancing=${vector.instancing} damage=false fineSprites=$fine texture_acquired=true"
+                val composition=if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"shared_window_layers" else "embedded_panel"
                 val tower=if(vector.tower==PlanJProfileRegistry.TowerBackend.HWUI)
-                    "tower HWUI:embedded_hwui_frame_commit composition=embedded_panel rowOffscreen=${vector.rowOffscreen} fineTower=OFF" else gl("tower",vector.fineTower)
+                    "tower HWUI:embedded_hwui_frame_commit composition=$composition rowOffscreen=${vector.rowOffscreen} fineTower=OFF" else gl("tower",vector.fineTower)
                 val status="ACTIVATED · ${gl("map",false)}, $tower"
                 assertTrue(PlanVOverlayComparison.rendererQualified(status,arm))
                 if(vector.tower==PlanJProfileRegistry.TowerBackend.HWUI){
                     assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("embedded_hwui_frame_commit ",""),arm))
-                    assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("composition=embedded_panel","composition=unknown"),arm))
+                    assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("composition=$composition","composition=unknown"),arm))
                 }
                 assertTrue(!PlanVOverlayComparison.rendererQualified(status.replace("GLES:swap_observed","GLES swap_observed"),arm))
                 if(arm==5)assertTrue(!PlanVOverlayComparison.rendererQualified(status.replace("fineSprites=true","fineSprites=false"),arm))

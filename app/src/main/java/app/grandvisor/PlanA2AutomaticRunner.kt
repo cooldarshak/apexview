@@ -3,12 +3,49 @@ package app.grandvisor
 import android.os.SystemClock
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** No player, network, or media ownership here. All effects are delegated
  * to the production scenario callbacks with their existing admission fences. */
 internal object PlanA2AutomaticRunner {
+    /** Wait for the actual selected source set/renditions to stop changing.
+     * This is a bounded diagnostic pre-window; it never sets quality or owns playback. */
+    private suspend fun awaitStableRendition(app:AppState,feedCount:Int,guard:()->Unit):Pair<String,Long>? {
+        val deadline=SystemClock.elapsedRealtime()+3_000L
+        var previous:String?=null
+        var consecutive=0
+        var stableStart=0L
+        while(SystemClock.elapsedRealtime()<=deadline){
+            guard()
+            val state=app.planRObservationFields()
+            val sizes=state.optJSONObject("sourceRenditions")
+            val dimensions=sizes?.keys()?.asSequence()?.sorted()?.mapNotNull{key->
+                if(sizes.isNull(key))null else {
+                    val size=sizes.optJSONArray(key)?:return@mapNotNull null
+                    if(size.length()!=2||size.optInt(0)<=0||size.optInt(1)<=0)return@mapNotNull null
+                    "$key=${size.optInt(0)}x${size.optInt(1)}"
+                }
+            }?.toList()
+            val signature=if(state.optString("route").isNotBlank()&&state.optString("presentationPath").isNotBlank()&&
+                state.optInt("outputDisplayId",-1)>=0&&dimensions!=null&&dimensions.size==feedCount)
+                listOf(state.optString("route"),state.optString("presentationPath"),state.optInt("outputDisplayId"),
+                    dimensions.joinToString(",")).joinToString("|") else null
+            val now=SystemClock.elapsedRealtime()
+            if(signature!=null&&signature==previous){
+                consecutive++
+                if(consecutive>=2)return signature to (now-stableStart)
+            }else{
+                previous=signature
+                consecutive=0
+                stableStart=now
+            }
+            delay(250L)
+        }
+        return null
+    }
+
     data class Flags(val selectionShadow:Boolean=false,val selectionCandidate:Boolean=false,
         val scheduler:Boolean=false,val metadata:Boolean=false,val lane:Boolean=false,
         val descriptor:Boolean=false,val mapPose:Boolean=false) {
@@ -74,7 +111,8 @@ internal object PlanA2AutomaticRunner {
                     if(budgetExhausted){result="NOT_RUN_BUDGET";continue}
                     if(channels.size<pair.count||app.feedSelectionLimit<pair.count){result="NOT_RUN_CHANNELS";continue}
                     configure(null,false)
-                    select(channels.take(1),"A2_RESET_$id")
+                    val baselineCount=selectionCandidateBaseline(pair.factor,pair.count)
+                    select(channels.take(baselineCount),"A2_RESET_$id")
                     val map=if(pair.factor==PlanA2AutomaticSchedule.Factor.MAP_POSE||pair.factor.overlayOnly)MapMode.TRACK else original.second
                     val tower=if(pair.factor.overlayOnly)true else original.third
                     row.put("map",map.name).put("tower",tower).put("layout",original.first.name)
@@ -92,17 +130,26 @@ internal object PlanA2AutomaticRunner {
                     val before=app.planRObservationFields()
                     row.put("beforeExperiment",before)
                     evidence=PlanA2ActivationEvidence.begin()
+                    if(pair.factor==PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE&&pair.count==1&&candidate){
+                        result="NOT_EXERCISED_SINGLE_FEED_ROUTE"
+                        row.put("ineligibilityReason","NATIVE_SESSION_CANDIDATE_REQUIRES_INSTALLED_CLEAR_MULTI_FEED_COMPOSITION")
+                        continue
+                    }
                     configure(pair.factor,candidate)
                     row.put("retainedFlagsAtStart",Flags.read(app).json()).put("rendererRequestAtStart",app.settings.planJSelection.canonicalized().vector.toString())
                     if(Flags.read(app)!=flags){result="NOT_RUN_OPTION_UNAVAILABLE";continue}
                     if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
                     else select(channels.take(pair.count),"A2_SELECT_$id")
                     seek(anchor,"A2_SEEK_$id")
+                    val stableRendition=awaitStableRendition(app,pair.count,guard)
+                    if(stableRendition==null){result="RENDITION_NOT_STABLE_PRE_WINDOW";continue}
+                    row.put("stableRenditionPreWindow",stableRendition.first)
+                        .put("renditionStablePreWindowMs",stableRendition.second)
+                    row.put("targetMeasurementStartMs",anchor+(app.playbackSpeed*5_000f).toLong())
                     val rendererArm=pair.factor.rendererPair?.let{if(candidate)it.candidate else it.reference}
                     rendererArm?.let{row.put("rendererArm",it).put("rendererStart",app.settings.planJRuntimeStatus)}
                     val proof=rendererArm?.let{OverlayRendererProofWindows.begin()}
                     try{
-                        row.put("targetMeasurementStartMs",anchor+2_000L)
                         result=observe(PlanRScenarioSchedule.Cell(pair.count,PlanRScenarioSchedule.Overlay(id,map!=MapMode.OFF,tower)),
                             row,pair.factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL&&candidate)
                     }finally{
@@ -154,6 +201,7 @@ internal object PlanA2AutomaticRunner {
     }
 
     internal fun activation(row:JSONObject,factor:PlanA2AutomaticSchedule.Factor,candidate:Boolean):String {
+        if(row.optString("result").startsWith("NOT_EXERCISED_"))return row.optString("result")
         val evidence=row.optJSONObject("nativeActivation")?:return "NOT_OBSERVED"
         val counts=evidence.optJSONObject("counts")?:return "NOT_OBSERVED"
         fun any(vararg keys:String)=keys.any{counts.optLong(it)>0}
@@ -188,6 +236,9 @@ internal object PlanA2AutomaticRunner {
             else->"REQUEST_RETAINED_NOT_ACTIVATION_PROOF"
         }
     }
+
+    internal fun selectionCandidateBaseline(factor:PlanA2AutomaticSchedule.Factor,count:Int):Int =
+        if(factor==PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE&&count>1)2 else 1
 
     /** Conservative pair report: an observed event is not owner-level
      * activation, and unmatched routes/renditions never receive a score. */

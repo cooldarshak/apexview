@@ -744,13 +744,21 @@ internal object PlanRProductionBenchmark {
             SystemClock.elapsedRealtime(),SystemClock.uptimeMillis())
         try {
             val firstEdge=edge()
+            val threadStartElapsed=SystemClock.elapsedRealtime()
+            val threadStartMonoNs=System.nanoTime()
             val first=withContext(Dispatchers.IO){PlanAThreadCpuSampler.sample()}
             val result=observeScenarioWindow(app,context,trial,cell,row,guard,windowMs,lean)
             val last=withContext(Dispatchers.IO){PlanAThreadCpuSampler.sample()}
+            val threadEndElapsed=SystemClock.elapsedRealtime()
+            val threadEndMonoNs=System.nanoTime()
             val lastEdge=edge()
             val verdict=PlanAForegroundFence.verdict(firstEdge,lastEdge)
             row.put("threadCpuEvidence",PlanAThreadCpuSampler.compare(first,last,verdict)
-                .put("boundaryScope","ENDPOINT_SAMPLING_INCLUDES_SAMPLER_AND_BOUNDARY_OVERHEAD"))
+                .put("boundaryScope","ENDPOINT_SAMPLING_INCLUDES_SAMPLER_AND_BOUNDARY_OVERHEAD")
+                .put("beforeElapsedMs",threadStartElapsed).put("afterElapsedMs",threadEndElapsed)
+                .put("beforeMonoNs",threadStartMonoNs).put("afterMonoNs",threadEndMonoNs)
+                .put("matchedPlaybackWindowStartMonoNs",row.optLong("windowStartMonoNs",0L))
+                .put("matchedPlaybackWindowEndMonoNs",row.optLong("windowEndMonoNs",0L)))
             return result
         } finally {
             lifecycle?.removeObserver(observer)

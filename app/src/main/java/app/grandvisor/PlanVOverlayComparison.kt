@@ -235,8 +235,14 @@ internal object PlanVOverlayComparison {
         }
         if(!gl("map",false))return false
         return when(arm){
-            0,1,2,3->roles.any{it.startsWith("tower HWUI:embedded_hwui_frame_commit composition=")&&
-                it.contains(" rowOffscreen=${vector.rowOffscreen} fineTower=OFF")} || arm!=3 && !needsTower && roles.none{it.startsWith("tower ")}
+            0,1,2,3->{
+                val tower=roles.singleOrNull{it.startsWith("tower HWUI:embedded_hwui_frame_commit ")}
+                val composition=if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)
+                    "shared_window_layers" else "embedded_panel"
+                val exact=tower?.contains(" composition=$composition ")==true&&
+                    tower.contains(" rowOffscreen=${vector.rowOffscreen} fineTower=OFF")
+                exact || arm!=3 && !needsTower && roles.none{it.startsWith("tower ")}
+            }
             4,5->gl("tower",vector.fineTower)
             else->true
         }

@@ -7,6 +7,19 @@ import org.json.JSONObject
 
 internal object PlanVPickerComparison {
     data class Input(val dwellMs:Long, val warm:Boolean, val invalidate:Boolean=false)
+    internal fun warmUseProof(input:Input,fresh:Boolean,receipt:JSONObject?,used:Long,discarded:Long):String {
+        val exact=receipt!=null&&receipt.optString("scope")=="EXACT_PROMOTED_PICKER_RECEIPT"&&
+            receipt.optLong("cacheEpoch",0L)>0L&&
+            (receipt.optInt("playlists",0)>0||receipt.optInt("initializations",0)>0)
+        return when{
+            !input.warm->"CONTROL_NO_SPECULATIVE_PICKER_WARMUP"
+            input.invalidate&&discarded>0&&used==0L->"GLOBAL_DISCARD_COUNTER_ONLY_NOT_SOURCE_PROOF"
+            input.invalidate->"EXPLICIT_INVALIDATION_NO_MATCHED_DISCARD_EVIDENCE"
+            fresh&&exact->"EXACT_PROMOTED_PICKER_RECEIPT_USED"
+            fresh&&used>0->"UNSCOPED_CACHE_COUNTERS_ONLY_NOT_CONSUMPTION_PROOF"
+            else->"NO_VERIFIED_WARM_HIT"
+        }
+    }
     suspend fun run(app:AppState,guard:()->Unit,channels:List<Channel>,anchor:Long,actions:JSONArray,seek:suspend(Long,String)->Unit,
                     select:suspend(List<Channel>,String,Input)->Unit) {
         if(channels.size<2){actions.put(JSONObject().put("action","PICKER").put("result","INAPPLICABLE_CHANNELS"));return}
@@ -39,15 +52,12 @@ internal object PlanVPickerComparison {
                 cacheB.getLong(key)-cacheA.getLong(key) else null
             val used=listOfNotNull(delta("WARMED_PLAYLIST_USED"),delta("WARMED_INIT_USED")).sum()
             val discarded=listOfNotNull(delta("WARMED_PLAYLIST_DISCARDED"),delta("WARMED_INIT_DISCARDED")).sum()
+            val receipt=trace?.optJSONObject("warmedMetadataConsumption")
             row.put("pickerWarmRequested",input.warm).put("pickerDwellMs",input.dwellMs)
                 .put("pickerExplicitInvalidation",input.invalidate).put("actualOutputRoute",after?.optString("route") ?: JSONObject.NULL)
-                .put("pickerWarmProof",when{
-                    !input.warm -> "COLD_PICKER_ACTION_EXISTING_CACHE_STATE_OBSERVED"
-                    input.invalidate && discarded>0 && used==0L -> "UNUSED_PREPARED_METADATA_INVALIDATED"
-                    input.invalidate -> "EXPLICIT_INVALIDATION_NO_MATCHED_DISCARD_EVIDENCE"
-                    fresh && used>0 -> "WARMED_METADATA_USED_IN_SELECTION_WINDOW"
-                    else -> "NO_VERIFIED_WARM_HIT"
-                }).put("warmedPlaylistUses",delta("WARMED_PLAYLIST_USED") ?: JSONObject.NULL)
+                .put("pickerWarmProof",warmUseProof(input,fresh,receipt,used,discarded))
+                .put("exactWarmReceipt",receipt?:JSONObject.NULL)
+                .put("warmedPlaylistUses",delta("WARMED_PLAYLIST_USED") ?: JSONObject.NULL)
                 .put("warmedInitUses",delta("WARMED_INIT_USED") ?: JSONObject.NULL)
                 .put("newSelectionTrace",fresh).put("watchToMovingRequestedAtlasMs",
                     if(fresh)trace?.opt("firstMovingRequestedAtlasEglMs") ?: JSONObject.NULL else JSONObject.NULL)

@@ -41,6 +41,12 @@ internal class SelectionPresentationTrace(
     private var firstMovingPtsUs: Long? = null
     private var firstMovingAtlasGeneration: Long? = null
     private var directFrame:DirectSelectionFrameReceipt?=null
+    private var warmedMetadataConsumption:JSONObject?=null
+    @Synchronized fun recordWarmedMetadataConsumption(epoch:Long,playlists:Int,initializations:Int){
+        if(epoch<=0||playlists<0||initializations<0)return
+        warmedMetadataConsumption=JSONObject().put("scope","EXACT_PROMOTED_PICKER_RECEIPT")
+            .put("cacheEpoch",epoch).put("playlists",playlists).put("initializations",initializations)
+    }
     @Synchronized fun directRendered(receipt:DirectSelectionFrameReceipt):Boolean {
         val tap=tapElapsedMs?:return false
         if(requested.size!=1 || receipt.sourceLabel !in requested || receipt.renderedElapsedMs<tap ||
@@ -161,6 +167,7 @@ internal class SelectionPresentationTrace(
             .put("hasTapEglEdge", hasTapEdge)
             .put("hasMovingRequestedEglEdge", firstMovingNs != null)
             .put("qualifiedEglFrames", observed)
+            .put("warmedMetadataConsumption",warmedMetadataConsumption?:JSONObject.NULL)
             .put("actionStages",actionStages.receipt())
             .put("scope",if(directFrame!=null)"DIRECT_CODEC_CALLBACK_NOT_PHYSICAL" else "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")
     }

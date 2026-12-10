@@ -37,7 +37,7 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
         scope=networkScope
         if(handle==0L){
             handle=attempt{NativeSessionShadow.nativeSchedulerOpenMetadata(NativeSessionShadow.VERSION,1,workerLimit)}
-            trace.record("OPEN","epoch=1",handle>0)
+            trace.record("OPEN","epoch=1 workers=$workerLimit",handle>0)
             if(handle<=0){report("OPEN",kind,"UNQUALIFIED");close();return 0}
         }
         // Distinguish duplicate actual producer from native candidate join.

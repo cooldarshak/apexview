@@ -5524,6 +5524,9 @@ class AppState(
                                 android.util.Log.i("PitwallPlanT", "PICKER_WARM epoch=${warmConsumption.epoch} " +
                                     "result=FOREGROUND_LOOKUP consumption=${warmConsumption.receipt.consumedPlaylists()} " +
                                     "initConsumption=${warmConsumption.receipt.consumedInitializations()}")
+                            if(warmConsumption!=null)actionTrace?.recordWarmedMetadataConsumption(
+                                warmConsumption.receipt.epoch,warmConsumption.receipt.consumedPlaylists(),
+                                warmConsumption.receipt.consumedInitializations())
                             if (playbackWork.capture === capture)
                                 recordQualityOffers(selected, capture.offeredSourceDimensions)
                         }
@@ -7625,7 +7628,9 @@ class AppState(
                          directPreloadOnly: Boolean = false, deferClearOrdinaryPrepare: Boolean = false):FeedPlayer {
         val localFixture = BuildConfig.DEBUG && offlineDirectFixtureSources[stream.profileLabel] === stream
         val descriptorTrial=settings.descriptorOnlyClearTrial
-        val descriptorOnly=descriptorTrial&&deferClearOrdinaryPrepare
+        val descriptorOnly=descriptorTrial&&deferClearOrdinaryPrepare&&!startWithVideo&&
+            stream.licenseUrl==null&&!directPreloadOnly&&!localFixture&&
+            ManifestProtocol.fromUrl(stream.url)!=ManifestProtocol.UNKNOWN
         if(descriptorTrial)PlanA2ActivationEvidence.mark(if(descriptorOnly)
             PlanA2ActivationEvidence.Event.DESCRIPTOR_ELIGIBLE else PlanA2ActivationEvidence.Event.DESCRIPTOR_NOT_ELIGIBLE)
         val tap=if(settings.decoderMode==DecoderMode.SINGLE&&tiles.isEmpty()&&!castPlaybackHandedOff)
