@@ -700,7 +700,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("cache.readLease(number)", delivery)
         self.assertIn("session.localSegmentLease(number, production)", session)
         self.assertIn("delivery.obtainLease(number) { !closed && productionEpoch == epoch }", session)
-        self.assertIn("if (!current() || !foreground", delivery)
+        self.assertIn("if (!currentGeneration() || !foreground", delivery)
         self.assertIn("body.readInto(buffer, offset, cursor, count)", session)
         # Complete-delivery proof is evaluated while the exact read lease is
         # still pinned; cleanup must remain unconditional even if proof fails.
