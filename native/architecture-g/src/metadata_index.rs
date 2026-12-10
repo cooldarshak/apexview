@@ -1,6 +1,7 @@
-//! Diagnostic index parity only. No URL, token, media body, cache entry
-//! ownership or authorization crosses this model. Kotlin still owns every
-//! byte and every freshness/no-store/crypto gate.
+//! Diagnostic index parity and guarded metadata lookup decision candidate.
+//! No URL, token, media body, cache entry ownership or authorization crosses
+//! this model. Kotlin still owns every byte and every freshness/no-store/
+//! crypto gate. A candidate decision must agree with the Kotlin owner.
 use std::sync::Mutex;
 const MAX:usize=32;
 #[derive(Clone, Copy)]
@@ -47,8 +48,17 @@ impl Index {
                 *slot=Some(Entry{key,kind,scope,expires:at,weight,warm:flags&1!=0,order});
                 self.evict(kind);
             },
-            2=>{
+            2|5=>{
                 if !matches!(kind,1|2)||key<0||scope<0||flags&!3!=0{return None;}
+                // The candidate runs against exactly the retained index after
+                // the owner's prune, using that same elapsed-time snapshot.
+                // Unlike the legacy diagnostic operation, an invalid input
+                // cannot touch the LRU or consume a warm marker. Neither a
+                // stale model nor a partial membership match can decide a hit.
+                if op==5 && (at<0||weight!=0||!self.matches(keys)||
+                    self.entries.iter().flatten().any(|e|e.expires<=at)){
+                    return None;
+                }
                 result=3;
                 if let Some(i)=self.entries.iter().position(|e|e.is_some_and(|e|e.key==key&&e.kind==kind)){
                     let order=self.touch()?;
@@ -109,5 +119,28 @@ mod tests{
         assert_eq!(i.command(2,1,2,0,0,0,0,&[1,3]),Some(3));
         assert_eq!(i.command(2,1,3,0,0,0,0,&[1,3]),Some(2));
         assert_eq!(i.command(3,0,0,0,100,0,0,&[1]),None);
+    }
+    #[test]
+    fn candidate_requires_exact_fresh_membership_and_keeps_invalid_attempts_non_mutating(){
+        let mut i=Index::default();
+        assert_eq!(i.command(1,1,1,7,100,100,1,&[1]),Some(1));
+        assert_eq!(i.command(1,2,2,0,200,1,1,&[1,2]),Some(1));
+        let before=i.serial;
+        assert_eq!(i.command(5,1,1,7,50,0,1,&[1]),None);
+        assert_eq!(i.command(5,1,1,7,50,0,1,&[1,1]),None);
+        assert_eq!(i.command(5,1,1,7,100,0,1,&[1,2]),None);
+        assert_eq!(i.command(5,1,1,7,-1,0,1,&[1,2]),None);
+        assert_eq!(i.command(5,1,1,7,50,1,1,&[1,2]),None);
+        assert_eq!(i.serial,before);
+        assert!(i.entries.iter().flatten().all(|e|e.warm));
+        assert_eq!(i.command(5,1,1,8,50,0,1,&[1,2]),Some(3));
+        assert!(i.entries.iter().flatten().all(|e|e.warm));
+        assert_eq!(i.command(5,1,1,7,50,0,3,&[1,2]),Some(2));
+        assert!(i.entries.iter().flatten().all(|e|e.warm));
+        assert_eq!(i.command(5,1,1,7,50,0,1,&[2,1]),Some(2));
+        assert_eq!(i.command(5,2,0,0,50,0,0,&[1,2]),Some(3));
+        assert_eq!(i.command(4,0,0,0,0,0,0,&[1]),Some(1));
+        assert_eq!(i.command(3,0,0,0,100,0,0,&[]),Some(1));
+        assert_eq!(i.command(5,1,1,7,100,0,1,&[]),Some(3));
     }
 }
