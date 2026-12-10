@@ -68,7 +68,7 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
     python3 scripts/verify_native_hot_path_symbols.py \
         app/src/main/java/app/grandvisor/tiled/NativeHotPath.java \
         "$report/$abi-symbols.txt" "$report/$abi-packaged-symbols.txt"
-    for symbol in nativeOpen nativeCommand nativeClose; do
+    for symbol in nativeOpen nativeCommand nativeClose nativeLaneOpen nativeLaneEvent nativeLaneRetire; do
         grep -Eq "[[:space:]]Java_app_grandvisor_NativeSessionShadow_$symbol$" "$report/$abi-symbols.txt"
         grep -Eq "[[:space:]]Java_app_grandvisor_NativeSessionShadow_$symbol$" "$report/$abi-packaged-symbols.txt"
     done

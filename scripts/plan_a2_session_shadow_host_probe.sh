@@ -7,7 +7,7 @@ root="$PWD"; work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src" "$work/classes"
 native="$root/native/architecture-g"
-for module in session_core session_channel control_policy demand_scheduler metadata_index; do cp "$native/src/$module.rs" "$work/src/"; done
+for module in session_core session_channel control_policy demand_scheduler metadata_index lane_candidate; do cp "$native/src/$module.rs" "$work/src/"; done
 cp "$native/Cargo.lock" "$work/"
 sed 's/\[target\.\x27cfg(target_os = "android")\x27\.dependencies\]/[dependencies]/' "$native/Cargo.toml" > "$work/Cargo.toml"
 cat > "$work/src/lib.rs" <<'RS'
@@ -16,6 +16,7 @@ mod session_channel;
 mod control_policy;
 mod demand_scheduler;
 mod metadata_index;
+mod lane_candidate;
 use jni::{objects::{JClass,JLongArray},sys::{jlong,jint,jboolean},JNIEnv};
 use std::panic::{catch_unwind,AssertUnwindSafe};
 RS

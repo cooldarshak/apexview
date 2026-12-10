@@ -295,4 +295,54 @@ fun main(args:Array<String>) {
     check(android.util.Log.events.last{it.contains("A2_METADATA_INDEX")&&it.contains("op=1")}.contains("UNQUALIFIED"))
     println("A2_METADATA_INDEX_HOST_PASS scope=EXACT_TTL_LRU_MEMBERSHIP_ONLY")
 
+    val candidateTraceStart=android.util.Log.events.size
+    app.grandvisor.tiled.MetadataIndexShadow().use { index->
+        val none=emptySet<String>()
+        val retained=setOf("manifest")
+        index.prune(1,none,none)
+        index.put(1,"manifest","wifi",100,10,true,retained,none)
+        index.prune(50,retained,none)
+        check(index.lookup(1,"manifest","wifi",true,true,true,retained,none,candidate=true,prunedAt=50)==true)
+        check(index.lookup(1,"manifest","mobile",true,false,false,retained,none,candidate=true,prunedAt=50)==false)
+        check(index.lookup(1,"missing","wifi",true,false,false,retained,none,candidate=true,prunedAt=50)==false)
+        check(index.lookup(1,"manifest","wifi",true,false,true,retained,none,candidate=true,prunedAt=50)==true)
+        index.prune(100,none,none)
+        check(index.lookup(1,"manifest","wifi",true,false,false,none,none,candidate=true,prunedAt=100)==false)
+    }
+    val candidateTrace=android.util.Log.events.drop(candidateTraceStart).filter{"A2_MODEL_TRACE" in it}
+    check(candidateTrace.count{"op=5 " in it}==5)
+    check(replayModels(candidateTrace.asSequence())==candidateTrace.size)
+    check(runCatching{replayModels(candidateTrace.map{if("op=5 " in it)it.replace("at=50","at=100")else it}.asSequence())}.isFailure)
+    app.grandvisor.tiled.MetadataIndexShadow().use { divergent->
+        val none=emptySet<String>()
+        val retained=setOf("manifest")
+        divergent.prune(1,none,none)
+        divergent.put(1,"manifest","wifi",100,10,false,retained,none)
+        divergent.prune(50,retained,none)
+        check(divergent.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=true,prunedAt=50)==null)
+        check(divergent.lookup(1,"manifest","wifi",true,false,true,retained,none,candidate=true,prunedAt=50)==null)
+    }
+    println("A2_METADATA_INDEX_CANDIDATE_HOST_PASS scope=VALIDATED_LOOKUP_TRACE_AND_FALLBACK")
+
+    check(NativeSessionShadow.nativeLaneOpen(v+1,1)==0L)
+    check(NativeSessionShadow.nativeLaneOpen(v,17)==0L)
+    val lane=NativeSessionShadow.nativeLaneOpen(v,2).also{check(it>0)}
+    fun laneEvent(op:Int,ticket:Long)=NativeSessionShadow.nativeLaneEvent(v,lane,op,ticket)
+    try {
+        check(laneEvent(1,1)==1)
+        check(laneEvent(1,2)==2 && laneEvent(1,3)==2)
+        check(laneEvent(1,4)==3 && laneEvent(1,2)==0)
+        check(laneEvent(2,2)==6 && laneEvent(3,2)==0)
+        check(laneEvent(5,1)==7)
+        check(laneEvent(2,2)==5 && laneEvent(2,3)==6)
+        check(laneEvent(4,2)==7)
+        check(laneEvent(2,3)==5 && laneEvent(3,3)==1)
+        check(laneEvent(1,5)==2 && laneEvent(6,0)==7)
+        check(laneEvent(2,5)==4 && laneEvent(3,5)==0)
+        check(laneEvent(4,5)==7 && laneEvent(5,3)==7)
+    } finally { check(NativeSessionShadow.nativeLaneRetire(v,lane)==1) }
+    check(laneEvent(1,6)==0)
+    check(NativeSessionShadow.nativeLaneRetire(v,lane)==0)
+    println("A2_LANE_CANDIDATE_HOST_JNI_PASS scope=BOUNDED_FIFO_CANCELLATION_AND_CLOSE")
+
 }
