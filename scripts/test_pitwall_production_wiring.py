@@ -33,6 +33,23 @@ class ProductionWiringTests(unittest.TestCase):
                      "unknownLengthBodyStillStopsAtExactResponseCap"):
             self.assertIn(case,fault)
 
+    def test_catalogue_pages_and_capture_launch_use_exact_current_owners(self):
+        state=contents("app/src/main/java/app/grandvisor/AppState.kt")
+        pages=state.split("private fun <T> loadCataloguePage(",1)[1].split("    /** Plays a catalog item",1)[0]
+        self.assertIn("catalogueFlights.begin(key)",pages)
+        self.assertLess(pages.index("currentCoroutineContext().ensureActive()"),pages.index("publish(loaded)"))
+        self.assertIn("catalogueCurrent(generation,owner)&&catalogueFlights.isCurrent(flight.ticket)",pages)
+        self.assertIn('loadCataloguePage("collection:$pageId"',pages)
+        self.assertIn('loadCataloguePage("archive"',pages)
+        invalidate=state.split("private fun invalidateCatalogue(",1)[1].split("private fun catalogueCurrent",1)[0]
+        self.assertLess(invalidate.index("cataloguePageLoads.clear()"),invalidate.index("catalogueFlights.invalidate()"))
+        self.assertLess(invalidate.index("catalogueFlights.invalidate()"),invalidate.index("retiredHome?.cancel()"))
+        self.assertEqual(3,state.count("val captureTicket=playbackWork.prepareCapture(capture)"))
+        self.assertEqual(3,state.count("if(!playbackWork.ownsCapture(captureTicket))return"))
+        self.assertEqual(3,state.count("playbackWork.launchCapture(scope,captureTicket"))
+        publisher=contents("app/src/main/java/app/grandvisor/cast/CastTimingPublisher.kt")
+        self.assertGreaterEqual(publisher.count("currentTimingOverlayKey(app.timingOverlayOwner,app.timing)"),3)
+
     def test_optional_playback_trim_keeps_cast_and_new_owner_generations(self):
         activity=contents("app/src/main/java/app/grandvisor/MainActivity.kt")
         start=activity.split("override fun onStart()",1)[1].split("override fun onStop()",1)[0]

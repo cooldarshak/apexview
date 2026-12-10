@@ -49,6 +49,19 @@ class CatalogueGenerationOwnerTest {
         assertEquals(0, owner.pendingCount())
     }
 
+    @Test fun collectionAndArchiveUseIndependentKeysAndRejectOldAccountCompletion() {
+        val owner=CatalogueGenerationOwner<String,String>(maxFlights=4)
+        val archive=owner.begin("archive") as CatalogueGenerationOwner.Admission.Leader<String,String>
+        val collection=owner.begin("collection:1") as CatalogueGenerationOwner.Admission.Leader<String,String>
+        assertSame(collection.ticket,(owner.begin("collection:1") as CatalogueGenerationOwner.Admission.Joined<String,String>).ticket)
+        owner.invalidate()
+        val next=owner.begin("archive") as CatalogueGenerationOwner.Admission.Leader<String,String>
+        assertFalse(owner.complete(archive,"old"))
+        assertFalse(owner.complete(collection,"old collection"))
+        assertTrue(owner.isCurrent(next.ticket))
+        assertTrue(owner.complete(next,"new"))
+    }
+
     @Test fun staleCancellationCannotCancelReplacementAndFlightsStayBounded() {
         val owner = CatalogueGenerationOwner<String, String>(maxFlights = 1)
         val old = owner.begin("home") as CatalogueGenerationOwner.Admission.Leader<String, String>

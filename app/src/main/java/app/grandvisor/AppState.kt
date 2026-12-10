@@ -2926,6 +2926,7 @@ class AppState(
         updateRustMapPose(false)
         updateRustSelectionShadow(false)
         updateRustArchiveSchedulerShadow(false)
+        catalogueClosed=true
         invalidateCatalogue()
         flushWatchPreferences(retire=true)
         playbackWork.cancelOffer()
@@ -3558,11 +3559,11 @@ class AppState(
         val loginTicket = loginEpoch.ticket()
         playbackWork.cancelOffer()
         invalidatePlayOffers()
-        invalidateCatalogue()
+        auth = AuthState.CHECKING
+        invalidateCatalogue(clearPublished=true)
         // Do not mutate the API owner of a running request. Publish only the
         // latest successfully authenticated owner, even if a prior login drains late.
         val loginOwner = F1TvApi(userAgent, chromeMajor).apply { platform = settings.platform }
-        auth = AuthState.CHECKING
         rollingRouteHint.clear()
         cancelPickerWarmup()
         PlanRMediaTransport.authorizationChanged()
@@ -3573,7 +3574,7 @@ class AppState(
                 loginOwner.login(token)
                 if (!loginEpoch.owns(loginTicket)) return@launch
                 api = loginOwner
-                invalidateCatalogue()
+                invalidateCatalogue(clearPublished=true)
                 tier = api.tier
                 planPromptOpen = !hasVideoPlan
                 auth = AuthState.SIGNED_IN
@@ -3620,14 +3621,14 @@ class AppState(
 
     fun signOut() {
         loginEpoch.invalidate()
-        invalidateCatalogue()
+        auth = AuthState.SIGNED_OUT
+        invalidateCatalogue(clearPublished=true)
         stopAll()
         PlanRMediaTransport.authorizationChanged()
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { PlanRMediaTransport.refreshScope() }
         TokenStore.clear(context)
         LoginCookie.clear()
         api = F1TvApi(userAgent, chromeMajor)
-        auth = AuthState.SIGNED_OUT
         busy = runningTasks > 0
         tier = ""
         backStack.clear()
@@ -3681,19 +3682,28 @@ class AppState(
     private val catalogueFlights = CatalogueGenerationOwner<String, Unit>(maxFlights = 64)
     private var homeLoadJob: Job? = null
     private val weekendLoads = mutableMapOf<String,Job>()
-    private fun invalidateCatalogue() {
+    private val cataloguePageLoads=mutableMapOf<String,Job>()
+    private var catalogueClosed=false
+    private fun catalogueAccepting()= !catalogueClosed&&auth==AuthState.SIGNED_IN
+    private fun invalidateCatalogue(clearPublished:Boolean=false) {
+        val retiredHome=homeLoadJob
+        val retiredPages=weekendLoads.values.toList()+cataloguePageLoads.values.toList()
         catalogueGeneration++
+        // Detach all old job references before cancellation callbacks.
+        homeLoadJob=null;weekendLoads.clear();cataloguePageLoads.clear()
+        if(clearPublished){
+            weekends.clear();liveNow.clear();weekendContent.clear()
+            collections.clear();archive=null;homePage=null;lastYearRaces.clear();homeError=null
+        }
         catalogueFlights.invalidate()
-        homeLoadJob?.cancel()
-        homeLoadJob = null
-        weekendLoads.values.toList().forEach { it.cancel() }
-        weekendLoads.clear()
+        retiredHome?.cancel()
+        retiredPages.forEach{it.cancel()}
     }
     private fun catalogueCurrent(generation: Long, owner: F1TvApi) =
-        catalogueGeneration == generation && api === owner
+        catalogueAccepting()&&catalogueGeneration == generation && api === owner
 
     fun loadHome() {
-        if (homeLoadJob?.isActive == true) return
+        if (!catalogueAccepting()||homeLoadJob?.isActive == true) return
         val flight = catalogueFlights.begin("home") as? CatalogueGenerationOwner.Admission.Leader<String,Unit>
             ?: return
         val generation = catalogueGeneration
@@ -3752,7 +3762,7 @@ class AppState(
      * A failed check leaves things as they are.
      */
     suspend fun refreshLive() {
-        if (auth != AuthState.SIGNED_IN) return
+        if (!catalogueAccepting()) return
         val watching = tiles.isNotEmpty() && !browsing
         // Watching a replay, there's nothing to offer.
         if (watching && !isLive) return
@@ -3822,7 +3832,7 @@ class AppState(
     /** Fetched fresh each time, so sessions flip from upcoming to live to replay as the weekend runs. */
     fun loadWeekend(weekend: WeekendInfo) {
         val key = weekend.meetingKey
-        if (weekendLoads[key]?.isActive == true) return
+        if (!catalogueAccepting()||weekendLoads[key]?.isActive == true) return
         val flight = catalogueFlights.begin("weekend:$key") as? CatalogueGenerationOwner.Admission.Leader<String,Unit>
             ?: return
         val generation = catalogueGeneration
@@ -3867,13 +3877,40 @@ class AppState(
     /** Last season's race replays, for "last year's race" before a weekend. */
     private val lastYearRaces = mutableStateListOf<CatalogItem>()
 
-    fun loadCollection(pageId: Int) {
-        scope.launch { runCatching { api.collection(pageId) }.onSuccess { collections[pageId] = it } }
+    /** Same exact account/generation and single-flight contract as home
+     * and weekend loads. A late old account response cannot reach UI. */
+    private fun <T> loadCataloguePage(key:String,load:suspend(F1TvApi)->T,publish:(T)->Unit) {
+        if(!catalogueAccepting()||cataloguePageLoads[key]?.isActive==true)return
+        val flight=catalogueFlights.begin(key) as? CatalogueGenerationOwner.Admission.Leader<String,Unit>?:return
+        val generation=catalogueGeneration
+        val owner=api
+        val job=scope.launch(start=kotlinx.coroutines.CoroutineStart.LAZY){
+            try{
+                val loaded=load(owner)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if(catalogueCurrent(generation,owner)&&catalogueFlights.isCurrent(flight.ticket))publish(loaded)
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(_:Exception){/* Preserve the current account's prior page on failed refresh. */}
+            finally{
+                if(cataloguePageLoads[key]===kotlinx.coroutines.currentCoroutineContext()[Job])cataloguePageLoads.remove(key)
+            }
+        }
+        cataloguePageLoads[key]=job
+        job.invokeOnCompletion{failure->
+            when(failure){
+                null->catalogueFlights.complete(flight,Unit)
+                is kotlinx.coroutines.CancellationException->catalogueFlights.cancel(flight,failure)
+                else->catalogueFlights.fail(flight,failure)
+            }
+        }
+        job.start()
     }
+
+    fun loadCollection(pageId: Int) = loadCataloguePage("collection:$pageId",{it.collection(pageId)}){collections[pageId]=it}
 
     fun loadArchive() {
         if (archive != null) return
-        scope.launch { runCatching { api.archiveRaces() }.onSuccess { archive = it } }
+        loadCataloguePage("archive",{it.archiveRaces()}){archive=it}
     }
 
     /** Plays a catalog item; a show or documentary series opens its page of episodes instead. */

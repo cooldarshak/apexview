@@ -126,7 +126,7 @@
     },
     "A2-30": {
       "coding": "PARTIAL",
-      "scope": "Catalogue/timing generation fencing, exact existing compact Rust indices and shared pure projection, incremental dirty rows; same-session live/replay Cast current timing key and exact overtake worker-completion fence added, local tests pending; further captions/overtake cost changes require stack attribution"
+      "scope": "Current timing/telemetry/compact projection reviewed, exact catalogue page/archive generation and single-flight incl auth handoff/cache reset, exact job detachment, Cast current snapshot/overtake worker fence; new tests pending, further captions/overtake cost changes conditional on stack attribution"
     },
     "A2-31": {
       "coding": "IMPLEMENTED",
