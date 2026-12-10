@@ -35,7 +35,7 @@ class PlanA2ActivationEvidenceTest {
             evidence.record(metric,104)
             evidence.record(metric,-1)
             assertEquals(104L,evidence.snapshot(first).getJSONObject("boundaryMetrics").getLong(metric.name))
-            assertEquals("OBSERVED_HUD_CALLS_AND_PAYLOAD_BYTES_ONLY_NOT_TOTAL_JNI_OR_MEMORY",
+            assertEquals("ATTEMPTED_HUD_WRAPPER_CALLS_AND_PAYLOAD_BYTES_NOT_ACTUAL_JNI_OR_TOTAL_MEMORY",
                 evidence.snapshot(first).getString("boundaryMetricsScope"))
         } finally { evidence.end(first) }
         val second=evidence.begin()
