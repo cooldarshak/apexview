@@ -7,6 +7,13 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.SystemClock
 import android.widget.FrameLayout
+import android.view.View
+import android.view.ViewGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -28,6 +35,7 @@ import org.junit.runner.RunWith
  * have the same exact programme-date-time origin; no network or DRM shortcut.
  * Run on both phone and TV full-fixture harnesses (not the small APK smoke).
  */
+@OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class A1ComposedRelayoutAndroidTest {
     @Test fun fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture() {
@@ -51,6 +59,9 @@ class A1ComposedRelayoutAndroidTest {
         var oldWidth = 0f
         lateinit var compose:ComposeView
         var incumbent:FeedPlayer? = null
+        val failureImage=File(target.cacheDir,"a1-relayout-last.png")
+        failureImage.delete()
+        var lastScreenshot:Bitmap?=null
         try {
             inst.runOnMainSync {
                 val state=AppState(context,scope,"PitwallOfflineProof","0"){}
@@ -139,47 +150,101 @@ class A1ComposedRelayoutAndroidTest {
                 assertEquals(survivor.w*9f/16f,survivor.h,.1f)
                 assertEquals("camera-0",survivor.feed.sourceStream.profileLabel)
                 assertNotSame(incumbent,survivor.feed)
+                // Batch removal deliberately shows chrome. This isolated host
+                // mounts ViewerLayers, not ViewerScreen's normal auto-hide
+                // effect; leave the same idle viewing state as that effect.
+                // The gradient in TileHeader would otherwise darken the white
+                // marker at the top left of the video. Never toggle the tower.
+                state.chromeVisible=false
+                assertTrue(state.towerOpen && state.mapMode==MapMode.TRACK)
             }
-            // The generated HEVC fixture has a white camera marker at (32,32)
-            // in camera 0's 1024x576 source. Check visible marker and motion,
-            // not just player READY or advancing media position.
-            fun sample():Pair<List<Int>,Boolean>? {
-                val origin=IntArray(2)
-                val bounds=FloatArray(4)
-                inst.runOnMainSync {
-                    compose.getLocationOnScreen(origin)
-                    bounds[0]=origin[0]+survivor.x;bounds[1]=origin[1]+survivor.y
-                    bounds[2]=survivor.w;bounds[3]=survivor.h
+            // Witness actual screen pixels in the direct PlayerView's
+            // displayed surface. A single decoder callback is not a witness.
+            fun findBoundPlayer(view:View):PlayerView? {
+                if(view is PlayerView && view.player===survivor.feed.player)return view
+                if(view is ViewGroup)for(i in 0 until view.childCount){
+                    findBoundPlayer(view.getChildAt(i))?.let{return it}
                 }
-                val bitmap:Bitmap=inst.uiAutomation.takeScreenshot()?:return null
-                return try {
-                    fun point(fx:Float,fy:Float)=bitmap.getPixel(
-                        (bounds[0]+bounds[2]*fx).toInt().coerceIn(0,bitmap.width-1),
-                        (bounds[1]+bounds[3]*fy).toInt().coerceIn(0,bitmap.height-1))
-                    val marker=point(32f/1024f,32f/576f)
-                    val white=Color.red(marker)>205&&Color.green(marker)>205&&Color.blue(marker)>205
-                    val colors=(2..7).flatMap{row->(1..10).map{col->point(col/11f,row/9f)}}
-                    colors to white
-                } finally { bitmap.recycle() }
+                return null
             }
-            var first:List<Int>?=null
+            data class Picture(val colors:List<Int>,val markerWhite:Boolean,val position:Long)
+            var lastWitness=""
+            var bestWhiteCount=0
+            var maximumDifference=0.0
+            fun sample():Picture? {
+                val expected=FloatArray(4)
+                val actual=IntArray(4)
+                var position=0L
+                var match=false
+                inst.runOnMainSync {
+                    val origin=IntArray(2)
+                    compose.getLocationOnScreen(origin)
+                    expected[0]=origin[0]+survivor.x;expected[1]=origin[1]+survivor.y
+                    expected[2]=survivor.w;expected[3]=survivor.h
+                    val surface=findBoundPlayer(activity.root)?.videoSurfaceView
+                    if(surface!=null && surface.isShown && surface.width>0 && surface.height>0){
+                        val location=IntArray(2)
+                        surface.getLocationOnScreen(location)
+                        actual[0]=location[0];actual[1]=location[1]
+                        actual[2]=surface.width;actual[3]=surface.height
+                        // Accept only the actual fitted survivor bounds (integer
+                        // pixel rounding and the Media3 aspect fit may differ by
+                        // a couple of pixels), not a search for white elsewhere.
+                        match=actual.indices.all{abs(actual[it]-expected[it])<=3f}
+                    }
+                    position=survivor.feed.player.currentPosition
+                    assertTrue("Map/tower must stay on throughout pixel proof",state.towerOpen&&state.mapMode==MapMode.TRACK)
+                    assertFalse("Idle viewer header must be hidden",state.chromeVisible)
+                    assertTrue("No parallel decoder during pixel proof",state.observedActiveVideoDecoders<=1)
+                    lastWitness="actual=${actual.toList()} expected=${expected.toList()} bound=$match position=$position playing=${survivor.feed.player.isPlaying}"
+                    match=match && survivor.feed.player.isPlaying
+                }
+                val bitmap=inst.uiAutomation.takeScreenshot()?:return null
+                lastScreenshot?.recycle()
+                lastScreenshot=bitmap
+                if(!match || actual[0]<0 || actual[1]<0 ||
+                    actual[0]+actual[2]>bitmap.width || actual[1]+actual[3]>bitmap.height)return null
+                fun point(fx:Float,fy:Float)=bitmap.getPixel(
+                    actual[0]+(actual[2]*fx).roundToInt(),
+                    actual[1]+(actual[3]*fy).roundToInt())
+                // The independently generated camera-0 marker is a 32x32
+                // white box at source (16,16). Sample its interior rather than
+                // one potentially aliased pixel. Do not count the moving map:
+                // all motion samples are in the lower two thirds of the video.
+                val marker=(24..40 step 8).flatMap{y->
+                    (24..40 step 8).map{x->point(x/1024f,y/576f)}
+                }
+                val whites=marker.count{Color.red(it)>205&&Color.green(it)>205&&Color.blue(it)>205}
+                bestWhiteCount=maxOf(bestWhiteCount,whites)
+                lastWitness+=" markerRGB=${marker.map{Integer.toHexString(it)}} white=$whites/9"
+                val colors=(4..7).flatMap{row->(1..10).map{col->point(col/11f,row/9f)}}
+                return Picture(colors,whites>=7,position)
+            }
+            var first:Picture?=null
             var moving=false
             val until=SystemClock.elapsedRealtime()+20_000L
             while(SystemClock.elapsedRealtime()<until&&!moving) {
                 val result=sample()
-                if(result!=null&&result.second) {
+                if(result!=null&&result.markerWhite) {
                     val prior=first
-                    if(prior==null)first=result.first
-                    else moving=prior.zip(result.first).map{(a,b)->
-                        (kotlin.math.abs(Color.red(a)-Color.red(b))+
-                            kotlin.math.abs(Color.green(a)-Color.green(b))+
-                            kotlin.math.abs(Color.blue(a)-Color.blue(b)))/3.0
-                    }.average()>4.0
+                    if(prior==null)first=result
+                    else {
+                        val difference=prior.colors.zip(result.colors).map{(a,b)->
+                            (abs(Color.red(a)-Color.red(b))+abs(Color.green(a)-Color.green(b))+
+                                abs(Color.blue(a)-Color.blue(b)))/3.0
+                        }.average()
+                        maximumDifference=maxOf(maximumDifference,difference)
+                        moving=result.position!=prior.position && difference>4.0
+                    }
                 }
                 if(!moving)SystemClock.sleep(150)
             }
-            assertTrue("Expected marked moving direct picture, not decoder callback alone",moving)
+            if(!moving)lastScreenshot?.let{bitmap->
+                runCatching{failureImage.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}}
+            }
+            assertTrue("Expected marked moving direct picture, not decoder callback alone: $lastWitness bestWhite=$bestWhiteCount/9 maximumDifference=$maximumDifference",moving)
         } finally {
+            lastScreenshot?.recycle()
             inst.runOnMainSync {
                 activity.root.removeAllViews()
                 app?.releaseOfflinePlanJArchiveProof()

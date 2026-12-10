@@ -27,7 +27,8 @@ EVIDENCE = ("grandvisor-unit-test-reports", "architecture-g0-apk-symbols",
 SAFE = {ci.WORKFLOW, "scripts/plan_j_apk_reuse.py", "scripts/test_plan_j_apk_reuse.py",
         "scripts/plan_i_reuse.py", "scripts/test_plan_i_reuse.py",
         "scripts/plan_j_release_gate.py", "scripts/test_plan_j_release_gate.py",
-        "scripts/test_ci_compile_cache.py", "scripts/test_architecture_g0_packaging_contract.py"}
+        "scripts/test_ci_compile_cache.py", "scripts/test_architecture_g0_packaging_contract.py",
+        "scripts/run_plan_j_playback_matrix.sh"}
 
 
 def require(ok, message):

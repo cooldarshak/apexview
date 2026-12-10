@@ -40,10 +40,19 @@ python3 scripts/plan_j_playback_coverage.py "$n" "$out/plan-j-playback.log" "$ou
 # A1 full-fixture gate on both device classes, separate from the existing
 # profile matrix/footer and the short phone-candidate build.
 if [[ ( "$device" == phone && "$n" == 5 ) || ( "$device" == tv && "$n" == 4 ) ]]; then
+  set +e
   timeout --kill-after=15s 180s adb shell am instrument -w -r \
     -e class app.grandvisor.A1ComposedRelayoutAndroidTest#fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture \
     -e pitwallClearEmulatorCodecProof true app.grandvisor.test/app.grandvisor.tiled.MinifiedNativeProofRunner \
     > "$out/a1-composed-relayout.txt" 2>&1
+  a1_rc=$?
+  set -e
   cat "$out/a1-composed-relayout.txt"
+  # Only this offline synthetic fixture writes this diagnostic image.
+  if adb shell run-as app.grandvisor test -s cache/a1-relayout-last.png; then
+    adb exec-out run-as app.grandvisor cat cache/a1-relayout-last.png > "$out/a1-relayout-last.png" || true
+  fi
+  adb logcat -d -v threadtime -s TestRunner:I PitwallPlayback:I PitwallLayout:I AndroidRuntime:E > "$out/a1-relayout-logcat.txt" || true
+  test "$a1_rc" = 0
   python3 -c 'import sys;sys.path.insert(0,"scripts");from plan_j_release_gate import verify_a1_relayout;from pathlib import Path;verify_a1_relayout(Path(sys.argv[1]).read_text(errors="replace"))' "$out/a1-composed-relayout.txt"
 fi

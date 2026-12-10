@@ -122,6 +122,20 @@ class IndependentApkReuseTest(unittest.TestCase):
                 r.original_environment("owner/repo",123)
             self.assertEqual(run.call_count,1)
 
+    def test_a1_pixel_proof_reproduces_idle_viewer_and_retains_failure_image(self):
+        fixture=(ROOT/"app/src/androidTest/java/app/grandvisor/A1ComposedRelayoutAndroidTest.kt").read_text()
+        self.assertIn("state.chromeVisible=false",fixture)
+        self.assertLess(fixture.index("state.chromeVisible=false"),fixture.index("fun sample():Picture?"))
+        self.assertIn("view.player===survivor.feed.player",fixture)
+        self.assertIn("surface.getLocationOnScreen(location)",fixture)
+        self.assertIn("whites>=7",fixture)
+        self.assertIn("difference>4.0",fixture)
+        self.assertIn("state.towerOpen&&state.mapMode==MapMode.TRACK",fixture)
+        self.assertIn("No parallel decoder during pixel proof",fixture)
+        script=(ROOT/"scripts/run_plan_j_playback_matrix.sh").read_text()
+        self.assertIn("cache/a1-relayout-last.png",script)
+        self.assertLess(script.index("cache/a1-relayout-last.png"),script.index("verify_a1_relayout"))
+
     def test_workflow_keeps_release_gate_on_fresh_device_evidence(self):
         build = r.reuse.job_text(WF,"build")
         self.assertIn('Independent APK reuse - compile only changed instrumentation',build)
