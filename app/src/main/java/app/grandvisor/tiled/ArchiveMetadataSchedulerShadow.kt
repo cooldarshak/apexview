@@ -12,6 +12,7 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
     private data class Active(val source:Long,val ticket:Long)
     private val active=HashMap<Any,Active>()
     private var serial=0L
+    private val trace=ArchiveModelTrace("METADATA")
     private var handle=0L
     private var scope:Any?=null
     private var retired=false
@@ -24,11 +25,12 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
         if(retired)return 0
         if(!ArchiveSchedulerShadow.enabled||!DiagnosticLogs.recording){close();return 0}
         if(networkScope==null||scope!=null&&scope!=networkScope||events>=4096||active.size>=32){
-            report("OWNER_OR_CAPACITY",kind,"UNQUALIFIED");close();return 0
+            trace.invalidate();report("OWNER_OR_CAPACITY",kind,"UNQUALIFIED");close();return 0
         }
         scope=networkScope
         if(handle==0L){
             handle=attempt{NativeSessionShadow.nativeSchedulerOpenMetadata(NativeSessionShadow.VERSION,1)}
+            trace.record("OPEN","epoch=1",handle>0)
             if(handle<=0){report("OPEN",kind,"UNQUALIFIED");close();return 0}
         }
         // Distinguish duplicate actual producer from native candidate join.
@@ -36,7 +38,11 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
         val now=SystemClock.elapsedRealtime()
         val ticket=attempt{NativeSessionShadow.nativeSchedulerAdmitMetadata(NativeSessionShadow.VERSION,
             handle,1,kind,source,optional,now,cap)}
-        if(ticket<=0||active.containsKey(key)||!event(1,ticket,now)){
+        val admitted=ticket>0&&!active.containsKey(key)
+        trace.record("ADMIT","epoch=1 kind=$kind source=$source optional=${if(optional)1 else 0} now=$now charge=$cap ticket=$ticket",admitted)
+        val started=admitted&&event(1,ticket,now)
+        if(admitted)trace.record("EVENT","op=1 ticket=$ticket arg=$now",started)
+        if(!started){
             report("ADMISSION_OR_LANE",kind,"UNQUALIFIED");close();return 0
         }
         active[key]=Active(source,ticket)
@@ -46,7 +52,9 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
     }
     @Synchronized fun end(kind:Int,key:Any,ticket:Long){
         if(retired||ticket<=0)return
-        if(active[key]?.ticket!=ticket||!event(2,ticket,1)){
+        val ok=active[key]?.ticket==ticket&&event(2,ticket,1)
+        trace.record("EVENT","op=2 ticket=$ticket arg=1",ok)
+        if(!ok){
             report("CALLABLE_EXIT",kind,"UNQUALIFIED");close();return
         }
         active.remove(key);events++
@@ -54,7 +62,7 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
     }
     @Synchronized fun cacheHit(kind:Int,local:Boolean){
         if(retired||!ArchiveSchedulerShadow.enabled||!DiagnosticLogs.recording)return
-        if(++events>4096){report("TRACE_LIMIT",kind,"UNQUALIFIED");close();return}
+        if(++events>4096){trace.invalidate();report("TRACE_LIMIT",kind,"UNQUALIFIED");close();return}
         // Real Kotlin validated cache consumption, not a native cache hit.
         report(if(local)"LOCAL_CACHE_HIT" else "FINITE_CACHE_HIT",kind,"KOTLIN_CONSUMPTION_ONLY")
     }
@@ -65,7 +73,12 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
     @Synchronized override fun close(){
         if(retired)return
         retired=true
-        if(handle>0)report("SHADOW_CLOSE",0,if(event(3,0,0))"RETIRED_MODEL_ONLY" else "UNCONFIRMED")
+        if(handle>0){
+            val clean=active.isEmpty()
+            val released=event(3,0,0)
+            trace.record("CLOSE","",clean&&released)
+            report("SHADOW_CLOSE",0,if(released)"RETIRED_MODEL_ONLY" else "UNCONFIRMED")
+        }
         handle=0;scope=null;active.clear()
     }
 }

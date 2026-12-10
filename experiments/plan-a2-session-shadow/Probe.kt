@@ -51,7 +51,94 @@ private fun replay(lines:Sequence<String>):Int {
     }finally{traces.values.filterNot{it.closed}.forEach{NativeSessionShadow.nativeRetireAfterDrain(version,it.handle)}}
 }
 
+/** Replay exact recorded scalar scheduler/index commands against actual JNI.
+ * Every trace must begin with OPEN and end with CLOSE. No live provider,
+ * deadlines absent in original metadata calls, or physical evidence claimed. */
+private fun replayModels(lines:Sequence<String>):Int {
+    data class Model(val kind:String,val handle:Long,var seq:Int=0,
+                     var closed:Boolean=false,val outstanding:MutableSet<Long> = mutableSetOf())
+    val models=mutableMapOf<Long,Model>()
+    val version=NativeSessionShadow.VERSION
+    try {
+        for(line in lines) {
+            if("A2_MODEL_TRACE" !in line)continue
+            val fields=line.substringAfter("A2_MODEL_TRACE").trim().split(' ').mapNotNull {
+                val p=it.split('=',limit=2);if(p.size==2)p[0] to p[1] else null
+            }.toMap()
+            check(fields["verdict"]=="MATCH"){"unqualified model capture"}
+            fun n(key:String)=fields.getValue(key).toLong()
+            fun int(key:String)=Math.toIntExact(n(key))
+            val kind=fields.getValue("model")
+            val id=n("trace")
+            val cmd=fields.getValue("cmd")
+            val seq=int("seq")
+            if(cmd=="OPEN"){
+                check(seq==1&&id>0&&id !in models&&models.size<64)
+                val h=when(kind){
+                    "GROUP"->NativeSessionShadow.nativeSchedulerOpen(version,n("epoch"))
+                    "METADATA"->NativeSessionShadow.nativeSchedulerOpenMetadata(version,n("epoch"))
+                    "INDEX"->NativeSessionShadow.nativeMetadataIndexOpen(version)
+                    else->error("unknown model type")
+                }
+                check(h>0)
+                models[id]=Model(kind,h,1)
+                continue
+            }
+            val model=models.getValue(id)
+            check(!model.closed&&kind==model.kind&&seq==++model.seq&&seq<=4096)
+            val h=model.handle
+            when(cmd){
+                "ADMIT"->{
+                    val opt=int("optional")
+                    check(opt in 0..1)
+                    val result=when(kind){
+                        "GROUP"->NativeSessionShadow.nativeSchedulerAdmit(version,h,n("epoch"),int("group"),opt==1,n("now"),n("deadline"),n("charge"))
+                        "METADATA"->NativeSessionShadow.nativeSchedulerAdmitMetadata(version,h,n("epoch"),int("kind"),n("source"),opt==1,n("now"),n("charge"))
+                        else->error("unexpected admission")
+                    }
+                    check(result==n("ticket")&&result>0&&model.outstanding.add(result))
+                }
+                "EVENT"->{
+                    check(kind!="INDEX")
+                    val ticket=n("ticket")
+                    val op=int("op")
+                    val argument=n("arg")
+                    check(ticket in model.outstanding&&op in 1..2)
+                    if(op==2)check(argument in 0L..1L)
+                    check(NativeSessionShadow.nativeSchedulerEvent(version,h,op,ticket,argument)==1)
+                    if(op==2)check(model.outstanding.remove(ticket))
+                }
+                "INDEX"->{
+                    check(kind=="INDEX")
+                    val keys=fields.getValue("keys").let{if(it=="-")LongArray(0) else it.split(',').map(String::toLong).toLongArray()}
+                    check(keys.size<=32&&keys.all{it>0}&&keys.toSet().size==keys.size)
+                    check(NativeSessionShadow.nativeMetadataIndexCommand(version,h,int("op"),int("kind"),n("key"),n("scope"),n("at"),n("weight"),int("flags"),keys)==int("expected"))
+                }
+                "CLOSE"->{
+                    check(model.outstanding.isEmpty())
+                    val result=if(kind=="INDEX")NativeSessionShadow.nativeMetadataIndexClose(version,h)
+                        else NativeSessionShadow.nativeSchedulerEvent(version,h,3,0,0)
+                    check(result==1);model.closed=true
+                }
+                else->error("unknown command")
+            }
+        }
+        check(models.isNotEmpty()&&models.values.all{it.closed&&it.seq>=3}){"missing complete model observations"}
+        return models.values.sumOf{it.seq}
+    } finally {
+        models.values.filterNot{it.closed}.forEach{
+            if(it.kind=="INDEX")NativeSessionShadow.nativeMetadataIndexClose(version,it.handle)
+            else NativeSessionShadow.nativeSchedulerEvent(version,it.handle,3,0,0)
+        }
+    }
+}
+
 fun main(args:Array<String>) {
+    if(args.size==2&&args[0]=="--models"){
+        val events=File(args[1]).useLines { replayModels(it) }
+        println("A2_ARCHIVE_MODEL_REPLAY_PASS events=$events scope=SCALAR_MODEL_NOT_PHYSICAL")
+        return
+    }
     if(args.isNotEmpty()){
         val events=File(args.single()).useLines { replay(it) }
         println("A2_SESSION_RECORDED_REPLAY_PASS events=$events scope=SCALAR_EFFECTS_NOT_PHYSICAL")
@@ -117,6 +204,30 @@ fun main(args:Array<String>) {
     check(NativeSessionShadow.nativeSchedulerEvent(v,meta,3,0,0)==1)
     println("A2_METADATA_SCHEDULER_HOST_JNI_PASS scope=CALLABLE_LANE_ONLY")
     app.grandvisor.tiled.ArchiveSchedulerShadow.enabled=true
+    val traceStart=android.util.Log.events.size
+    app.grandvisor.tiled.ArchiveSchedulerShadow().use { group->
+        val first=group.admit(0,1,false,1_000_000_000L,2048)!!
+        group.start(first,1);group.finish(first,1,true)
+        val second=group.admit(0,2,true,1_000_000_000L,2048)!!
+        group.finish(second,2,false)
+    }
+    app.grandvisor.tiled.ArchiveMetadataSchedulerShadow().use { metadata->
+        val key=Any()
+        val scope=Any()
+        val ticket=metadata.begin(1,key,scope,false,2048)
+        check(ticket>0);metadata.end(1,key,ticket)
+    }
+    val empty=emptySet<String>()
+    app.grandvisor.tiled.MetadataIndexShadow().use { index->
+        index.put(1,"fixture","scope",100,1,true,setOf("fixture"),empty)
+        index.lookup(1,"fixture","scope",true,false,true,setOf("fixture"),empty)
+        index.prune(100,empty,empty)
+    }
+    val modelLines=android.util.Log.events.drop(traceStart).filter{"A2_MODEL_TRACE" in it}
+    check(replayModels(modelLines.asSequence())>=12)
+    check(runCatching{replayModels(modelLines.dropLast(1).asSequence())}.isFailure)
+    check(runCatching{replayModels(modelLines.map{if("cmd=ADMIT" in it)it.replace("ticket=1","ticket=9")else it}.asSequence())}.isFailure)
+    println("A2_ARCHIVE_MODEL_HOST_REPLAY_PASS scope=EXACT_ADAPTER_TRANSCRIPT")
     app.grandvisor.tiled.ArchiveMetadataSchedulerShadow().use { actual->
         val scope=Any()
         val first=actual.begin(1,"exact-key",scope,false,2048)

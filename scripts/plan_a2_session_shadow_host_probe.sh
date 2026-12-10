@@ -38,5 +38,5 @@ javac -d "$work/classes" "$java/NativeSessionShadow.java" "$work/SystemClock.jav
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--cfg reqwest_unstable"
 cargo +1.91.1 build --locked --lib --manifest-path "$work/Cargo.toml"
-kotlinc -cp "$work/classes" "$java/NativeSelectionShadowObserver.kt" "$java/SelectionTransitionCoordinator.kt" "$java/ControlSeekBatch.kt" "$java/PlaybackControlEffectPolicy.kt" "$java/tiled/ArchiveSchedulerShadow.kt" "$java/tiled/ArchiveMetadataSchedulerShadow.kt" "$java/tiled/MetadataIndexShadow.kt" "$work/DiagnosticLogs.kt" "$root/experiments/plan-a2-session-shadow/Probe.kt" -include-runtime -d "$work/probe.jar"
+kotlinc -cp "$work/classes" "$java/NativeSelectionShadowObserver.kt" "$java/SelectionTransitionCoordinator.kt" "$java/ControlSeekBatch.kt" "$java/PlaybackControlEffectPolicy.kt" "$java/tiled/ArchiveModelTrace.kt" "$java/tiled/ArchiveSchedulerShadow.kt" "$java/tiled/ArchiveMetadataSchedulerShadow.kt" "$java/tiled/MetadataIndexShadow.kt" "$work/DiagnosticLogs.kt" "$root/experiments/plan-a2-session-shadow/Probe.kt" -include-runtime -d "$work/probe.jar"
 java -Djava.library.path="$CARGO_TARGET_DIR/debug" -cp "$work/classes:$work/probe.jar" app.grandvisor.ProbeKt "$@"

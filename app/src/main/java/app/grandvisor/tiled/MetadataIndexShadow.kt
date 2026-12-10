@@ -6,6 +6,7 @@ import app.grandvisor.NativeSessionShadow
 /** One bounded independently modeled LRU/expiry membership index. Never
  * retains a media body, raw authorization or any source ID outside Kotlin. */
 internal class MetadataIndexShadow:AutoCloseable {
+    private val trace=ArchiveModelTrace("INDEX")
     private val keys=HashMap<Any,Long>()
     private val scopes=HashMap<Any,Long>()
     private var serial=0L
@@ -16,7 +17,7 @@ internal class MetadataIndexShadow:AutoCloseable {
         if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
             "A2_METADATA_INDEX op=$op events=$events verdict=$verdict scope=VALIDATED_TTL_LRU_ONLY")
     }
-    init{if(handle<=0)note("UNAVAILABLE",0)}
+    init{trace.record("OPEN","",handle>0);if(handle<=0)note("UNAVAILABLE",0)}
     fun put(kind:Int,key:Any,scope:Any?,expires:Long,weight:Int,warm:Boolean,playlists:Set<*>,inits:Set<*>) {
         if(handle<=0)return
         val id=keys.getOrPut(key){++serial}
@@ -30,16 +31,17 @@ internal class MetadataIndexShadow:AutoCloseable {
     fun discardWarm(playlists:Set<*>,inits:Set<*>)=command(4,0,0,0,0,0,0,1,playlists,inits)
     private fun scopeId(scope:Any?):Long {
         if(scope==null)return 0L
-        if(scopes.size>=64&&!scopes.containsKey(scope)){note("UNQUALIFIED_SCOPE_CAP",0);close();return 0L}
+        if(scopes.size>=64&&!scopes.containsKey(scope)){trace.invalidate();note("UNQUALIFIED_SCOPE_CAP",0);close();return 0L}
         return scopes.getOrPut(scope){++serial}
     }
     private fun command(op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,expected:Int,playlists:Set<*>,inits:Set<*>) {
         if(handle<=0)return
-        if(++events>4096){note("UNQUALIFIED_EVENT_CAP",op);close();return}
+        if(++events>4096){trace.invalidate();note("UNQUALIFIED_EVENT_CAP",op);close();return}
         val actual=(playlists+inits).filterNotNull().toSet()
         val ids=actual.map{keys[it]?:0L}.toLongArray()
         val result=try{NativeSessionShadow.nativeMetadataIndexCommand(NativeSessionShadow.VERSION,handle,op,kind,key,scope,at,weight,flags,ids)}
             catch(_:Exception){0}catch(_:LinkageError){0}
+        trace.record("INDEX","op=$op kind=$kind key=$key scope=$scope at=$at weight=$weight flags=$flags expected=$expected keys=${ids.joinToString(",").ifEmpty{"-"}}",result==expected)
         if(result!=expected){note("UNQUALIFIED",op);close();return}
         keys.keys.retainAll(actual)
         note("MATCH",op)
@@ -49,6 +51,7 @@ internal class MetadataIndexShadow:AutoCloseable {
         val old=handle;handle=0
         val done=try{NativeSessionShadow.nativeMetadataIndexClose(NativeSessionShadow.VERSION,old)==1}
             catch(_:Exception){false}catch(_:LinkageError){false}
+        trace.record("CLOSE","",done)
         keys.clear();scopes.clear();note(if(done)"RETIRED_MODEL_ONLY" else "UNCONFIRMED",0)
     }
 }
