@@ -291,9 +291,7 @@ internal class HevcArchiveVodSession(
         private var moved=false
         fun transfer(target:Any):List<FetchedFeed>{
             check(!moved)
-            app.grandvisor.MediaMemoryAccounting.process.record(owner,
-                app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
-            app.grandvisor.MediaMemoryAccounting.process.record(target,
+            app.grandvisor.MediaMemoryAccounting.process.transfer(owner,target,
                 app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,feeds.sumOf{it.bytes.size.toLong()})
             moved=true
             reservation.close()
@@ -2142,8 +2140,10 @@ internal class HevcArchiveVodSession(
 
     override fun close() {
         if (baseReleased.compareAndSet(false, true)) {
-            synchronized(cacheLock) { preparedHandoff.clear() }
-            releaseOwner()
+            val retirement=ArchiveRetirementSteps()
+            retirement.run { synchronized(cacheLock) { preparedHandoff.clear() } }
+            retirement.run { releaseOwner() }
+            retirement.finish()
         }
     }
 
