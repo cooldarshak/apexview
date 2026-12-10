@@ -764,7 +764,7 @@ fun SettingsScreen(app: AppState) {
                         SettingsHint("Android 12+ performance hints for the dedicated overlay rendering thread only, if supported by the device. Off by default. Reopen the map after changing this setting. Compare with hints off before enabling permanently.")
                     }
                     SwitchRow("Enable diagnostic logs", s.diagnosticLogging) { enabled ->
-                        if(!enabled)app.updateRustSelectionShadow(false)
+                        if(!enabled){app.updateRustSelectionShadow(false);app.updateRustMapPose(false)}
                         s.updateDiagnosticLogging(enabled)
                     }
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
@@ -773,6 +773,8 @@ fun SettingsScreen(app: AppState) {
                         SettingsHint("Experimental retained clear-atlas preparation. Fallback qualification is incomplete; resets when the app restarts.")
                         SwitchRow("Rust selection shadow (A2)",app.rustSelectionShadowEnabled,app::updateRustSelectionShadow)
                         SettingsHint("Compares selection events with Rust while Kotlin continues to control playback. Diagnostic logs only; no change to decoder, transport or playback mode.")
+                        SwitchRow("Rust Track map pose (A2 experimental)",app.rustMapPoseEnabled,app::updateRustMapPose)
+                        SettingsHint("Local Track map only: batched native projection and dot damping; labels and rendering remain existing. Detailed HUD quality tracing uses the Kotlin control. Resets on restart; not yet performance-qualified.")
                         SettingsSubheading("Plan R real playback benchmarks")
                         SettingsDropdown("Playback diagnostic profile", PlanRProductionProfile.entries.toList(), PlanRBenchmarkRequest.profile, { it.title }, { PlanRProductionBenchmark.selectManual(app,it) })
                         SettingsHint(PlanRBenchmarkRequest.profile.description)

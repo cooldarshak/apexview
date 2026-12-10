@@ -108,6 +108,8 @@ class MapFit private constructor(
     private val minX: Float,
     private val maxY: Float,
 ) {
+    internal fun nativeProjection()=floatArrayOf(cos,sin,scale,left,top,minX,maxY)
+
     fun map(x: Float, y: Float): Offset {
         val rx = x * cos - y * sin
         val ry = x * sin + y * cos
@@ -910,7 +912,7 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
         now, cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), targets = if (app.settings.mapDriverSelection) {
             { targets -> CarTargets(app, targets) }
         } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
-        rendererMode = rawMode, foregroundMode=if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE) TrackForegroundMode.RETAINED else TrackForegroundMode.FULL)
+        nativePoseRequested = app.rustMapPoseEnabled, rendererMode = rawMode, foregroundMode=if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE) TrackForegroundMode.RETAINED else TrackForegroundMode.FULL)
 }
 
 /** Diagnostic ablations are internal only; FULL remains the shipping control. */
@@ -923,6 +925,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     stop: PitStopNow?, flags: FlagPicture, leader: String? = null,
     motion: OverlayMotionSource? = null,
     nativeRequested: Boolean = false,
+    nativePoseRequested: Boolean = false,
     rendererMode: OverlayRendererMode = OverlayRendererMode.COMPOSE,
     foregroundMode: TrackForegroundMode = TrackForegroundMode.FULL,
     targets: (@Composable (List<Pair<String, Offset>>) -> Unit)? = null,
@@ -980,6 +983,9 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val labelPaint = remember { DriverLabelPaintBuffer() }
     val sharedClock=LocalHudMediaClock.current
     val dotMotion = remember(fit, timing.radioBase, timing.startUtcMs) { MapDotMotion() }
+    val rustPose = remember(fit,timing.radioBase,timing.startUtcMs,timing.drivers.keys,nativePoseRequested) {
+        if(nativePoseRequested)NativeMapPoseCandidate(fit.nativeProjection(),timing.drivers.keys) else null
+    }
     val turns = turnLabels
     val marks = lineMarks
     val finishLabel = finishText
@@ -1172,7 +1178,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
         }
         if (foregroundMode != TrackForegroundMode.STATIC_ONLY && markerScene != null) {
             // Retain the owner across hit-target-only metadata updates.
-            val source = remember(markerScene,motion,fit,dotMotion,density,background,pulse,sharedClock,
+            val source = remember(markerScene,motion,fit,dotMotion,rustPose,density,background,pulse,sharedClock,
                 names,exteriorLabels,auditOutline,timing.geometry,nativeGeometry,stop?.number,
                 flags.track.safetyCar,currentSafetyLeader,
                 if(motion==null)now else null,if(motion==null)cars else null,
@@ -1183,18 +1189,26 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 val moving = motion?.carsAt(mediaTime)
                 dotMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
                 val maxLag = with(density) { 1.5.dp.toPx() }
-                fun add(number: String, state: LapState, raw: Offset) {
-                    val p = dotMotion.sample(number, raw.x, raw.y, maxLag)
+                fun present(number:String,state:LapState,x:Float,y:Float) {
                     if(PlanIHudTrace.enabled() && mediaTime%320L<40L){
                         val label=names[number]
-                        if(label!=null)exteriorLabels.audit(number,p.x,p.y,label.size.width,label.size.height,
+                        if(label!=null)exteriorLabels.audit(number,x,y,label.size.width,label.size.height,
                             with(density){0.5.dp.toPx()},auditOutline.value)
                         else PlanIHudTrace.quality("map-label-present",0.0,true)
                     }
-                    markerScene.add(number, state, Offset(p.x, p.y), number == stop?.number, markers, labels)
+                    markerScene.add(number, state, Offset(x,y), number == stop?.number, markers, labels)
+                }
+                fun add(number: String, state: LapState, raw: Offset) {
+                    val p = dotMotion.sample(number, raw.x, raw.y, maxLag)
+                    present(number,state,p.x,p.y)
                 }
                 if (moving != null) {
-                    moving.forEach { car -> add(car.number, car.state, fit.map(car.x, car.y)) }
+                    val nativeDrawn=if(rustPose==null)false else if(PlanIHudTrace.enabled()){
+                        rustPose.qualityTraceControl();false
+                    }else rustPose.draw(moving,mediaTime,sharedClock?.epoch?.value?:0L,maxLag){car,x,y->
+                        present(car.number,car.state,x,y)
+                    }
+                    if(!nativeDrawn) moving.forEach { car -> add(car.number, car.state, fit.map(car.x, car.y)) }
                     if (flags.track.safetyCar) moving.firstOrNull { it.number == currentSafetyLeader }?.let { car ->
                         markerScene.safety(lapPoint(progress(car.x, car.y) + SAFETY_CAR_AHEAD), markers)
                     }

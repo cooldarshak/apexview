@@ -477,6 +477,12 @@ public final class NativeHotPath {
         try { return nativeScaleUs(us,timescale,result)==1; }
         catch (LinkageError | RuntimeException failed) { return false; }
     }
+    public static boolean mapPoseFrame(ByteBuffer packet,long time,long epoch,float lag,int count) {
+        if (!available() || !packet.isDirect() || packet.isReadOnly()) return false;
+        try { return nativeMapPoseFrame(packet,time,epoch,lag,count)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeMapPoseFrame(ByteBuffer packet,long time,long epoch,float lag,int count);
     public static boolean prepareGeometry(float[] outline, ByteBuffer packet) {
         if (!available()) return false;
         try { return nativePrepareGeometry(outline,packet)==1; }

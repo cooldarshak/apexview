@@ -1289,6 +1289,22 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeScaleUs(
 
 
 #[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeMapPoseFrame(
+    mut env:JNIEnv<'_>,_class:JClass<'_>,packet:JByteBuffer<'_>,time:jlong,epoch:jlong,lag:jni::sys::jfloat,count:jint,
+)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        let length=env.get_direct_buffer_capacity(&packet).ok()?;
+        if length!=crate::map_pose::PACKET_SIZE||env.call_method(&packet,"isReadOnly","()Z",&[]).ok()?.z().ok()?{return None;}
+        let ptr=env.get_direct_buffer_address(&packet).ok()?;
+        if ptr.is_null(){return None;}
+        // SAFETY: one private synchronized JVM draw owner, exact capacity;
+        // no native reference, pointer or lease survives this synchronous call.
+        crate::map_pose::packet_frame(unsafe{slice::from_raw_parts_mut(ptr,length)},time,epoch,lag,usize::try_from(count).ok()?)
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativePrepareGeometry(
     mut env:JNIEnv<'_>,_class:JClass<'_>,outline:JFloatArray<'_>,output:JByteBuffer<'_>,
 )->jint{

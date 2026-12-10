@@ -8,6 +8,37 @@ import org.junit.runner.RunWith
 /** The actual JNI ABI, not a Kotlin simulation. No real playback effects. */
 @RunWith(AndroidJUnit4::class)
 class PlanA2NativeSessionShadowAndroidTest {
+    @Test fun batchedNativeMapPoseMatchesActualKotlinDrawOwner() {
+        val native=NativeMapPoseCandidate(floatArrayOf(0f,1f,2f,10f,20f,-5f,30f),listOf("1","2"))
+        val reference=MapDotMotion()
+        val a=OverlayDrawCar("1");val b=OverlayDrawCar("2")
+        fun frame(at:Long,epoch:Long,vararg cars:OverlayDrawCar){
+            reference.beginFrame(at,epoch)
+            var count=0
+            assertTrue(native.draw(cars.toList(),at,epoch,1.5f){car,x,y->
+                val expected=reference.sample(car.number,10f+(-car.y+5f)*2f,20f+(30f-car.x)*2f,1.5f)
+                assertEquals(expected.x,x,0.0001f)
+                assertEquals(expected.y,y,0.0001f)
+                assertEquals(cars[count].number,car.number)
+                count++
+            })
+            assertEquals(cars.size,count)
+        }
+        a.x=10f;a.y=4f;b.x=11f;b.y=5f
+        frame(100,1,a,b)
+        a.x=20f;b.y=7f
+        frame(116,1,b,a)
+        frame(116,1,a,b)
+        a.x=21f
+        frame(116,1,a)
+        frame(132,1)
+        frame(148,1,a,b)
+        a.x=25f
+        frame(100,2,a,b)
+        frame(451,2,a,b)
+        assertFalse(native.draw(listOf(a,a),460,2,1.5f){_,_,_->fail("Rejected duplicate drew a command")})
+    }
+
     @Test fun shadowChannelChecksVersionAndOwnerGeneration() {
         val version=NativeSessionShadow.VERSION
         assertEquals(0L,NativeSessionShadow.nativeOpen(version+1))

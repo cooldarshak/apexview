@@ -41,7 +41,16 @@ class CompileCacheTest(unittest.TestCase):
         cache=WF.split("name: Restore exact native release compiler outputs",1)[1].split("- name:",1)[0]
         for value in ("steps.native_cache_image.outputs.version","Cargo.lock","Cargo.toml","rust-toolchain.toml","src/**",".cargo/**"):
             self.assertIn(value,cache)
-        self.assertNotIn("restore-keys",cache)
+        self.assertIn("restore-keys",cache)
+        prefix=cache.split("restore-keys:",1)[1]
+        for value in ("ndk28.2.13676358-api29","steps.native_cache_image.outputs.version","Cargo.lock","Cargo.toml","rust-toolchain.toml",".cargo/**"):
+            self.assertIn(value,prefix)
+        self.assertNotIn("src/**",prefix)
+        compile=WF.split("name: Architecture G.0 host kernel and Android ABI feasibility",1)[1].split("- name:",1)[0]
+        self.assertLess(compile.index("cargo clean --release --package pitwall_g0"),compile.index("cargo build --locked --release --bins"))
+        self.assertLess(compile.index('cargo clean --release --package pitwall_g0 --target "$target"'),compile.index("cargo ndk --platform 29"))
+        candidate_cache=WF.split("name: Restore reusable dependency compiler outputs; root crate rebuilt below",1)[1].split("- name:",1)[0]
+        self.assertIn(prefix.strip(),candidate_cache)
         self.assertNotIn("keystore",cache)
         self.assertIn("cargo ndk --platform 29",WF)
 

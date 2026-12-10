@@ -616,7 +616,9 @@ jobs:
             native/architecture-g/target/armv7-linux-androideabi/release
             native/architecture-g/target/i686-linux-android/release
             native/architecture-g/target/x86_64-linux-android/release
-          key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs', 'native/architecture-g/examples/**') }}
+          key: pitwall-native-deps-v2-ndk28.2.13676358-api29-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/.cargo/**') }}-${{ hashFiles('native/architecture-g/src/**', 'native/architecture-g/build.rs', 'native/architecture-g/examples/**') }}
+          restore-keys: |
+            pitwall-native-deps-v2-ndk28.2.13676358-api29-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/.cargo/**') }}-
       - name: Architecture G.0 host kernel and Android ABI feasibility
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         timeout-minutes: 20
@@ -640,6 +642,13 @@ jobs:
           rustup toolchain install 1.91.1 --profile minimal --component rustfmt --component clippy --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
           rustc -Vv > "$report/toolchain.txt"
           g++ --version >> "$report/toolchain.txt"
+          # A prior source's dependency artifacts may be restored only for
+          # the exact locked compiler environment above. Never restore the
+          # root app's compiled product as proof of the current source.
+          cargo clean --release --package pitwall_g0
+          for target in armv7-linux-androideabi aarch64-linux-android i686-linux-android x86_64-linux-android; do
+            cargo clean --release --package pitwall_g0 --target "$target"
+          done
           cargo build --locked --release --bins
           target/release/feasibility_bench "$report/fixtures/kernel-vectors.txt" | tee "$report/kernel-host.txt"
           g++ -std=c++17 -O3 -Wall -Wextra control.cpp -o "$report/control"
@@ -4513,9 +4522,9 @@ jobs:
             native/architecture-g/target/armv7-linux-androideabi/release
             native/architecture-g/target/i686-linux-android/release
             native/architecture-g/target/x86_64-linux-android/release
-          key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs') }}
+          key: pitwall-native-deps-v2-ndk28.2.13676358-api29-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/.cargo/**') }}-${{ hashFiles('native/architecture-g/src/**', 'native/architecture-g/build.rs', 'native/architecture-g/examples/**') }}
           restore-keys: |
-            pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-
+            pitwall-native-deps-v2-ndk28.2.13676358-api29-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/.cargo/**') }}-
       - name: Compile all current Rust JNI ABIs (never reuse prior app .so)
         if: ${{ !contains(inputs.resume_run_id, ':') || endsWith(inputs.resume_run_id, ':inputs-only') }}
         run: |

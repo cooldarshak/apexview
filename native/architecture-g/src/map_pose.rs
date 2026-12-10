@@ -162,3 +162,94 @@ mod tests {
         assert_eq!(out[0].y,41.5);
     }
 }
+
+/// Private draw-owner packet. Native retains no address or heap owner between
+/// frames. Layout is fixed little endian; invalid input leaves state/output
+/// untouched. The JVM may overwrite only the input extent before each call.
+pub const PACKET_SIZE:usize=1976;
+pub const INPUT_AT:usize=1336;
+pub const OUTPUT_AT:usize=1720;
+const POINT_AT:usize=56;
+const POINT_BYTES:usize=40;
+fn i32_at(b:&[u8],o:usize)->i32{i32::from_le_bytes(b[o..o+4].try_into().unwrap())}
+fn i64_at(b:&[u8],o:usize)->i64{i64::from_le_bytes(b[o..o+8].try_into().unwrap())}
+fn f32_at(b:&[u8],o:usize)->f32{f32::from_bits(i32_at(b,o) as u32)}
+fn put_i32(b:&mut [u8],o:usize,v:i32){b[o..o+4].copy_from_slice(&v.to_le_bytes());}
+fn put_i64(b:&mut [u8],o:usize,v:i64){b[o..o+8].copy_from_slice(&v.to_le_bytes());}
+fn put_f32(b:&mut [u8],o:usize,v:f32){put_i32(b,o,v.to_bits() as i32);}
+pub fn packet_frame(packet:&mut [u8],time:i64,epoch:i64,lag:f32,count:usize)->Option<()>{
+    if packet.len()!=PACKET_SIZE||count>MAX_DRIVERS||epoch<0||i32_at(packet,0)!=1{return None;}
+    let projection=Projection{cos:f32_at(packet,4),sin:f32_at(packet,8),scale:f32_at(packet,12),
+        left:f32_at(packet,16),top:f32_at(packet,20),min_x:f32_at(packet,24),max_y:f32_at(packet,28)};
+    let mut owner=PoseOwner::new(projection)?;
+    let previous_time=i64_at(packet,32);
+    owner.last_time=if previous_time==-1{None}else if previous_time>=0{Some(previous_time)}else{return None;};
+    owner.epoch=u64::try_from(i64_at(packet,40)).ok()?;
+    owner.frame=u64::try_from(i64_at(packet,48)).ok()?;
+    if owner.frame>=i64::MAX as u64 || (owner.frame==0)!=owner.last_time.is_none(){return None;}
+    for slot in 0..MAX_DRIVERS {
+        let o=POINT_AT+slot*POINT_BYTES;
+        match i32_at(packet,o){
+            0=>{},
+            1=>{
+                let p=Point{x:f32_at(packet,o+4),y:f32_at(packet,o+8),raw_x:f32_at(packet,o+12),
+                    raw_y:f32_at(packet,o+16),time:i64_at(packet,o+24),frame:u64::try_from(i64_at(packet,o+32)).ok()?};
+                if p.frame==0||p.frame>owner.frame||p.time<0||Some(p.time)>owner.last_time||
+                    ![p.x,p.y,p.raw_x,p.raw_y].iter().all(|v|v.is_finite()) {return None;}
+                owner.points[slot]=Some(p);
+            },
+            _=>return None,
+        }
+    }
+    let mut inputs=[Input{slot:0,active:false,x:0.0,y:0.0};MAX_DRIVERS];
+    let mut commands=[Command::default();MAX_DRIVERS];
+    for (i,input) in inputs[..count].iter_mut().enumerate(){
+        let o=INPUT_AT+i*12;
+        *input=Input{slot:u8::try_from(i32_at(packet,o)).ok()?,active:true,x:f32_at(packet,o+4),y:f32_at(packet,o+8)};
+    }
+    if owner.frame(time,epoch as u64,lag,&inputs[..count],&mut commands)?!=count{return None;}
+    put_i64(packet,32,time);put_i64(packet,40,epoch);put_i64(packet,48,owner.frame as i64);
+    for (slot,point) in owner.points.iter().enumerate(){
+        let o=POINT_AT+slot*POINT_BYTES;
+        if let Some(p)=point {
+            // Expired points never influence a later frame. Keep only
+            // currently sampled slots rather than rewriting a dead roster.
+            let active=p.frame==owner.frame;
+            put_i32(packet,o,i32::from(active));
+            if active {
+                put_f32(packet,o+4,p.x);put_f32(packet,o+8,p.y);
+                put_f32(packet,o+12,p.raw_x);put_f32(packet,o+16,p.raw_y);
+                put_i64(packet,o+24,p.time);put_i64(packet,o+32,p.frame as i64);
+            }
+        }else{put_i32(packet,o,0);}
+    }
+    for (i,command) in commands[..count].iter().enumerate(){
+        let o=OUTPUT_AT+i*8;
+        put_f32(packet,o,command.x);put_f32(packet,o+4,command.y);
+    }
+    Some(())
+}
+
+#[cfg(test)]
+#[test]
+fn packet_is_exact_and_invalid_batch_is_atomic(){
+    let mut p=[0u8;PACKET_SIZE];
+    put_i32(&mut p,0,1);
+    for (i,v) in [0.0,1.0,2.0,10.0,20.0,-5.0,30.0].into_iter().enumerate(){
+        put_f32(&mut p,4+i*4,v);
+    }
+    put_i64(&mut p,32,-1);
+    put_i32(&mut p,INPUT_AT,3);put_f32(&mut p,INPUT_AT+4,10.0);put_f32(&mut p,INPUT_AT+8,4.0);
+    assert_eq!(packet_frame(&mut p,100,1,1.5,1),Some(()));
+    assert_eq!((f32_at(&p,OUTPUT_AT),f32_at(&p,OUTPUT_AT+4)),(12.0,60.0));
+    put_f32(&mut p,INPUT_AT+4,20.0);
+    assert_eq!(packet_frame(&mut p,116,1,1.5,1),Some(()));
+    assert_eq!(f32_at(&p,OUTPUT_AT+4),41.5);
+    put_i32(&mut p,INPUT_AT+12,3);
+    let prior=p;
+    assert_eq!(packet_frame(&mut p,120,1,1.5,2),None);
+    assert_eq!(p,prior);
+    assert_eq!(packet_frame(&mut p,120,1,1.5,0),Some(()));
+    assert_eq!(packet_frame(&mut p,124,1,1.5,1),Some(()));
+    assert_eq!(f32_at(&p,OUTPUT_AT+4),40.0);
+}

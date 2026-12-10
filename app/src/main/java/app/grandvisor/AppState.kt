@@ -128,6 +128,13 @@ class AppState(
     private data class BatchSelectionIntent(val removedTileIds: List<Int>, val additions: List<Channel>)
     private val selectionTransitions = SelectionTransitionCoordinator<ClearSceneBinding, BatchSelectionIntent>()
 
+    /** Opt-in local Track map pose experiment, independent of other Rust paths. */
+    var rustMapPoseEnabled by mutableStateOf(false)
+        private set
+    fun updateRustMapPose(value:Boolean) {
+        rustMapPoseEnabled=value && DiagnosticLogs.recording
+    }
+
     /** One independently selectable A2 observer, never a playback mode. */
     var rustSelectionShadowEnabled by mutableStateOf(false)
         private set

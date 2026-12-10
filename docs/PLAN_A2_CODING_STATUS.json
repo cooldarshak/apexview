@@ -114,7 +114,7 @@
     },
     "A2-27": {
       "coding": "PARTIAL",
-      "scope": "fixed 32-slot pure Rust projection/damping candidate with caller-owned commands, exact frame/epoch/reentry and validation; shared Kotlin vectors, native leased JNI batch and actual draw integration pending"
+      "scope": "fixed 32-slot safe Rust projection/damping, versioned private direct packet JNI, opt-in actual local Track marker draw adapter; detailed quality control and rejection fall back to Kotlin; 4 native tests passed; actual Android vector/physical command and CPU qualification pending"
     },
     "A2-30": {
       "coding": "PARTIAL",
@@ -127,6 +127,10 @@
     "A2-32": {
       "coding": "IMPLEMENTED",
       "scope": "isolated actual Kotlin catalogue card policy vs narrow scalar Rust JNI probe: 4,816 exact-bit vectors and eight alternating million-call pairs; no host benefit, candidate declined for production; no UI/font/focus/accessibility changes and no Android performance claim"
+    },
+    "A2-34": {
+      "coding": "PARTIAL",
+      "scope": "installed matching Rust 1.91.1/NDK r28.2/cargo-ndk 4.1.2 and four target stdlibs; local four ABI baseline build running; locked compiler dependency cache reuse with root package always rebuilt in both jobs, exact key tests passed; LTO/PGO controlled experiment and fresh ABI proof pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
