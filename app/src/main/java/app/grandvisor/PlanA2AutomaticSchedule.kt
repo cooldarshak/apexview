@@ -1,0 +1,54 @@
+package app.grandvisor
+
+/** Matched one-factor *screening* schedule, not the longer qualification
+ * suites. Every pair uses the same source count, replay anchor and workload.
+ * Reserve time for guarded restoration; remaining rows are explicitly NOT_RUN. */
+internal object PlanA2AutomaticSchedule {
+    const val TOTAL_MS=30*60_000L
+    const val RESTORE_RESERVE_MS=120_000L
+    const val WINDOW_MS=12_000L
+    const val MIN_PAIR_TIME_MS=2*WINDOW_MS+15_000L
+    enum class Factor {
+        SELECTION_SHADOW, SELECTION_CANDIDATE, SCHEDULER_SHADOW,
+        METADATA_INDEX, NATIVE_LANE, DESCRIPTOR_ONLY, MAP_POSE,
+        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER;
+        val multiOnly get()=this in setOf(SCHEDULER_SHADOW,METADATA_INDEX,NATIVE_LANE,DESCRIPTOR_ONLY)
+        val rendererPair get()=when(this){
+            ATLAS->A2RendererPair.ATLAS
+            INSTANCING->A2RendererPair.INSTANCING
+            ROW_OFFSCREEN->A2RendererPair.ROW_OFFSCREEN
+            FINE_TOWER->A2RendererPair.FINE_TOWER
+            else->null
+        }
+        val overlayOnly get()=this==OBSERVER_DETAIL||rendererPair!=null
+    }
+    data class Pairing(val factor:Factor,val count:Int,val comparisonFirst:Boolean){
+        val id get()="${factor.name}_${count}"
+        fun arms()=if(comparisonFirst)listOf(true,false)else listOf(false,true)
+        fun armId(candidate:Boolean)=id+if(candidate)"_CANDIDATE" else "_CONTROL"
+    }
+    /** Prioritize one eligible common workload across all factors before
+     * extending core experiments to other available counts. */
+    fun pairs(preferred:Int,seed:Long):List<Pairing>{
+        require(preferred in PlanRScenarioSchedule.counts)
+        val rng=java.util.Random(seed)
+        val primary=Factor.entries.map{factor->
+            Pairing(factor,if(factor.multiOnly&&preferred==1)4 else preferred,rng.nextBoolean())
+        }
+        return primary + PlanRScenarioSchedule.counts.filter{it!=preferred}.flatMap{count->
+            Factor.entries.filter{!it.overlayOnly&&(!it.multiOnly||count>1)}.mapNotNull{factor->
+                if(primary.any{it.factor==factor&&it.count==count})null else Pairing(factor,count,rng.nextBoolean())
+            }
+        }
+    }
+    fun preferred(available:Int):Int=when{
+        available>=4->4
+        else->1
+    }
+    val excluded=mapOf(
+        "SLINT" to "NO_ELIGIBLE_ANDROID_PRODUCTION_OWNER",
+        "PROTECTED_OR_LIVE_NATIVE_AUTHORITY" to "CONDITIONAL_ROUTE_NOT_QUALIFIED_BY_LOCAL_RECORDED_REPLAY",
+        "RUST_PROVIDER_SCHEDULER_AUTHORITY" to "SHADOW_FORECAST_ONLY_NO_SAFE_PROVIDER_REPLACEMENT",
+        "PHYSICAL_DISPLAY_AND_ENERGY_PROMOTION" to "INDEPENDENT_DEVICE_WITNESS_REQUIRED"
+    )
+}

@@ -1,0 +1,239 @@
+package app.grandvisor
+
+import android.os.SystemClock
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** No player, network, or media ownership here. All effects are delegated
+ * to the production scenario callbacks with their existing admission fences. */
+internal object PlanA2AutomaticRunner {
+    data class Flags(val selectionShadow:Boolean=false,val selectionCandidate:Boolean=false,
+        val scheduler:Boolean=false,val metadata:Boolean=false,val lane:Boolean=false,
+        val descriptor:Boolean=false,val mapPose:Boolean=false) {
+        fun apply(app:AppState) {
+            // Selection candidate/shadow share an owner. Avoid disabling an
+            // already enabled candidate through the shadow false setter.
+            if(app.rustSelectionCandidateEnabled!=selectionCandidate || app.rustSelectionShadowEnabled!=selectionShadow){
+                app.updateRustSelectionShadow(false)
+                if(selectionShadow)app.updateRustSelectionShadow(true)
+                else if(selectionCandidate)app.updateRustSelectionCandidate(true)
+            }
+            if(app.rustArchiveSchedulerShadowEnabled!=scheduler)app.updateRustArchiveSchedulerShadow(scheduler)
+            if(app.rustArchiveCacheCandidateEnabled!=metadata)app.updateRustArchiveCacheCandidate(metadata)
+            if(app.rustArchiveLaneCandidateEnabled!=lane)app.updateRustArchiveLaneCandidate(lane)
+            if(app.settings.descriptorOnlyClearTrial!=descriptor)app.settings.updateDescriptorOnlyClearTrial(descriptor)
+            if(app.rustMapPoseEnabled!=mapPose)app.updateRustMapPose(mapPose)
+        }
+        companion object {
+            fun read(app:AppState)=Flags(app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,
+                app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,
+                app.rustArchiveLaneCandidateEnabled,app.settings.descriptorOnlyClearTrial,app.rustMapPoseEnabled)
+            fun forArm(factor:PlanA2AutomaticSchedule.Factor,candidate:Boolean)=if(!candidate)Flags()else when(factor){
+                PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW->Flags(selectionShadow=true)
+                PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE->Flags(selectionCandidate=true)
+                PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW->Flags(scheduler=true)
+                PlanA2AutomaticSchedule.Factor.METADATA_INDEX->Flags(metadata=true)
+                PlanA2AutomaticSchedule.Factor.NATIVE_LANE->Flags(lane=true)
+                PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY->Flags(descriptor=true)
+                PlanA2AutomaticSchedule.Factor.MAP_POSE->Flags(mapPose=true)
+                else->Flags()
+            }
+        }
+        fun json()=JSONObject().put("selectionShadow",selectionShadow).put("selectionCandidate",selectionCandidate)
+            .put("schedulerShadow",scheduler).put("metadataIndex",metadata).put("nativeLane",lane)
+            .put("descriptorOnly",descriptor).put("mapPose",mapPose)
+    }
+
+    suspend fun run(app:AppState,pairs:List<PlanA2AutomaticSchedule.Pairing>,channels:List<Channel>,
+        original:Triple<LayoutMode,MapMode,Boolean>,anchor:Long,run:Long,rows:JSONArray,actions:JSONArray,reported:MutableSet<String>,
+        guard:()->Unit,configure:suspend(PlanA2AutomaticSchedule.Factor?,Boolean)->Unit,
+        select:suspend(List<Channel>,String)->Unit,visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
+        seek:suspend(Long,String)->Unit,coldSingle:suspend(Long,String)->Unit,
+        observe:suspend(PlanRScenarioSchedule.Cell,JSONObject,Boolean)->String,
+        publish:suspend(Int,JSONObject)->Unit):Boolean {
+        var budgetExhausted=false
+        for(pair in pairs){
+            val enoughTime=SystemClock.elapsedRealtime()-run+PlanA2AutomaticSchedule.MIN_PAIR_TIME_MS<
+                PlanA2AutomaticSchedule.TOTAL_MS-PlanA2AutomaticSchedule.RESTORE_RESERVE_MS
+            if(!enoughTime)budgetExhausted=true
+            for(candidate in pair.arms()){
+                val id=pair.armId(candidate)
+                val row=JSONObject().put("cell",id).put("pair",pair.id).put("factor",pair.factor.name)
+                    .put("candidate",candidate).put("feeds",pair.count).put("replayAnchorMs",anchor)
+                    .put("physicalVisualVerdict","UNVERIFIED").put("promotion","NONE")
+                val actionStart=actions.length()
+                row.put("actionIndexStartInclusive",actionStart)
+                val flags=Flags.forArm(pair.factor,candidate)
+                row.put("requestedFlags",flags.json())
+                var result="INCOMPLETE"
+                var evidence:PlanA2ActivationEvidence.Session?=null
+                try{
+                    guard()
+                    if(budgetExhausted){result="NOT_RUN_BUDGET";continue}
+                    if(channels.size<pair.count||app.feedSelectionLimit<pair.count){result="NOT_RUN_CHANNELS";continue}
+                    configure(null,false)
+                    select(channels.take(1),"A2_RESET_$id")
+                    val map=if(pair.factor==PlanA2AutomaticSchedule.Factor.MAP_POSE||pair.factor.overlayOnly)MapMode.TRACK else original.second
+                    val tower=if(pair.factor.overlayOnly)true else original.third
+                    visuals(Triple(original.first,map,tower),"A2_VISUALS_$id")
+                    seek(anchor,"A2_ANCHOR_$id")
+                    if(pair.factor==PlanA2AutomaticSchedule.Factor.METADATA_INDEX){
+                        guard()
+                        if(!app.planA2ResetIdleMetadata(app.tiles.single().contentId)){
+                            guard()
+                            result="NOT_RUN_METADATA_RESET_NOT_ADMITTED"
+                            continue
+                        }
+                        guard()
+                    }
+                    val before=app.planRObservationFields()
+                    row.put("beforeExperiment",before)
+                    evidence=PlanA2ActivationEvidence.begin()
+                    configure(pair.factor,candidate)
+                    row.put("retainedFlagsAtStart",Flags.read(app).json()).put("rendererRequestAtStart",app.settings.planJSelection.canonicalized().vector.toString())
+                    if(Flags.read(app)!=flags){result="NOT_RUN_OPTION_UNAVAILABLE";continue}
+                    if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
+                    else select(channels.take(pair.count),"A2_SELECT_$id")
+                    seek(anchor,"A2_SEEK_$id")
+                    val rendererArm=pair.factor.rendererPair?.let{if(candidate)it.candidate else it.reference}
+                    rendererArm?.let{row.put("rendererArm",it).put("rendererStart",app.settings.planJRuntimeStatus)}
+                    val proof=rendererArm?.let{OverlayRendererProofWindows.begin()}
+                    try{
+                        row.put("targetMeasurementStartMs",anchor+2_000L)
+                        result=observe(PlanRScenarioSchedule.Cell(pair.count,PlanRScenarioSchedule.Overlay(id,map!=MapMode.OFF,tower)),
+                            row,pair.factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL&&candidate)
+                    }finally{
+                        if(proof!=null)row.put("rendererWindowEvidence",OverlayRendererProofWindows.finish(proof,
+                            row.optLong("windowStartMonoNs",0L),row.optLong("windowEndMonoNs",0L)))
+                    }
+                    rendererArm?.let{arm->
+                        val end=app.settings.planJRuntimeStatus
+                        row.put("rendererEnd",end)
+                        row.put("rendererVerified",PlanVOverlayComparison.rendererQualified(row.optString("rendererStart"),arm,tower)&&
+                            PlanVOverlayComparison.rendererQualified(end,arm,tower)&&PlanVOverlayComparison.rendererWindowQualified(row,arm))
+                    }
+                    row.put("retainedFlagsAtEnd",Flags.read(app).json()).put("rendererRequestAtEnd",app.settings.planJSelection.canonicalized().vector.toString())
+                    val after=app.planRObservationFields()
+                    row.put("afterExperiment",after)
+                    val from=before.optJSONObject("finiteReplayCacheLifetimeTotals")
+                    val to=after.optJSONObject("finiteReplayCacheLifetimeTotals")
+                    if(from!=null&&to!=null){
+                        val delta=JSONObject()
+                        for(key in listOf("INDEX_CANDIDATE_HIT","INDEX_CANDIDATE_MISS","INDEX_CANDIDATE_FALLBACK"))
+                            delta.put(key,to.optLong(key)-from.optLong(key))
+                        row.put("nativeMetadataDecisionDeltas",delta)
+                    }
+                    row.put("descriptorOwners",app.tiles.count{it.feed.isDescriptorOnly})
+
+                }catch(error:CancellationException){
+                    row.put("failure",error.javaClass.simpleName)
+                    throw error
+                }catch(error:Exception){
+                    row.put("failure",error.javaClass.simpleName)
+                    throw error
+                }finally{
+                    evidence?.let{session->
+                        try{row.put("nativeActivation",PlanA2ActivationEvidence.snapshot(session))}
+                        finally{PlanA2ActivationEvidence.end(session)}
+                    }
+                    row.put("activationEvidence",activation(row,pair.factor,candidate))
+                    row.put("result",result).put("actionIndexEndExclusive",actions.length())
+                    row.put("actions",JSONArray().also{out->for(index in actionStart until actions.length())out.put(actions.getJSONObject(index))})
+                    rows.put(row)
+                    reported.add(id)
+                    if(!result.startsWith("NOT_RUN_BUDGET"))publish(rows.length(),row)
+                }
+            }
+        }
+        configure(null,false)
+        select(channels.take(1),"A2_RESTORE_ONE")
+        return !budgetExhausted
+    }
+
+    private fun activation(row:JSONObject,factor:PlanA2AutomaticSchedule.Factor,candidate:Boolean):String {
+        val evidence=row.optJSONObject("nativeActivation")?:return "NOT_OBSERVED"
+        val counts=evidence.optJSONObject("counts")?:return "NOT_OBSERVED"
+        fun any(vararg keys:String)=keys.any{counts.optLong(it)>0}
+        if(factor.rendererPair!=null)return if(row.optBoolean("rendererVerified"))"RENDERER_WINDOW_VERIFIED" else "UNVERIFIED_RENDERER"
+        if(factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL)return if(row.has("overlayWork"))"OBSERVER_WINDOW_RECORDED" else "UNVERIFIED_OBSERVER"
+        if(!candidate)return "CONTROL_REQUEST_ONLY"
+        val (match,fallback)=when(factor){
+            PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW ->
+                any("SELECTION_SHADOW_MATCH","SEEK_SHADOW_MATCH","CONTROL_SHADOW_MATCH") to any("SELECTION_FALLBACK")
+            PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE ->
+                any("SELECTION_CANDIDATE_MATCH","SEEK_CANDIDATE_MATCH","CONTROL_CANDIDATE_MATCH") to any("SELECTION_FALLBACK")
+            PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW ->
+                any("ARCHIVE_GROUP_MATCH","ARCHIVE_METADATA_MATCH") to any("ARCHIVE_MODEL_FALLBACK")
+            PlanA2AutomaticSchedule.Factor.METADATA_INDEX ->
+                any("INDEX_CANDIDATE_HIT","INDEX_CANDIDATE_MISS") to any("INDEX_CANDIDATE_FALLBACK")
+            PlanA2AutomaticSchedule.Factor.NATIVE_LANE -> any("LANE_APPLIED") to any("LANE_FALLBACK")
+            PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY -> any("DESCRIPTOR_CREATED") to false
+            PlanA2AutomaticSchedule.Factor.MAP_POSE -> any("MAP_NATIVE_DRAW") to any("MAP_FALLBACK")
+            else -> false to false
+        }
+        return when{
+            fallback->"NATIVE_FALLBACK_OBSERVED"
+            match->"ACTUAL_PROCESS_EVENT_OBSERVED"
+            else->"REQUEST_RETAINED_NOT_ACTIVATION_PROOF"
+        }
+    }
+
+    /** Conservative pair report: an observed event is not owner-level
+     * activation, and unmatched routes/renditions never receive a score. */
+    fun comparisons(rows:JSONArray,pairs:List<PlanA2AutomaticSchedule.Pairing>):JSONArray {
+        val all=(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}
+        fun scope(row:JSONObject):String?{
+            if(row.optString("result")!="OBSERVED"||row.optString("geometryVerdict")!="PASS")return null
+            val elapsed=row.optLong("durationMs",-1)
+            val advanced=row.optLong("advancedMs",-1)
+            if(elapsed<PlanA2AutomaticSchedule.WINDOW_MS-250 || abs(advanced-elapsed)>maxOf(500L,elapsed/20))return null
+            if(abs(row.optLong("windowStartMediaMs",-100_000)-row.optLong("targetMeasurementStartMs",-1))>500)return null
+            val start=row.optJSONObject("start")?:return null
+            val end=row.optJSONObject("end")?:return null
+            fun route(obj:JSONObject):String? {
+                val sizes=obj.optJSONObject("sourceRenditions")?:return null
+                if(sizes.length()!=row.optInt("feeds")||sizes.keys().asSequence().any{sizes.isNull(it)})return null
+                val path=obj.optString("presentationPath")
+                val display=obj.optInt("outputDisplayId",-1)
+                if(path.isEmpty()||path=="UNATTACHED"||display<0)return null
+                return listOf(obj.optString("route"),path,display,obj.optString("map"),obj.optBoolean("tower"),
+                    sizes.keys().asSequence().sorted().joinToString("|"){k->"$k="+sizes.get(k)}).joinToString("|")
+            }
+            val first=route(start)?:return null
+            if(route(end)!=first)return null
+            val frames=row.optJSONArray("samples")?:return null
+            for(i in 0 until frames.length()){
+                val f=frames.optJSONObject(i)?:return null
+                if(f.has("sourceRenditions")&&route(f)!=first)return null
+            }
+            val samples=row.optJSONArray("systemSamples")?:return null
+            val thermal=(0 until samples.length()).map{samples.optJSONObject(it)?.optInt("thermalStatus",-1)}
+            if(thermal.distinct().size!=1||(thermal.firstOrNull()?:-1) !in 0..3)return null
+            val display=(0 until samples.length()).map{idx->
+                val d=samples.optJSONObject(idx)?.optJSONObject("deviceEvidence")
+                d?.takeIf{it.optString("displayEvidenceScope")=="ATTACHED_VIDEO_OUTPUT"&&it.optDouble("displayRefreshHz")>0}
+                    ?.let{listOf(it.optInt("displayId"),it.optInt("displayModeId"),it.optDouble("displayRefreshHz")).joinToString("|")}
+            }
+            if(display.distinct().size!=1||display.firstOrNull()==null)return null
+            return listOf(first,thermal.first(),display.first(),row.optLong("targetMeasurementStartMs")).joinToString("|")
+        }
+        val output=JSONArray()
+        for(pair in pairs){
+            val a=all.singleOrNull{it.optString("cell")==pair.armId(false)}
+            val b=all.singleOrNull{it.optString("cell")==pair.armId(true)}
+            val aScope=a?.let(::scope);val bScope=b?.let(::scope)
+            val proof=b?.optString("activationEvidence")
+            val qualified=proof in listOf("ACTUAL_PROCESS_EVENT_OBSERVED","RENDERER_WINDOW_VERIFIED","OBSERVER_WINDOW_RECORDED") &&
+                (pair.factor.rendererPair==null || a?.optString("activationEvidence")=="RENDERER_WINDOW_VERIFIED") &&
+                aScope!=null && aScope==bScope && a!!.optLong("cpuMs",-1)>=0 && b!!.optLong("cpuMs",-1)>=0
+            output.put(JSONObject().put("pair",pair.id).put("status",if(qualified)"MATCHED_SCREENING_ONLY" else "UNVERIFIED_OR_INCOMPLETE")
+                .put("candidateActivation",proof?:JSONObject.NULL)
+                .put("cpuPercentagePointDelta",if(qualified)b!!.optLong("cpuMs")*100.0/b.optLong("durationMs")-
+                    a!!.optLong("cpuMs")*100.0/a.optLong("durationMs") else JSONObject.NULL)
+                .put("physicalAcceptance","UNVERIFIED"))
+        }
+        return output
+    }
+}

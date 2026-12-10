@@ -1,0 +1,67 @@
+package app.grandvisor
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlanA2AutomaticScheduleTest {
+    @Test fun firstPassContainsEveryFactorBeforeExtraCountsAndUniquePairs() {
+        val pairs=PlanA2AutomaticSchedule.pairs(4,123L)
+        assertEquals(PlanA2AutomaticSchedule.Factor.entries.toSet(),
+            pairs.take(PlanA2AutomaticSchedule.Factor.entries.size).map{it.factor}.toSet())
+        assertTrue(pairs.take(PlanA2AutomaticSchedule.Factor.entries.size).all{it.count==4})
+        assertEquals(pairs.size,pairs.map{it.id}.distinct().size)
+        assertEquals(pairs,pairs.toList())
+        assertEquals(pairs,PlanA2AutomaticSchedule.pairs(4,123L))
+        for(pair in pairs){
+            assertEquals(setOf(false,true),pair.arms().toSet())
+            assertNotEquals(pair.armId(false),pair.armId(true))
+            if(pair.factor.multiOnly)assertTrue(pair.count>1)
+        }
+        for(factor in PlanA2AutomaticSchedule.Factor.entries.filter{!it.overlayOnly}){
+            assertEquals(if(factor.multiOnly)setOf(4,8) else setOf(1,4,8),
+                pairs.filter{it.factor==factor}.map{it.count}.toSet())
+        }
+        val one=PlanA2AutomaticSchedule.pairs(1,123L)
+        assertEquals(pairs.map{it.factor}.toSet(),one.map{it.factor}.toSet())
+        assertEquals(one.size,one.map{it.id}.distinct().size)
+        assertTrue(one.take(PlanA2AutomaticSchedule.Factor.entries.size).filter{it.factor.multiOnly}.all{it.count==4})
+        assertEquals(1,PlanA2AutomaticSchedule.preferred(3))
+        assertEquals(4,PlanA2AutomaticSchedule.preferred(8))
+        assertTrue(PlanA2AutomaticSchedule.excluded.containsKey("SLINT"))
+        assertEquals(1_800_000L,PlanA2AutomaticSchedule.TOTAL_MS)
+        assertTrue(PlanA2AutomaticSchedule.RESTORE_RESERVE_MS>=60_000L)
+    }
+
+    @Test fun flagsAreOneFactorAndNoControlFlag() {
+        for(factor in PlanA2AutomaticSchedule.Factor.entries){
+            val a=PlanA2AutomaticRunner.Flags.forArm(factor,false).json()
+            val b=PlanA2AutomaticRunner.Flags.forArm(factor,true).json()
+            assertTrue(a.keys().asSequence().none{a.getBoolean(it)})
+            assertEquals(if(factor.overlayOnly)0 else 1,b.keys().asSequence().count{b.getBoolean(it)})
+        }
+    }
+
+    @Test fun missingOrUnmatchedRowsNeverYieldAnEffect() {
+        val pair=PlanA2AutomaticSchedule.Pairing(PlanA2AutomaticSchedule.Factor.MAP_POSE,1,false)
+        fun row(candidate:Boolean,display:Int=0,proof:String=if(candidate)"ACTUAL_PROCESS_EVENT_OBSERVED" else "CONTROL_REQUEST_ONLY"):JSONObject{
+            val state=JSONObject().put("sourceRenditions",JSONObject().put("main",JSONArray().put(1920).put(1080)))
+                .put("presentationPath","LOCAL").put("outputDisplayId",display).put("route","DIRECT_REPLAY").put("map","TRACK").put("tower",false)
+            val sample=JSONObject().put("thermalStatus",0).put("deviceEvidence",JSONObject()
+                .put("displayEvidenceScope","ATTACHED_VIDEO_OUTPUT").put("displayId",display).put("displayModeId",1).put("displayRefreshHz",60.0))
+            return JSONObject().put("cell",pair.armId(candidate)).put("feeds",1).put("result","OBSERVED")
+                .put("geometryVerdict","PASS").put("durationMs",12_000L).put("advancedMs",12_000L)
+                .put("windowStartMediaMs",2_000L).put("targetMeasurementStartMs",2_000L)
+                .put("cpuMs",if(candidate)6_000L else 12_000L).put("activationEvidence",proof)
+                .put("start",state).put("end",state).put("samples",JSONArray().put(state))
+                .put("systemSamples",JSONArray().put(sample))
+        }
+        fun compare(vararg rows:JSONObject)=PlanA2AutomaticRunner.comparisons(JSONArray(rows.toList()),listOf(pair)).getJSONObject(0)
+        assertTrue(compare(row(false)).isNull("cpuPercentagePointDelta"))
+        assertTrue(compare(row(false),row(true,display=1)).isNull("cpuPercentagePointDelta"))
+        assertTrue(compare(row(false),row(true,proof="REQUEST_RETAINED_NOT_ACTIVATION_PROOF")).isNull("cpuPercentagePointDelta"))
+        assertEquals(-50.0,compare(row(false),row(true)).getDouble("cpuPercentagePointDelta"),0.001)
+        assertEquals("UNVERIFIED",compare(row(false),row(true)).getString("physicalAcceptance"))
+    }
+}
