@@ -68,7 +68,7 @@ internal class OriginRecoveryDataSource(
     private fun elapsed(at:Long)=if(at<0L)-1L else (at-requestedAt).coerceAtLeast(0L)
     private fun emit(event:String){
         if(!trace)return
-        android.util.Log.i("PitwallPlayback","A2_MEDIA_REQUEST id=$requestId role=${if(speculative)"SPECULATIVE" else "MANDATORY"} event=$event failure=${failure?.name ?: "NONE"} wire=${if(upstreamAt<0L||failure==NetworkRetryBudget.Failure.NATIVE_ADMISSION)"NOT_OPENED" else "PROVIDER_EVIDENCE_REQUIRED"} admissionMs=${elapsed(admittedAt)} upstreamInvokedMs=${elapsed(upstreamAt)} openReturnedMs=${elapsed(headersAt)} firstBodyMs=${elapsed(firstBodyAt)} closeMs=${if(closeStartedAt<0L)-1L else (now()-closeStartedAt).coerceAtLeast(0L)} elapsedMs=${elapsed(now())}")
+        android.util.Log.i("PitwallPlayback","A2_MEDIA_REQUEST id=$requestId role=${if(speculative)"SPECULATIVE" else "MANDATORY"} event=$event failure=${failure?.name ?: "NONE"} wire=${if(upstreamAt<0L||failure==NetworkRetryBudget.Failure.NATIVE_ADMISSION)"NOT_OPENED" else "PROVIDER_EVIDENCE_REQUIRED"} startElapsedMs=$requestedAt admissionMs=${elapsed(admittedAt)} upstreamInvokedMs=${elapsed(upstreamAt)} openReturnedMs=${elapsed(headersAt)} firstBodyMs=${elapsed(firstBodyAt)} closeMs=${if(closeStartedAt<0L)-1L else (now()-closeStartedAt).coerceAtLeast(0L)} elapsedMs=${elapsed(now())}")
     }
     private companion object { val requestIds=AtomicLong() }
 

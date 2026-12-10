@@ -18,7 +18,7 @@
     },
     "A2-03": {
       "coding": "PARTIAL",
-      "scope": "Typed no-wire origin/native admission and safe request IDs correlated to actual provider/response evidence across OkHttp, Cronet, Rust and default HTTP, unknown send remains unknown; actual close retry evidence fixture added; mobile physical qualification pending"
+      "scope": "Typed origin/native no-wire admission, opaque ID correlation for actual provider/response, absolute monotonic provider header events and logical request timeline, unknown send remains unknown; nested real wrapper close/correlation fixture passed on API 33/36, latest timestamps and physical carrier qualification pending"
     },
     "A2-04": {
       "coding": "PARTIAL",

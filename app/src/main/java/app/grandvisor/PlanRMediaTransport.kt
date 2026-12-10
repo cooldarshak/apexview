@@ -46,6 +46,9 @@ internal object PlanRMediaTransport {
         @Volatile var okHttpEventsObserved=false
         @Volatile var connectionEventsObserved=false
         @Volatile var responseHeadersSeen=false
+        @Volatile var requestHeadersNs=0L
+        @Volatile var responseObservedNs=0L
+        @Volatile var responseEvidence="UNKNOWN"
         @Volatile var h3Advertised=false
         @Volatile var requestedH3=false
     }
@@ -128,12 +131,15 @@ internal object PlanRMediaTransport {
             if(events!=null)marker?.connectionEventsObserved=true
             if(marker==null || (events==null && marker.recoveryRequestId==null))okhttp3.EventListener.NONE else object:okhttp3.EventListener(){
                 init { marker.okHttpEventsObserved=true }
-                override fun requestHeadersEnd(call:Call,request:okhttp3.Request){marker.requestHeadersSent=true}
+                override fun requestHeadersEnd(call:Call,request:okhttp3.Request){marker.requestHeadersSent=true;marker.requestHeadersNs=SystemClock.elapsedRealtimeNanos()}
                 override fun callFailed(call: Call, ioe: java.io.IOException) { marker.callCancelled = call.isCanceled();marker.callFailed=true }
                 override fun dnsStart(call:Call,domainName:String){ events?.dnsStarted(); marker?.sample?.dnsStartNs=SystemClock.elapsedRealtimeNanos() }
                 override fun dnsEnd(call:Call,domainName:String,inetAddressList:List<java.net.InetAddress>){marker?.sample?.dnsEndNs=SystemClock.elapsedRealtimeNanos()}
                 override fun secureConnectStart(call:Call){marker?.sample?.tlsStartNs=SystemClock.elapsedRealtimeNanos()}
-                override fun responseHeadersEnd(call:Call,response:okhttp3.Response){marker.responseHeadersSeen=true;marker.sample?.headersNs=SystemClock.elapsedRealtimeNanos()}
+                override fun responseHeadersEnd(call:Call,response:okhttp3.Response){
+                    marker.responseHeadersSeen=true;marker.responseObservedNs=SystemClock.elapsedRealtimeNanos()
+                    marker.responseEvidence="OKHTTP_CALLBACK";marker.sample?.headersNs=marker.responseObservedNs
+                }
                 override fun connectStart(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy){events?.connectStarted();marker?.sample?.connectStartNs=SystemClock.elapsedRealtimeNanos()}
                 override fun connectEnd(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy,protocol:Protocol?){events?.connectCompleted();marker?.sample?.connectEndNs=SystemClock.elapsedRealtimeNanos()}
                 override fun secureConnectEnd(call:Call,handshake:okhttp3.Handshake?){if(handshake!=null){events?.tlsCompleted();marker?.sample?.tlsEndNs=SystemClock.elapsedRealtimeNanos()}}
@@ -366,7 +372,8 @@ internal object PlanRMediaTransport {
                                 onNativeOpenTiming={admission,headersWait->
                                     requestMarker.sample?.nativeAdmissionNs=admission
                                     requestMarker.sample?.nativeHeadersWaitNs=headersWait
-                                }){actual->requestMarker.protocol=actual;requestMarker.responseHeadersSeen=true}
+                                }){actual->requestMarker.protocol=actual;requestMarker.responseHeadersSeen=true
+                                    requestMarker.responseObservedNs=SystemClock.elapsedRealtimeNanos();requestMarker.responseEvidence="NATIVE_METADATA"}
                         }
                     }
                     PlanRProductionProfile.CRONET_HTTP2,PlanRProductionProfile.HTTP3->{
@@ -376,7 +383,7 @@ internal object PlanRMediaTransport {
                             request?.let { it.provider="CRONET";it.actualProviderVersion=owner.engine.versionString }
                             provider=owner
                             val requestMarker=marker
-                            CronetDataSource.Factory(PlanRCronetGuard(owner.engine){actual->requestMarker.protocol=actual.orEmpty();requestMarker.responseHeadersSeen=true;requestMarker.sample?.headersNs=SystemClock.elapsedRealtimeNanos()},owner.callbacks)
+                            CronetDataSource.Factory(PlanRCronetGuard(owner.engine){actual->requestMarker.protocol=actual.orEmpty();requestMarker.responseHeadersSeen=true;requestMarker.responseObservedNs=SystemClock.elapsedRealtimeNanos();requestMarker.responseEvidence="CRONET_CALLBACK";requestMarker.sample?.headersNs=requestMarker.responseObservedNs},owner.callbacks)
                                 .setUserAgent(userAgent).setDefaultRequestProperties(headers)
                                 .setConnectionTimeoutMs(8_000).setReadTimeoutMs(8_000).createDataSource()
                         }
@@ -419,6 +426,7 @@ internal object PlanRMediaTransport {
                 // Successful HTTP open is response evidence even outside a
                 // benchmark. Do not infer a send from provider invocation alone.
                 marker.responseHeadersSeen = true
+                if(marker.responseObservedNs==0L){marker.responseObservedNs=SystemClock.elapsedRealtimeNanos();marker.responseEvidence="OPEN_RETURN"}
                 request?.let {
                     it.openEndNs=SystemClock.elapsedRealtimeNanos()
                     val actual=source
@@ -441,6 +449,7 @@ internal object PlanRMediaTransport {
                 val errorHeaders=source?.responseHeaders.orEmpty()
                 marker.responseHeadersSeen = marker.responseHeadersSeen || errorHeaders.isNotEmpty() ||
                     error is HttpDataSource.InvalidResponseCodeException
+                if(marker.responseHeadersSeen&&marker.responseObservedNs==0L){marker.responseObservedNs=SystemClock.elapsedRealtimeNanos();marker.responseEvidence="OPEN_ERROR_RESPONSE"}
                 marker.h3Advertised=errorHeaders.entries.filter { header -> header.key.equals("Alt-Svc",true) }
                     .flatMap { header -> header.value }.any { value ->
                         Regex("""(?i)(?:^|,)\s*h3(?:-[0-9]+)?\s*=""").containsMatchIn(value)
@@ -512,7 +521,7 @@ internal object PlanRMediaTransport {
                 if(marker.connectionEventsObserved)marker.connections?.snapshot()?.let { observed?.recordConnectionEvents(it) }
                 marker.recoveryRequestId?.let { id ->
                     if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlayback",
-                        "A2_PROVIDER_REQUEST id=$id provider=${marker.provider} protocol=${PlanVTransportSchedule.actual(marker.protocol.lowercase())} wire=${when { marker.responseHeadersSeen -> "RESPONSE_OBSERVED"; marker.requestHeadersSent -> "REQUEST_HEADERS_SENT"; failureKind=="NATIVE_ADMISSION"&&!marker.fallback -> "NOT_OPENED"; else -> "UNKNOWN" }} requestHeadersSent=${if(marker.okHttpEventsObserved)marker.requestHeadersSent else "UNKNOWN"} responseHeaders=${marker.responseHeadersSeen} callFailed=${if(marker.okHttpEventsObserved)marker.callFailed else "UNKNOWN"} cancelled=${marker.callCancelled}")
+                        "A2_PROVIDER_REQUEST id=$id provider=${marker.provider} protocol=${PlanVTransportSchedule.actual(marker.protocol.lowercase())} wire=${when { marker.responseHeadersSeen -> "RESPONSE_OBSERVED"; marker.requestHeadersSent -> "REQUEST_HEADERS_SENT"; failureKind=="NATIVE_ADMISSION"&&!marker.fallback -> "NOT_OPENED"; else -> "UNKNOWN" }} requestHeadersSent=${if(marker.okHttpEventsObserved)marker.requestHeadersSent else "UNKNOWN"} responseHeaders=${marker.responseHeadersSeen} requestHeadersElapsedNs=${marker.requestHeadersNs} responseObservedElapsedNs=${marker.responseObservedNs} responseEvidence=${marker.responseEvidence} callFailed=${if(marker.okHttpEventsObserved)marker.callFailed else "UNKNOWN"} cancelled=${marker.callCancelled}")
                 }
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()
