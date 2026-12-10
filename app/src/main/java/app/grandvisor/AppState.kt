@@ -6079,7 +6079,7 @@ class AppState(
                     previousFiniteSession?.archiveStartTimeMs,
                     (stagedFiniteOrdinary[audioMaster]?:audioMaster.feed).windowStartMs())
             }
-            val player = audioMaster.feed.player
+            val player = (stagedFiniteOrdinary[audioMaster]?:audioMaster.feed).playerOrNull ?: return null
             val timeline = player.currentTimeline
             val index = player.currentMediaItemIndex
             if (timeline.isEmpty || index !in 0 until timeline.windowCount) return null
@@ -6218,7 +6218,7 @@ class AppState(
                     val aheadMs = (timing.endUs / 1000L - preflightClock().currentPosition).coerceAtLeast(0L)
                     append("Prepared video ahead: ${aheadMs}ms\n")
                 }
-                if (startup.hostReplaced) append("Player buffered: ${host.feed.player.totalBufferedDuration}ms\n")
+                if (startup.hostReplaced) append("Player buffered: ${host.feed.playerOrNull?.totalBufferedDuration?.let { "${it}ms" } ?: "NOT AVAILABLE"}\n")
                 append("Source decoders released (callbacks): $releasedCount\n")
                 append("Composed decoder: ${composedCodec ?: "NOT OBSERVED"}\n")
                 append("First composed frame: ${if (composedFirstFrameSeen) "YES" else "NO"}\n")
