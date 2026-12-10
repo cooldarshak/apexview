@@ -55,7 +55,7 @@ TEST_EXTRA={
  "R4-06":"PlanJCombinedGeometryTest.kt PlanJProductionAndroidTest.kt",
  "R4-07":"PlanJProductionAndroidTest.kt PlanJProfileRegistryTest.kt"
 }
-CORE_PREFIXES=("app/src/main/rust/","app/src/main/cpp/","app/src/main/java/app/pitlane/tiled/")
+CORE_PREFIXES=("app/src/main/rust/","app/src/main/cpp/","app/src/main/java/app/grandvisor/tiled/")
 def git(root,*args):
     return subprocess.check_output(["git","-C",str(root),*args],stderr=subprocess.DEVNULL,text=True).strip()
 def audit(root):
@@ -72,7 +72,7 @@ def audit(root):
         source_paths=prior.resolve(root,sources)
         for name in EXTRA[ident].split():
             if name.startswith("scene/"):
-                source_paths.append("app/src/main/java/app/pitlane/"+name)
+                source_paths.append("app/src/main/java/app/grandvisor/"+name)
             else:source_paths.extend(prior.resolve(root,name))
         test_paths=prior.resolve(root,tests)
         test_paths+=prior.resolve(root,TEST_EXTRA.get(ident,""))

@@ -35,7 +35,7 @@ class PhysicalMemoryReleaseTest(unittest.TestCase):
                 data = contents.encode()
                 (root/name).write_bytes(data)
                 return {"path": name, "sha256": hashlib.sha256(data).hexdigest()}
-            capture = ("label=case1\nmode=memory\npackage=app.pitlane_custom\npid=42\n"
+            capture = ("label=case1\nmode=memory\npackage=app.grandvisor_custom\npid=42\n"
                 "key=pitwall-case1-42\nstart_epoch=100\nstart_uptime_ms=1000\n"
                 "start_status=UNPROFILED\nstop_status=UNPROFILED\nend_pid=42\n"
                 "end_epoch=1000\nend_uptime_ms=900000\nexport_status=0\n")
@@ -85,7 +85,7 @@ class PhysicalMemoryReleaseTest(unittest.TestCase):
                 pid=run["pid"]
                 h=run["apk_sha256"]
                 write=lambda suffix,body: helper.evidence(name+suffix,body)
-                capture=(f"label={name}\nmode=memory\npackage=app.pitlane_custom\npid={pid}\n"
+                capture=(f"label={name}\nmode=memory\npackage=app.grandvisor_custom\npid={pid}\n"
                          f"key=pitwall-{name}-{pid}\nstart_epoch=100\nstart_uptime_ms=0\n"
                          f"start_status=UNPROFILED\nstop_status=UNPROFILED\nend_pid={pid}\n"
                          "end_epoch=1000\nend_uptime_ms=900000\nexport_status=0\n")
@@ -101,7 +101,7 @@ class PhysicalMemoryReleaseTest(unittest.TestCase):
                 source_geometry=",".join(f"{j}:64x64:64x64:64:1x1" for j in range(4))
                 source_coding=",".join(f"{j}:1:120:8:8:1" for j in range(4))
                 log=(f"=== PITWALL_CAPTURE id={pid}-123 segment=1 utc=2026-11-29T00:00:00Z uptimeMs=0 ===\n"
-                     f"11-29 00:00:01.000 {pid} 43 I PitlaneSingleDecoder: ARCHIVE_VOD_ATLAS "
+                     f"11-29 00:00:01.000 {pid} 43 I GrandVisorSingleDecoder: ARCHIVE_VOD_ATLAS "
                      f"feeds=4 cells=2x2 mixed=false decodedPixels={area} uniqueSourcePixels=16384 atlasExtraPixels={area-16384} "
                      f"atlasSession=1 atlasEpoch=0 atlasPublicationElapsedMs=31000 atlasCoded={geometry} atlasDisplay={geometry} "
                      f"atlasRate=50/1 sourceGeometry={source_geometry} sourceCoding={source_coding} "

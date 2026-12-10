@@ -1,4 +1,4 @@
-package app.pitlane.scene
+package app.grandvisor.scene
 
 /** Shared host/JUnit cases. No Android surface or GPU claims. */
 internal fun verifyLocalPreviewBufferState(): Int {

@@ -31,7 +31,7 @@
     </queries>
 
     <application
-        android:label="Pitlane TV"
+        android:label="GrandVisor TV"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -50,7 +50,7 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
-            android:value="app.pitlane.cast.CastOptionsProvider" />
+            android:value="app.grandvisor.cast.CastOptionsProvider" />
 
         <!-- configChanges keeps the players alive when the phone folds or unfolds. -->
         <activity

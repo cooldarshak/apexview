@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Run as Android shell, not root. One unique label per capture; stop manually.
 set -eu
-pkg=app.pitlane_custom
+pkg=app.grandvisor_custom
 label=${1:?usage: Pitwall-start-v2.sh LABEL memory|system|native|java}
 mode=${2:-memory}
 case "$label" in *[!a-zA-Z0-9_-]*|'') echo "Invalid label" >&2; exit 2;; esac
@@ -55,7 +55,7 @@ data_sources { config { name: "linux.ftrace" target_buffer: 0 ftrace_config {
   ftrace_events: "gpu_mem/gpu_mem_total"
   atrace_categories: "gfx"
   atrace_categories: "video"
-  atrace_apps: "app.pitlane_custom"
+  atrace_apps: "app.grandvisor_custom"
 } } }
 data_sources { config { name: "linux.process_stats" target_buffer: 1 process_stats_config { scan_all_processes_on_start: true proc_stats_poll_ms: 1000 } } }
 data_sources { config { name: "android.surfaceflinger.frametimeline" target_buffer: 1 } }
@@ -65,7 +65,7 @@ native)
 cat <<'CFG'
 buffers { size_kb: 32768 fill_policy: RING_BUFFER }
 data_sources { config { name: "android.heapprofd" heapprofd_config {
-  process_cmdline: "app.pitlane_custom"
+  process_cmdline: "app.grandvisor_custom"
   sampling_interval_bytes: 131072
   shmem_size_bytes: 33554432
   block_client: false
@@ -77,7 +77,7 @@ java)
 cat <<'CFG'
 buffers { size_kb: 32768 fill_policy: RING_BUFFER }
 data_sources { config { name: "android.java_hprof" java_hprof_config {
-  process_cmdline: "app.pitlane_custom"
+  process_cmdline: "app.grandvisor_custom"
   continuous_dump_config { dump_interval_ms: 30000 }
 } } }
 CFG

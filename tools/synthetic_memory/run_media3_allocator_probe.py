@@ -52,9 +52,9 @@ def main():
     source.add_argument("--upstream-source-dir", type=pathlib.Path,
                         help="three extracted .java files; exact SHA256 checked")
     p.add_argument("--trim-source",type=pathlib.Path,
-                   default=REPO/"app/src/main/java/app/pitlane/Media3MemoryOwners.kt")
+                   default=REPO/"app/src/main/java/app/grandvisor/Media3MemoryOwners.kt")
     p.add_argument("--policy-source",type=pathlib.Path,
-                   default=REPO/"app/src/main/java/app/pitlane/SteadyArchiveFreeTrimPolicy.kt")
+                   default=REPO/"app/src/main/java/app/grandvisor/SteadyArchiveFreeTrimPolicy.kt")
     p.add_argument("--output",type=pathlib.Path,required=True)
     args=p.parse_args()
     policy=args.policy_source.read_bytes()
@@ -76,13 +76,13 @@ def main():
         classes.mkdir()
         subprocess.run(["javac","-d",str(classes),*map(str,d.rglob("*.java"))],check=True)
         extracted=d/"ExactTrim.kt"
-        extracted.write_bytes(b"package app.pitlane\nimport androidx.media3.exoplayer.upstream.DefaultAllocator\nprivate const val ACTIVE_RESERVE_BYTES = 2 * 1024 * 1024\n"+trim)
+        extracted.write_bytes(b"package app.grandvisor\nimport androidx.media3.exoplayer.upstream.DefaultAllocator\nprivate const val ACTIVE_RESERVE_BYTES = 2 * 1024 * 1024\n"+trim)
         policy_path=d/"SteadyArchiveFreeTrimPolicy.kt"
         policy_path.write_bytes(policy)
         jar=d/"probe.jar"
         subprocess.run(["kotlinc","-classpath",str(classes),str(extracted),str(policy_path),
                         str(HERE/"Media3AllocatorProbe.kt"),"-include-runtime","-d",str(jar)],check=True)
-        result=subprocess.run(["java","-Xmx768m","-cp",f"{classes}:{jar}","app.pitlane.Media3AllocatorProbeKt"],
+        result=subprocess.run(["java","-Xmx768m","-cp",f"{classes}:{jar}","app.grandvisor.Media3AllocatorProbeKt"],
                               capture_output=True,text=True,check=True)
     header=f"scope=HOST_REAL_MEDIA3_ALLOCATOR pinned_commit={PIN} android_scheduler=NOT_MEASURED pss=NOT_MEASURED\n"
     args.output.write_text(header+result.stdout)

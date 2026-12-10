@@ -167,7 +167,7 @@ class MemoryGateTest(unittest.TestCase):
 
     def test_codec_binding_requires_exact_publication_session_parameters_and_clock(self):
         header = "=== PITWALL_CAPTURE id=42-123 segment=1 utc=2026-11-29T00:00:00Z uptimeMs=1000 ===\n"
-        atlas = ("11-29 00:00:01.000 42 43 I PitlaneSingleDecoder: ARCHIVE_VOD_ATLAS "
+        atlas = ("11-29 00:00:01.000 42 43 I GrandVisorSingleDecoder: ARCHIVE_VOD_ATLAS "
                  "feeds=2 cells=2x1 mixed=false sourceCoded=64x64 sourceDisplay=64x64 ctb=64 "
                  "decodedPixels=8192 uniqueSourcePixels=8192 atlasExtraPixels=0 "
                  "atlasSession=7 atlasEpoch=0 atlasPublicationElapsedMs=2000 "
@@ -193,7 +193,7 @@ class MemoryGateTest(unittest.TestCase):
 
     def test_exact_filler_inventory_rejects_inconsistent_and_unavailable_claims(self):
         head = "=== PITWALL_CAPTURE id=42-123 segment=1 utc=2026-11-29T00:00:00Z uptimeMs=1000 ===\n"
-        prefix = "11-29 00:00:01.000 42 43 I PitlaneSingleDecoder: ARCHIVE_ATLAS_FILLER atlasSession=1 epoch=0 number=3 elapsedMs=2000 durationMs=1 "
+        prefix = "11-29 00:00:01.000 42 43 I GrandVisorSingleDecoder: ARCHIVE_ATLAS_FILLER atlasSession=1 epoch=0 number=3 elapsedMs=2000 durationMs=1 "
         valid = "scope=EXACT_CLEAR_EMITTED_VCL samples=12 cells=4 fillerCells=1 uniqueVclBytes=300 fillerVclBytes=100 containerBytes=32 mediaBytes=432"
         path = self.root/"filler.log"
         path.write_text(head+prefix+valid+"\n")
@@ -209,7 +209,7 @@ class MemoryGateTest(unittest.TestCase):
 
     def test_atlas_inventory_ignores_prior_context_and_distinguishes_proof(self):
         header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
-        event = ("11-28 05:30:00.100 42 43 I PitlaneSingleDecoder: ARCHIVE_VOD_ATLAS "
+        event = ("11-28 05:30:00.100 42 43 I GrandVisorSingleDecoder: ARCHIVE_VOD_ATLAS "
                  "feeds=4 cells=2x2 mixed=false decodedPixels=100 uniqueSourcePixels=75 "
                  "atlasExtraPixels=25 atlasMinimumAreaProven=true atlasSearchBudgetLimited=false")
         codec = ("11-28 05:30:00.200 42 43 I PitwallGraphics: CODEC_BUFFER_POLICY "
@@ -229,7 +229,7 @@ class MemoryGateTest(unittest.TestCase):
 
     def test_atlas_inventory_explicit_proof_scope_is_consistent(self):
         header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
-        event = ("11-28 05:30:00.100 42 43 I PitlaneSingleDecoder: ARCHIVE_VOD_ATLAS "
+        event = ("11-28 05:30:00.100 42 43 I GrandVisorSingleDecoder: ARCHIVE_VOD_ATLAS "
                  "feeds=4 mixed=true decodedPixels=100 uniqueSourcePixels=75 atlasExtraPixels=25 "
                  "atlasMinimumAreaProven=false atlasSearchBudgetLimited=false atlasProofScope=BOUNDED_MIXED_DOMAIN")
         self.evidence("scope.log", "\n".join([header,event]))
@@ -245,7 +245,7 @@ class MemoryGateTest(unittest.TestCase):
 
     def test_atlas_inventory_rejects_wrong_pid_inconsistent_area_and_reused_segment(self):
         header="=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
-        event=("11-28 05:30:00.100 42 43 I PitlaneSingleDecoder: ARCHIVE_VOD_ATLAS "
+        event=("11-28 05:30:00.100 42 43 I GrandVisorSingleDecoder: ARCHIVE_VOD_ATLAS "
                "feeds=4 decodedPixels=100 uniqueSourcePixels=75 atlasExtraPixels=25 mixed=true")
         for name,lines,pattern in [
             ("pid",[header,event.replace(" 42 43 "," 99 43 ")],"PID"),
@@ -260,7 +260,7 @@ class MemoryGateTest(unittest.TestCase):
 
     def test_atlas_publication_identity_validates_sources_and_remains_nonphysical(self):
         header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
-        event = ("11-28 05:30:00.100 42 43 I PitlaneSingleDecoder: ARCHIVE_VOD_ATLAS "
+        event = ("11-28 05:30:00.100 42 43 I GrandVisorSingleDecoder: ARCHIVE_VOD_ATLAS "
                  "feeds=3 mixed=false decodedPixels=24576 uniqueSourcePixels=24576 atlasExtraPixels=0 "
                  "atlasSession=7 atlasEpoch=0 atlasPublicationElapsedMs=200 atlasCoded=128x192 "
                  "atlasDisplay=128x192 atlasRate=50/1 "
@@ -297,7 +297,7 @@ class MemoryGateTest(unittest.TestCase):
         header = "=== PITWALL_CAPTURE id=42-100 segment=1 utc=2026-11-28T00:00:00Z uptimeMs=100 ==="
         sources = ",".join(f"{i}:{w}x{h}:{w}x{h}:32:1x1"
                            for i,(w,h) in enumerate([(1920,1088)]*2+[(960,544)]*6))
-        event = ("11-28 05:30:00.100 42 43 I PitlaneSingleDecoder: ARCHIVE_VOD_ATLAS "
+        event = ("11-28 05:30:00.100 42 43 I GrandVisorSingleDecoder: ARCHIVE_VOD_ATLAS "
                  "feeds=8 mixed=true decodedPixels=8355840 uniqueSourcePixels=7311360 atlasExtraPixels=1044480 "
                  "atlasMinimumAreaProven=true atlasSearchBudgetLimited=true atlasProofScope=RECTANGLE_LOWER_BOUND "
                  "atlasSession=7 atlasEpoch=0 atlasPublicationElapsedMs=200 atlasCoded=3840x2176 "

@@ -34,4 +34,4 @@ Historic run IDs, commit hashes, APK/fixture SHA256, original job/artifact names
 
 ## Identity migration update
 
-After this read-only review, the owner explicitly approved a full new Android application ID and visible Pitlane TV branding. The earlier default preserve-ID recommendation is superseded by the explicit migration documented in ../../PITLANE_RENAME_2026-12-09.md.
+After this read-only review, the owner explicitly approved a full new Android application ID and visible Pitlane TV branding. The earlier default preserve-ID recommendation is superseded by the explicit migration documented in https://github.com/cooldarshak/apexview/blob/058a1b3a/docs/PITLANE_RENAME_2026-12-09.md.

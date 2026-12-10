@@ -1,4 +1,4 @@
-"""Draws the Pitlane launcher icon: a white F1 car in side profile on a red circle.
+"""Draws the GrandVisor launcher icon: a white F1 car in side profile on a red circle.
 
 Writes Android adaptive-icon layers (108dp foreground PNGs per density; the red background is a
 color resource) and legacy square/round icons, the Android TV banner, plus a preview.
@@ -92,9 +92,15 @@ logo = legacy.copy()
 logo.putalpha(round_mask)
 logo = logo.resize((170 * scale, 170 * scale), Image.LANCZOS)
 banner.paste(logo, (47 * scale, 95 * scale), logo)
-font = ImageFont.truetype("DejaVuSans-Bold.ttf", 58 * scale)
+title = "GrandVisor TV"
+font_size = 58 * scale
+max_title_width = (640 - 245 - 35) * scale
+font = ImageFont.truetype("DejaVuSans-Bold.ttf", font_size)
+while font.getlength(title) > max_title_width:
+    font_size -= 1
+    font = ImageFont.truetype("DejaVuSans-Bold.ttf", font_size)
 draw = ImageDraw.Draw(banner)
-draw.text((245 * scale, 180 * scale), "Pitlane TV", anchor="lm", font=font, fill=WHITE)
+draw.text((245 * scale, 180 * scale), title, anchor="lm", font=font, fill=WHITE)
 path = os.path.join(RES, "drawable-xhdpi", "tv_banner.png")
 os.makedirs(os.path.dirname(path), exist_ok=True)
 banner.resize((640, 360), Image.LANCZOS).save(path)

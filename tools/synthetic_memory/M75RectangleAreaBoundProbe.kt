@@ -1,4 +1,4 @@
-package app.pitlane.tiled
+package app.grandvisor.tiled
 
 /** Exhaustive pixel-position oracle, independent of the GCD bound. */
 private fun exact(rectangles: List<Pair<Int, Int>>, maxW: Int, maxH: Int): Long? {

@@ -6,11 +6,11 @@ class StartupEvidenceTest(unittest.TestCase):
     def test_exact_composition_and_codec_sample_never_physical(self):
         prefix=lambda stamp,tag,body:f"12-06 09:03:{stamp} 123 123 I {tag}: {body}"
         lines=[
-            prefix("18.000","PitlaneSingleDecoder","F1_STARTUP_STAGE path=CLEAR content=1 generation=7 stage=PREFLIGHT elapsedMs=0"),
-            prefix("20.000","PitlaneSingleDecoder","F1_STARTUP_STAGE path=CLEAR content=1 generation=7 stage=SOURCES_RELEASED elapsedMs=2000"),
-            prefix("20.010","PitlaneSingleDecoder","ARCHIVE_STARTUP_STAGE atlasSession=9 epoch=0 stage=HOST_MEDIA_SOURCE_INSTALL elapsedMs=1500"),
+            prefix("18.000","GrandVisorSingleDecoder","F1_STARTUP_STAGE path=CLEAR content=1 generation=7 stage=PREFLIGHT elapsedMs=0"),
+            prefix("20.000","GrandVisorSingleDecoder","F1_STARTUP_STAGE path=CLEAR content=1 generation=7 stage=SOURCES_RELEASED elapsedMs=2000"),
+            prefix("20.010","GrandVisorSingleDecoder","ARCHIVE_STARTUP_STAGE atlasSession=9 epoch=0 stage=HOST_MEDIA_SOURCE_INSTALL elapsedMs=1500"),
             prefix("20.015","PitwallPlayback","feed=23 uptimeMs=1000 event=archive-startup-begin generation=1"),
-            prefix("20.500","PitlaneSingleDecoder","ARCHIVE_STARTUP_STAGE atlasSession=9 epoch=0 stage=DECODER_FIRST_FRAME elapsedMs=1990"),
+            prefix("20.500","GrandVisorSingleDecoder","ARCHIVE_STARTUP_STAGE atlasSession=9 epoch=0 stage=DECODER_FIRST_FRAME elapsedMs=1990"),
             prefix("20.500","PitwallPlayback","feed=23 uptimeMs=1485 event=archive-startup-rendered generation=1 elapsedMs=485"),
         ]
         result=analyze(lines)
@@ -32,9 +32,9 @@ class StartupEvidenceTest(unittest.TestCase):
 
     def test_superseded_generation_cannot_claim_new_frame(self):
         lines=[
-            "12-06 09:03:18.000 1 1 I PitlaneSingleDecoder: F1_STARTUP_STAGE path=CLEAR content=1 generation=1 stage=PREFLIGHT elapsedMs=0",
-            "12-06 09:03:18.100 1 1 I PitlaneSingleDecoder: F1_STARTUP_STAGE path=CLEAR content=2 generation=2 stage=PREFLIGHT elapsedMs=0",
-            "12-06 09:03:18.200 1 1 I PitlaneSingleDecoder: ARCHIVE_STARTUP_STAGE atlasSession=8 epoch=0 stage=DECODER_FIRST_FRAME elapsedMs=100",
+            "12-06 09:03:18.000 1 1 I GrandVisorSingleDecoder: F1_STARTUP_STAGE path=CLEAR content=1 generation=1 stage=PREFLIGHT elapsedMs=0",
+            "12-06 09:03:18.100 1 1 I GrandVisorSingleDecoder: F1_STARTUP_STAGE path=CLEAR content=2 generation=2 stage=PREFLIGHT elapsedMs=0",
+            "12-06 09:03:18.200 1 1 I GrandVisorSingleDecoder: ARCHIVE_STARTUP_STAGE atlasSession=8 epoch=0 stage=DECODER_FIRST_FRAME elapsedMs=100",
         ]
         result=analyze(lines)
         self.assertEqual([],result["samples"])

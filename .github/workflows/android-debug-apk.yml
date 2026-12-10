@@ -217,13 +217,13 @@ jobs:
           java -version
           mkdir -p "$RUNNER_TEMP/m66-evidence"
           python3 -u tools/synthetic_memory/run_media3_allocator_probe.py --media3-checkout "$source_dir" --output "$RUNNER_TEMP/m66-evidence/allocator.txt" 2>&1 | tee "$RUNNER_TEMP/m66-evidence/proof.log"
-          kotlinc app/src/main/java/app/pitlane/ArchiveForwardBufferPolicy.kt tools/synthetic_memory/Media3InFlightGuardProbe.kt -include-runtime -d "$RUNNER_TEMP/m66-guard.jar"
+          kotlinc app/src/main/java/app/grandvisor/ArchiveForwardBufferPolicy.kt tools/synthetic_memory/Media3InFlightGuardProbe.kt -include-runtime -d "$RUNNER_TEMP/m66-guard.jar"
           java -jar "$RUNNER_TEMP/m66-guard.jar" | tee "$RUNNER_TEMP/m66-evidence/in-flight-guard.txt"
-          kotlinc app/src/main/java/app/pitlane/tiled/HevcArchiveAtlasPlan.kt tools/synthetic_memory/M75UniformCandidateProbe.kt -include-runtime -d "$RUNNER_TEMP/m75-planner.jar"
+          kotlinc app/src/main/java/app/grandvisor/tiled/HevcArchiveAtlasPlan.kt tools/synthetic_memory/M75UniformCandidateProbe.kt -include-runtime -d "$RUNNER_TEMP/m75-planner.jar"
           java -jar "$RUNNER_TEMP/m75-planner.jar" | tee "$RUNNER_TEMP/m66-evidence/uniform-planner.txt"
-          kotlinc app/src/main/java/app/pitlane/tiled/HevcRectangleAreaBound.kt tools/synthetic_memory/M75RectangleAreaBoundProbe.kt -include-runtime -d "$RUNNER_TEMP/m75-rectangle.jar"
+          kotlinc app/src/main/java/app/grandvisor/tiled/HevcRectangleAreaBound.kt tools/synthetic_memory/M75RectangleAreaBoundProbe.kt -include-runtime -d "$RUNNER_TEMP/m75-rectangle.jar"
           java -jar "$RUNNER_TEMP/m75-rectangle.jar" | tee "$RUNNER_TEMP/m66-evidence/rectangle-bound.txt"
-          kotlinc app/src/main/java/app/pitlane/TimingOverlayKey.kt tools/synthetic_memory/TimingOverlayKeyProbe.kt -include-runtime -d "$RUNNER_TEMP/tower-owner.jar"
+          kotlinc app/src/main/java/app/grandvisor/TimingOverlayKey.kt tools/synthetic_memory/TimingOverlayKeyProbe.kt -include-runtime -d "$RUNNER_TEMP/tower-owner.jar"
           java -jar "$RUNNER_TEMP/tower-owner.jar" | tee "$RUNNER_TEMP/m66-evidence/tower-owner.txt"
       - name: Retain allocator evidence
         if: always()
@@ -295,89 +295,89 @@ jobs:
           set -euo pipefail
           chmod +x ./gradlew
           ./gradlew --no-daemon --no-build-cache :app:testDebugUnitTest \
-            --tests app.pitlane.ArchiveMeasuredLoadControlMedia3Test \
-            --tests app.pitlane.ArchiveForwardBufferPolicyTest \
-            --tests app.pitlane.tiled.ClearAtlasFillerAccountingTest \
-            --tests app.pitlane.tiled.ClearAtlasCodecIdentityTest \
-            --tests app.pitlane.DmaBufFdInventoryTest \
-            --tests app.pitlane.CarouselPrefetchPolicyTest \
-            --tests app.pitlane.scene.LocalPreviewBufferStateTest \
-            --tests app.pitlane.scene.DecoderBufferSizePolicyTest \
-            --tests app.pitlane.tiled.ArchiveBufferPolicyTest \
-            --tests app.pitlane.tiled.HeapFragmentStreamTest \
-            --tests app.pitlane.tiled.HevcArchiveAtlasPlanTest \
-            --tests app.pitlane.tiled.ClearCompactAtlasTrialTest \
-            --tests app.pitlane.CompositionDiagnosticOwnerTest \
-            --tests app.pitlane.tiled.ArchiveCompositionStartupTest \
-            --tests app.pitlane.DirectSurfaceRecoveryTest \
-            --tests app.pitlane.AdaptivePlaybackCadenceTest \
-            --tests app.pitlane.scene.SceneFrameCadenceGateTest \
-            --tests app.pitlane.scene.SceneOutputReadinessTest \
-            --tests app.pitlane.OriginRecoveryGateTest \
-            --tests app.pitlane.OriginRecoveryDataSourceTest \
-            --tests app.pitlane.tiled.CmafHttpReaderTest \
-            --tests app.pitlane.tiled.ArchiveFetchBatchTest \
-            --tests app.pitlane.tiled.ArchiveFetchOrderTest \
-            --tests app.pitlane.tiled.ArchiveAheadFetchTest \
-            --tests app.pitlane.tiled.CmafStreamingFramingTest \
-            --tests app.pitlane.scene.SceneAcquireFenceOrderTest \
-            --tests app.pitlane.scene.SceneFenceDrainPolicyTest \
-            --tests app.pitlane.scene.SceneFrameDemandTest \
-            --tests app.pitlane.tiled.HevcClearCmafGridComposerTest \
-            --tests app.pitlane.tiled.FiniteArchiveMetadataReuseTest \
-            --tests app.pitlane.tiled.DirectFiniteArchiveTapTest \
-            --tests app.pitlane.tiled.RollingStartupLeadTest \
-            --tests app.pitlane.tiled.RollingPublicationVersionTest \
-            --tests app.pitlane.tiled.ProtectedHevcCmafInitSegmentWriterTest.cancelledProtectedWriteDoesNotInspectOrAllocateAnInvalidFragment \
-            --tests app.pitlane.tiled.ProtectedHevcCmafInitSegmentWriterTest.progressiveNativeCandidateCacheRequiresExactSampleAndGeometry \
-            --tests app.pitlane.tiled.ProtectedHevcCmafInitSegmentWriterTest.coldInitializationRequiresExactRawBytesAndMetadata \
-            --tests app.pitlane.tiled.HevcPictureSequenceAlignerTest.progressivePictureCacheRequiresExactCompleteProofAndSourceOwners \
-            --tests app.pitlane.tiled.GrowingHlsClockTest \
-            --tests app.pitlane.tiled.ClearCompositionCertificatesTest \
-            --tests app.pitlane.tiled.ArchiveSegmentDeliveryTest \
-            --tests app.pitlane.scene.ProducerRetirementTest \
-            --tests app.pitlane.cast.GoogleReceiverStatsGateTest \
-            --tests app.pitlane.OvertakeEngineTest \
-            --tests app.pitlane.PlanJFirstDrawWatchdogTest \
-            --tests app.pitlane.ReplayCoreCacheTest \
-            --tests app.pitlane.OvertakeLiveHistoryTest \
-            --tests app.pitlane.OvertakeReceiverPresentationTest \
-            --tests app.pitlane.OvertakeProviderTest \
-            --tests app.pitlane.cast.CastOvertakeWireTest \
-            --tests app.pitlane.LayoutsTest \
-            --tests app.pitlane.F1StyleLayoutTest \
-            --tests app.pitlane.ChromeLayoutPolicyTest \
-            --tests app.pitlane.FeedPickerLayoutPolicyTest \
-            --tests app.pitlane.FeedSelectionBatchTest \
-            --tests app.pitlane.PlanRWindowFrameAccumulatorTest \
-            --tests app.pitlane.PlanRBenchmarkQualificationTest \
-            --tests app.pitlane.PlanRScenarioScheduleTest \
-            --tests app.pitlane.PlanRQualityScenarioTest \
-            --tests app.pitlane.PlanRNativeFallbackPolicyTest \
-            --tests app.pitlane.tiled.ClearHandoffBoundaryTest \
-            --tests app.pitlane.PlanRProductionProfileTest \
-            --tests app.pitlane.tiled.PlanRRangeReaderTest \
-            --tests app.pitlane.HudPresentationProbeTest \
-            --tests app.pitlane.tiled.NativeClearRecoveryPolicyTest \
-            --tests app.pitlane.tiled.ArchiveNetworkParallelismTest \
-            --tests app.pitlane.ArchiveCompositionSourcePolicyTest \
-            --tests app.pitlane.cast.PreparedCastClockTest \
-            --tests app.pitlane.cast.local.FcastProtocolTest.rejectedOrClosedPlaybackLoadCannotBeReportedAsAdmitted \
-            --tests app.pitlane.NamedLayoutPresetsTest \
-            --tests app.pitlane.ExpressiveUiAccessibilityTest \
-            --tests app.pitlane.OverlayRendererComparisonTest \
-            --tests app.pitlane.B972RecoveryTest \
-            --tests app.pitlane.cast.local.CastTimingClockProbeTest \
-            --tests app.pitlane.cast.local.RemotePlaybackClockTest \
-            --tests app.pitlane.cast.CastTimingHealthPolicyTest \
-            --tests app.pitlane.OverlayGeometryParityTest \
-            --tests app.pitlane.OverlayPositionSamplerTest \
-            --tests app.pitlane.OverlayTowerSamplerTest \
-            --tests app.pitlane.OverlayRetainedDrawingTest \
-            --tests app.pitlane.TowerRegionVisualKeysTest \
-            --tests app.pitlane.TowerRowTextTest \
-            --tests app.pitlane.B972R4PolicyTest \
-            --tests app.pitlane.B972RemainingPolicyTest
+            --tests app.grandvisor.ArchiveMeasuredLoadControlMedia3Test \
+            --tests app.grandvisor.ArchiveForwardBufferPolicyTest \
+            --tests app.grandvisor.tiled.ClearAtlasFillerAccountingTest \
+            --tests app.grandvisor.tiled.ClearAtlasCodecIdentityTest \
+            --tests app.grandvisor.DmaBufFdInventoryTest \
+            --tests app.grandvisor.CarouselPrefetchPolicyTest \
+            --tests app.grandvisor.scene.LocalPreviewBufferStateTest \
+            --tests app.grandvisor.scene.DecoderBufferSizePolicyTest \
+            --tests app.grandvisor.tiled.ArchiveBufferPolicyTest \
+            --tests app.grandvisor.tiled.HeapFragmentStreamTest \
+            --tests app.grandvisor.tiled.HevcArchiveAtlasPlanTest \
+            --tests app.grandvisor.tiled.ClearCompactAtlasTrialTest \
+            --tests app.grandvisor.CompositionDiagnosticOwnerTest \
+            --tests app.grandvisor.tiled.ArchiveCompositionStartupTest \
+            --tests app.grandvisor.DirectSurfaceRecoveryTest \
+            --tests app.grandvisor.AdaptivePlaybackCadenceTest \
+            --tests app.grandvisor.scene.SceneFrameCadenceGateTest \
+            --tests app.grandvisor.scene.SceneOutputReadinessTest \
+            --tests app.grandvisor.OriginRecoveryGateTest \
+            --tests app.grandvisor.OriginRecoveryDataSourceTest \
+            --tests app.grandvisor.tiled.CmafHttpReaderTest \
+            --tests app.grandvisor.tiled.ArchiveFetchBatchTest \
+            --tests app.grandvisor.tiled.ArchiveFetchOrderTest \
+            --tests app.grandvisor.tiled.ArchiveAheadFetchTest \
+            --tests app.grandvisor.tiled.CmafStreamingFramingTest \
+            --tests app.grandvisor.scene.SceneAcquireFenceOrderTest \
+            --tests app.grandvisor.scene.SceneFenceDrainPolicyTest \
+            --tests app.grandvisor.scene.SceneFrameDemandTest \
+            --tests app.grandvisor.tiled.HevcClearCmafGridComposerTest \
+            --tests app.grandvisor.tiled.FiniteArchiveMetadataReuseTest \
+            --tests app.grandvisor.tiled.DirectFiniteArchiveTapTest \
+            --tests app.grandvisor.tiled.RollingStartupLeadTest \
+            --tests app.grandvisor.tiled.RollingPublicationVersionTest \
+            --tests app.grandvisor.tiled.ProtectedHevcCmafInitSegmentWriterTest.cancelledProtectedWriteDoesNotInspectOrAllocateAnInvalidFragment \
+            --tests app.grandvisor.tiled.ProtectedHevcCmafInitSegmentWriterTest.progressiveNativeCandidateCacheRequiresExactSampleAndGeometry \
+            --tests app.grandvisor.tiled.ProtectedHevcCmafInitSegmentWriterTest.coldInitializationRequiresExactRawBytesAndMetadata \
+            --tests app.grandvisor.tiled.HevcPictureSequenceAlignerTest.progressivePictureCacheRequiresExactCompleteProofAndSourceOwners \
+            --tests app.grandvisor.tiled.GrowingHlsClockTest \
+            --tests app.grandvisor.tiled.ClearCompositionCertificatesTest \
+            --tests app.grandvisor.tiled.ArchiveSegmentDeliveryTest \
+            --tests app.grandvisor.scene.ProducerRetirementTest \
+            --tests app.grandvisor.cast.GoogleReceiverStatsGateTest \
+            --tests app.grandvisor.OvertakeEngineTest \
+            --tests app.grandvisor.PlanJFirstDrawWatchdogTest \
+            --tests app.grandvisor.ReplayCoreCacheTest \
+            --tests app.grandvisor.OvertakeLiveHistoryTest \
+            --tests app.grandvisor.OvertakeReceiverPresentationTest \
+            --tests app.grandvisor.OvertakeProviderTest \
+            --tests app.grandvisor.cast.CastOvertakeWireTest \
+            --tests app.grandvisor.LayoutsTest \
+            --tests app.grandvisor.F1StyleLayoutTest \
+            --tests app.grandvisor.ChromeLayoutPolicyTest \
+            --tests app.grandvisor.FeedPickerLayoutPolicyTest \
+            --tests app.grandvisor.FeedSelectionBatchTest \
+            --tests app.grandvisor.PlanRWindowFrameAccumulatorTest \
+            --tests app.grandvisor.PlanRBenchmarkQualificationTest \
+            --tests app.grandvisor.PlanRScenarioScheduleTest \
+            --tests app.grandvisor.PlanRQualityScenarioTest \
+            --tests app.grandvisor.PlanRNativeFallbackPolicyTest \
+            --tests app.grandvisor.tiled.ClearHandoffBoundaryTest \
+            --tests app.grandvisor.PlanRProductionProfileTest \
+            --tests app.grandvisor.tiled.PlanRRangeReaderTest \
+            --tests app.grandvisor.HudPresentationProbeTest \
+            --tests app.grandvisor.tiled.NativeClearRecoveryPolicyTest \
+            --tests app.grandvisor.tiled.ArchiveNetworkParallelismTest \
+            --tests app.grandvisor.ArchiveCompositionSourcePolicyTest \
+            --tests app.grandvisor.cast.PreparedCastClockTest \
+            --tests app.grandvisor.cast.local.FcastProtocolTest.rejectedOrClosedPlaybackLoadCannotBeReportedAsAdmitted \
+            --tests app.grandvisor.NamedLayoutPresetsTest \
+            --tests app.grandvisor.ExpressiveUiAccessibilityTest \
+            --tests app.grandvisor.OverlayRendererComparisonTest \
+            --tests app.grandvisor.B972RecoveryTest \
+            --tests app.grandvisor.cast.local.CastTimingClockProbeTest \
+            --tests app.grandvisor.cast.local.RemotePlaybackClockTest \
+            --tests app.grandvisor.cast.CastTimingHealthPolicyTest \
+            --tests app.grandvisor.OverlayGeometryParityTest \
+            --tests app.grandvisor.OverlayPositionSamplerTest \
+            --tests app.grandvisor.OverlayTowerSamplerTest \
+            --tests app.grandvisor.OverlayRetainedDrawingTest \
+            --tests app.grandvisor.TowerRegionVisualKeysTest \
+            --tests app.grandvisor.TowerRowTextTest \
+            --tests app.grandvisor.B972R4PolicyTest \
+            --tests app.grandvisor.B972RemainingPolicyTest
           test -z "$(find app/build/outputs -type f -name '*.apk' -print 2>/dev/null || true)"
       - name: Retain JVM proof reports
         if: always()
@@ -759,23 +759,23 @@ jobs:
 
       - name: Generate and validate synthetic HEVC feed pair
         run: |
-          FIXTURE_DIR="$RUNNER_TEMP/pitlane-hevc-fixtures"
+          FIXTURE_DIR="$RUNNER_TEMP/grandvisor-hevc-fixtures"
           mkdir -p "$FIXTURE_DIR"
           python3 tools/generate_hevc_fixtures.py --output-dir "$FIXTURE_DIR"
-          echo "PITLANE_HEVC_FIXTURE_DIR=$FIXTURE_DIR" >> "$GITHUB_ENV"
+          echo "GRANDVISOR_HEVC_FIXTURE_DIR=$FIXTURE_DIR" >> "$GITHUB_ENV"
 
       - name: Generate genuine synthetic HEVC tile feeds
         run: |
-          TILE_FIXTURE_DIR="$RUNNER_TEMP/pitlane-hevc-tile-fixtures"
+          TILE_FIXTURE_DIR="$RUNNER_TEMP/grandvisor-hevc-tile-fixtures"
           mkdir -p "$TILE_FIXTURE_DIR"
           python3 tools/generate_hevc_tile_fixtures.py --output-dir "$TILE_FIXTURE_DIR"
-          echo "PITLANE_HEVC_TILE_FIXTURE_DIR=$TILE_FIXTURE_DIR" >> "$GITHUB_ENV"
+          echo "GRANDVISOR_HEVC_TILE_FIXTURE_DIR=$TILE_FIXTURE_DIR" >> "$GITHUB_ENV"
 
       - name: Generate four-tile 2x2 HEVC feeds and one-decoder sample
         run: |
-          TILE_FIXTURE_DIR="$RUNNER_TEMP/pitlane-hevc-tile-fixtures"
+          TILE_FIXTURE_DIR="$RUNNER_TEMP/grandvisor-hevc-tile-fixtures"
           python3 tools/generate_hevc_tile_2x2_fixtures.py --output-dir "$TILE_FIXTURE_DIR"
-          echo "PITLANE_HEVC_TILE_FIXTURE_DIR=$TILE_FIXTURE_DIR" >> "$GITHUB_ENV"
+          echo "GRANDVISOR_HEVC_TILE_FIXTURE_DIR=$TILE_FIXTURE_DIR" >> "$GITHUB_ENV"
 
       - name: Validate full-scene receiver protocol and JavaScript
         run: |
@@ -803,7 +803,7 @@ jobs:
               exit 0
             fi
           done
-          KEYSTORE_PATH="$RUNNER_TEMP/pitlane-update-key.p12"
+          KEYSTORE_PATH="$RUNNER_TEMP/grandvisor-update-key.p12"
           printf '%s' "$APK_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
           cat > keystore.properties <<EOF
@@ -831,9 +831,9 @@ jobs:
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
           set +e
-          OUTPUT_PARAMETER_DIR="$RUNNER_TEMP/pitlane-hevc-output-parameters"
+          OUTPUT_PARAMETER_DIR="$RUNNER_TEMP/grandvisor-hevc-output-parameters"
           mkdir -p "$OUTPUT_PARAMETER_DIR"
-          export PITLANE_HEVC_OUTPUT_PARAMETER_DIR="$OUTPUT_PARAMETER_DIR"
+          export GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR="$OUTPUT_PARAMETER_DIR"
           if [ -n "${PITWALL_G0_FIXTURE_DIR:-}" ]; then
             export PITWALL_G0_CMAF_DIR="$RUNNER_TEMP/pitwall-g0/cmaf"
             export PITWALL_G0_SLICE_DIR="$RUNNER_TEMP/pitwall-g0/slices"
@@ -841,7 +841,7 @@ jobs:
             mkdir -p "$PITWALL_G0_CMAF_DIR" "$PITWALL_G0_SLICE_DIR" "$PITWALL_GB_CMAF_INPUT_DIR"
             echo "PITWALL_GB_CMAF_INPUT_DIR=$PITWALL_GB_CMAF_INPUT_DIR" >> "$GITHUB_ENV"
           fi
-          echo "PITLANE_HEVC_OUTPUT_PARAMETER_DIR=$OUTPUT_PARAMETER_DIR" >> "$GITHUB_ENV"
+          echo "GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR=$OUTPUT_PARAMETER_DIR" >> "$GITHUB_ENV"
           chmod +x ./gradlew
           HUD_NATIVE_TASKS=()
           if [[ "${PITWALL_ENABLE_HUD_SWAPPY:-0}" == "1" ]]; then
@@ -893,7 +893,7 @@ jobs:
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           from pathlib import Path
-          path = Path("app/build/test-results/testDebugUnitTest/TEST-app.pitlane.tiled.HevcMixedArchiveAtlasPlanTest.xml")
+          path = Path("app/build/test-results/testDebugUnitTest/TEST-app.grandvisor.tiled.HevcMixedArchiveAtlasPlanTest.xml")
           cases = [c for c in ET.parse(path).getroot().findall("testcase")
                    if c.get("name") == "exactUniformCandidateUsesValidatedSourceGridAndMandatoryAdmission"]
           if len(cases) != 1 or any(cases[0].find(tag) is not None for tag in ("skipped","failure","error")):
@@ -922,31 +922,31 @@ jobs:
       - name: Independently decode generated output parameter sets and re-identified feeds
         run: |
           python3 tools/validate_hevc_output_parameters.py \
-            --source-dir "$RUNNER_TEMP/pitlane-hevc-fixtures" \
-            --tile-dir "$RUNNER_TEMP/pitlane-hevc-tile-fixtures" \
-            --output-dir "$RUNNER_TEMP/pitlane-hevc-output-parameters"
+            --source-dir "$RUNNER_TEMP/grandvisor-hevc-fixtures" \
+            --tile-dir "$RUNNER_TEMP/grandvisor-hevc-tile-fixtures" \
+            --output-dir "$RUNNER_TEMP/grandvisor-hevc-output-parameters"
 
 
       - name: Independently decode Tizen-style 2x1 composition and compare source pixels
         run: |
           python3 tools/validate_hevc_tizen_grid_composer.py \
-            --fixture-dir "$RUNNER_TEMP/pitlane-hevc-fixtures" \
-            --output-dir "$RUNNER_TEMP/pitlane-hevc-output-parameters"
+            --fixture-dir "$RUNNER_TEMP/grandvisor-hevc-fixtures" \
+            --output-dir "$RUNNER_TEMP/grandvisor-hevc-output-parameters"
 
       # This repository must sign every distributable APK with the same private key. Do not
       # fall back to the ephemeral debug.keystore on a hosted runner: Android will reject updates.
       - name: Independently decode clear HEVC CMAF init and media fragments
         run: |
           python3 tools/validate_hevc_clear_cmaf.py \
-            --fixture-dir "$RUNNER_TEMP/pitlane-hevc-tile-fixtures" \
-            --output-dir "$RUNNER_TEMP/pitlane-hevc-output-parameters"
+            --fixture-dir "$RUNNER_TEMP/grandvisor-hevc-tile-fixtures" \
+            --output-dir "$RUNNER_TEMP/grandvisor-hevc-output-parameters"
 
       - name: Independently decode Tizen-style CMAF grid composition and compare hstack pixels
         run: |
           python3 tools/validate_hevc_cmaf_grid.py \
-            --tile-dir "$RUNNER_TEMP/pitlane-hevc-tile-fixtures" \
-            --fixture-dir "$RUNNER_TEMP/pitlane-hevc-fixtures" \
-            --output-dir "$RUNNER_TEMP/pitlane-hevc-output-parameters"
+            --tile-dir "$RUNNER_TEMP/grandvisor-hevc-tile-fixtures" \
+            --fixture-dir "$RUNNER_TEMP/grandvisor-hevc-fixtures" \
+            --output-dir "$RUNNER_TEMP/grandvisor-hevc-output-parameters"
 
       - name: Verify exact Rust 2-feed clear CMAF and independently decode its output
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
@@ -954,15 +954,15 @@ jobs:
           set -euo pipefail
           native/architecture-g/target/release/gb_clear_grid \
             "$PITWALL_GB_CMAF_INPUT_DIR" "$RUNNER_TEMP/pitwall-g0/slices" \
-            "$RUNNER_TEMP/pitlane-hevc-output-parameters" | tee "$RUNNER_TEMP/pitlane-hevc-output-parameters/gc-memory-host.txt"
-          printf "source_sha=%s host_arch=%s\n" "$GITHUB_SHA" "$(uname -m)" >> "$RUNNER_TEMP/pitlane-hevc-output-parameters/gc-memory-host.txt"
+            "$RUNNER_TEMP/grandvisor-hevc-output-parameters" | tee "$RUNNER_TEMP/grandvisor-hevc-output-parameters/gc-memory-host.txt"
+          printf "source_sha=%s host_arch=%s\n" "$GITHUB_SHA" "$(uname -m)" >> "$RUNNER_TEMP/grandvisor-hevc-output-parameters/gc-memory-host.txt"
           python3 tools/validate_hevc_rust_gb_grid.py \
-            --fixture-dir "$RUNNER_TEMP/pitlane-hevc-fixtures" \
-            --tile-dir "$RUNNER_TEMP/pitlane-hevc-tile-fixtures" \
-            --output-dir "$RUNNER_TEMP/pitlane-hevc-output-parameters"
-          cp "$RUNNER_TEMP/pitlane-hevc-output-parameters/gb_clear_job.bin" \
-             "$RUNNER_TEMP/pitlane-hevc-output-parameters/gb_clear_expected.bin" \
-             "$RUNNER_TEMP/pitlane-hevc-tile-fixtures/"
+            --fixture-dir "$RUNNER_TEMP/grandvisor-hevc-fixtures" \
+            --tile-dir "$RUNNER_TEMP/grandvisor-hevc-tile-fixtures" \
+            --output-dir "$RUNNER_TEMP/grandvisor-hevc-output-parameters"
+          cp "$RUNNER_TEMP/grandvisor-hevc-output-parameters/gb_clear_job.bin" \
+             "$RUNNER_TEMP/grandvisor-hevc-output-parameters/gb_clear_expected.bin" \
+             "$RUNNER_TEMP/grandvisor-hevc-tile-fixtures/"
 
       - name: Identify overlay fixture encoder and muxer
         id: overlay_tools
@@ -981,8 +981,8 @@ jobs:
       - name: Stage composed clear CMAF for Media3 device instrumentation
         run: |
           set -euo pipefail
-          TILE_FIXTURE_DIR="$RUNNER_TEMP/pitlane-hevc-tile-fixtures"
-          OUTPUT_PARAMETER_DIR="$RUNNER_TEMP/pitlane-hevc-output-parameters"
+          TILE_FIXTURE_DIR="$RUNNER_TEMP/grandvisor-hevc-tile-fixtures"
+          OUTPUT_PARAMETER_DIR="$RUNNER_TEMP/grandvisor-hevc-output-parameters"
           test -s "$OUTPUT_PARAMETER_DIR/hevc_tizen_cmaf_grid.mp4"
           test -s "$OUTPUT_PARAMETER_DIR/hevc_tizen_cmaf_grid.mpd"
           cp "$OUTPUT_PARAMETER_DIR/hevc_tizen_cmaf_grid.mp4" "$TILE_FIXTURE_DIR/hevc_tizen_cmaf_grid.mp4"
@@ -1010,7 +1010,7 @@ jobs:
         id: camera_cache
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/pitlane-hevc-tile-fixtures/rust-feed
+          path: ${{ runner.temp }}/grandvisor-hevc-tile-fixtures/rust-feed
           key: pitwall-camera-v3-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ steps.camera_tools.outputs.fingerprint }}-c997f08c805bd7ec82233654e417e06fe7c83cba-${{ hashFiles('tools/generate_rust_feed_benchmark.py') }}
           restore-keys: |
             pitwall-camera-v3-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ steps.camera_tools.outputs.fingerprint }}-c997f08c805bd7ec82233654e417e06fe7c83cba-
@@ -1019,7 +1019,7 @@ jobs:
         timeout-minutes: 25
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/pitlane-hevc-tile-fixtures"
+          root="$RUNNER_TEMP/grandvisor-hevc-tile-fixtures"
           if [[ "${{ steps.camera_cache.outputs.cache-hit }}" == true ]] && python3 tools/generate_rust_feed_benchmark.py "$root" --verify-only; then
             echo "Revalidated exact cached camera fixtures."
           else
@@ -1265,7 +1265,7 @@ jobs:
         if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && success() && steps.assemble_apks.outcome == 'success' && env.APK_SIGNING_READY == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: pitlane-custom-debug-apk
+          name: grandvisor-custom-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
@@ -1274,7 +1274,7 @@ jobs:
         if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && success() && steps.assemble_apks.outcome == 'success' && env.APK_SIGNING_READY != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: pitlane-hevc-single-decoder-base-debug
+          name: grandvisor-hevc-single-decoder-base-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -1304,7 +1304,7 @@ jobs:
         if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && success() && steps.assemble_apks.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: pitlane-hevc-single-decoder-instrumentation
+          name: grandvisor-hevc-single-decoder-instrumentation
           path: app/build/outputs/apk/androidTest/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -1313,9 +1313,9 @@ jobs:
         if: always() && steps.assemble_apks.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: pitlane-hevc-output-parameter-validation
+          name: grandvisor-hevc-output-parameter-validation
           path: |
-            ${{ runner.temp }}/pitlane-hevc-output-parameters/**
+            ${{ runner.temp }}/grandvisor-hevc-output-parameters/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -1341,7 +1341,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pitlane-custom-unit-test-reports
+          name: grandvisor-custom-unit-test-reports
           path: |
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
@@ -2627,7 +2627,7 @@ jobs:
         if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         uses: actions/upload-artifact@v4
         with:
-          name: pitlane-custom-debug-apk
+          name: grandvisor-custom-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -2651,7 +2651,7 @@ jobs:
         if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         uses: actions/upload-artifact@v4
         with:
-          name: pitlane-hevc-single-decoder-instrumentation
+          name: grandvisor-hevc-single-decoder-instrumentation
           path: app/build/outputs/apk/androidTest/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -3811,7 +3811,7 @@ jobs:
         if: ${{ success() && inputs.plan_i_phase == 'plan-j-release' }}
         uses: actions/upload-artifact@v4
         with:
-          name: pitlane-custom-debug-apk
+          name: grandvisor-custom-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -3990,7 +3990,7 @@ jobs:
           for name in APK_SIGNING_KEYSTORE_BASE64 APK_SIGNING_STORE_PASSWORD APK_SIGNING_KEY_ALIAS APK_SIGNING_KEY_PASSWORD; do
             test -n "${!name:-}"
           done
-          key="$RUNNER_TEMP/pitlane-update-key.p12"
+          key="$RUNNER_TEMP/grandvisor-update-key.p12"
           printf '%s' "$APK_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key"
           chmod 600 "$key"
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$key" "$APK_SIGNING_STORE_PASSWORD" "$APK_SIGNING_KEY_ALIAS" "$APK_SIGNING_KEY_PASSWORD" > keystore.properties
@@ -3999,7 +3999,7 @@ jobs:
         env:
           GITHUB_SHA: 4e28ab3ec1e9dc92fd15364a968019f44e824be9
           PITWALL_VERIFIED_DEBUG_RUN_NUMBER: '1126'
-          PITLANE_HEVC_TILE_FIXTURE_DIR: ${{ runner.temp }}/repair/assets
+          GRANDVISOR_HEVC_TILE_FIXTURE_DIR: ${{ runner.temp }}/repair/assets
           PITWALL_G0_JNI_LIB_DIR: ${{ runner.temp }}/repair/jni
         run: |
           set -euo pipefail
@@ -4250,7 +4250,7 @@ jobs:
           for name in APK_SIGNING_KEYSTORE_BASE64 APK_SIGNING_STORE_PASSWORD APK_SIGNING_KEY_ALIAS APK_SIGNING_KEY_PASSWORD; do
             test -n "${!name:-}"
           done
-          key="$RUNNER_TEMP/pitlane-update-key.p12"
+          key="$RUNNER_TEMP/grandvisor-update-key.p12"
           printf '%s' "$APK_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key"
           chmod 600 "$key"
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$key" "$APK_SIGNING_STORE_PASSWORD" "$APK_SIGNING_KEY_ALIAS" "$APK_SIGNING_KEY_PASSWORD" > keystore.properties
@@ -4269,16 +4269,16 @@ jobs:
           if [[ "$PHONE_PHASE" == plan-t-phone-apk ]]; then
             export PITWALL_ENABLE_HUD_SWAPPY=1
             export PITWALL_HUD_SWAPPY_JNI_DIR="$RUNNER_TEMP/layout-diagnostic/hud-jni"
-            export PITLANE_HEVC_FIXTURE_DIR="$RUNNER_TEMP/layout-diagnostic/metadata-test"
-            export PITLANE_HEVC_TILE_FIXTURE_DIR="$RUNNER_TEMP/phone-test-assets"
-            mkdir -p "$PITLANE_HEVC_TILE_FIXTURE_DIR"
-            cp "$RUNNER_TEMP/layout-diagnostic/media/hevc_tizen_cmaf_grid.mp4" "$PITLANE_HEVC_TILE_FIXTURE_DIR/"
+            export GRANDVISOR_HEVC_FIXTURE_DIR="$RUNNER_TEMP/layout-diagnostic/metadata-test"
+            export GRANDVISOR_HEVC_TILE_FIXTURE_DIR="$RUNNER_TEMP/phone-test-assets"
+            mkdir -p "$GRANDVISOR_HEVC_TILE_FIXTURE_DIR"
+            cp "$RUNNER_TEMP/layout-diagnostic/media/hevc_tizen_cmaf_grid.mp4" "$GRANDVISOR_HEVC_TILE_FIXTURE_DIR/"
             apk_tasks+=(:app:assembleDebugAndroidTest)
             for name in CastHandoffTest.diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest tiled.ArchiveCompositionStartupTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest; do
-              tests+=(--tests "app.pitlane.$name")
+              tests+=(--tests "app.grandvisor.$name")
             done
           fi
-          ./gradlew "${flags[@]}" "${apk_tasks[@]}" :app:testDebugUnitTest "${tests[@]}" --tests 'app.pitlane.PlanSProgressiveFaultTest' --tests 'app.pitlane.PlanSTransitionEvidenceTest' --tests 'app.pitlane.PlanRScenarioScheduleTest' --tests 'app.pitlane.PlanRNativeFallbackPolicyTest'
+          ./gradlew "${flags[@]}" "${apk_tasks[@]}" :app:testDebugUnitTest "${tests[@]}" --tests 'app.grandvisor.PlanSProgressiveFaultTest' --tests 'app.grandvisor.PlanSTransitionEvidenceTest' --tests 'app.grandvisor.PlanRScenarioScheduleTest' --tests 'app.grandvisor.PlanRNativeFallbackPolicyTest'
       - name: Enable hardware acceleration for phone playback checks
         if: inputs.plan_i_phase == 'plan-t-phone-apk'
         run: sudo chmod a+rw /dev/kvm
@@ -4573,7 +4573,7 @@ jobs:
           for name in APK_SIGNING_KEYSTORE_BASE64 APK_SIGNING_STORE_PASSWORD APK_SIGNING_KEY_ALIAS APK_SIGNING_KEY_PASSWORD; do
             test -n "${!name:-}"
           done
-          key="$RUNNER_TEMP/pitlane-update-key.p12"
+          key="$RUNNER_TEMP/grandvisor-update-key.p12"
           printf '%s' "$APK_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key"
           chmod 600 "$key"
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$key" "$APK_SIGNING_STORE_PASSWORD" "$APK_SIGNING_KEY_ALIAS" "$APK_SIGNING_KEY_PASSWORD" > keystore.properties
@@ -4582,8 +4582,8 @@ jobs:
         env:
           PITWALL_G0_JNI_LIB_DIR: ${{ runner.temp }}/plan-v-native/abi
           PITWALL_HUD_SWAPPY_JNI_DIR: ${{ runner.temp }}/plan-v-candidate/hud-jni
-          PITLANE_HEVC_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/metadata-test
-          PITLANE_HEVC_TILE_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/phone-test-assets
+          GRANDVISOR_HEVC_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/metadata-test
+          GRANDVISOR_HEVC_TILE_FIXTURE_DIR: ${{ runner.temp }}/plan-v-candidate/phone-test-assets
         run: |
           set -euo pipefail
           chmod +x gradlew
@@ -4591,7 +4591,7 @@ jobs:
           flags=(--daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --max-workers=4)
           tests=()
           for name in CastHandoffTest.diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest HudPresentationProbeTest ViewerOutputTest PlanVTransportComparisonTest PlanVOverlayComparisonTest PlanROverlayEvidenceTest OverlayPerformanceProbeTest PlanSProgressiveFaultTest PlanSTransitionEvidenceTest PlanRScenarioScheduleTest PlanRNativeFallbackPolicyTest PlanRProductionProfileTest DriverTimingTest DriverTimingSnapshotOwnershipTest FlagsTest LatestPreferenceSnapshotTest LiveTimingTest F1TvApiConnectionOwnershipTest CatalogueGenerationOwnerTest DefaultNetworkEpochTest DeferredFeedPlayerTest MediaRequestRoleTest OriginRecoveryDataSourceTest OriginRecoveryGateTest PlanAActionTraceTest PlanAPhysicalGateMatrixTest PlanAThreadCpuSamplerTest PlanJWorkloadKeyTest PlanVExportWorkerTest PlanVTransportSealedAttemptTest PlanVTransportAttemptExportTest PlanVTransportPendingExportsTest SelectionTransitionCoordinatorTest OverlayMotionAdmissionTest OverlayRetiredSnapshotCacheTest tiled.CodecInventoryCacheTest tiled.OptionalGroupReceiptTest tiled.ProgressiveReuseGateTest MediaMemoryAccountingTest OvertakeEngineTest TowerRegionVisualKeysTest TrackMapControlsTest OverlayPositionSamplerTest cast.BakedCastSegmentQueueTest cast.RelayResourceStoreTest cast.CastSidecarMetadataTest CastTimingProtocolTest scene.BakedSupplementalRevisionsTest scene.ClearSceneOwnerReusePolicyTest scene.SceneAtlasFrameFenceTest scene.SceneCodecTimestampCorrelationTest scene.SceneQuadBufferCacheTest scene.SceneOutputReadinessTest tiled.ArchiveCompositionStartupTest tiled.ArchiveSegmentDeliveryTest tiled.ArchiveDashSegmentSelectorTest tiled.FiniteArchiveMetadataReuseTest tiled.NativePlanVGeometryTest tiled.PreparedArchivePlaylistStoreTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest; do
-            tests+=(--tests "app.pitlane.$name")
+            tests+=(--tests "app.grandvisor.$name")
           done
           ./gradlew "${flags[@]}" :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
       - name: Retain compiler cache for next focused physical candidate

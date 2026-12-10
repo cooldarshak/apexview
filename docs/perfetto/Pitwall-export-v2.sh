@@ -11,7 +11,7 @@ pkg=$(field package)
 pid=$(field pid)
 mode=$(field mode)
 key=$(field key)
-[ "$pkg" = app.pitlane_custom ] || exit 2
+[ "$pkg" = app.grandvisor_custom ] || exit 2
 case "$pid" in ''|*[!0-9]*) exit 2;; esac
 [ "$key" = "pitwall-$label-$pid" ] || exit 2
 [ -z "$(field end_epoch)" ] || { echo "Capture already exported" >&2; exit 2; }

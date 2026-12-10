@@ -25,7 +25,7 @@ class ReleaseGateTest(unittest.TestCase):
                 (d/"coverage.json").write_text(json.dumps(audit(n,rows,"tv")))
                 (d/"instrumentation.txt").write_text("OK (1 test)\n")
                 (d/"apk-identities.sha256").write_text("".join(f"{digest(root/name)}  {name}\n" for name in (DEBUG,TESTS)))
-            receipt=("INSTRUMENTATION_STATUS: class=app.pitlane.A1ComposedRelayoutAndroidTest\n"
+            receipt=("INSTRUMENTATION_STATUS: class=app.grandvisor.A1ComposedRelayoutAndroidTest\n"
                      "INSTRUMENTATION_STATUS: test=fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture\n"
                      "INSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)\n")
             for path in (e/"plan-j-playback-5",e/"plan-j-playback-tv-4"):

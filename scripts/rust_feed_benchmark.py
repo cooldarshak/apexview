@@ -37,8 +37,8 @@ PROOF_PROFILES=("phone31","tv31-lowram")
 APK=Path("app/build/outputs/apk/debug/app-debug.apk")
 TEST_APK=Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")
 BENCH_APK=Path("app/build/outputs/apk/benchmark/app-benchmark.apk")
-CLASS="app.pitlane.OverlayProductionComparisonAndroidTest"
-RUNNER="app.pitlane_custom.test/app.pitlane.tiled.MinifiedNativeProofRunner"
+CLASS="app.grandvisor.OverlayProductionComparisonAndroidTest"
+RUNNER="app.grandvisor_custom.test/app.grandvisor.tiled.MinifiedNativeProofRunner"
 REQUIRED_MEM=("pssKiB","rssKiB","platformGraphicsKiB","platformNativeHeapKiB","platformJavaHeapKiB","jvmUsedBytes","nativeHeapAllocatedBytes","nativeEngineReservedBytes","nativeFragmentCapacityBytes","nativeFragmentLiveCapacityBytes","media3AllocatorOwners","media3InUseBytes","media3FreePoolBytes","sceneGraphicsOwners","sceneEglContexts","sceneEglWindows","sceneDecoderTextures","hudRasterBytes","hudGpuReservedBytes","hudWorkers","externalCodecGpu")
 
 def require(ok,message):
@@ -643,13 +643,13 @@ def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=Fals
     require({"debug","tests"}<=set(apks),"missing exact APKs")
     if not physical:require("benchmark" in apks,"missing exact benchmark target")
     if reset_packages:
-        for pkg in ("app.pitlane_custom.test","app.pitlane_custom"):
+        for pkg in ("app.grandvisor_custom.test","app.grandvisor_custom"):
             if "package:" in adb("shell","pm","path",pkg,check=False):
                 adb("shell","am","force-stop",pkg)
                 if adb("shell","pm","clear",pkg)!="Success":
                     raise RuntimeError("app state reset failed: "+pkg)
     if prepared:
-        prepared=all("package:" in adb("shell","pm","path",pkg,check=False) for pkg in ("app.pitlane_custom","app.pitlane_custom.test"))
+        prepared=all("package:" in adb("shell","pm","path",pkg,check=False) for pkg in ("app.grandvisor_custom","app.grandvisor_custom.test"))
     if not prepared:
         adb("install","-r","-t",str(APK),timeout=300)
         adb("install","-r","-t",str(TEST_APK),timeout=300)
@@ -687,11 +687,11 @@ def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=Fals
         print(f"START {job['id']} {stem}",flush=True)
         lost=False
         try:
-            adb("shell","am","force-stop","app.pitlane_custom",check=False)
-            adb("shell","am","force-stop","app.pitlane_custom.test",check=False)
+            adb("shell","am","force-stop","app.grandvisor_custom",check=False)
+            adb("shell","am","force-stop","app.grandvisor_custom.test",check=False)
             adb("logcat","-c")
             with log.open("w") as stream:
-                logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I","PitlaneSingleDecoder:I","PitwallOverlayPerf:I","PitwallPlanI:I","PitwallHudPresent:I","AndroidRuntime:E","*:S"],stdout=stream,stderr=subprocess.STDOUT)
+                logger=subprocess.Popen(["adb","logcat","-v","threadtime","-s","PitwallFeedBench:I","PitwallOverlayTrial:I","GrandVisorSingleDecoder:I","PitwallOverlayPerf:I","PitwallPlanI:I","PitwallHudPresent:I","AndroidRuntime:E","*:S"],stdout=stream,stderr=subprocess.STDOUT)
                 try:
                     cmd=["adb","shell","am","instrument","-w","-e","class",CLASS+"#pairedProductionMapAndTowerTrialsWithClearVideo","-e","overlayScope",job["scope"],"-e","overlayProof",f"feeds{job['fps']}","-e","overlayRunKind",case["runKind"],"-e","feedCount",str(job["feeds"]),"-e","feedQuality",job["quality"],"-e","feedCase",case["variant"]]
                     if job.get("quality")=="hud_only":
@@ -733,7 +733,7 @@ def _run_job(job,out,source,bundle,physical=False,expected_hz=None,prepared=Fals
                 except Exception:pass
                 try:(out/f"{stem}.crash.log").write_text(adb("logcat","-b","crash","-d",check=False,timeout=10))
                 except Exception:pass
-                try:(out/f"{stem}.exit-info.txt").write_text(adb("shell","dumpsys","activity","exit-info","app.pitlane_custom",check=False,timeout=10))
+                try:(out/f"{stem}.exit-info.txt").write_text(adb("shell","dumpsys","activity","exit-info","app.grandvisor_custom",check=False,timeout=10))
                 except Exception:pass
         record=dict(case=case,**data,raw={"txt":digest(txt),"log":digest(log)})
         if index<len(records):records[index]=record

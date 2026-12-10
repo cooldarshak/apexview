@@ -10,8 +10,8 @@ WF=(ROOT/r.WORKFLOW).read_text()
 class PlanIReuseTests(unittest.TestCase):
     def test_dependency_invalidation(self):
         self.assertTrue(r.changed_ok("apk",["scripts/plan_i_campaign.py",r.WORKFLOW,"docs/example.md"]))
-        for file in ("app/src/main/java/app/pitlane/TrackMap.kt",
-                     "app/src/androidTest/java/app/pitlane/OverlayProductionComparisonAndroidTest.kt",
+        for file in ("app/src/main/java/app/grandvisor/TrackMap.kt",
+                     "app/src/androidTest/java/app/grandvisor/OverlayProductionComparisonAndroidTest.kt",
                      "app/build.gradle.kts","native/architecture-g/Cargo.lock",
                      "tools/generate_rust_feed_benchmark.py","unknown.py"):
             self.assertFalse(r.changed_ok("apk",[file]),file)
@@ -116,7 +116,7 @@ class PlanIReuseTests(unittest.TestCase):
         with patch.object(r,"CURRENT_TEST_SHA",hashlib.sha256(approved_text.encode()).hexdigest()):
             self.assertTrue(check(approved_text))
             self.assertFalse(check(approved_text+"\nnew release protocol"))
-            self.assertFalse(check(approved_text,("app/src/main/java/app/pitlane/AppState.kt",)))
+            self.assertFalse(check(approved_text,("app/src/main/java/app/grandvisor/AppState.kt",)))
         # The real historical pin must reject an arbitrary modified harness.
         self.assertFalse(check(actual+"\nadditional unreviewed change"))
 

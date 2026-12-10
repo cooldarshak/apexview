@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "app.pitlane.macrobenchmark"
+    namespace = "app.grandvisor.macrobenchmark"
     compileSdk = 37
     targetProjectPath = ":app"
     defaultConfig {

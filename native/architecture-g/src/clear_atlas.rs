@@ -292,7 +292,7 @@ impl Atlas {
                 .map_err(|_| Error::Limit)?,
             height: u16::try_from(generated.parameters.prefix.display_height)
                 .map_err(|_| Error::Limit)?,
-            handler_name: "Pitlane HEVC",
+            handler_name: "GrandVisor HEVC",
             configuration: HevcConfiguration::parse(&hvcc)?,
         };
         let mut initialization = Vec::new();

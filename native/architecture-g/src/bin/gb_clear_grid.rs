@@ -187,7 +187,7 @@ fn compose(
         timescale: tracks[0].timescale,
         width: u16::try_from(output.prefix.display_width).unwrap(),
         height: u16::try_from(output.prefix.display_height).unwrap(),
-        handler_name: "Pitlane HEVC",
+        handler_name: "GrandVisor HEVC",
         configuration: HevcConfiguration::parse(&hvcc).unwrap(),
     };
     let mut initialized = vec![0; request.size().unwrap()];
@@ -685,7 +685,7 @@ fn verify_metadata_profile(
     let request = cmaf_init::Request {
         track_id: original.track_id, timescale: original.timescale,
         width: original.display_width, height: original.display_height,
-        handler_name: "Pitlane source HEVC",
+        handler_name: "GrandVisor source HEVC",
         configuration: HevcConfiguration::parse(&changed).unwrap(),
     };
     let mut variant = vec![0; request.size().unwrap()];

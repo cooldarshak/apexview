@@ -37,7 +37,7 @@ SAFE_CHANGES={
     "scripts/test_architecture_g0_packaging_contract.py","scripts/test_pitwall_production_wiring.py",
 }
 HOST_JOBS={
-    "Test and build debug APK":"pitlane-custom-unit-test-reports",
+    "Test and build debug APK":"grandvisor-custom-unit-test-reports",
     "Native kernel, host regression and browser validation":"pitwall-native-kernel-checks",
     "M66 exact Media3 allocator proof (no APK)":"m66-media3-host-proof",
     "M75 isolated native stitching proof (no APK)":"m75-native-host-proof",

@@ -3,7 +3,7 @@ import pathlib
 import re
 import sys
 
-PREFIX = "Java_app_pitlane_tiled_NativeHotPath_"
+PREFIX = "Java_app_grandvisor_tiled_NativeHotPath_"
 
 def required(source):
     names = re.findall(r"\bnative\s+\w+(?:\[\])?\s+(native\w+)\s*\(", source)

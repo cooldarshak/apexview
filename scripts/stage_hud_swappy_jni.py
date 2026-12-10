@@ -9,7 +9,7 @@ from verify_minified_native_packaging import ABIS, verify_elf
 
 LIBS = ("libpitwall_hud_swappy.so", "libc++_shared.so")
 EXPECTED = {f"{abi}/{lib}" for abi in ABIS for lib in LIBS}
-SYMBOLS = tuple(b"Java_app_pitlane_HudSwappy_native" + name + b"\0"
+SYMBOLS = tuple(b"Java_app_grandvisor_HudSwappy_native" + name + b"\0"
                 for name in (b"Open", b"Swap", b"Close"))
 
 def fingerprint(data):

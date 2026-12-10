@@ -8,7 +8,7 @@ The architecture invariant remains one hardware video decoder for the eventual c
 
 ## How to run it on a phone
 
-1. Install the debug APK built from this branch and open Pitlane.
+1. Install the debug APK built from this branch and open GrandVisor.
 2. Start an F1 session and allow the feeds you intend to compare to load normally. The app captures only parsed initialization metadata for registered F1 feeds as they start.
 3. Open **Layout → Tile testing**.
 4. In the feed picker, manually choose exactly two feeds from that same F1 session, then start/apply the selection.

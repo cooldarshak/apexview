@@ -82,7 +82,7 @@ class PlanA1GateTest(unittest.TestCase):
         from verify_minified_native_packaging import ABIS, MACHINES
         with tempfile.TemporaryDirectory() as directory, patch("plan_a1_gate.required_jni_symbols", return_value=set()):
             root = Path(directory)
-            symbol = b"Java_app_pitlane_tiled_NativeProgressiveDownload_deliveryUnitOwned\0"
+            symbol = b"Java_app_grandvisor_tiled_NativeProgressiveDownload_deliveryUnitOwned\0"
             for abi in ABIS:
                 path = root / abi / "libpitwall_g0.so"
                 path.parent.mkdir()

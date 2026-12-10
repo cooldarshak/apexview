@@ -97,13 +97,13 @@ val planJWorkloadKey = run {
 }
 
 android {
-    namespace = "app.pitlane"
+    namespace = "app.grandvisor"
     // Compose 1.13 and Material3 1.5 AAR metadata require Android API 37.
     // Android 12 (API 31) is the approved minimum for phones and TVs; preserve targetSdk 36.
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "app.pitlane_custom"
+        applicationId = "app.grandvisor_custom"
         minSdk = 31
         targetSdk = 36
         // CI builds get a monotonically increasing version code so a same-signature APK installs
@@ -129,7 +129,7 @@ android {
         val versionSerial = appRun * 2 + if (isOfficial) 1 else 0
         versionCode = 100_000 + versionSerial
         versionName = "1.0.$versionSerial"
-        testInstrumentationRunner = "app.pitlane.tiled.MinifiedNativeProofRunner"
+        testInstrumentationRunner = "app.grandvisor.tiled.MinifiedNativeProofRunner"
         val builtAt = System.getenv("PITWALL_BUILT_AT")?.takeIf { it.matches(Regex("[A-Za-z]{3} [0-9]{1,2}, [0-9]{2}:[0-9]{2}")) }
             ?: LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMM d, HH:mm"))
         val castReceiverId = System.getenv("PITWALL_CAST_RECEIVER_ID").orEmpty().trim().uppercase()
@@ -228,7 +228,7 @@ android {
 
     // CI generates this disposable MP4 from the complementary synthetic tile slices.
     // It is included only in the instrumentation APK and never shipped in the app.
-    val hevcTileFixtureDirectory = System.getenv("PITLANE_HEVC_TILE_FIXTURE_DIR")
+    val hevcTileFixtureDirectory = System.getenv("GRANDVISOR_HEVC_TILE_FIXTURE_DIR")
     if (!hevcTileFixtureDirectory.isNullOrBlank()) {
         sourceSets.getByName("androidTest").assets.srcDir(hevcTileFixtureDirectory)
     }

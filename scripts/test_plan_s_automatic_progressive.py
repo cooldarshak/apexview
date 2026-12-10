@@ -1,7 +1,7 @@
 """Dedicated automatic progressive suite, scope and isolation checks."""
 import unittest
 from pathlib import Path
-R=Path(__file__).resolve().parents[1]/"app/src/main/java/app/pitlane"
+R=Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
 def src(p): return (R/p).read_text()
 class TestAutomaticProgressive(unittest.TestCase):
     def test_real_runner_and_ui(self):

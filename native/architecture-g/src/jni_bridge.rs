@@ -62,14 +62,14 @@ const INVALID: jint = -1;
 const PANIC: jint = -3;
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_ArchitectureG0Probe_nativeVersion(
+pub extern "system" fn Java_app_grandvisor_tiled_ArchitectureG0Probe_nativeVersion(
     _env: JNIEnv<'_>, _class: JClass<'_>,
 ) -> jint {
     2
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_ArchitectureG0Probe_nativeConvert(
+pub extern "system" fn Java_app_grandvisor_tiled_ArchitectureG0Probe_nativeConvert(
     mut env: JNIEnv<'_>, _class: JClass<'_>,
     input: JByteBuffer<'_>, input_len: jint, prefix: jint,
     output: JByteBuffer<'_>, output_limit: jint, batch_count: jint,
@@ -144,15 +144,15 @@ fn engine_call(handle:jlong,f:impl FnOnce(&Engine)->i64)->i64 {
     session_call(handle,|session|f(&session.engine))
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeAbi(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeAbi(
     _env:JNIEnv<'_>,_class:JClass<'_>)->jint {2}
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeOpen(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeOpen(
     _env:JNIEnv<'_>,_class:JClass<'_>,slots:jint,input:jint,output:jint,ceiling:jlong)->jlong {
     open_session(slots,input,output,ceiling,false)
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeOpenAtlas(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeOpenAtlas(
     _env:JNIEnv<'_>,_class:JClass<'_>,slots:jint,input:jint,output:jint,ceiling:jlong)->jlong {
     open_session(slots,input,output,ceiling,true)
 }
@@ -179,7 +179,7 @@ fn open_session(slots:jint,input:jint,output:jint,ceiling:jlong,compact:bool)->j
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeBridge(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeBridge(
     mut env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,output:jboolean)->jobject {
     catch_unwind(AssertUnwindSafe(||{
         let r=registry().lock().expect("engine registry");
@@ -217,7 +217,7 @@ fn submit_from_bridge(
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeSubmit(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeSubmit(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,generation:jlong,input:JByteBuffer<'_>,
     length:jint,prefix:jint,count:jint,foreground:jboolean,slack:jlong)->jlong {
     guarded(||{
@@ -228,7 +228,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeSubmit
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeSubmitClearAtlas(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeSubmitClearAtlas(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,generation:jlong,input:JByteBuffer<'_>,
     length:jint,foreground:jboolean,slack:jlong)->jlong {
     guarded(||{
@@ -238,7 +238,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeSubmit
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeAcquire(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeAcquire(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong)->jlong {
     guarded(||engine_call(handle,|e|e.acquire(token)))
 }
@@ -246,7 +246,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeAcquir
 // worker and close/seek can progress while JNI waits; no bridge pointer
 // or Session reference escapes the registry guard.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeAwait(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeAwait(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong,wait_ms:jlong)->jlong {
     guarded(||{
         let Ok(wait)=u64::try_from(wait_ms) else{return i64::from(INVALID);};
@@ -259,7 +259,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeAwait(
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeCopy(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeCopy(
     mut env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong,offset:jint,
     output:JByteBuffer<'_>,length:jint)->jlong {
     guarded(||{
@@ -286,13 +286,13 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeCopy(
 // packet or extra bridge buffer. JNI copies each source region directly into
 // the exclusive unpublished native input slot during this synchronous call.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeSubmitAtlasParts(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeSubmitAtlasParts(
     mut env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,generation:jlong,
     parts:jni::objects::JObjectArray<'_>,length:jint,foreground:jboolean,slack:jlong)->jlong {
     submit_atlas_parts(&mut env,handle,generation,parts,length,foreground,slack,false)
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeSubmitAtlasOwnedParts(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeSubmitAtlasOwnedParts(
     mut env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,generation:jlong,
     parts:jni::objects::JObjectArray<'_>,length:jint,foreground:jboolean,slack:jlong)->jlong {
     submit_atlas_parts(&mut env,handle,generation,parts,length,foreground,slack,true)
@@ -332,7 +332,7 @@ fn submit_atlas_parts(env:&mut JNIEnv<'_>,handle:jlong,generation:jlong,parts:jn
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeAdoptAtlasFragment(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeAdoptAtlasFragment(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong,offset:jint,length:jint,incremental:jlong,cache_allowed:jboolean)->jlong {
     guarded(|| {
         let (Ok(offset),Ok(size),Ok(incremental))=(usize::try_from(offset),usize::try_from(length),usize::try_from(incremental))
@@ -350,7 +350,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeAdoptA
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeReadAtlasArray(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeReadAtlasArray(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong,offset:jint,
     target:jni::objects::JByteArray<'_>,target_offset:jint,length:jint)->jlong {
     guarded(||{
@@ -369,7 +369,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeReadAt
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeReadAtlasFragment(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeReadAtlasFragment(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong,offset:jint,id:jlong,length:jint)->jlong {
     guarded(|| {
         let (Ok(offset),Ok(n))=(usize::try_from(offset),usize::try_from(length)) else {return i64::from(INVALID);};
@@ -383,17 +383,17 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeReadAt
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeRelease(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeRelease(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,token:jlong)->jlong {
     guarded(||engine_call(handle,|e|e.release(token)))
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeAllocatedPayloadBytes(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeAllocatedPayloadBytes(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jlong {
     guarded(||engine_call(handle,|e|e.allocated_payload_bytes() as i64))
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeSeek(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeSeek(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jlong {
     guarded(||engine_call(handle,|e|{
         let result=e.seek();
@@ -402,7 +402,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeSeek(
     }))
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeClose(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeClose(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jlong {
     guarded(||{
         let mut r=registry().lock().expect("engine registry");
@@ -420,7 +420,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeClose(
 // Synchronous bounded metadata-only call. No direct buffer or ciphertext,
 // no native engine registry/arena, no retained JNI references.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeProtectedHeader(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeProtectedHeader(
     env: JNIEnv<'_>, _class: JClass<'_>, packet: jni::objects::JByteArray<'_>,
 ) -> jni::sys::jbyteArray {
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -440,7 +440,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeProtec
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeProtectedPlan(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeProtectedPlan(
     env: JNIEnv<'_>, _class: JClass<'_>, packet: jni::objects::JByteArray<'_>, kind: jint,
 ) -> jni::sys::jbyteArray {
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -467,7 +467,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeProtec
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeProtectedInit(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeProtectedInit(
     env: JNIEnv<'_>, _class: JClass<'_>, source: JByteArray<'_>, configuration: JByteArray<'_>,
     layout: JIntArray<'_>,
 ) -> jni::sys::jbyteArray {
@@ -491,7 +491,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeProtec
 /// Copy only already validated clear-prefix and opaque-tail spans into an
 /// unpublished private native owner. No encryption/decryption is performed.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeProtectedSample(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeProtectedSample(
     mut env:JNIEnv<'_>,_class:JClass<'_>,output:JByteBuffer<'_>,offset:jint,size:jint,
     width:jint,parts:JObjectArray<'_>,ranges:JIntArray<'_>,
 )->jint {
@@ -553,13 +553,13 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeProtec
 // view and never exposes it to Media3 or other callers; only bounded reads
 // are permitted after publication. The handle is not an address.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragmentAllocate(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentAllocate(
     _env: JNIEnv<'_>, _class: JClass<'_>, size: jint,
 ) -> jlong {
     guarded(|| usize::try_from(size).ok().and_then(crate::fragment_storage::allocate).unwrap_or(BACKPRESSURE))
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragmentAllocateBounded(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentAllocateBounded(
     _env: JNIEnv<'_>, _class: JClass<'_>, size: jint, limit:jlong,
 ) -> jlong {
     guarded(|| {
@@ -568,7 +568,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragme
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragmentAllocateHeadroom(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentAllocateHeadroom(
     _env: JNIEnv<'_>, _class: JClass<'_>, size:jint, incremental:jlong,
 )->jlong {
     guarded(|| {
@@ -582,7 +582,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragme
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragmentView(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentView(
     mut env: JNIEnv<'_>, _class: JClass<'_>, id: jlong,
 ) -> jobject {
     catch_unwind(AssertUnwindSafe(|| {
@@ -599,7 +599,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragme
 /// The Java shared-owner monitor keeps the direct view alive; JNI copies only
 /// bounded chunks and never pins or duplicates the entire reference array.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragmentMatches(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentMatches(
     env: JNIEnv<'_>, _class: JClass<'_>, buffer: JByteBuffer<'_>, reference: jni::objects::JByteArray<'_>,
 ) -> jint {
     let result = catch_unwind(AssertUnwindSafe(|| -> Option<bool> {
@@ -625,13 +625,13 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragme
     match result { Ok(Some(true)) => 1, Ok(Some(false)) => 0, Ok(None) => INVALID, Err(_) => PANIC }
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragmentRelease(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentRelease(
     _env: JNIEnv<'_>, _class: JClass<'_>, id: jlong,
 ) -> jlong {
     guarded(|| if crate::fragment_storage::release(id) { 1 } else { STALE })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeEngineMemorySnapshot(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeEngineMemorySnapshot(
     env: JNIEnv<'_>, _class: JClass<'_>,
 ) -> jni::sys::jlongArray {
     catch_unwind(AssertUnwindSafe(|| {
@@ -650,7 +650,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeEngine
     })).unwrap_or(std::ptr::null_mut())
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragmentMemorySnapshot(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentMemorySnapshot(
     env: JNIEnv<'_>, _class: JClass<'_>,
 ) -> jni::sys::jlongArray {
     catch_unwind(AssertUnwindSafe(|| {
@@ -662,7 +662,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragme
     })).unwrap_or(std::ptr::null_mut())
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeStitchingEngine_nativeFragmentTrim(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentTrim(
     _env: JNIEnv<'_>, _class: JClass<'_>,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -724,7 +724,7 @@ fn compact_history(handle: i64) -> Option<CompactHistory> {
     }
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactTimeWindow(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompactTimeWindow(
     env: JNIEnv<'_>, _class: JClass<'_>, parents: JLongArray<'_>,
     starts: JIntArray<'_>, lengths: JIntArray<'_>,
 ) -> jlong {
@@ -759,7 +759,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactT
     })).ok().flatten().unwrap_or(0)
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactTimes(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompactTimes(
     mut env: JNIEnv<'_>, _class: JClass<'_>, source: JLongArray<'_>,
     count: jint, token: JLongArray<'_>,
 ) -> jobject {
@@ -794,7 +794,7 @@ fn compact_coordinates(handle: i64) -> Option<Arc<CompactCoordinates>> {
     compact_registry().lock().ok()?.positions.get(&handle).cloned()
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactCoordinates(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompactCoordinates(
     mut env: JNIEnv<'_>, _class: JClass<'_>, xs: JFloatArray<'_>, ys: JFloatArray<'_>,
     count: jint, token: JLongArray<'_>,
 ) -> jobject {
@@ -825,7 +825,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactC
     match result { Ok(Some(buffer)) => buffer, _ => std::ptr::null_mut() }
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactTelemetry(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompactTelemetry(
     mut env: JNIEnv<'_>, _class: JClass<'_>, source: JShortArray<'_>,
     count: jint, bits: jint, token: JLongArray<'_>,
 ) -> jobject {
@@ -855,7 +855,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactT
     match result { Ok(Some(buffer)) => buffer, _ => std::ptr::null_mut() }
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactSnapshotDeltas(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompactSnapshotDeltas(
     env: JNIEnv<'_>, _class: JClass<'_>, source: JShortArray<'_>, count: jint,
 ) -> jlong {
     catch_unwind(AssertUnwindSafe(|| -> Option<jlong> {
@@ -880,7 +880,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCreateCompactS
     })).ok().flatten().unwrap_or(0)
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReadCompactSnapshotDelta(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReadCompactSnapshotDelta(
     env: JNIEnv<'_>, _class: JClass<'_>, handle: jlong, index: jint, out: JIntArray<'_>,
 ) -> jint {
     let result = catch_unwind(AssertUnwindSafe(|| -> Option<()> {
@@ -893,7 +893,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReadCompactSna
     match result { Ok(Some(())) => 1, Ok(None) => INVALID, Err(_) => PANIC }
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCompactTimingSnapshot(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCompactTimingSnapshot(
     env: JNIEnv<'_>, _class: JClass<'_>, out: JLongArray<'_>,
 ) -> jint {
     let result = catch_unwind(AssertUnwindSafe(|| -> Option<()> {
@@ -915,7 +915,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeCompactTimingS
     match result { Ok(Some(())) => 1, Ok(None) => INVALID, Err(_) => PANIC }
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReleaseCompactTimes(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReleaseCompactTimes(
     _env: JNIEnv<'_>, _class: JClass<'_>, token: jlong,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -937,7 +937,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReleaseCompact
 
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeSamplePositionsPacked(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSamplePositionsPacked(
     mut env:JNIEnv<'_>,_class:JClass<'_>,times:JObjectArray<'_>,
     xs:JObjectArray<'_>,ys:JObjectArray<'_>,counts:JIntArray<'_>,compact:JLongArray<'_>,position_handles:JLongArray<'_>,
     now:jlong,state:JLongArray<'_>,xy:JFloatArray<'_>,active:JIntArray<'_>,
@@ -1061,7 +1061,7 @@ fn position_bindings()->&'static Mutex<PositionBindings>{
     POSITION_BINDINGS.get_or_init(||Mutex::new(PositionBindings::default()))
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeBindPositionSampler(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeBindPositionSampler(
     env:JNIEnv<'_>,_class:JClass<'_>,times:JLongArray<'_>,points:JLongArray<'_>,counts:JIntArray<'_>)->jlong {
     catch_unwind(AssertUnwindSafe(||->Option<i64>{
         let n=usize::try_from(env.get_array_length(&counts).ok()?).ok()?;
@@ -1097,7 +1097,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeBindPositionSa
     })).ok().flatten().unwrap_or(0)
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeSampleBoundPositions(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBoundPositions(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,now:jlong,state:JLongArray<'_>,
     xy:JFloatArray<'_>,active:JIntArray<'_>)->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1126,7 +1126,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeSampleBoundPos
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReleasePositionSampler(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReleasePositionSampler(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong){
     let _=catch_unwind(AssertUnwindSafe(||{
         if let Ok(mut bindings)=position_bindings().lock(){bindings.owners.remove(&handle);}
@@ -1134,7 +1134,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReleasePositio
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeFloorIndices(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeFloorIndices(
     env:JNIEnv<'_>,_class:JClass<'_>,times:JObjectArray<'_>,
     counts:JIntArray<'_>,compact:JLongArray<'_>,now:jlong,indices:JIntArray<'_>,
 )->jint{
@@ -1142,7 +1142,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeFloorIndices(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeFloorIndicesWithWindow(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeFloorIndicesWithWindow(
     env:JNIEnv<'_>,_class:JClass<'_>,times:JObjectArray<'_>,
     counts:JIntArray<'_>,compact:JLongArray<'_>,now:jlong,indices:JIntArray<'_>,validity:JLongArray<'_>,
 )->jint{
@@ -1212,7 +1212,7 @@ fn floor_indices(mut env:JNIEnv<'_>,times:JObjectArray<'_>,counts:JIntArray<'_>,
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeRowOrder(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeRowOrder(
     env:JNIEnv<'_>,_class:JClass<'_>,positions:JIntArray<'_>,count:jint,order:JIntArray<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1228,7 +1228,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeRowOrder(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeAvcAnnexB(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeAvcAnnexB(
     env:JNIEnv<'_>,_class:JClass<'_>,input:JByteBuffer<'_>,offset:jint,len:jint,
     output:JByteArray<'_>,prefix_len:jint,
 )->jint{
@@ -1255,7 +1255,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeAvcAnnexB(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeAdts(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeAdts(
     env:JNIEnv<'_>,_class:JClass<'_>,input:JByteBuffer<'_>,len:jint,
     rate:jint,channels:jint,output:JByteArray<'_>,
 )->jint{
@@ -1277,7 +1277,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeAdts(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeScaleUs(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeScaleUs(
     env:JNIEnv<'_>,_class:JClass<'_>,us:jlong,timescale:jlong,out:JLongArray<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1289,7 +1289,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeScaleUs(
 
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativePrepareGeometry(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativePrepareGeometry(
     mut env:JNIEnv<'_>,_class:JClass<'_>,outline:JFloatArray<'_>,output:JByteBuffer<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1311,7 +1311,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativePrepareGeometr
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeProjectGeometry(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeProjectGeometry(
     env:JNIEnv<'_>,_class:JClass<'_>,packet:JByteBuffer<'_>,xy:JFloatArray<'_>,count:jint,
     fractions:JFloatArray<'_>,order:JIntArray<'_>,
 )->jint{
@@ -1344,7 +1344,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeProjectGeometr
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeInterpolateMotion(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeInterpolateMotion(
     env:JNIEnv<'_>,_class:JClass<'_>,points:JFloatArray<'_>,counts:JIntArray<'_>,
     steps:jni::sys::jfloat,xy:JFloatArray<'_>,
 )->jint{
@@ -1369,7 +1369,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeInterpolateMot
 
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativePointAt(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativePointAt(
     env:JNIEnv<'_>,_class:JClass<'_>,packet:JByteBuffer<'_>,f:jni::sys::jfloat,out:JFloatArray<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1388,7 +1388,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativePointAt(
 
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeFlags(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeFlags(
     env:JNIEnv<'_>,_class:JClass<'_>,history:JByteBuffer<'_>,now:jlong,out:JLongArray<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1417,7 +1417,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeFlags(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeAudioAdmit(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeAudioAdmit(
     env:JNIEnv<'_>,_class:JClass<'_>,metadata:JLongArray<'_>,count:jint,last:jlong,
     remaining:jlong,slots:jint,
 )->jlong {
@@ -1434,7 +1434,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeAudioAdmit(
 
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeAudioMetadata(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeAudioMetadata(
     mut env:JNIEnv<'_>,_class:JClass<'_>,parts:JObjectArray<'_>,defaults:JLongArray<'_>,
     out:JLongArray<'_>,
 )->jint {
@@ -1479,7 +1479,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeAudioMetadata(
 
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeTransport(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeTransport(
     mut env:JNIEnv<'_>,_class:JClass<'_>,parts:JObjectArray<'_>,metadata:JLongArray<'_>,
     continuity:JIntArray<'_>,output:JByteBuffer<'_>,
 )->jint {
@@ -1542,14 +1542,14 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeTransport(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeRetirementState(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeRetirementState(
     _env:JNIEnv<'_>,_class:JClass<'_>,flags:jint,
 )->jint{
     hot_path::retirement_state(flags).unwrap_or(-1)
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeNormalizeSectors(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeNormalizeSectors(
     env:JNIEnv<'_>,_class:JClass<'_>,input:JIntArray<'_>,counts:JIntArray<'_>,output:JIntArray<'_>,
 )->jint {
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1565,7 +1565,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeNormalizeSecto
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayPositions(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReplayPositions(
     mut env:JNIEnv<'_>,_class:JClass<'_>,source:jni::objects::JString<'_>,out:JLongArray<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1587,7 +1587,7 @@ fn replay_indices()-> &'static std::sync::Mutex<ReplayIndexRegistry> {
     REPLAY_INDICES.get_or_init(||std::sync::Mutex::new((0,std::collections::BTreeMap::new())))
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayIndexCreate(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReplayIndexCreate(
     _env:JNIEnv<'_>,_class:JClass<'_>,
 )->i64 {
     catch_unwind(AssertUnwindSafe(||->Option<i64>{
@@ -1600,7 +1600,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayIndexCre
     })).ok().flatten().unwrap_or(0)
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayIndexMark(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReplayIndexMark(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:i64,time:i64,offset:i64,
 )->jint {
     if matches!(catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1608,7 +1608,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayIndexMar
     })),Ok(Some(()))){1}else{0}
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayIndexOffset(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReplayIndexOffset(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:i64,from:i64,
 )->i64 {
     catch_unwind(AssertUnwindSafe(||->Option<i64>{
@@ -1616,7 +1616,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayIndexOff
     })).ok().flatten().unwrap_or(-1)
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayIndexClose(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReplayIndexClose(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:i64,
 ){
     let _=catch_unwind(AssertUnwindSafe(||{
@@ -1626,7 +1626,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayIndexClo
 
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayTowerSimple(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReplayTowerSimple(
     mut env:JNIEnv<'_>,_class:JClass<'_>,source:jni::objects::JString<'_>,out:JLongArray<'_>,
 )->jint {
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
@@ -1642,7 +1642,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayTowerSim
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeMiniSectorDelta(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeMiniSectorDelta(
     env: JNIEnv<'_>, _class: JClass<'_>, previous: JIntArray<'_>, count: jint,
     updates: JIntArray<'_>, keep_cleared: jboolean, output: JIntArray<'_>,
 ) -> jint {
@@ -1664,14 +1664,14 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeMiniSectorDelt
     match result { Ok(Some(v)) => v, Ok(None) => INVALID, Err(_) => PANIC }
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeTowerLifecycle(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeTowerLifecycle(
     _env: JNIEnv<'_>, _class: JClass<'_>, raw: jint, previous: jint, flags: jint,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| hot_path::tower_lifecycle(raw, previous, flags)))
         .ok().flatten().unwrap_or(INVALID)
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeLapStateTransition(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeLapStateTransition(
     _env: JNIEnv<'_>, _class: JClass<'_>, state: jint, raw: jint, previous: jint, flags: jint,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| hot_path::lap_state_transition(state, raw, previous, flags)))
@@ -1679,7 +1679,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeLapStateTransi
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeReplayComplexFields(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReplayComplexFields(
     mut env: JNIEnv<'_>, _class: JClass<'_>, source: jni::objects::JString<'_>,
     output: JLongArray<'_>, offset: jint,
 ) -> jint {
@@ -1711,7 +1711,7 @@ unsafe extern "C" {
     fn eglGetProcAddress(name: *const std::ffi::c_char) -> Option<unsafe extern "C" fn()>;
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeOverlayDamage(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeOverlayDamage(
     _env:JNIEnv<'_>, _class:JClass<'_>, swap:jboolean, x:jint,y:jint,w:jint,h:jint,
 )->jint {
     if x<0 || y<0 || w<=0 || h<=0 || x.checked_add(w).is_none() || y.checked_add(h).is_none() {return -1;}
@@ -1740,7 +1740,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeOverlayDamage(
 // inferred physical timestamp. The caller explicitly enables timestamps on
 // its independently hosted clear HUD window before requesting capability.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeHotPath_nativeOverlayPresentation(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeOverlayPresentation(
     _env:JNIEnv<'_>,_class:JClass<'_>,op:jint,frame_id:jni::sys::jlong,
 )->jni::sys::jlong {
     const UNSUPPORTED:i64=-4;
@@ -1799,7 +1799,7 @@ fn progressive_registry()->&'static Mutex<ProgressiveRegistry>{
     PROGRESSIVE.get_or_init(||Mutex::new(ProgressiveRegistry{serial:0,active:None}))
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_open(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_open(
     env:JNIEnv<'_>,_class:JClass<'_>,config:jni::objects::JByteArray<'_>,input_limit:jint,output_limit:jint)->jlong {
     guarded(||{
         let (Ok(input),Ok(output))=(usize::try_from(input_limit),usize::try_from(output_limit))else{return i64::from(INVALID);};
@@ -1816,7 +1816,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_open(
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_push(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_push(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,feed:jint,data:jni::objects::JByteArray<'_>,offset:jint,count:jint)->jint {
     let result=catch_unwind(AssertUnwindSafe(||->Option<jint>{
         if offset<0||!(1..=65536).contains(&count)||feed<0{return None;}
@@ -1838,7 +1838,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_push(
 /// Returns only the byte count of a separately packaged and reparsed
 /// first-picture unit; never transfers incomplete parent media to Java.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_proveFirstIndependentUnit(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_proveFirstIndependentUnit(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,max_bytes:jint)->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<jint>{
         let cap=usize::try_from(max_bytes).ok()?;
@@ -1853,7 +1853,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_proveFir
 /// Transfers bounded, ordered native-owned units. JNI carries only the
 /// lease descriptor and (for the first cold unit) the output initialization.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_deliveryUnitOwned(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_deliveryUnitOwned(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,ordinal:jint,max_bytes:jint,
     start:jlong,duration:jlong,step:jlong,incremental:jlong
 )->jni::sys::jbyteArray {
@@ -1899,7 +1899,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_delivery
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_splitParentHeaders(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_splitParentHeaders(
     env:JNIEnv<'_>,_class:JClass<'_>,init:jni::objects::JByteArray<'_>,
     header:jni::objects::JByteArray<'_>,total:jint,sequence:jint
 )->jni::sys::jbyteArray {
@@ -1917,7 +1917,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_splitPar
     match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_finish(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_finish(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jni::sys::jbyteArray {
     let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
         let mut registry=progressive_registry().lock().ok()?;
@@ -1936,7 +1936,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_finish(
 /// On admission refusal the stream is consumed; normal Rust composition
 /// remains the recovery path, never reference/JVM stitching.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_finishOwned(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_finishOwned(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,incremental:jlong)->jni::sys::jbyteArray {
     let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
         let incremental=usize::try_from(incremental).ok()?;
@@ -1975,7 +1975,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_finishOw
 #[no_mangle]
 /// Idempotent close: absent/stale ids confirm this owner is already gone;
 /// a successor with a different serial is never removed.
-pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_close(
+pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_close(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jboolean{
     match catch_unwind(AssertUnwindSafe(||{
         let mut registry=progressive_registry().lock().ok()?;
@@ -1989,7 +1989,7 @@ pub extern "system" fn Java_app_pitlane_tiled_NativeProgressiveDownload_close(
 
 // Rust reqwest transport is restricted to explicit authorized media trials.
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_NativePlanRHttp_prepare(
+pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_prepare(
     env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,roots:jni::objects::JByteArray<'_>)->jboolean{
     let result=guarded(||{
         let Ok(n)=env.get_array_length(&roots)else{return -1;};
@@ -2000,7 +2000,7 @@ pub extern "system" fn Java_app_pitlane_NativePlanRHttp_prepare(
     if result==1{1}else{0}
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_NativePlanRHttp_metrics(
+pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_metrics(
     env:JNIEnv<'_>,_class:JClass<'_>,mode:jint)->jni::sys::jlongArray{
     let result=catch_unwind(AssertUnwindSafe(||{
         let values=crate::media_http::metrics(mode)?;
@@ -2011,11 +2011,11 @@ pub extern "system" fn Java_app_pitlane_NativePlanRHttp_metrics(
     match result{Ok(Some(array))=>array,_=>std::ptr::null_mut()}
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_NativePlanRHttp_retire(_env:JNIEnv<'_>,_class:JClass<'_>){
+pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_retire(_env:JNIEnv<'_>,_class:JClass<'_>){
     guarded(||{crate::media_http::retire();1});
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_NativePlanRHttp_open(
+pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_open(
     mut env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,request:jni::objects::JByteArray<'_>,head:jboolean,start:jlong,length:jlong)->jlong{
     guarded(||{
         let Ok(n)=env.get_array_length(&request)else{return -1;};
@@ -2029,7 +2029,7 @@ pub extern "system" fn Java_app_pitlane_NativePlanRHttp_open(
     })
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_NativePlanRHttp_metadata(
+pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_metadata(
     env:JNIEnv<'_>,_class:JClass<'_>,id:jlong)->jni::sys::jbyteArray{
     let result=catch_unwind(AssertUnwindSafe(||->Option<jni::sys::jbyteArray>{
         let mut metadata=crate::media_http::metadata(id).ok()?;
@@ -2039,7 +2039,7 @@ pub extern "system" fn Java_app_pitlane_NativePlanRHttp_metadata(
     match result{Ok(Some(bytes))=>bytes,_=>std::ptr::null_mut()}
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_NativePlanRHttp_read(
+pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_read(
     mut env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,data:jni::objects::JByteArray<'_>,offset:jint,count:jint)->jint{
     let result=guarded(||{
         let Ok(n)=env.get_array_length(&data)else{return -1;};
@@ -2061,7 +2061,7 @@ pub extern "system" fn Java_app_pitlane_NativePlanRHttp_read(
     result as jint
 }
 #[no_mangle]
-pub extern "system" fn Java_app_pitlane_NativePlanRHttp_close(
+pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_close(
     _env:JNIEnv<'_>,_class:JClass<'_>,id:jlong)->jboolean{
     if guarded(||if crate::media_http::close(id){1}else{0})==1{1}else{0}
 }

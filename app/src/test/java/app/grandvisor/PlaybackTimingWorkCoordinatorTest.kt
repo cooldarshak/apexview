@@ -1,0 +1,214 @@
+package app.grandvisor
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaybackTimingWorkCoordinatorTest {
+    @Test fun partialReplayWithResolvedPathCanLoadCarDataIndependently() {
+        assertTrue(TimingWorkCoordinator.canRequestArchiveSpeeds(false, "https://example.invalid/archive/"))
+        assertFalse(TimingWorkCoordinator.canRequestArchiveSpeeds(true, "https://example.invalid/archive/"))
+        assertFalse(TimingWorkCoordinator.canRequestArchiveSpeeds(false, ""))
+    }
+
+    @Test fun reopeningSameContentInvalidatesTimingAndSpeedOwners() {
+        val work = TimingWorkCoordinator()
+        val first = work.begin(42)
+        assertSame(first, work.sessionOwner)
+        val timing = Job()
+        val speed = Job()
+        work.timingJob = timing
+        val request = requireNotNull(work.beginSpeed("race"))
+        work.speedJob = speed
+        val second = work.begin(42)
+        assertSame(second, work.sessionOwner)
+        assertNotSame(first, second)
+        assertFalse(work.owns(first))
+        assertTrue(work.owns(second))
+        assertTrue(timing.isCancelled)
+        assertTrue(speed.isCancelled)
+        val current = requireNotNull(work.beginSpeed("race"))
+        assertFalse(work.completeSpeed(request, emptyMap()))
+        assertFalse(work.failSpeed(request))
+        assertEquals("race", work.speedsFor)
+        assertTrue(work.completeSpeed(current, emptyMap()))
+        work.close()
+        assertFalse(work.owns(second))
+        assertNull(work.contentId)
+        assertNull(work.sessionOwner)
+        assertNull(work.speedsFor)
+    }
+    @Test fun failedSpeedLoadCanRetryButDuplicateCannot() {
+        val work = TimingWorkCoordinator()
+        work.begin(7)
+        val first = requireNotNull(work.beginSpeed("race"))
+        assertNull(work.beginSpeed("race"))
+        assertTrue(work.failSpeed(first))
+        val second = requireNotNull(work.beginSpeed("race"))
+        assertFalse(work.completeSpeed(first, emptyMap()))
+        assertTrue(work.completeSpeed(second, emptyMap()))
+    }
+    @Test fun cancelSeekClearsTheLatestTargetAndStillAllowsAReplacementSeek() = runBlocking {
+        val work = PlaybackWorkCoordinator(this)
+        val cancelled = CompletableDeferred<Long>()
+        work.coalesceSeek(this, 5000) { cancelled.complete(it) }
+        work.scheduleCastRestart(this) { cancelled.complete(0) }
+        work.cancelControlSeek()
+        assertNull(work.pendingSeek.targetMs)
+        assertNull(work.castRestartJob)
+        val result = CompletableDeferred<Long>()
+        work.coalesceSeek(this, 6000) { error("Superseded owner must not receive the latest seek") }
+        work.coalesceSeek(this, 7001) { result.complete(it) }
+        assertEquals(7001L, withTimeout(1500) { result.await() })
+        assertFalse(cancelled.isCompleted)
+    }
+
+    @Test fun latestSeekUsesLatestOwner() = runBlocking {
+        val work = PlaybackWorkCoordinator(this)
+        val result = CompletableDeferred<Pair<String, Long>>()
+        work.coalesceSeek(this, 1000) { result.complete("old" to it) }
+        kotlinx.coroutines.delay(30)
+        work.coalesceSeek(this, 2200) { result.complete("new" to it) }
+        assertEquals("new" to 2200L, withTimeout(500) { result.await() })
+    }
+
+    @Test fun latestSeekRemainsPendingDuringHandoffAndCommitsOnce() = runBlocking {
+        val work=PlaybackWorkCoordinator(this)
+        var ready=false
+        val committed=mutableListOf<Long>()
+        val complete=CompletableDeferred<Unit>()
+        work.coalesceSeek(this,1000,canCommit={ready}) { committed += it }
+        kotlinx.coroutines.delay(120)
+        assertEquals(1000L,requireNotNull(work.pendingSeek.targetMs))
+        work.coalesceSeek(this,2000,canCommit={ready}) { committed += it;complete.complete(Unit) }
+        assertEquals(2000L,requireNotNull(work.pendingSeek.targetMs))
+        ready=true
+        withTimeout(1500) { complete.await() }
+        assertEquals(listOf(2000L),committed)
+        assertNull(work.pendingSeek.targetMs)
+    }
+
+    @Test fun blockedHandoffTimesOutWithoutDispatchingSeek() = runBlocking {
+        val clock=java.util.concurrent.atomic.AtomicLong(0L)
+        val work=PlaybackWorkCoordinator(this,seekClockNs={clock.get()})
+        val timedOut=CompletableDeferred<Unit>()
+        val dispatched=CompletableDeferred<Long>()
+        work.coalesceSeek(this,3000,canCommit={false},onTimeout={timedOut.complete(Unit)}) { dispatched.complete(it) }
+        kotlinx.coroutines.delay(120)
+        clock.set(36_000_000_000L)
+        withTimeout(1500) { timedOut.await() }
+        assertFalse(dispatched.isCompleted)
+        assertNull(work.pendingSeek.targetMs)
+    }
+
+    @Test fun seekOwnerRequiresExactInstalledSceneAndRouteIdentities() {
+        val leader = Any(); val feed = Any(); val host = Any(); val atlas = Any()
+        val nativeOwner = Any(); val preparing = Any(); val baked = Any()
+        fun owner(l: Any = leader, f: Any = feed, h: Any = host, a: Any = atlas,
+                  n: Any = nativeOwner, p: Any = preparing, b: Any = baked) =
+            ControlSeekOwner(l, f, h, a, n, p, b)
+        val original = owner()
+        assertTrue(original.matches(owner()))
+        assertFalse(original.matches(owner(l = Any())))
+        assertFalse(original.matches(owner(f = Any())))
+        assertFalse(original.matches(owner(h = Any())))
+        assertFalse(original.matches(owner(a = Any())))
+        assertFalse(original.matches(owner(n = Any())))
+        assertFalse(original.matches(owner(p = Any())))
+        assertFalse(original.matches(owner(b = Any())))
+    }
+
+    @Test fun rapidQualityChoicesUseOnlyTheLatestCallbackAndStopCancelsPending() = runBlocking {
+        val work = PlaybackWorkCoordinator(this)
+        val committed = mutableListOf<Int>()
+        val result = CompletableDeferred<Unit>()
+        work.coalesceQualityRestart(this) { committed += 1080 }
+        work.coalesceQualityRestart(this) { committed += 540 }
+        work.coalesceQualityRestart(this) { committed += 720; result.complete(Unit) }
+        withTimeout(1500) { result.await() }
+        assertEquals(listOf(720), committed)
+        work.coalesceQualityRestart(this) { committed += 360 }
+        work.cancelQualityRestart()
+        kotlinx.coroutines.delay(200)
+        assertEquals(listOf(720), committed)
+    }
+
+    @Test fun replacingOfferWaitsForCancelledIoFinally() = runBlocking {
+        val work = PlaybackWorkCoordinator(this)
+        val started = CompletableDeferred<Unit>()
+        val drain = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+        val replacement = CompletableDeferred<Unit>()
+        work.launchOffer(this) {
+            started.complete(Unit)
+            try { awaitCancellation() } finally {
+                withContext(NonCancellable) { drain.await(); finished.complete(Unit) }
+            }
+        }
+        started.await()
+        work.launchOffer(this) { error("superseded offer ran") }
+        work.launchOffer(this) { assertTrue(finished.isCompleted); replacement.complete(Unit) }
+        yield()
+        assertFalse(replacement.isCompleted)
+        drain.complete(Unit)
+        withTimeout(1500) { replacement.await() }
+    }
+
+    @Test fun failedRetirementBlocksReplacementButRunsIndependentCleanup() = runBlocking {
+        val work = PlaybackWorkCoordinator(this)
+        val extra = CompletableDeferred<Unit>()
+        val blocked = CompletableDeferred<Unit>()
+        val nextReset = CompletableDeferred<Unit>()
+        val first = object : app.grandvisor.tiled.CmafCaptureLifecycle {
+            override fun reset() { error("vendor failed to retire") }
+        }
+        val second = object : app.grandvisor.tiled.CmafCaptureLifecycle {
+            override fun reset() { nextReset.complete(Unit) }
+        }
+        work.prepareCapture(first) { extra.complete(Unit) }
+        work.prepareCapture(second)
+        work.launchCapture(this, onRetirementFailure = { blocked.complete(Unit) }) {
+            error("replacement ran before verified retirement")
+        }
+        withTimeout(1500) { blocked.await(); extra.await(); nextReset.await() }
+    }
+
+    @Test fun captureIsRetiredOnlyAfterItsOldWorkerStopsAndReplacementWaits() = runBlocking {
+        val work = PlaybackWorkCoordinator(this)
+        val firstStarted = CompletableDeferred<Unit>()
+        val firstFinished = CompletableDeferred<Unit>()
+        val allowDrain = CompletableDeferred<Unit>()
+        val firstErased = CompletableDeferred<Unit>()
+        val replacementStarted = CompletableDeferred<Unit>()
+        val first = object : app.grandvisor.tiled.CmafCaptureLifecycle {
+            override fun reset() { assertTrue(firstFinished.isCompleted); firstErased.complete(Unit) }
+        }
+        val second = object : app.grandvisor.tiled.CmafCaptureLifecycle {
+            override fun reset() = Unit
+        }
+        work.prepareCapture(first)
+        work.launchCapture(this) {
+            firstStarted.complete(Unit)
+            try { awaitCancellation() } finally {
+                withContext(NonCancellable) { allowDrain.await(); firstFinished.complete(Unit) }
+            }
+        }
+        firstStarted.await()
+        work.prepareCapture(second)
+        work.launchCapture(this) { replacementStarted.complete(Unit) }
+        yield()
+        assertSame(second, work.capture)
+        assertFalse(firstErased.isCompleted)
+        assertFalse(replacementStarted.isCompleted)
+        allowDrain.complete(Unit)
+        withTimeout(1500) { replacementStarted.await() }
+        assertTrue(firstErased.isCompleted)
+    }
+}

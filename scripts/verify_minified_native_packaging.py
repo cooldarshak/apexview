@@ -20,14 +20,14 @@ def verify_elf(data, abi, name):
         raise ValueError(f"Invalid shared ELF ABI: {name}")
 
 def required_jni_symbols():
-    root=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/pitlane/tiled"
+    root=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor/tiled"
     result=set()
     for name in ("NativeHotPath","NativeStitchingEngine"):
         source=(root/(name+".java")).read_text()
         methods=re.findall(r"\bnative\s+\w+(?:\[\])?\s+(native\w+)\s*\(",source)
         if not methods or len(methods)!=len(set(methods)):
             raise ValueError("Missing or overloaded JNI declarations: "+name)
-        result.update(f"Java_app_pitlane_tiled_{name}_{method}" for method in methods)
+        result.update(f"Java_app_grandvisor_tiled_{name}_{method}" for method in methods)
     return result
 
 def inventory(path, require_symbols=False):
@@ -56,7 +56,7 @@ def swappy_inventory(path):
         for name in sorted(expected):
             data=apk.read(name); abi=name.split("/")[1]
             verify_elf(data, abi, name)
-            for symbol in (b"Java_app_pitlane_HudSwappy_nativeOpen",b"Java_app_pitlane_HudSwappy_nativeSwap",b"Java_app_pitlane_HudSwappy_nativeClose"):
+            for symbol in (b"Java_app_grandvisor_HudSwappy_nativeOpen",b"Java_app_grandvisor_HudSwappy_nativeSwap",b"Java_app_grandvisor_HudSwappy_nativeClose"):
                 if symbol+b"\0" not in data:
                     raise ValueError(f"Missing Swappy JNI symbol: {name} {symbol!r}")
             result[abi]=dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())

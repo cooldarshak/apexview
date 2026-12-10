@@ -1,4 +1,4 @@
-# Pitlane
+# GrandVisor
 
 An Android app for watching F1 TV the way a foldable deserves: several feeds at once, placed and
 sized however you like, with a live track map, broadcast-style timing cards on the onboards and
@@ -6,7 +6,7 @@ team radio, all kept in sync with the picture.
 
 Made for the Pixel Fold's inner screen, and works on other Android phones and tablets too.
 
-> **Unofficial.** Pitlane isn't made, endorsed or supported by Formula 1, Formula One
+> **Unofficial.** GrandVisor isn't made, endorsed or supported by Formula 1, Formula One
 > Management or F1 TV. You need your own F1 TV subscription (Pro for live sessions and
 > onboards). Video plays through F1 TV's own DRM with your account; nothing is downloaded or
 > unlocked. F1 TV's terms don't cover third-party apps, so use it at your own risk.
@@ -49,19 +49,19 @@ Tap the **?** in the viewer's top bar for a guide to every gesture.
 
 ## Install
 
-1. Download the latest `pitlane-tv-<version>.apk` from [Releases](../../releases).
+1. Download the latest `grandvisor-tv-<version>.apk` from [Releases](../../releases).
 2. Open it on your phone and allow installing from that source when Android asks.
 3. Sign in with your F1 TV account.
 
 You need an F1 TV plan that includes video (Pro or Premium); a free F1 TV account can't play
 anything. Watching several feeds at once needs Premium: on Pro, F1 TV doesn't send the extra
 feeds. In the US, F1 TV Premium comes with Apple TV: link your Apple account to your F1 TV
-account on F1 TV's website or app (look for Activate), then sign in to Pitlane with that F1 TV
+account on F1 TV's website or app (look for Activate), then sign in to GrandVisor with that F1 TV
 account.
 
-Android 12 or newer. The new application ID is `app.pitlane_custom`; it installs separately from builds before the rename. Sign in again and configure your layout in the new app.
+Android 12 or newer. The new application ID is `app.grandvisor_custom`; it installs separately from builds before the rename. Sign in again and configure your layout in the new app.
 
-Pitlane checks for a new release each time it opens and offers to update itself (Android asks you to confirm the install, and the first time, to allow Pitlane to install updates). Settings has a Check for updates button too. A fork can point its updates at its own releases with `UPDATE_REPO` in `app/build.gradle.kts`.
+GrandVisor checks for a new release each time it opens and offers to update itself (Android asks you to confirm the install, and the first time, to allow GrandVisor to install updates). Settings has a Check for updates button too. A fork can point its updates at its own releases with `UPDATE_REPO` in `app/build.gradle.kts`.
 
 ## Build it yourself
 
@@ -95,7 +95,7 @@ line, the track ribbon).
 
 ## Privacy
 
-Pitlane talks only to F1's servers (with your own sign-in), MultiViewer's public circuit data,
+GrandVisor talks only to F1's servers (with your own sign-in), MultiViewer's public circuit data,
 and GitHub to check for updates. There are no analytics and nothing is uploaded in the background.
 Your F1 TV sign-in stays on your phone: it isn't included in Android backups or phone-to-phone
 transfers, and it's stripped from crash reports.
@@ -117,7 +117,7 @@ MIT; see [LICENSE](LICENSE). Fork it, change it, share it.
 
 ### Free local TV receiver
 
-Open **Settings → TV casting → Receive from phone** on the TV, then tap **Cast** on the phone and choose Pitlane TV. Current Pitlane-to-Pitlane connections require matching pairing codes and mutual TLS; no paid Google Cast registration is required for the native receiver. The current Build 839 phone/TV connection fails with SSLHandshakeException and is under investigation. [Setup and device checklist](docs/LOCAL_TV_RECEIVER.md).
+Open **Settings → TV casting → Receive from phone** on the TV, then tap **Cast** on the phone and choose GrandVisor TV. Current GrandVisor-to-GrandVisor connections require matching pairing codes and mutual TLS; no paid Google Cast registration is required for the native receiver. The current Build 839 phone/TV connection fails with SSLHandshakeException and is under investigation. [Setup and device checklist](docs/LOCAL_TV_RECEIVER.md).
 
 ## Engineering status
 

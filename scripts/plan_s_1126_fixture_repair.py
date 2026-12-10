@@ -20,7 +20,7 @@ SOURCE="4e28ab3ec1e9dc92fd15364a968019f44e824be9"
 STAGE="g0-encrypted-stage-"+RUN+"-1"
 DEBUG=Path("app/build/outputs/apk/debug/app-debug.apk")
 TEST=Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")
-FIXTURE="app/src/androidTest/java/app/pitlane/tiled/ArchitectureGBAndroidTest.kt"
+FIXTURE="app/src/androidTest/java/app/grandvisor/tiled/ArchitectureGBAndroidTest.kt"
 SAFE={FIXTURE,"scripts/run_g0_emulator_worker.py","scripts/test_g0_sdk_retry.py",
       "scripts/plan_s_1126_fixture_repair.py","scripts/test_architecture_g0_packaging_contract.py",
       ".github/workflows/android-debug-apk.yml"}

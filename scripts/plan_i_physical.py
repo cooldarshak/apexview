@@ -113,7 +113,7 @@ def verify_clear(root,expected_apks):
         if rust.digest(path)!=digest:raise ValueError("changed capture bytes")
         files[name]=digest
     if set(files)!={"./"+p.name for p in root.iterdir() if p.is_file() and p.name!="files.sha256"}:raise ValueError("incomplete capture seal")
-    for pkg,key in (("app.pitlane_custom","debug"),("app.pitlane_custom.test","tests")):
+    for pkg,key in (("app.grandvisor_custom","debug"),("app.grandvisor_custom.test","tests")):
         before=(root/(pkg+"-before.sha256")).read_text().strip()
         after=(root/(pkg+"-after.sha256")).read_text().strip()
         if before!=after or before!=expected_apks[key]:raise ValueError("APK identity mismatch")

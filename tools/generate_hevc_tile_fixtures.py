@@ -175,7 +175,7 @@ def main():
 
     output = Path(args.output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="pitlane-kvazaar-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="grandvisor-kvazaar-") as temporary:
         source_yuv = Path(temporary) / "source.yuv"
         source_stream = output / "source_tiled.hevc"
 

@@ -36,36 +36,36 @@ FIXTURE_INPUTS = ("tools/generate_hevc_fixtures.py", "tools/generate_hevc_tile_f
                   "tools/generate_hevc_tile_2x2_fixtures.py", "tools/validate_hevc_tizen_grid_composer.py",
                   "tools/validate_hevc_cmaf_grid.py", "tools/validate_hevc_output_parameters.py")
 REQUIRED_CLASSES = {
-    "app.pitlane.CastHandoffTest",
-    "app.pitlane.DefaultNetworkEpochTest",
-    "app.pitlane.DeferredFeedPlayerTest",
-    "app.pitlane.MediaRequestRoleTest",
-    "app.pitlane.OriginRecoveryDataSourceTest",
-    "app.pitlane.OriginRecoveryGateTest",
-    "app.pitlane.PlanAActionTraceTest",
-    "app.pitlane.PlanAPhysicalGateMatrixTest",
-    "app.pitlane.PlanAThreadCpuSamplerTest",
-    "app.pitlane.PlanJWorkloadKeyTest",
-    "app.pitlane.PlanVExportWorkerTest",
-    "app.pitlane.PlanVTransportSealedAttemptTest",
-    "app.pitlane.PlanVTransportAttemptExportTest",
-    "app.pitlane.PlanVTransportPendingExportsTest",
-    "app.pitlane.SelectionTransitionCoordinatorTest",
-    "app.pitlane.OverlayMotionAdmissionTest",
-    "app.pitlane.OverlayRetiredSnapshotCacheTest",
-    "app.pitlane.tiled.CodecInventoryCacheTest",
-    "app.pitlane.tiled.OptionalGroupReceiptTest",
-    "app.pitlane.tiled.ProgressiveReuseGateTest",
+    "app.grandvisor.CastHandoffTest",
+    "app.grandvisor.DefaultNetworkEpochTest",
+    "app.grandvisor.DeferredFeedPlayerTest",
+    "app.grandvisor.MediaRequestRoleTest",
+    "app.grandvisor.OriginRecoveryDataSourceTest",
+    "app.grandvisor.OriginRecoveryGateTest",
+    "app.grandvisor.PlanAActionTraceTest",
+    "app.grandvisor.PlanAPhysicalGateMatrixTest",
+    "app.grandvisor.PlanAThreadCpuSamplerTest",
+    "app.grandvisor.PlanJWorkloadKeyTest",
+    "app.grandvisor.PlanVExportWorkerTest",
+    "app.grandvisor.PlanVTransportSealedAttemptTest",
+    "app.grandvisor.PlanVTransportAttemptExportTest",
+    "app.grandvisor.PlanVTransportPendingExportsTest",
+    "app.grandvisor.SelectionTransitionCoordinatorTest",
+    "app.grandvisor.OverlayMotionAdmissionTest",
+    "app.grandvisor.OverlayRetiredSnapshotCacheTest",
+    "app.grandvisor.tiled.CodecInventoryCacheTest",
+    "app.grandvisor.tiled.OptionalGroupReceiptTest",
+    "app.grandvisor.tiled.ProgressiveReuseGateTest",
 
-    "app.pitlane.SelectionPresentationTraceTest", "app.pitlane.HudPresentationProbeTest",
-    "app.pitlane.PlanROverlayEvidenceTest", "app.pitlane.PlanVOverlayComparisonTest","app.pitlane.OverlayPerformanceProbeTest",
-    "app.pitlane.ViewerOutputTest", "app.pitlane.PlanVTransportComparisonTest",
-    "app.pitlane.scene.ClearSceneOwnerReusePolicyTest", "app.pitlane.scene.SceneAtlasFrameFenceTest",
-    "app.pitlane.scene.SceneCodecTimestampCorrelationTest", "app.pitlane.tiled.NativePlanVGeometryTest",
-    "app.pitlane.cast.CastSidecarMetadataTest", "app.pitlane.cast.BakedCastSegmentQueueTest",
-    "app.pitlane.F1TvApiConnectionOwnershipTest",
-    "app.pitlane.CatalogueGenerationOwnerTest",
-    "app.pitlane.tiled.PreparedArchivePlaylistStoreTest", "app.pitlane.MediaMemoryAccountingTest",
+    "app.grandvisor.SelectionPresentationTraceTest", "app.grandvisor.HudPresentationProbeTest",
+    "app.grandvisor.PlanROverlayEvidenceTest", "app.grandvisor.PlanVOverlayComparisonTest","app.grandvisor.OverlayPerformanceProbeTest",
+    "app.grandvisor.ViewerOutputTest", "app.grandvisor.PlanVTransportComparisonTest",
+    "app.grandvisor.scene.ClearSceneOwnerReusePolicyTest", "app.grandvisor.scene.SceneAtlasFrameFenceTest",
+    "app.grandvisor.scene.SceneCodecTimestampCorrelationTest", "app.grandvisor.tiled.NativePlanVGeometryTest",
+    "app.grandvisor.cast.CastSidecarMetadataTest", "app.grandvisor.cast.BakedCastSegmentQueueTest",
+    "app.grandvisor.F1TvApiConnectionOwnershipTest",
+    "app.grandvisor.CatalogueGenerationOwnerTest",
+    "app.grandvisor.tiled.PreparedArchivePlaylistStoreTest", "app.grandvisor.MediaMemoryAccountingTest",
 }
 
 
@@ -167,9 +167,9 @@ def prepare(root, run_id):
     artifacts = ci.artifact_catalog(ci.list_all(repo, run_id, "artifacts"))
     root.mkdir(parents=True, exist_ok=False)
     evidence = {}
-    for name, folder in (("pitlane-hevc-output-parameter-validation", "media"),
+    for name, folder in (("grandvisor-hevc-output-parameter-validation", "media"),
                          ("plan-j-release-provenance", "release"),
-                         ("pitlane-custom-debug-apk", "prior"),
+                         ("grandvisor-custom-debug-apk", "prior"),
                          ("pitwall-apk-footprint-audit", "footprint")):
         evidence[name] = ci.download(repo, artifacts[name], root / folder)
     proof = ci.read(unique(root / "release", "plan-j-release.json"))
@@ -313,8 +313,8 @@ def retry(root, kind, value):
         for name, original in proof["reusedArtifacts"].items():
             require(original["digest"] == manifest[name]["digest"] and original["id"] == manifest[name]["id"],
                     "Baseline evidence identity changed")
-        require({"plan-j-release-provenance", "pitwall-apk-footprint-audit", "pitlane-custom-debug-apk",
-                 "pitlane-hevc-output-parameter-validation",
+        require({"plan-j-release-provenance", "pitwall-apk-footprint-audit", "grandvisor-custom-debug-apk",
+                 "grandvisor-hevc-output-parameter-validation",
                  f"g0-encrypted-stage-{baseline}-{release['run_attempt']}"} == set(proof["reusedArtifacts"]),
                 "Baseline evidence incomplete")
         apk = root/"prior"/"app-debug.apk"
@@ -400,7 +400,7 @@ def verify(root, native):
             require(fingerprint(apk.read("lib/" + name)) == expected, "Reused Swappy bytes drifted")
     package, code = version(APK)
     old_package, old_code = version(prior)
-    require(certificates(APK) == certificates(prior) and package == old_package == "app.pitlane_custom"
+    require(certificates(APK) == certificates(prior) and package == old_package == "app.grandvisor_custom"
             and code > old_code and code == 100000 + 2 * int(os.environ["GITHUB_RUN_NUMBER"]),
             "Invalid signed upgrade")
     test_apk = Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")

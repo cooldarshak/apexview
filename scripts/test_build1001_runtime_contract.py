@@ -3,8 +3,8 @@ from pathlib import Path
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
-MAIN=ROOT/"app/src/main/java/app/pitlane"
-TEST=ROOT/"app/src/androidTest/java/app/pitlane"
+MAIN=ROOT/"app/src/main/java/app/grandvisor"
+TEST=ROOT/"app/src/androidTest/java/app/grandvisor"
 
 class Build1001RuntimeContract(unittest.TestCase):
     def test_cast_revokes_job_slot_before_inline_cancellation(self):
@@ -25,7 +25,7 @@ class Build1001RuntimeContract(unittest.TestCase):
         self.assertIn("replayIndexMark(index,0L,0L)",check)
         self.assertIn("replayIndexOffset(index,200L)",check)
         self.assertIn("MINIFIED_NATIVE_RUNTIME_OK",check)
-        self.assertIn("runner=app.pitlane.tiled.MinifiedNativeProofRunner",script)
+        self.assertIn("runner=app.grandvisor.tiled.MinifiedNativeProofRunner",script)
         self.assertIn("MINIFIED_NATIVE_RUNTIME_OK",script)
     def test_emulator_capability_scope_is_explicit(self):
         s=(TEST/"tiled/ClearEmulatorCodecProof.kt").read_text()

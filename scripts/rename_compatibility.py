@@ -12,5 +12,5 @@ def require_current_namespace(source):
                      for key in ("namespace", "applicationId"))
     if identities(old) != identities(current):
         raise ValueError("Historical APK/JNI namespace differs: run the full current-source build "
-                         "to establish the first Pitlane baseline; prior Rust/Swappy binaries "
+                         "to establish the first GrandVisor baseline; prior Rust/Swappy binaries "
                          "and historical harnesses cannot be reused across the rename")

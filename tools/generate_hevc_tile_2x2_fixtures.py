@@ -24,7 +24,7 @@ def main():
 
     output = Path(args.output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="pitlane-kvazaar-2x2-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="grandvisor-kvazaar-2x2-") as temporary:
         source_yuv = Path(temporary) / "source.yuv"
         source = output / "source_tiled_2x2.hevc"
         base.run([

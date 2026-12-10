@@ -5,7 +5,7 @@ from analyze_pitwall_runtime import app_session, summarize, nearest_rank_p95, ch
 
 class RuntimeLogTests(unittest.TestCase):
     def test_selects_only_requested_build_in_appended_capture(self):
-        log = "Pitlane 1.0.572 · phone\nold\nPitlane 1.0.573 · phone\nnew\n"
+        log = "GrandVisor 1.0.572 · phone\nold\nGrandVisor 1.0.573 · phone\nnew\n"
         self.assertIn("new", app_session(log, "1.0.573"))
         self.assertNotIn("old", app_session(log, "1.0.573"))
         with self.assertRaises(ValueError):
@@ -16,9 +16,9 @@ class RuntimeLogTests(unittest.TestCase):
 11-20 I PitwallFrames: role=player intervalMs=3000 frames=150 slow=75 frozen700ms=0
 11-20 E BufferQueueProducer: [SurfaceTexture-1] dequeueBuffer: waitForFreeSlotThenRelock: timeout
 11-20 E BUFFER_QUEUE_TIMEOUT repeats=3 last=BufferQueueProducer: [SurfaceTexture-1] dequeueBuffer: waitForFreeSlotThenRelock: timeout
-11-20 I PitlaneSingleDecoder: SINGLE_DECODER_SCENE sources=4 pacingLatched=251 pacingPresented=248
-11-20 I PitlaneSingleDecoder: ARCHIVE_VOD_PREPARED feeds=4 output=1920x2176
-11-20 I PitlaneSingleDecoder: F1_COMPOSITION_PLAYBACK stage=ACTIVE activeVideoDecoders=1
+11-20 I GrandVisorSingleDecoder: SINGLE_DECODER_SCENE sources=4 pacingLatched=251 pacingPresented=248
+11-20 I GrandVisorSingleDecoder: ARCHIVE_VOD_PREPARED feeds=4 output=1920x2176
+11-20 I GrandVisorSingleDecoder: F1_COMPOSITION_PLAYBACK stage=ACTIVE activeVideoDecoders=1
 """
         result = summarize(log)
         self.assertEqual(result["frames"], 250)

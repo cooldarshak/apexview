@@ -1,7 +1,7 @@
 import pathlib
 import unittest
 
-ROOT=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/pitlane"
+ROOT=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
 
 class PhoneFeedbackTests(unittest.TestCase):
     def test_renderer_status_stacked_and_apply_closes_viewer(self):

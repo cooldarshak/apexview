@@ -144,7 +144,7 @@ def plan(kind, layout="parallel", proof=True, tier="exhaustive"):
 def run_g0(row,dest,source,bundle,proof,index):
     # Retain signed upgrade proof, with clean packages for every logical shard.
     if index:
-        for pkg in ("app.pitlane_custom.test","app.pitlane_custom"):
+        for pkg in ("app.grandvisor_custom.test","app.grandvisor_custom"):
             rust.adb("shell","am","force-stop",pkg,check=False)
             if "package:" in rust.adb("shell","pm","path",pkg,check=False):
                 if rust.adb("uninstall",pkg,timeout=120)!="Success":

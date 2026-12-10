@@ -32,19 +32,22 @@ def main():
     root = args.fixture.resolve()
     jar = args.jar.resolve()
     if args.compile or args.compile_only:
-        src = REPO / "app/src/main/java/app/pitlane/tiled"
+        src = REPO / "app/src/main/java/app/grandvisor/tiled"
         tool = REPO / "tools/synthetic_memory"
-        # Pin the exact pre-bound production source. Rename only the object so
+        # Pin the exact pre-bound production source and historical path. Relocate
+        # the package and rename the object only after verifying its blob so
         # both implementations run in the same JVM on identical parsed SPS/PPS.
         previous = subprocess.check_output(["git", "-C", str(REPO), "show",
-            "73e2721e93f9c68d9dd3e957410258170b02d919:app/src/main/java/app/pitlane/tiled/HevcMixedArchiveAtlasPlan.kt"])
+            "73e2721e93f9c68d9dd3e957410258170b02d919:app/src/main/java/app/apexview/tiled/HevcMixedArchiveAtlasPlan.kt"])
         blob = hashlib.sha1(b"blob " + str(len(previous)).encode() + b"\x00" + previous).hexdigest()
         require(blob == "4a90eeecace1dbfcf225ae6bc3f3e2d0074f680b", "legacy planner blob mismatch")
         with tempfile.TemporaryDirectory(prefix="m75-legacy-") as tmp:
             legacy = pathlib.Path(tmp) / "LegacyMixedAtlasPlan.kt"
             source = previous.decode("utf-8")
             require(source.count("HevcMixedArchiveAtlasPlan") == 1, "unexpected legacy rename sites")
-            legacy.write_text(source.replace("HevcMixedArchiveAtlasPlan", "LegacyMixedAtlasPlan"))
+            require(source.startswith("package app.apexview.tiled\n"), "unexpected legacy package")
+            legacy.write_text(source.replace("package app.apexview.tiled\n", "package app.grandvisor.tiled\n", 1)
+                              .replace("HevcMixedArchiveAtlasPlan", "LegacyMixedAtlasPlan"))
             run(["kotlinc", *[src / (name + ".kt") for name in SOURCES], legacy,
                  tool / "M75HostDebugShim.kt", tool / "M75HostUnreachableNativeShim.kt",
                  tool / "M75JvmReferenceProbe.kt", "-include-runtime", "-d", jar])

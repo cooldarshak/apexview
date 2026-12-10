@@ -4,7 +4,7 @@ from analyze_pitwall_bufferqueues import analyze, at_ms
 
 class BufferQueueEvidenceTests(unittest.TestCase):
     def test_distinguishes_internal_codec_queue_from_texture_and_expanded_repeats(self):
-        log = """11-24 10:02:58.000 I PitlaneSingleDecoder: SCENE_CODEC_INPUT_DETACH renderer=TextureView surfaceId=12 inputEpoch=2
+        log = """11-24 10:02:58.000 I GrandVisorSingleDecoder: SCENE_CODEC_INPUT_DETACH renderer=TextureView surfaceId=12 inputEpoch=2
 11-24 10:02:59.000 E BufferQueueProducer: [MediaCodec.release](id:abc,api:3) dequeueBuffer: waitForFreeSlotThenRelock: timeout. dequeuedCount: 23, acquiredCount: 0, mDequeueTimeout: 0
 BUFFER_QUEUE_TIMEOUT repeats=11 last=11-24 10:02:59.500 E BufferQueueProducer: [MediaCodec.release](id:abc,api:3) dequeueBuffer: waitForFreeSlotThenRelock: timeout. dequeuedCount: 23, acquiredCount: 0, mDequeueTimeout: 0
 11-24 10:03:10.000 E BufferQueueProducer: [SurfaceTexture-4](id:def,api:3) dequeueBuffer: waitForFreeSlotThenRelock: timeout. dequeuedCount: 2, acquiredCount: 1, mDequeueTimeout: 0

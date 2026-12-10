@@ -7,7 +7,7 @@
     public java.lang.String getReceiverApplicationId();
 }
 
--keep class app.pitlane.R4UpgradeProof { *; }
+-keep class app.grandvisor.R4UpgradeProof { *; }
 -keep class androidx.tracing.Trace { *; }
--keep class app.pitlane.BuildConfig { *; }
--keep class app.pitlane.scene.SingleDecoderSceneTestActivity { *; }
+-keep class app.grandvisor.BuildConfig { *; }
+-keep class app.grandvisor.scene.SingleDecoderSceneTestActivity { *; }

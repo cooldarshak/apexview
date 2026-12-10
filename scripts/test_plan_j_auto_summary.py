@@ -33,12 +33,12 @@ class AutoSummaryTest(unittest.TestCase):
             with self.assertRaises(ValueError):audit(bad)
     def test_registry_inventory_matches_kotlin_profile_contract(self):
         root=Path(__file__).resolve().parents[1]
-        registry=(root/"app/src/main/java/app/pitlane/PlanJProfileRegistry.kt").read_text()
+        registry=(root/"app/src/main/java/app/grandvisor/PlanJProfileRegistry.kt").read_text()
         for profile in ("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06","J-TV-03","J-TV-05"):
             self.assertIn(f'Entry("{profile}"',registry)
-        schedule=(root/"app/src/main/java/app/pitlane/PlanJAutoSchedule.kt").read_text()
+        schedule=(root/"app/src/main/java/app/grandvisor/PlanJAutoSchedule.kt").read_text()
         self.assertIn("distinctBy{it.canonical}",schedule)
-        self.assertRegex((root/"app/src/main/java/app/pitlane/PlanJProfileRegistry.kt").read_text(),r"const val VERSION\s*=\s*1")
+        self.assertRegex((root/"app/src/main/java/app/grandvisor/PlanJProfileRegistry.kt").read_text(),r"const val VERSION\s*=\s*1")
     def test_duplicate_and_missing_stages_rejected(self):
         row=self.fixture();row["records"].insert(2,row["records"][1])
         with self.assertRaises(ValueError):audit(row)
@@ -54,7 +54,7 @@ class AutoSummaryTest(unittest.TestCase):
         row["saved"]=42
         self.assertEqual(audit(row)["failedOrSkipped"],7)
     def test_runtime_uses_production_controls_and_not_concurrent_windows(self):
-        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/pitlane"
+        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
         s=(root/"PlanJAutoBenchmark.kt").read_text()
         self.assertIn("app.seekTo(target)",s)
         self.assertIn("app.settings.applyPlanJSelection(PlanJSelection(profile.id))",s)
@@ -64,7 +64,7 @@ class AutoSummaryTest(unittest.TestCase):
         self.assertIn("SAVED_NOT_RANKED",s)
 
     def test_no_preseek_baseline_and_five_minute_capture(self):
-        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/pitlane"
+        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
         s=(root/"PlanJAutoBenchmark.kt").read_text()
         self.assertIn("PlanJAutoSchedule.seekCommitted(before,app.benchmarkSeekDispatch,app.benchmarkSeekPending",s)
         self.assertIn("committedSeek(target)\n            val owner",s)
@@ -172,7 +172,7 @@ class WorkloadRecoveryTest(DurableContinuationTest):
         self.assertIsNotNone(layout_difference(overlapping,overlapping.replace(":5.0:true",":1.0:true")))
         self.assertIsNotNone(layout_difference(self.layout,self.layout.replace(":P480:",":P540:")))
     def test_recovery_preserves_origin_and_fresh_checkpoint(self):
-        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/pitlane"
+        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
         src=(root/"PlanJAutoBenchmark.kt").read_text()
         self.assertIn("recoverManifests(context,actualIdentity)",src)
         self.assertIn("stageLogPresent(context,stage)",src)
@@ -212,7 +212,7 @@ class IndependentCollectionTest(WorkloadRecoveryTest):
         self.assertEqual(result["saved"],0)
         self.assertEqual(result["unrecorded"],48)
     def test_real_controller_prepares_before_releasing_and_persists_receipts(self):
-        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/pitlane"
+        root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
         src=(root/"PlanJAutoBenchmark.kt").read_text()
         prep=src.index("DiagnosticLogs.requestAutomatedWindow")
         seek=src.index("settle(PlanJAutoSchedule.ANCHOR_MS)",prep)

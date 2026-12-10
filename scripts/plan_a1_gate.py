@@ -22,13 +22,13 @@ BASELINE = {"jvm": 1766, "rust": 143, "host": 580}
 CONTROL_APK_SHA256 = "c313cfa68ed98d412f3d4badcabae00c299f69070343bcaf7c72322dfa22da4c"
 FIXTURE_LABELS = {"hevc", "tiles", "baked-ts", "control"}
 REQUIRED_JVM_CLASSES = {
-    "app.pitlane.SelectionPresentationTraceTest",
-    "app.pitlane.HudPresentationProbeTest",
-    "app.pitlane.PlanVTransportComparisonTest",
-    "app.pitlane.OriginRecoveryDataSourceTest",
-    "app.pitlane.tiled.ProgressiveReuseGateTest",
-    "app.pitlane.cast.CastSidecarMetadataLifecycleTest",
-    "app.pitlane.PlanVTransportSealedAttemptTest",
+    "app.grandvisor.SelectionPresentationTraceTest",
+    "app.grandvisor.HudPresentationProbeTest",
+    "app.grandvisor.PlanVTransportComparisonTest",
+    "app.grandvisor.OriginRecoveryDataSourceTest",
+    "app.grandvisor.tiled.ProgressiveReuseGateTest",
+    "app.grandvisor.cast.CastSidecarMetadataLifecycleTest",
+    "app.grandvisor.PlanVTransportSealedAttemptTest",
 }
 
 
@@ -181,7 +181,7 @@ def android_native_report(directory, text, started_ns):
     require({str(p.relative_to(directory)) for p in directory.rglob("libpitwall_g0.so")} ==
             {f"{abi}/libpitwall_g0.so" for abi in ABIS}, "Android Rust ABI inventory incomplete")
     result = {}
-    symbols = required_jni_symbols() | {"Java_app_pitlane_tiled_NativeProgressiveDownload_deliveryUnitOwned"}
+    symbols = required_jni_symbols() | {"Java_app_grandvisor_tiled_NativeProgressiveDownload_deliveryUnitOwned"}
     for abi in ABIS:
         path = directory / abi / "libpitwall_g0.so"
         data = read_fresh(path, started_ns)

@@ -30,11 +30,11 @@ def app_session(text, version):
     if version is None:
         return text
     # The diagnostic exporter appends a fresh capture with the next app version.
-    marker = re.compile(r"^Pitlane\s+(\d+(?:\.\d+)+)\s+", re.MULTILINE)
+    marker = re.compile(r"^GrandVisor\s+(\d+(?:\.\d+)+)\s+", re.MULTILINE)
     matches = list(marker.finditer(text))
     selected = [i for i, match in enumerate(matches) if match.group(1) == version]
     if not selected:
-        raise ValueError(f"no capture for Pitlane {version}")
+        raise ValueError(f"no capture for GrandVisor {version}")
     i = selected[-1]
     start = matches[i].start()
     end = matches[i + 1].start() if i + 1 < len(matches) else len(text)

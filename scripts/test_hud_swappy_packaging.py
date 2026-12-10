@@ -64,7 +64,7 @@ class HudSwappyPackagingTest(unittest.TestCase):
 
     def test_four_abis_and_wrong_architecture(self):
         machines={"arm64-v8a":183,"armeabi-v7a":40,"x86":3,"x86_64":62}
-        symbols=b"\0".join(b"Java_app_pitlane_HudSwappy_native"+s for s in (b"Open",b"Swap",b"Close"))+b"\0"
+        symbols=b"\0".join(b"Java_app_grandvisor_HudSwappy_native"+s for s in (b"Open",b"Swap",b"Close"))+b"\0"
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/"proof.apk"
             for wrong in (False,True):

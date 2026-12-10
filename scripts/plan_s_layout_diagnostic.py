@@ -18,7 +18,7 @@ SOURCE="4e28ab3ec1e9dc92fd15364a968019f44e824be9"
 RUN="47878275418"
 ORIGINAL="47870515345"
 ARTIFACT="pitwall-build-1126-physical-diagnostic-NOT-RELEASE"
-VIEWER="app/src/main/java/app/pitlane/Viewer.kt"
+VIEWER="app/src/main/java/app/grandvisor/Viewer.kt"
 SAFE={VIEWER,"scripts/plan_s_layout_diagnostic.py","scripts/test_plan_s_automatic_progressive.py",
       "scripts/test_architecture_g0_packaging_contract.py",c.WORKFLOW}
 ABIS=("armeabi-v7a","arm64-v8a","x86","x86_64")
@@ -89,7 +89,7 @@ def verify(root):
     require(libraries(APK)==p["nativeLibraries"],"native library bytes changed")
     require(certificates(APK)==certificates(prior),"persistent signing mismatch")
     a,old=version(prior);b,new=version(APK)
-    require(a==b=="app.pitlane_custom" and new>old and new==100000+2*int(os.environ["GITHUB_RUN_NUMBER"]),"not an installable upgrade")
+    require(a==b=="app.grandvisor_custom" and new>old and new==100000+2*int(os.environ["GITHUB_RUN_NUMBER"]),"not an installable upgrade")
     p.update(apkSha256=digest(APK),versionCode=new,nativeBytesIdentical=True,
              focusedKotlinTests="PASSED",fullReleaseGate="NOT_PASSED")
     c.dump(root/"provenance.json",p)

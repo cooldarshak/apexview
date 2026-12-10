@@ -2,7 +2,7 @@
 import pathlib
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/java/app/pitlane"
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/java/app/grandvisor"
 
 class RecoveryWiringTest(unittest.TestCase):
     def source(self, name):
