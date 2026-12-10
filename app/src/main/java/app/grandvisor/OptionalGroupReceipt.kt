@@ -10,6 +10,7 @@ internal class OptionalGroupReceipt {
     @Synchronized fun retire() { retired = true }
     @Synchronized fun seal() { sealed = true }
     @Synchronized fun isRetired(): Boolean = retired
+    @Synchronized fun isPromoted(): Boolean = promoted
     @Synchronized fun expectedRetired(outcome: String): Boolean =
         sealed && retired && !promoted && outcome in setOf("CANCELLED_CALL", "CANCELLED_TASK", "INTERRUPTED_IO")
 }

@@ -31,6 +31,28 @@ class ArchiveAheadFetchTest{
             assertEquals(0L, totals["DISCARDED_PRODUCED"])
         }finally{ahead.cancel();lane.shutdownNow()}
     }
+    @Test fun exactMandatoryDemandPromotesBeforeWaitingAndRetiresWithTruthfulReceipt(){
+        val lane=pool();val ahead=ArchiveAheadFetch<Lease>();val count=AtomicInteger()
+        val entered=CountDownLatch(1);val finish=CountDownLatch(1)
+        val receipt=java.util.concurrent.atomic.AtomicReference<app.grandvisor.OptionalGroupReceipt>()
+        try {
+            assertTrue(ahead.start(3,8,lane){owner ->
+                receipt.set(owner);entered.countDown();finish.await()
+                assertTrue(owner.isPromoted())
+                Lease(count)
+            })
+            assertTrue(entered.await(2,TimeUnit.SECONDS))
+            assertFalse(ahead.promoteExact(3,9))
+            assertFalse(receipt.get().isPromoted())
+            assertTrue(ahead.promoteExact(3,8))
+            assertTrue(receipt.get().isPromoted())
+            finish.countDown()
+            ahead.take(3,8,TimeUnit.SECONDS.toNanos(2))!!.close()
+            assertEquals(1L,ahead.lookupTotals()["PROMOTED"])
+            assertFalse(receipt.get().expectedRetired("INTERRUPTED_IO"))
+            assertEquals(1,count.get())
+        }finally{finish.countDown();ahead.cancel();lane.shutdownNow()}
+    }
     @Test fun cancellationRetiresLateProducerWithoutPublishing(){
         val lane=pool();val ahead=ArchiveAheadFetch<Lease>();val count=AtomicInteger()
         val entered=CountDownLatch(1);val finish=CountDownLatch(1)

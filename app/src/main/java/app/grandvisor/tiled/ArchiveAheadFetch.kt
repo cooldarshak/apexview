@@ -13,24 +13,26 @@ import java.util.concurrent.TimeoutException
  * consumer takes sole ownership. Cancellation never wipes a working producer. */
 internal class ArchiveAheadFetch<T:AutoCloseable>{
     private class Work<T>(val number:Int,val epoch:Long,val lane:ThreadPoolExecutor){
+        val receipt=app.grandvisor.OptionalGroupReceipt()
+        var promoted=false
         val ready=CompletableFuture<Unit>()
         var value:T?=null
         lateinit var task:FutureTask<Unit>
     }
     private var active:Work<T>?=null
-    private enum class Outcome { STARTED, BUSY, REJECTED, PRODUCED, NO_VALUE, FAILED, RETIRED, DISCARDED_PRODUCED, TRANSFERRED, NO_EXACT_TARGET }
+    private enum class Outcome { STARTED, BUSY, REJECTED, PRODUCED, NO_VALUE, FAILED, RETIRED, DISCARDED_PRODUCED, TRANSFERRED, NO_EXACT_TARGET, PROMOTED }
     private val outcomes = java.util.concurrent.atomic.AtomicLongArray(Outcome.entries.size)
     private fun count(outcome: Outcome) { outcomes.incrementAndGet(outcome.ordinal) }
     fun lookupTotals(): Map<String, Long> =
         Outcome.entries.associate { it.name to outcomes.get(it.ordinal) }
     @Synchronized fun hasWork():Boolean=active!=null
-    @Synchronized fun start(number:Int,epoch:Long,lane:ThreadPoolExecutor,produce:()->T?):Boolean{
+    @Synchronized fun start(number:Int,epoch:Long,lane:ThreadPoolExecutor,produce:(app.grandvisor.OptionalGroupReceipt)->T?):Boolean{
         if(active!=null){count(Outcome.BUSY);return false}
         val work=Work<T>(number,epoch,lane)
         work.task=FutureTask<Unit>({
             var owned:T?=null
             try{
-                owned=produce()
+                owned=produce(work.receipt)
                 count(if (owned == null) Outcome.NO_VALUE else Outcome.PRODUCED)
                 synchronized(this){
                     if(active===work&&!Thread.currentThread().isInterrupted){
@@ -49,7 +51,10 @@ internal class ArchiveAheadFetch<T:AutoCloseable>{
         },Unit)
         active=work
         try{lane.execute(work.task)}
-        catch(rejected:RejectedExecutionException){active=null;count(Outcome.REJECTED);work.ready.completeExceptionally(rejected);return false}
+        catch(rejected:RejectedExecutionException){
+            active=null;work.receipt.retire();work.receipt.seal()
+            count(Outcome.REJECTED);work.ready.completeExceptionally(rejected);return false
+        }
         count(Outcome.STARTED)
         return true
     }
@@ -58,6 +63,8 @@ internal class ArchiveAheadFetch<T:AutoCloseable>{
             if(active!==work)return
             active=null
             count(Outcome.RETIRED)
+            work.receipt.retire()
+            work.receipt.seal()
             val value=work.value
             work.value=null
             work.ready.completeExceptionally(ArchiveWarmupCancelledException())
@@ -71,8 +78,22 @@ internal class ArchiveAheadFetch<T:AutoCloseable>{
         old?.let(::retire)
     }
     fun cancel(){synchronized(this){active}?.let(::retire)}
-    fun take(number:Int,epoch:Long,remainingNs:Long):T?{
-        val work=synchronized(this){active?.takeIf{it.number==number&&it.epoch==epoch}}
+    private fun promote(work:Work<T>){
+        if(!work.promoted){
+            work.promoted=true
+            work.receipt.promote()
+            count(Outcome.PROMOTED)
+        }
+    }
+    @Synchronized fun promoteExact(number:Int,epoch:Long):Boolean {
+        val work=active?.takeIf{it.number==number&&it.epoch==epoch}?:return false
+        promote(work)
+        return true
+    }
+    fun take(number:Int,epoch:Long,remainingNs:Long,mandatory:Boolean=true):T?{
+        val work=synchronized(this){
+            active?.takeIf{it.number==number&&it.epoch==epoch}?.also{if(mandatory)promote(it)}
+        }
             ?:run { count(Outcome.NO_EXACT_TARGET); return null }
         try{
             if(remainingNs<=0)throw TimeoutException("Ahead-fetch deadline expired")
@@ -83,6 +104,7 @@ internal class ArchiveAheadFetch<T:AutoCloseable>{
         return synchronized(this){
             if(active!==work)null else{
                 active=null
+                work.receipt.seal()
                 work.value.also { value ->
                     work.value = null
                     if (value != null) count(Outcome.TRANSFERRED)

@@ -44,6 +44,10 @@
       "coding": "PARTIAL",
       "scope": "exact direct SurfaceHolder generation/period/seek first-frame receipt, callback and render timestamp distinct, no false pixel or motion qualification; actual physical marked frame and full end-to-end stage measurement pending"
     },
+    "A2-12": {
+      "coding": "PARTIAL",
+      "scope": "exact startup ahead group receipt promoted before mandatory join; new per-request role honors promotion; optional-only join no longer misclassified mandatory; bounded cancellation/drain and delayed 8-feed physical fixture still pending"
+    },
     "A2-16": {
       "coding": "PARTIAL",
       "scope": "pure Rust selection reducer, shared parity against actual Kotlin, generated stale events and opt-in live selection-only JNI observer; actual recorded device events, complete seek/audio/quality/cast effects still pending"

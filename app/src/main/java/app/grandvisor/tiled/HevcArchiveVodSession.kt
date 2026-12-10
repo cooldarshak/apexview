@@ -334,7 +334,7 @@ internal class HevcArchiveVodSession(
             !cache.canSpeculate(candidate,output))return
         synchronized(warmLock){
             if(closed||epoch!=productionEpoch||warmTask?.isDone==false||ahead.hasWork())return
-            if(ahead.start(candidate,epoch,warmer){
+            if(ahead.start(candidate,epoch,warmer){ receipt ->
                 val fresh=runCatching{NativeStitchingDeviceBudget.sample(context)}.getOrNull()
                     ?:return@start null
                 if(closed||productionEpoch!=epoch||warmLimit<=0||fresh.lowRam||
@@ -344,7 +344,7 @@ internal class HevcArchiveVodSession(
                     SpeculativeMemoryAdmission.limit(fresh))?:return@start null
                 val owner=Any()
                 try{
-                    StartupSources(fetch(candidate,System.nanoTime(),owner),owner,reservation)
+                    StartupSources(fetch(candidate,System.nanoTime(),owner,receipt=receipt),owner,reservation)
                 }catch(error:Throwable){
                     reservation.close()
                     throw error
@@ -1295,6 +1295,7 @@ internal class HevcArchiveVodSession(
             if (seek && closed) return
             checkOpen(); cache.contains(number)
         }
+        if(!seek && !cached)ahead.promoteExact(number,productionEpoch)
         synchronized(warmLock) {
             if (!cached && warmActiveNumber == number && warmTask?.isDone == false) {
                 // Playback is joining this single-flight producer, not speculative work anymore.
@@ -1362,7 +1363,8 @@ internal class HevcArchiveVodSession(
         try {
             val anchor = number
             ahead.cancelUnless(number,epoch)
-            val prefetched=ahead.take(number,epoch,ArchiveFetchDeadline.remainingNs(requestedAt,System.nanoTime()))
+            val prefetched=ahead.take(number,epoch,ArchiveFetchDeadline.remainingNs(requestedAt,System.nanoTime()),
+                mandatory=receipt==null||receipt.isPromoted())
             val fetched=if(prefetched!=null){
                 prefetched.use{it.transfer(sourceOwner)}.also{
                     android.util.Log.i("GrandVisorSingleDecoder",
@@ -1869,7 +1871,8 @@ internal class HevcArchiveVodSession(
         val fetchEpoch = productionEpoch
         // Classification is captured immediately before each new network open.
         // In-flight requests keep their original admission and are never duplicated.
-        fun speculativeOpen() = lane === prefetchFetchers && warmPromoted != (number to fetchEpoch)
+        fun speculativeOpen() = lane === prefetchFetchers && receipt?.isPromoted()!=true &&
+            warmPromoted != (number to fetchEpoch)
         val retained = mutableListOf<ByteArray>()
         val retainedProofs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)

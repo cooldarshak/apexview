@@ -20,6 +20,26 @@ class OptionalGroupReceiptTest {
         assertFalse(receipt.expectedRetired("PARTIAL"))
     }
 
+    @Test fun separateOptionalJoinDoesNotBecomeMandatory() {
+        val first=OptionalGroupReceipt()
+        val second=OptionalGroupReceipt()
+        val entered=CountDownLatch(1)
+        val joined=CountDownLatch(1)
+        val release=CountDownLatch(1)
+        val pool=Executors.newFixedThreadPool(2)
+        val registrations=java.util.concurrent.atomic.AtomicInteger()
+        val flight=ArchiveSegmentSingleFlight { if(registrations.incrementAndGet()==2)joined.countDown() }
+        try {
+            val producer=pool.submit { flight.run(1,first){entered.countDown();release.await()} }
+            assertTrue(entered.await(2,TimeUnit.SECONDS))
+            val consumer=pool.submit { flight.run(1,second){fail("must join exact group")} }
+            assertTrue(joined.await(2,TimeUnit.SECONDS))
+            assertFalse(first.isPromoted())
+            release.countDown()
+            producer.get(2,TimeUnit.SECONDS);consumer.get(2,TimeUnit.SECONDS)
+        }finally {release.countDown();pool.shutdownNow()}
+    }
+
     @Test fun foregroundJoinAfterRetirePreventsRetiredOptionalProof() {
         val receipt = OptionalGroupReceipt()
         val entered = CountDownLatch(1)

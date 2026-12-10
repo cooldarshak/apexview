@@ -38,7 +38,8 @@ internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Un
             if (closed) throw IOException("Archive session closed")
             val existing = flights[number]
             val current = existing ?: Flight(owner).also { flights[number] = it }
-            if (existing != null && existing.owner !== owner) existing.owner?.promote()
+            if (existing != null && existing.owner !== owner && (owner==null||owner.isPromoted()))
+                existing.owner?.promote()
             current.users++
             current to (existing == null)
         }
