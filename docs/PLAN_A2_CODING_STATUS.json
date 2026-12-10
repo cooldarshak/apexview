@@ -87,6 +87,10 @@
     "A2-24": {
       "coding": "IMPLEMENTED",
       "scope": "actual accepted mailbox submission gates dedup and media clock; deferrable leased pose pressure avoids fallback allocation; worker drain wakes with bounded fallback; structural epochs/revisions bypass; Android pixel cadence/CPU qualification pending"
+    },
+    "A2-26": {
+      "coding": "PARTIAL",
+      "scope": "existing retained immutable rows/floor-index/region path plus no unchanged Input allocation, bounded weather/clock formatting cache and observer-only changed-row scan; full Android compile and independent row/fine-renderer physical comparison pending"
     }
   },
   "unlistedItems": "NOT_STARTED",

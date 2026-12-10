@@ -1,6 +1,6 @@
 # Plan A2 — GrandVisor Rust-first architecture and remaining playback/resource gaps
 
-Date: 2026-12-09; branding updated 2026-12-10. Branch: `feature/architecture-g-rust-stitching`. Control evidence and source: Build 1166, version 1.0.2332, commit `12f1647cf0584c3697e6ca98040c2fc26d431e16`. This plan is **planning only**; all A2 implementation items start NOT STARTED. The separate owner-approved application rename is recorded in [identity migration](GRANDVISOR_RENAME_2026-12-10.md); do not confuse rebranding with a measured performance improvement.
+Date: 2026-12-09; branding updated 2026-12-10. Branch: `feature/architecture-g-rust-stitching`. Control evidence and source: Build 1166, version 1.0.2332, commit `12f1647cf0584c3697e6ca98040c2fc26d431e16`. This is the historical approved architecture baseline; implementation began on 2026-12-10 after the GrandVisor rename. See the [live coding ledger](PLAN_A2_CODING_STATUS.json) and [post-rename audit/control reconciliation](evidence/plan-a2-2026-12-09/post-rename-reconciliation.md) for current progress and evidence. The original checkpoint table is preserved; no unqualified candidate is promoted. The separate owner-approved application rename is recorded in [identity migration](GRANDVISOR_RENAME_2026-12-10.md); do not confuse rebranding with a measured performance improvement.
 
 ## 1. Executive decision
 

@@ -552,7 +552,8 @@ private val TOWER_WIND_DIRECTIONS = arrayOf("N", "NNE", "NE", "ENE", "E", "ESE",
 /** Compact session/track strip, like the header on the F1 timing screen. */
 internal fun towerSessionHeader(timing: SessionTiming, now: Long,
     nativeRequested: Boolean = false, sampledLap: Int? = null,
-    sampledWeather: WeatherReading? = null, sampledHeader: Boolean = false): TowerSessionHeaderData {
+    sampledWeather: WeatherReading? = null, sampledHeader: Boolean = false,
+    textCache:TowerHeaderTextCache?=null): TowerSessionHeaderData {
     val flag = timing.flags.at(now, nativeRequested)
     val trackLabel = flag.caption(now) ?: "Track clear"
     val trackColor = when {
@@ -562,11 +563,11 @@ internal fun towerSessionHeader(timing: SessionTiming, now: Long,
     }
     val currentLap = timing.currentLap ?: if (sampledHeader) sampledLap else timing.laps.values.maxOfOrNull { it.lapAt(now) ?: -1 }?.takeIf { it >= 0 }
     val counter = if (timing.isRace && currentLap != null) {
-        "L${currentLap}/${timing.totalLaps ?: "–"}"
+        textCache?.raceCounter(currentLap,timing.totalLaps) ?: "L${currentLap}/${timing.totalLaps ?: "–"}"
     } else {
         timing.clock.at(now)?.let { reading ->
             val seconds = (reading.remainingMs + 999) / 1000
-            val clock = "%02d:%02d".format(seconds / 60, seconds % 60)
+            val clock = textCache?.clock(seconds) ?: "%02d:%02d".format(seconds / 60, seconds % 60)
             val part = reading.part?.takeIf { timing.showsPushLaps }
                 ?.let { (if (timing.name.contains("Sprint", ignoreCase = true)) "SQ" else "Q") + it + " " }
                 .orEmpty()
@@ -574,6 +575,11 @@ internal fun towerSessionHeader(timing: SessionTiming, now: Long,
         }.orEmpty()
     }
     val weather = if (sampledHeader) sampledWeather else timing.weather.at(now)
+    return TowerSessionHeaderData(timing.name.uppercase(), trackLabel.uppercase(), trackColor,
+        counter,textCache?.weather(weather)?:formatTowerWeather(weather))
+}
+
+internal fun formatTowerWeather(weather:WeatherReading?):List<String> {
     val directions = TOWER_WIND_DIRECTIONS
     val windDirection = weather?.windDirectionDegrees?.let {
         directions[((it / 22.5 + 0.5).toInt()).mod(16)]
@@ -588,8 +594,7 @@ internal fun towerSessionHeader(timing: SessionTiming, now: Long,
         false -> "DRY"
         null -> "RAIN –"
     }
-    return TowerSessionHeaderData(timing.name.uppercase(), trackLabel.uppercase(), trackColor,
-        counter, listOf(wind, trackTemp, airTemp, humidity, pressure, rain))
+    return listOf(wind, trackTemp, airTemp, humidity, pressure, rain)
 }
 
 internal data class TowerSessionHeaderData(val name: String, val track: String,

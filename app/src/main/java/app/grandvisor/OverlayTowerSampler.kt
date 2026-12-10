@@ -16,6 +16,7 @@ internal class OverlayTowerSampler(
     private data class LapSnapshot(val source: DriverLaps, val index: Int, val row: Pair<String, CardState>)
     private val rowCache = HashMap<String, LapSnapshot>()
     private val timedLaps=TowerTimedLapHistory()
+    private val headerText=TowerHeaderTextCache()
     private val sectorNormalizer = TowerSectorNormalizer(nativeRequested)
     private val scratchSectors = HashMap<String, List<SectorCell?>>()
     private val lapEntries = timing.laps.entries.toList()
@@ -55,7 +56,9 @@ internal class OverlayTowerSampler(
         // A clock-only cache would freeze newly available gear/speed values.
         if (last != null && now == lastMs && lastSpeedSource === speedSource)
             return requireNotNull(last)
-        val started = System.nanoTime()
+        val sampled=probe?.wantsSample()==true
+        if(!sampled&&previousRowsByNumber.isNotEmpty())previousRowsByNumber.clear()
+        val started = if(sampled)System.nanoTime()else 0L
         val nativeIndices = nativeLookup?.sample(now, speedSource) == true
         scratchRows.clear()
         lapEntries.forEachIndexed { slot, (number, source) ->
@@ -117,7 +120,7 @@ internal class OverlayTowerSampler(
         }
         val header = towerSessionHeader(timing, now, nativeLookup != null,
             if (nativeIndices) nativeLookup!!.currentLap() else null,
-            if (nativeIndices) nativeLookup!!.weather() else null, nativeIndices)
+            if (nativeIndices) nativeLookup!!.weather() else null, nativeIndices,headerText)
         // Scratch storage never escapes. Publish only the components that
         // actually changed; reuse previous immutable maps and rows otherwise.
         val previousSample = last
@@ -142,13 +145,13 @@ internal class OverlayTowerSampler(
             publishedSpeeds === previousSample.speeds && publishedSectors === previousSample.normalizedSectors) {
             lastMs = now
             lastSpeedSource = speedSource
-            probe?.record(System.nanoTime() - started, rows.size, 0, mediaTimeMs=now)
+            if(sampled)probe?.record(System.nanoTime() - started, rows.size, 0, mediaTimeMs=now)
             return previousSample
         }
         val candidate = TowerSample(publishedRows, publishedHeader, publishedTyres, publishedSpeeds, publishedSectors)
         val previous = last
         // Each component already retained its previous instance on exact visual equality.
-        val changedRows = if (probe == null) 0 else {
+        val changedRows = if (!sampled) 0 else {
             previousRowsByNumber.clear()
             previous?.rows?.forEach { (number, state) -> previousRowsByNumber[number] = state }
             rows.count { (number, state) ->
@@ -161,7 +164,7 @@ internal class OverlayTowerSampler(
         last = candidate
         lastMs = now
         lastSpeedSource = speedSource
-        probe?.record(System.nanoTime() - started, rows.size, changedRows, mediaTimeMs=now)
+        if(sampled)probe?.record(System.nanoTime() - started, rows.size, changedRows, mediaTimeMs=now)
         return candidate
     }
 }

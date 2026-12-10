@@ -5,6 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TowerRowTextTest {
+    @Test fun unchangedVisibleCopyRetainsExactPreparedTextAndChangedFieldsRebuild() {
+        val cache=TowerVisibleTextCache()
+        val state=CardState(1,listOf(null,null,null),listOf(null,null,null),100L,null,null,false)
+        cache.beginFrame()
+        val first=cache.prepare("1","VER",state,201,7,Settings.KMH,null)
+        org.junit.Assert.assertSame(first,cache.prepare("1","VER",state.copy(),201,7,Settings.KMH,null))
+        val changed=state.copy(positionChange=2)
+        org.junit.Assert.assertNotSame(first,cache.prepare("1","VER",changed,201,7,Settings.KMH,null))
+        cache.endFrame()
+    }
+
     @Test fun visiblePreparationReusesOnlyEqualTextAndEvictsOffscreenRows() {
         val cache = TowerVisibleTextCache(maxRows = 2)
         val state = CardState(1, listOf(null, null, null), listOf(null, null, null),

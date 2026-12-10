@@ -265,13 +265,24 @@ internal class TowerVisibleTextCache(private val maxRows: Int = 32, private val 
     fun prepare(number: String, name: String, state: CardState, kmh: Int?, gear: Int?,
         speedUnit: String, normalized: List<SectorCell?>?): TowerRowText {
         visible.add(number)
-        val input = Input(name, state.position, state.positionChange.takeIf{showPitInLast}, state.retired, state.stopped, state.inPit,
-            state.lastLap?.time, state.bestLap?.time, state.ahead, state.toLeader, kmh, gear,
-            speedUnit, normalized, if (normalized == null) state.sectors else null,
-            if (normalized == null) state.lapSectors else null)
         val previous = rows[number]
         val old = previous?.input
-        if (old == input) return checkNotNull(previous).text
+        val positionChange=state.positionChange.takeIf{showPitInLast}
+        val current=if(normalized==null)state.sectors else null
+        val previousSectors=if(normalized==null)state.lapSectors else null
+        // The common unchanged-row path allocates no new Input/Prepared or
+        // formatted strings; compare the exact existing visual dependencies.
+        if(old!=null && old.name==name && old.position==state.position &&
+            old.positionChange==positionChange && old.retired==state.retired &&
+            old.stopped==state.stopped && old.inPit==state.inPit &&
+            old.lastLap==state.lastLap?.time && old.bestLap==state.bestLap?.time &&
+            old.ahead==state.ahead && old.leader==state.toLeader && old.kmh==kmh &&
+            old.gear==gear && old.speedUnit==speedUnit && old.normalized==normalized &&
+            old.current==current && old.previous==previousSectors)
+            return checkNotNull(previous).text
+        val input = Input(name,state.position,positionChange,state.retired,state.stopped,state.inPit,
+            state.lastLap?.time,state.bestLap?.time,state.ahead,state.toLeader,kmh,gear,
+            speedUnit,normalized,current,previousSectors)
         val text = if (previous == null || old == null) {
             TowerRowText.prepare(name, state, kmh, gear, speedUnit, normalized, showPitInLast)
         } else {
