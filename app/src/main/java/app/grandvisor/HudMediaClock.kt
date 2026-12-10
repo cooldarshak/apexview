@@ -83,6 +83,11 @@ internal fun hudMediaSampleDue(frameNs:Long,priorNs:Long,motionRequired:Boolean,
     epochChanged || if(motionRequired) isOverlayDrawFrameDue(frameNs,priorNs)
     else isOverlayDrawFrameDue(frameNs,priorNs,MAP_RENDER_INTERVAL_MS*1_000_000L)
 
+internal fun hudMetadataDue(eventDriven:Boolean,motionRequired:Boolean,discontinuity:Boolean,
+                            frame:Long,previous:Long,changed:Boolean,stationary:Int):Boolean =
+    eventDriven||!motionRequired||discontinuity||previous==Long.MIN_VALUE||
+        frame-previous>=MAP_RENDER_INTERVAL_MS*1_000_000L||(!changed&&stationary==0)
+
 @Composable
 internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtlasExperiment.coordinated,
                                    motionRequired:Boolean=true):HudMediaClock? {
@@ -135,9 +140,9 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
                 val old=clock.current
                 val changed=now!=old||changedEpoch
                 val discontinuity=changedEpoch||now<old||kotlin.math.abs(now-old)>1_000L
-                val metadataDue = !motionRequired || discontinuity || metaFrame == Long.MIN_VALUE ||
-                    frame - metaFrame >= MAP_RENDER_INTERVAL_MS * 1_000_000L ||
-                    (!changed && stationary == 0)
+                // A paused media event may be the only sample after a tiny
+                // seek. Do not leave tower/badge metadata at the old time.
+                val metadataDue = hudMetadataDue(eventDriven,motionRequired,discontinuity,frame,metaFrame,changed,stationary)
                 // A stationary clock still samples for seek/resume, but
                 // does not allocate a mutable Compose snapshot if all its
                 // published fields are already current.

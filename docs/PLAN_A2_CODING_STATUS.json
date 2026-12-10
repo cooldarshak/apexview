@@ -45,8 +45,8 @@
       "scope": "add, switch, remove and batch share same selection intent token and native shadow events, stale tile menu rejected before PLAY, stop cancels pending separately from installed; actual moving-picture parity and unified handoff transaction still pending"
     },
     "A2-10": {
-      "coding": "PARTIAL",
-      "scope": "direct SurfaceHolder generation/period/seek receipt plus exact ordinary prepare dispatch/return and codec callback separate clocks including pre-tap warmed case; composed moving EGL metadata trace separate, physical marked scanout/gap and complete stage qualification pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Request/stage/ordinary prepare/codec and exact SurfaceHolder period/seek receipt; composed EGL metadata and direct codec callback separate, physical picture/gap unknown without witness; actual trace/owner tests passed, physical marked display measurement pending"
     },
     "A2-11": {
       "coding": "IMPLEMENTED",
@@ -106,7 +106,7 @@
     },
     "A2-25": {
       "coding": "PARTIAL",
-      "scope": "paused local exact leader clock event-demand sampling, conflated timeline/seek/ready wake, no repeated player read from independent motion; remote/uncertain fallback preserved; actual paused/seek/map/tower route proof pending"
+      "scope": "Paused exact local player event-demand sampling, shared immutable motion/metadata clock, no repeated clock read by independent motion; small paused seek always publishes metadata despite interval gating, hidden/no map motion demand preserved; latest regression execution pending; physical route qualification separate"
     },
     "A2-26": {
       "coding": "PARTIAL",

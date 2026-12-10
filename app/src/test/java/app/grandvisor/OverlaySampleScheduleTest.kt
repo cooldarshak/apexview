@@ -15,6 +15,11 @@ class OverlaySampleScheduleTest {
         assertFalse(demand.consume())
     }
 
+    @Test fun pausedSmallSeekAlwaysPublishesMetadataWithoutNextAnimationTick() {
+        assertTrue(hudMetadataDue(true,true,false,16_000_000L,0L,true,0))
+        assertFalse(hudMetadataDue(false,true,false,16_000_000L,0L,true,0))
+        assertTrue(hudMetadataDue(false,false,false,16_000_000L,0L,true,0))
+    }
     @Test fun avoidsRedrawingTextAtEveryDisplayRefresh() {
         assertTrue(isOverlaySampleDue(1_000, Long.MIN_VALUE))
         assertFalse(isOverlaySampleDue(1_008, 1_000))
