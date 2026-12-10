@@ -3670,19 +3670,32 @@ class AppState(
     }
 
     fun signOut() {
+        // Revoke the old account before any potentially failing player/Cast
+        // retirement. An obsolete login or PLAY callback cannot republish it.
         loginEpoch.invalidate()
         auth = AuthState.SIGNED_OUT
-        invalidateCatalogue(clearPublished=true)
-        stopAll()
-        PlanRMediaTransport.authorizationChanged()
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) { PlanRMediaTransport.refreshScope() }
-        TokenStore.clear(context)
-        LoginCookie.clear()
-        api = F1TvApi(userAgent, chromeMajor)
-        busy = runningTasks > 0
-        tier = ""
-        backStack.clear()
-        backStack.add(Screen.Home)
+        val cleanup=app.grandvisor.tiled.ArchiveRetirementSteps()
+        cleanup.run { invalidatePlayOffers() }
+        cleanup.run { playbackWork.cancelOffer() }
+        cleanup.run { invalidateCatalogue(clearPublished=true) }
+        cleanup.run { cancelPickerWarmup() }
+        cleanup.run { PlanRMediaTransport.authorizationChanged() }
+        cleanup.run { TokenStore.clear(context) }
+        cleanup.run { LoginCookie.clear() }
+        cleanup.run { api = F1TvApi(userAgent, chromeMajor) }
+        cleanup.run { scope.launch(kotlinx.coroutines.Dispatchers.IO) { PlanRMediaTransport.refreshScope() } }
+        cleanup.run { stopAll() }
+        cleanup.run {
+            busy = runningTasks > 0
+            tier = ""
+            backStack.clear()
+            backStack.add(Screen.Home)
+        }
+        // Never hide an unconfirmed sign-out/retirement or its original error.
+        try { cleanup.finish() } catch(failure:Throwable) {
+            message="Sign-out cleanup could not be fully confirmed. Restart the app and check sign-in status."
+            throw failure
+        }
     }
 
     fun choosePlatform(value: String) {
@@ -3744,6 +3757,13 @@ class AppState(
         if(clearPublished){
             weekends.clear();liveNow.clear();weekendContent.clear()
             collections.clear();archive=null;homePage=null;lastYearRaces.clear();homeError=null
+            pastWeekends.clear();classicVideos.clear();channelsByContent.clear();picker=null
+            // An already installed scene retains its own timing reference until
+            // retirement. Future picker offers must use current-account metadata.
+            val installedContent=tiles.map{it.contentId}.toSet()
+            sessionRefs.keys.retainAll(installedContent)
+            notSessions.retainAll(installedContent)
+            catalogStartTimes.keys.retainAll(installedContent)
         }
         catalogueFlights.invalidate()
         retiredHome?.cancel()
@@ -4116,12 +4136,10 @@ class AppState(
         calendarSeason = year
         when {
             year == season -> Unit
-            year >= FIRST_WEEKEND_SEASON && year !in pastWeekends -> scope.launch {
-                runCatching { api.calendar(year) }.onSuccess { pastWeekends[year] = it }
-            }
-            year < FIRST_WEEKEND_SEASON && year !in classicVideos -> scope.launch {
-                runCatching { api.seasonVideos(year) }.onSuccess { classicVideos[year] = it }
-            }
+            year >= FIRST_WEEKEND_SEASON && year !in pastWeekends ->
+                loadCataloguePage("calendar:$year",{it.calendar(year)}){pastWeekends[year]=it}
+            year < FIRST_WEEKEND_SEASON && year !in classicVideos ->
+                loadCataloguePage("classic:$year",{it.seasonVideos(year)}){classicVideos[year]=it}
         }
     }
 
@@ -4229,16 +4247,23 @@ class AppState(
     }
 
     /** A session's feeds, fetched once. */
-    private suspend fun channelsOf(contentId: Long): List<Channel> = channelsByContent[contentId] ?: run {
-        val video = api.contentVideo(contentId)
+    private suspend fun channelsOf(contentId: Long): List<Channel> {
+        if(!catalogueAccepting())throw kotlinx.coroutines.CancellationException("Channel catalogue superseded")
+        channelsByContent[contentId]?.let{return it}
+        val owner=api
+        val generation=catalogueGeneration
+        val video=owner.contentVideo(contentId)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if(!catalogueCurrent(generation,owner))
+            throw kotlinx.coroutines.CancellationException("Channel catalogue superseded")
         video.session?.let { ref ->
             val catalogStart = catalogStartTimes[contentId]
             sessionRefs[contentId] = if (ref.sessionStartUtcMs == null && catalogStart != null) {
                 ref.copy(sessionStartUtcMs = catalogStart)
             } else ref
         }
-        if (!video.isSession) notSessions += contentId
-        video.channels.ifEmpty { listOf(Channel("Main feed", null, isDefault = true)) }
+        if (!video.isSession) notSessions += contentId else notSessions -= contentId
+        return video.channels.ifEmpty { listOf(Channel("Main feed", null, isDefault = true)) }
             .also { channelsByContent[contentId] = it }
     }
 
