@@ -2570,7 +2570,7 @@ class AppState(
         }
         job.invokeOnCompletion {
             selectionTransitions.cancel(token)
-            main.post {
+            scope.launch {
                 if(deferredModeRestoreToken==token){deferredModeRestoreToken=null;deferredModeForTileTest=false}
             }
         }
