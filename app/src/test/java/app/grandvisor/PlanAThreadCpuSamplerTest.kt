@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanAThreadCpuSamplerTest {
+    @Test fun knownHudThreadRolesFitKernelNameAndNeverExportArbitraryNames() {
+        val source=PlanAThreadCpuSampler
+        for(role in listOf("map","tower","combined","arbitrary-account-name"))
+            for(raw in listOf(false,true))assertTrue(source.hudThreadName(role,raw).length<=15)
+        assertEquals(PlanAThreadCpuSampler.Role.HUD_GL_MAP,source.roleFor(source.hudThreadName("map",false)))
+        assertEquals(PlanAThreadCpuSampler.Role.HUD_RAW_TOWER,source.roleFor(source.hudThreadName("tower",true)))
+        assertEquals(PlanAThreadCpuSampler.Role.OTHER,source.roleFor("arbitrary-private-name"))
+        val before=PlanAThreadCpuSampler.Snapshot(mapOf(1 to PlanAThreadCpuSampler.ThreadSample(1,2,10,5,PlanAThreadCpuSampler.Role.HUD_GL_MAP)),1,0,0)
+        val after=PlanAThreadCpuSampler.Snapshot(mapOf(1 to PlanAThreadCpuSampler.ThreadSample(1,2,40,8,PlanAThreadCpuSampler.Role.HUD_GL_MAP)),1,0,0)
+        val row=source.compare(before,after,"NO_FOREGROUND_TRANSITION_OBSERVED")
+        val role=row.getJSONArray("roleTotalsMatchedOnly").getJSONObject(0)
+        assertEquals("HUD_GL_MAP",role.getString("role"))
+        assertEquals(30L,role.getLong("cpuNs"))
+        assertEquals("UNKNOWN",row.getString("gpu"))
+    }
+
     @Test fun statParserHandlesSpacesAndParentheses(){
         val fields=(3..22).map { if(it==22) "1234" else "0" }.joinToString(" ")
         assertEquals(1234L,PlanAThreadCpuSampler.startTicks("9 (name ) with spaces) $fields"))

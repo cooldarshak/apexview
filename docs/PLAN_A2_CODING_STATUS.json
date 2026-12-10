@@ -80,6 +80,10 @@
       "coding": "IMPLEMENTED",
       "scope": "remove per-read JNI scratch allocation and intermediate copy; exact native body borrow/transactional cursor; Rust unit and real locked JNI H1/H2/H3 4 MiB fixture pass; Android four-ABI and device performance qualification pending"
     },
+    "A2-22": {
+      "coding": "PARTIAL",
+      "scope": "name-allowlisted matched CPU role attribution and late HUD worker priority, gate inactive sample/clock/counter work including GL/native; observer A/A, actual Perfetto/simpleperf and physical role attribution pending"
+    },
     "A2-24": {
       "coding": "IMPLEMENTED",
       "scope": "actual accepted mailbox submission gates dedup and media clock; deferrable leased pose pressure avoids fallback allocation; worker drain wakes with bounded fallback; structural epochs/revisions bypass; Android pixel cadence/CPU qualification pending"

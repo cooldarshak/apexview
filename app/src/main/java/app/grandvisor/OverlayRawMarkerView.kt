@@ -192,7 +192,7 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
     private val attach:(SurfaceControlViewHost.SurfacePackage)->Unit,
     private val forwardTouch:(android.view.MotionEvent)->Unit,
     private val ready:()->Unit,private val first:()->Unit,private val failed:()->Unit) {
-    private val thread=HandlerThread("PitwallRawHud-$role").apply{start()}
+    private val thread=HandlerThread(PlanAThreadCpuSampler.hudThreadName(role,true)).apply{start()}
     private val handler=Handler(thread.looper)
     private val main=Handler(Looper.getMainLooper())
     private val closing=AtomicBoolean(false)

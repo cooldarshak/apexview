@@ -24,6 +24,7 @@ internal class OverlayWorkHint(context: Context, requested:Boolean?=null) : Auto
     }, { failure ->
         Log.w("PitwallOverlayPerf", "OVERLAY_ADPF_DISABLED " + failure.javaClass.simpleName)
     })
+    val requested get()=enabled
     val active get() = controller.active
     fun report(workNs: Long) = controller.report(workNs)
     override fun close() = controller.close()

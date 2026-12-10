@@ -411,7 +411,8 @@ internal class OverlayFrameTicker(private val view: View,
                         // An identical queued frame may have been retired with the old owner.
                         submissions.invalidate()
                     }
-                    val start = System.nanoTime()
+                    val sampled=probe.wantsSample()
+                    val start = if(sampled)System.nanoTime()else 0L
                     val builder = if (leasedPoses) current.leasedBuild else null
                     val frame = if (builder == null) current.build(now, view.width, view.height)
                         else builder(poseSlots ?: OverlayPoseSlots().also { poseSlots = it }, now, view.width, view.height)
@@ -428,10 +429,11 @@ internal class OverlayFrameTicker(private val view: View,
                             return
                         }
                         val changed = submissions.needsSubmission(frame)
+                        val mediaTime=if(changed&&(recording||sampled))current.mediaTime(now)else null
                         if (changed) {
                             validate(frame)
                             val stamped=if(recording)
-                                frame.copy(stamp=HudFrameStamp(++frameSequence,now,revision,current.mediaTime(now))) else frame
+                                frame.copy(stamp=HudFrameStamp(++frameSequence,now,revision,mediaTime)) else frame
                             if(!submissions.submitIfAccepted(frame){present(stamped)}) {
                                 // No false dedup acceptance or clock progress.
                                 // Structural readiness still bypasses motion admission.
@@ -441,7 +443,7 @@ internal class OverlayFrameTicker(private val view: View,
                             }
                         }
                         motionDeferred=false
-                        probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0, mediaTimeMs=if(changed)current.mediaTime(now)else null)
+                        if(sampled)probe.record(System.nanoTime() - start, frame.sprites.size, if (changed) 1 else 0, mediaTimeMs=mediaTime)
                         lastTime = now;lastRevision=revision;lastEpoch=epoch; lastFrameNs = frameTimeNanos; dirty = false
                     } finally { OverlaySpriteTopology.release(frame.sprites) }
                 }
@@ -544,12 +546,14 @@ internal class OverlayNativeMarkerView(context: Context, private val role: Strin
     }
     override fun onDraw(canvas: AndroidCanvas) {
         val current = frame ?: return
-        val start = System.nanoTime()
-        val before = retained?.recordings ?: 0L
+        val sampled=probe.wantsSample()
+        val start = if(sampled)System.nanoTime()else 0L
+        val before = if(sampled)retained?.recordings?:0L else 0L
         try {
             for (sprite in current.sprites) sprite.draw(canvas, retained)
             if(!drew && current.sprites.isNotEmpty()){drew=true;firstDraw(canvas.isHardwareAccelerated)}
-            probe.record(System.nanoTime() - start, current.sprites.size, ((retained?.recordings ?: 0L) - before).toInt(), mediaTimeMs=current.stamp?.mediaTimeMs)
+            if(sampled)probe.record(System.nanoTime() - start, current.sprites.size,
+                ((retained?.recordings ?: 0L) - before).toInt(), mediaTimeMs=current.stamp?.mediaTimeMs)
         } catch (error: Exception) {
             Log.w("PitwallOverlayPerf", "OVERLAY_NATIVE_FAILED " + error.javaClass.simpleName)
             ticker.detach()
@@ -719,7 +723,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val hint = OverlayWorkHint(context,hintRequested)
     private val thread:HandlerThread = run {
         HudWorkerAdmission.acquire()
-        try { surfaceOwnerThread ?: HandlerThread("PitwallOverlayGL").apply { start() } }
+        try { surfaceOwnerThread ?: HandlerThread(PlanAThreadCpuSampler.hudThreadName(role,false)).apply { start() } }
         catch(error:RuntimeException){HudWorkerAdmission.release();throw error}
     }
     private val handler = Handler(thread.looper)
@@ -826,25 +830,30 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                         reportedRevision = -1L
                     }
                     val frame=retained.frame
-                    val start = System.nanoTime()
+                    val sampleTotal=probe.wantsSample()
+                    val sampleSubmit=submitProbe.wantsSample()
+                    val sampleSwap=swapProbe.wantsSample()
+                    val measureWork=sampleSubmit||hint.requested
+                    val start = if(sampleTotal)System.nanoTime()else 0L
                     val revision=proofRevision.get()
                     val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity,
                         presentationEligible=surfaceOwnerThread!=null,recording=recording).also { gl = it }
-                    val before = renderer.uploads
-                    val geometryBefore = renderer.geometryUploadBytes
-                    val runsBefore = renderer.textureRunBuilds
-                    val incrementalBefore=renderer.incrementalUploads
-                    val renderStarted = System.nanoTime()
+                    val countUploads=recording||sampleTotal||sampleSubmit
+                    val before = if(countUploads)renderer.uploads else 0L
+                    val geometryBefore = if(recording)renderer.geometryUploadBytes else 0L
+                    val runsBefore = if(recording)renderer.textureRunBuilds else 0L
+                    val incrementalBefore=if(recording)renderer.incrementalUploads else 0L
+                    val renderStarted = if(measureWork)System.nanoTime()else 0L
                     val tracing = android.os.Trace.isEnabled()
                     if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.submit")
                     try { renderer.draw(frame, swap = false, retained=retained) } finally {
                         if (tracing) android.os.Trace.endSection()
                     }
-                    val work = System.nanoTime() - renderStarted
-                    hint.report(work)
-                    val uploads = (renderer.uploads - before).toInt()
-                    submitProbe.record(work, frame.sprites.size, uploads)
-                    val swapStarted = System.nanoTime()
+                    val work = if(measureWork)System.nanoTime()-renderStarted else 0L
+                    if(hint.requested)hint.report(work)
+                    val uploads = if(countUploads)(renderer.uploads - before).toInt()else 0
+                    if(sampleSubmit)submitProbe.record(work, frame.sprites.size, uploads)
+                    val swapStarted = if(sampleSwap)System.nanoTime()else 0L
                     if (tracing) android.os.Trace.beginSection("PitwallOverlayGL.$role.swap")
                     try {
                         if (pending != null && !generation.isCurrent(pending.generation)) return@use
@@ -901,9 +910,10 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                         handler.removeCallbacks(pollPresentation)
                         handler.postDelayed(pollPresentation,48L)
                     }
-                    swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
-                        overwritten.getAndSet(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), mediaTimeMs=frame.stamp?.mediaTimeMs)
-                    probe.record(System.nanoTime() - start, frame.sprites.size, uploads)
+                    val dropped=overwritten.getAndSet(0)
+                    if(sampleSwap)swapProbe.record(System.nanoTime() - swapStarted, frame.sprites.size,
+                        dropped.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), mediaTimeMs=frame.stamp?.mediaTimeMs)
+                    if(sampleTotal)probe.record(System.nanoTime() - start, frame.sprites.size, uploads)
                 } }
             } catch (error: Exception) {
                 if(error is HudEglInitializationRetirementFailure) initializationRetirementFailed=true
