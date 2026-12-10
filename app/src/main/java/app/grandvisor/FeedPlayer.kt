@@ -671,9 +671,10 @@ class FeedPlayer(
     /** Exact selected programme/CC owner at action or system-sample
      * boundaries. Never log raw group IDs, URIs or DRM metadata. */
     internal fun planSProgrammeEvidence(expectedLabel: String?, muted: Boolean, captionsRequested: Boolean): org.json.JSONObject {
-        if (isDescriptorOnly) return org.json.JSONObject().put("expectedProgramme", expectedLabel ?: org.json.JSONObject.NULL)
+        val player = playerOrNull?.takeUnless { memoryOwnerRetired }
+        if (player == null) return org.json.JSONObject().put("expectedProgramme", expectedLabel ?: org.json.JSONObject.NULL)
             .put("audioVerdict", "UNVERIFIED").put("captionVerdict", "UNVERIFIED")
-            .put("verdict", "UNVERIFIED").put("scope", "DESCRIPTOR_ONLY")
+            .put("verdict", "UNVERIFIED").put("scope", if (memoryOwnerRetired) "RETIRED" else "DESCRIPTOR_ONLY")
         val tracks = player.currentTracks.groups
         val audio = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
         val captions = tracks.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -717,7 +718,8 @@ class FeedPlayer(
     }
 
     internal fun compositionPlaybackEvidence(): String {
-        if (isDescriptorOnly) return "decoder=none player=UNKNOWN scope=DESCRIPTOR_ONLY"
+        val player = playerOrNull?.takeUnless { memoryOwnerRetired }
+        if (player == null) return "decoder=UNKNOWN player=UNKNOWN scope=${if (memoryOwnerRetired) "RETIRED" else "DESCRIPTOR_ONLY"}"
         val counters = player.videoDecoderCounters
         counters?.ensureUpdated()
         val format = player.videoFormat
@@ -731,7 +733,7 @@ class FeedPlayer(
     }
 
     internal val renderedVideoFrames: Int get() {
-        val counters = player.videoDecoderCounters ?: return 0
+        val counters = playerOrNull?.takeUnless { memoryOwnerRetired }?.videoDecoderCounters ?: return 0
         counters.ensureUpdated()
         return counters.renderedOutputBufferCount
     }
@@ -1640,7 +1642,8 @@ class FeedPlayer(
     // READY alone is not proof of an active media clock. A source with no
     // selected output can repeatedly seek an empty sample queue.
     internal val participatesInClockSync: Boolean get() =
-        !parkedForArchive && !remotePlaybackSuspended && player.mediaItemCount > 0 &&
+        !memoryOwnerRetired && !parkedForArchive && !remotePlaybackSuspended &&
+            (playerOrNull?.mediaItemCount ?: 0) > 0 &&
             (videoOn || audioTrackEnabled || player.currentTracks.groups.any { group ->
                 group.type == C.TRACK_TYPE_TEXT &&
                     (0 until group.mediaTrackGroup.length).any { group.isTrackSelected(it) }
@@ -2552,14 +2555,17 @@ class FeedPlayer(
      * The wall-clock time (epoch ms) of the frame on screen, when the stream carries one
      * (DASH availabilityStartTime or HLS program date time). Null otherwise.
      */
-    fun wallClockMs(): Long? = windowStartMs()?.let { it + player.currentPosition }
+    fun wallClockMs(): Long? {
+        val player = playerOrNull?.takeUnless { memoryOwnerRetired } ?: return null
+        return windowStartMs()?.let { it + player.currentPosition }
+    }
 
     /** The wall-clock time (epoch ms) of position zero, when the stream carries a clock. */
     // Media3 publishes a placeholder timeline synchronously from setMediaItem
     // during construction. Use a method-local Window: no later-initialized
     // instance fields may be accessed from that callback.
     fun windowStartMs(): Long? {
-        if (isDescriptorOnly) return null
+        val player = playerOrNull?.takeUnless { memoryOwnerRetired } ?: return null
         archiveVodSession?.let { return it.archiveStartTimeMs }
         val timeline = player.currentTimeline
         val index = player.currentMediaItemIndex
@@ -2571,7 +2577,8 @@ class FeedPlayer(
 
     /** Rebuilds the diagnostics line. Called on player events and once a second by the tile. */
     fun refresh() {
-        if (offlineHudProof || isDescriptorOnly) return
+        if (offlineHudProof || memoryOwnerRetired) return
+        val player = playerOrNull ?: return
         checkDirectPresentation()
         val dropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
         if (dropped >= lastDropped) dropsPerSecond = dropped - lastDropped

@@ -38,11 +38,25 @@ class DeferredFeedPlayerTest {
         val feed=descriptor()
         try {
             feed.logPlaybackSample()
+            assertUnmaterializedDiagnostics(feed, "DESCRIPTOR_ONLY")
             assertTrue(feed.isDescriptorOnly)
             assertNull(feed.playerOrNull)
         }finally{feed.release()}
         feed.logPlaybackSample()
+        assertUnmaterializedDiagnostics(feed, "RETIRED")
         assertNull(feed.playerOrNull)
+    }
+
+    private fun assertUnmaterializedDiagnostics(feed: FeedPlayer, scope: String) {
+        feed.refresh()
+        assertNull(feed.wallClockMs())
+        assertNull(feed.windowStartMs())
+        assertFalse(feed.participatesInClockSync)
+        assertEquals(0, feed.renderedVideoFrames)
+        assertTrue(feed.compositionPlaybackEvidence().contains("scope=$scope"))
+        val programme = feed.planSProgrammeEvidence("English", false, false)
+        assertEquals(scope, programme.getString("scope"))
+        assertEquals("UNVERIFIED", programme.getString("verdict"))
     }
 
     @Test fun deferredSettingsAreAppliedWhenMaterialized() {
@@ -77,5 +91,6 @@ class DeferredFeedPlayerTest {
             }
             assertSame(player, feed.playerOrNull)
         } finally { feed.release() }
+        assertUnmaterializedDiagnostics(feed, "RETIRED")
     }
 }

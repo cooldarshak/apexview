@@ -227,8 +227,10 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         for publication in ("cache.put(number, output)", "cache.putNative(number, nativeFragment)"):
             self.assertLess(producer.index(publication),
                             producer.index("nativeBudgetObservation.observe("))
-        self.assertIn("if (!publishedNative) nativeFragment?.close()",producer)
-        self.assertIn("composed.mediaFragments.forEach { if (it !== publishedFragment) it.fill(0) }",producer)
+        self.assertIn("if (!publishedNative) retirement.run{nativeFragment?.close()}",producer)
+        self.assertIn("composed.mediaFragments.forEach { if (it !== publishedFragment) retirement.run{it.fill(0)} }",producer)
+        self.assertIn("val retirement=ArchiveRetirementSteps(outputFailure)",producer)
+        self.assertIn("retirement.finish()",producer)
         self.assertNotIn("nativeFragment.copyBytes()",producer)
 
     def test_only_jni_module_can_use_unsafe(self):
