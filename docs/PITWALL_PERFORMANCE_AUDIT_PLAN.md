@@ -7405,3 +7405,7 @@ Existing composed action trace and elapsed-realtime render timestamp
 remain separate. Added pre-tap span regression; 100 production wiring
 tests passed. Actual external marked motion and physical freeze still
 require device evidence.
+
+### A2-11 additional checkpoint — preserve exact selected-source warming
+
+A speculative warm was previously cancelled when any additional camera was selected even if the original camera, effective requested height, replay window and trial were unchanged. With the two-attempt picker budget this could discard useful work before Watch. Preserve one still-selected source only while the exact source window is compatible; promotion/consumption check the final rendition and unique label/URL and the existing receipt still validates authorization, freshness and network. Terminal before-capture/admission outcome is explicitly logged. Added a pure scope regression test and actual four-camera preparation fixture requiring nonzero exact playlist/init use and no repeat warm-source playlist/init request. Pure test and 100 wiring checks pass; actual encoder fixture execution still pending.

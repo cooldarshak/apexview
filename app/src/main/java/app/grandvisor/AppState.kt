@@ -4310,14 +4310,14 @@ class AppState(
         }
         val existing = pickerMetadataWarm
         val trial = PlanRProduction.current
-        if (existing != null && candidate == existing.channel && sheet.contentId == existing.contentId &&
-            pickedCount(sheet) == existing.feedCount && trial === existing.trial &&
-            (settings.videoQualityForFeed(existing.label).targetHeight.takeIf { it > 0 }
-                ?: ComposedAutoQualityPolicy.finiteReplayBaseline(pickedCount(sheet))) == existing.height &&
-            kotlin.math.abs(castFramePositionMs-existing.positionMs)<=2_500L &&
+        if (existing != null && PickerWarmSelectionPolicy.sameSourceWindow(existing.channel in sheet.selected,
+            sheet.contentId==existing.contentId,trial===existing.trial,existing.height,
+            settings.videoQualityForFeed(existing.label).targetHeight.takeIf { it>0 }
+                ?:ComposedAutoQualityPolicy.finiteReplayBaseline(pickedCount(sheet)),
+            existing.positionMs,castFramePositionMs) &&
             existing.outcome.get() in setOf(PickerWarmOutcome.PENDING, PickerWarmOutcome.STORED)) {
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT",
-                "PICKER_WARM epoch=${existing.epoch} result=EXACT_EXISTING_ATTEMPT")
+                "PICKER_WARM epoch=${existing.epoch} result=EXACT_EXISTING_ATTEMPT scheduledFeeds=${existing.feedCount} currentFeeds=${pickedCount(sheet)}")
             return
         }
         cancelPickerWarmup()
@@ -4399,9 +4399,10 @@ class AppState(
             }
         }
         job.invokeOnCompletion { cause ->
-            outcomeReceipt.compareAndSet(PickerWarmOutcome.PENDING,
-                if (cause is kotlinx.coroutines.CancellationException) PickerWarmOutcome.CANCELLED
-                else if (cause != null) PickerWarmOutcome.FAILED else PickerWarmOutcome.DECLINED)
+            val terminal=if(cause is kotlinx.coroutines.CancellationException)PickerWarmOutcome.CANCELLED
+                else if(cause!=null)PickerWarmOutcome.FAILED else PickerWarmOutcome.DECLINED
+            if(outcomeReceipt.compareAndSet(PickerWarmOutcome.PENDING,terminal))
+                result("TERMINAL_${terminal.name} stage=BEFORE_CAPTURE_OR_ADMISSION")
         }
         pickerWarmupJob=job
         pickerMetadataWarm=PickerMetadataWarm(sheet.contentId,candidate,stream.profileLabel,url,height,position,epoch,trial,job,
@@ -4416,9 +4417,15 @@ class AppState(
      * validated by prepareVod at the current replay position. */
     private fun promotePickerMetadata(sheet:FeedPicker):Boolean {
         val warm=pickerMetadataWarm ?: return false
-        if(warm.contentId!=sheet.contentId || warm.channel !in sheet.selected ||
-            pickedCount(sheet)<2 || pickedCount(sheet)!=warm.feedCount || PlanRProduction.current!==warm.trial ||
-            warm.job.isCancelled || kotlin.math.abs(castFramePositionMs-warm.positionMs)>2_500L)return false
+        val count=pickedCount(sheet)
+        val height=settings.videoQualityForFeed(warm.label).targetHeight.takeIf{it>0}
+            ?:ComposedAutoQualityPolicy.finiteReplayBaseline(count)
+        if(count<2||warm.job.isCancelled||!PickerWarmSelectionPolicy.sameSourceWindow(
+            warm.channel in sheet.selected,warm.contentId==sheet.contentId,PlanRProduction.current===warm.trial,
+            warm.height,height,warm.positionMs,castFramePositionMs)){
+            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT","PICKER_WARM epoch=${warm.epoch} result=PROMOTION_SCOPE_MISMATCH")
+            return false
+        }
         retirePromotedPickerWarm()
         promotedPickerWarm=warm
         promotedPickerEpoch.set(warm.epoch)
@@ -4434,11 +4441,10 @@ class AppState(
     private suspend fun consumePromotedPickerMetadata(contentId:Long,feeds:List<F1DashFeedCapture.Feed>,
             positionMs:Long,preferredHeight:Int,desired:Map<String,Int>):PickerWarmConsumption? {
         val warm=promotedPickerWarm ?: return null
-        val exact=warm.contentId==contentId&&feeds.size==warm.feedCount&&PlanRProduction.current===warm.trial&&
-            kotlin.math.abs(positionMs-warm.positionMs)<=2_500L&&feeds.any{
-                it.label==warm.label&&it.manifestUrl==warm.uri&&
-                    (desired[it.label]?.takeIf{height->height>0}?:it.preferredHeight?:preferredHeight)==warm.height
-            }
+        val matching=feeds.singleOrNull{it.label==warm.label&&it.manifestUrl==warm.uri}
+        val currentHeight=matching?.let{desired[it.label]?.takeIf{height->height>0}?:it.preferredHeight?:preferredHeight}?:0
+        val exact=PickerWarmSelectionPolicy.sameSourceWindow(matching!=null,warm.contentId==contentId,
+            PlanRProduction.current===warm.trial,warm.height,currentHeight,warm.positionMs,positionMs)
         try{
             val ready=exact&&(warm.job.isCompleted||kotlinx.coroutines.withTimeoutOrNull(200L){
                 warm.job.join();true

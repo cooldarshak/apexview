@@ -1,4 +1,4 @@
-sourceNativeTree=53d756048f8ac89a59b73792cda6a85fc30b0361 (native source unchanged during host probe)
+sourceCommit=53d756048f8ac89a59b73792cda6a85fc30b0361 (native source unchanged during host probe)
 5b077bc3c2e48bbfb497713fdb3bc25e327b2ae559a77da31f9287d757340d58  fixture/train.txt
 1cc11e005f3511893d25d1ee5d1ca1e9494f4af3bc13f71069be5ac8f8b2bd6b  fixture/evaluate.txt
 A2_PROFILE arm=baseline bytes=4240872

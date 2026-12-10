@@ -1087,6 +1087,36 @@ seg.m4s
             assertTrue(cache.lookupTotals().getValue("WARMED_PLAYLIST_USED")>0)
             assertTrue(receipt.consumedPlaylists()>0)
             assertTrue(cache.lookupTotals().getValue("WARMED_INIT_USED")>0)
+            assertTrue(receipt.consumedInitializations()>0)
+        } finally { session?.close(); capture.reset(); warmer.reset(); cache.clear() }
+    }
+
+    @Test fun warmedSourceRemainsUsableWithAdditionalSelectedCameras() = runBlocking {
+        val net=Network(network(4).files,mapOf("Cache-Control" to listOf("max-age=30")))
+        val cache=FiniteArchiveMetadataReuse()
+        val scope=cache.scope("fixture-agent","fixture-auth","fixture-entitlement")
+        val networkScope=Any()
+        val (warmScope, receipt) = scope.withWarmReceipt()
+        val warmer=F1HlsFeedCapture(net.factory,finiteReuse=warmScope,speculativeMetadata=true,metadataScope={networkScope})
+        val capture=F1HlsFeedCapture(net.factory,finiteReuse=scope.expectingReceipt(receipt),metadataScope={networkScope})
+        var session:HevcArchiveVodSession?=null
+        try {
+            assertTrue(warmer.warmMetadata(feeds(3).first(),100,540){true})
+            assertEquals(0, receipt.consumedPlaylists())
+            val before=net.requested.groupingBy { it }.eachCount()
+            val acquired=capture.prepareVod(feeds(4).map { it.copy(preferredHeight=540) },100,"channel-0")
+            session=acquired
+            assertEquals(4,acquired.sourceLabels.size)
+            assertTrue(acquired.segment(0).isNotEmpty())
+            val after=net.requested.groupingBy { it }.eachCount()
+            for (name in listOf("master.m3u8","video.m3u8","init.mp4")) {
+                val uri="https://media.test/f0/$name"
+                assertEquals("Unexpected warm source request: $name",before[uri],after[uri])
+            }
+            assertTrue(cache.lookupTotals().getValue("WARMED_PLAYLIST_USED")>0)
+            assertTrue(receipt.consumedPlaylists()>0)
+            assertTrue(cache.lookupTotals().getValue("WARMED_INIT_USED")>0)
+            assertTrue(receipt.consumedInitializations()>0)
         } finally { session?.close(); capture.reset(); warmer.reset(); cache.clear() }
     }
 
