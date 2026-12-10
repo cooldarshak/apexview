@@ -13,26 +13,46 @@ internal class ControlSeekOwner(
             preparingCast === other.preparingCast && bakedCast === other.bakedCast
 }
 
+/** Fixed native seek command result. Negative one denotes no target. */
+internal data class NativeSeekResult(val effect:Int,val returned:Long,val pending:Long)
+
 /** Main-owner fixed-window coalescing. No preview decoder or approximate final seek. */
 internal class ControlSeekBatch {
     companion object { const val WINDOW_MS = 80L }
     var targetMs: Long? = null
         private set
     private var observer:((Int,Long,Long,Long,Int)->Unit)?=null
+    private var candidate:((Int,Long,NativeSeekResult)->NativeSeekResult?)?=null
     fun setObserver(value:((Int,Long,Long,Long,Int)->Unit)?) {
         check(value==null||targetMs==null)
+        candidate=null
         observer=value
     }
-    private fun observe(op:Int,arg:Long,returned:Long?,effect:Int) {
-        observer?.let{runCatching{it(op,arg,returned?:-1L,targetMs?:-1L,effect)}}
+    fun setCandidate(value:((Int,Long,NativeSeekResult)->NativeSeekResult?)?) {
+        check(value==null||targetMs==null)
+        observer=null
+        candidate=value
+    }
+    private fun apply(op:Int,arg:Long,expected:NativeSeekResult):NativeSeekResult {
+        // JNI must run before any Kotlin state changes. Require equality of the entire
+        // decision, including the pending/returned targets, before using native values.
+        val active=candidate
+        val result=if(active==null)expected else {
+            val native=try { active(op,arg,expected) }
+                catch(_:Exception){null}catch(_:LinkageError){null}
+            if(native==expected && candidate===active)native else {
+                // Never consult a diverged reducer again. Kotlin fallback is applied once.
+                if(candidate===active)candidate=null
+                expected
+            }
+        }
+        targetMs=result.pending.takeUnless{it==-1L}
+        observer?.let{runCatching{it(op,arg,result.returned,result.pending,result.effect)}}
+        return result
     }
     /** True only for the first request; later requests replace it without extending the timer. */
-    fun offer(target: Long): Boolean {
-        val start = targetMs == null
-        targetMs = target.coerceAtLeast(0L)
-        observe(1,target,null,if(start)1 else 2)
-        return start
-    }
-    fun take(): Long? = targetMs.also { targetMs = null;observe(2,0L,it,3) }
-    fun clear() { targetMs = null;observe(3,0L,null,4) }
+    fun offer(target: Long): Boolean = apply(1,target,
+        NativeSeekResult(if(targetMs==null)1 else 2,-1L,target.coerceAtLeast(0L))).effect==1
+    fun take(): Long? = apply(2,0L,NativeSeekResult(3,targetMs?:-1L,-1L)).returned.takeUnless{it==-1L}
+    fun clear() { apply(3,0L,NativeSeekResult(4,-1L,-1L)) }
 }
