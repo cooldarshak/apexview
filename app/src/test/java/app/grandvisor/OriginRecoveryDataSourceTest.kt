@@ -167,6 +167,40 @@ class OriginRecoveryDataSourceTest {
         assertFalse(gate.acquire(key, ::observe).probe)
     }
 
+    @Test fun providerWrapperRetainsFailedCloseOwnerUntilActualRetry() {
+        val source=Source(Uri.parse("http://fixture/media.m4s"))
+        val transport=PlanRMediaTransport.Source(DataSource.Factory { source },"fixture",emptyMap(),PlanRMediaTransport.SourceSession())
+        val gate=OriginRecoveryGate(cooldownMs=0,waitMs=40)
+        val origin="http://fixture:80"
+        gate.complete(gate.acquire(origin,::observe),OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,observe())
+        val wrapped=OriginRecoveryDataSource(transport,gate,::observe)
+        val recording=DiagnosticLogs::class.java.getDeclaredField("recording").apply{isAccessible=true}
+        val original=recording.getBoolean(DiagnosticLogs)
+        org.robolectric.shadows.ShadowLog.clear()
+        recording.setBoolean(DiagnosticLogs,true)
+        try {
+            wrapped.open(DataSpec.Builder().setUri(Uri.parse("http://fixture/media.m4s")).build())
+            source.closeFailure=java.io.IOException("fixture provider close error")
+            assertThrows(java.io.IOException::class.java){wrapped.close()}
+            assertThrows(OriginAdmissionException::class.java){gate.acquire(origin,::observe)}
+            assertEquals(1,source.closes)
+            source.closeFailure=null
+            wrapped.close()
+            assertEquals(2,source.closes)
+            assertTrue(gate.acquire(origin,::observe).probe)
+            val messages=org.robolectric.shadows.ShadowLog.getLogsForTag("PitwallPlayback").map{it.msg}
+            val close=messages.filter{it.startsWith("A2_PROVIDER_CLOSE ")}
+            assertEquals(2,close.size)
+            assertTrue(close.first().endsWith("confirmed=false"))
+            assertEquals(close.first().replace("confirmed=false","confirmed=true"),close.last())
+            val provider=messages.single{it.startsWith("A2_PROVIDER_REQUEST ")}
+            val id=Regex("id=([0-9]+)").find(provider)!!.groupValues[1]
+            assertTrue(provider.contains("wire=RESPONSE_OBSERVED"))
+            assertTrue(messages.any{it.startsWith("A2_MEDIA_REQUEST id=$id ")&&it.contains("event=CLOSE_UNCONFIRMED")})
+            assertTrue(messages.any{it.startsWith("A2_MEDIA_REQUEST id=$id ")&&it.contains("event=CLOSED")})
+        }finally{recording.setBoolean(DiagnosticLogs,original)}
+    }
+
     @Test fun firstByteReleasesAdmissionAndLaterFailureStartsNewRecovery() {
         val gate = OriginRecoveryGate(cooldownMs = 0)
         gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())

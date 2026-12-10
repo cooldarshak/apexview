@@ -817,7 +817,9 @@ class ProductionWiringTests(unittest.TestCase):
         close = transport.split("override fun close(){", 1)[1]
         self.assertIn("finally {", close)
         self.assertLess(close.index("trial = null"), close.index("observed?.record"))
-        self.assertIn("if (retired || owner !is NativePlanRMediaSource)", close)
+        self.assertIn("if (retired) {", close)
+        self.assertIn("A2_PROVIDER_CLOSE", close)
+        self.assertNotIn("retired ||", close)
         self.assertIn("provider = null", close)
         benchmark = contents(prefix + "PlanRProductionBenchmark.kt")
         self.assertLess(benchmark.index("val startupNetwork = trial.snapshot()"), benchmark.index("val steady=trial.snapshot()"))

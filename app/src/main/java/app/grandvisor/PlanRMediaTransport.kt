@@ -38,6 +38,7 @@ internal object PlanRMediaTransport {
     fun context()=context
     private class Marker(val connections:PlanSConnectionEvents?=null, val sample:PlanVTransportAttempt.Request?=null, val recoveryRequestId:Long?=null){
         @Volatile var protocol="unknown"
+        @Volatile var provider="UNCONFIRMED"
         @Volatile var fallback=false
         @Volatile var callCancelled=false
         @Volatile var callFailed=false
@@ -273,7 +274,7 @@ internal object PlanRMediaTransport {
             .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(headers)
         return DataSource.Factory{Source(baseline,userAgent,headers,session)}
     }
-    private class Source(private val baseline:DataSource.Factory,private val userAgent:String,
+    internal class Source(private val baseline:DataSource.Factory,private val userAgent:String,
                          private val headers:Map<String,String>,private val session:SourceSession):DataSource,PlanRHttpStatus{
         private var lastResponseCode = -1
         override fun planRResponseCode():Int =
@@ -333,6 +334,7 @@ internal object PlanRMediaTransport {
             lateinit var pools: OrdinaryPools
             fun observedOrdinary():DataSource {
                 val requestMarker=marker
+                requestMarker.provider="OKHTTP"
                 requestMarker.sample?.let { it.provider="OKHTTP";it.actualProviderVersion=okhttp3.OkHttp.VERSION }
                 val pool=pools.http2
                 val calls=Call.Factory{request->pool.newCall(request.newBuilder()
@@ -344,6 +346,7 @@ internal object PlanRMediaTransport {
                 pools=poolsFor(trial)
                 val selected=if(eligible)when(profile){
                     PlanRProductionProfile.HTTP1,PlanRProductionProfile.HTTP2->{
+                        marker.provider="OKHTTP"
                         request?.let { it.provider="OKHTTP";it.actualProviderVersion=okhttp3.OkHttp.VERSION }
                         val selectedClient=if(profile==PlanRProductionProfile.HTTP1)pools.http1 else pools.http2
                         val requestMarker=marker
@@ -356,22 +359,24 @@ internal object PlanRMediaTransport {
                         }else{
                             val requestMarker=marker
                             val requestTrial=trial
+                            requestMarker.provider="RUST_REQWEST"
                             request?.let { it.provider="RUST_REQWEST";it.actualProviderVersion="0.13.2" }
                             NativePlanRMediaSource(profile.rustProtocol,userAgent,headers,
                                 onFailure={reason->requestTrial?.nativeTransportFailure(reason)},
                                 onNativeOpenTiming={admission,headersWait->
                                     requestMarker.sample?.nativeAdmissionNs=admission
                                     requestMarker.sample?.nativeHeadersWaitNs=headersWait
-                                }){actual->requestMarker.protocol=actual}
+                                }){actual->requestMarker.protocol=actual;requestMarker.responseHeadersSeen=true}
                         }
                     }
                     PlanRProductionProfile.CRONET_HTTP2,PlanRProductionProfile.HTTP3->{
                         val owner=acquire(trial)
                         if(owner==null){marker.fallback=true;request?.fallback="CRONET_UNAVAILABLE";observedOrdinary()}else{
+                            marker.provider="CRONET"
                             request?.let { it.provider="CRONET";it.actualProviderVersion=owner.engine.versionString }
                             provider=owner
                             val requestMarker=marker
-                            CronetDataSource.Factory(PlanRCronetGuard(owner.engine){actual->requestMarker.protocol=actual.orEmpty();requestMarker.sample?.headersNs=SystemClock.elapsedRealtimeNanos()},owner.callbacks)
+                            CronetDataSource.Factory(PlanRCronetGuard(owner.engine){actual->requestMarker.protocol=actual.orEmpty();requestMarker.responseHeadersSeen=true;requestMarker.sample?.headersNs=SystemClock.elapsedRealtimeNanos()},owner.callbacks)
                                 .setUserAgent(userAgent).setDefaultRequestProperties(headers)
                                 .setConnectionTimeoutMs(8_000).setReadTimeoutMs(8_000).createDataSource()
                         }
@@ -384,6 +389,7 @@ internal object PlanRMediaTransport {
                     }
                 }else{
                     if(profile.transportTrial || trial?.comparison!=null){marker.fallback=true;request?.fallback="INELIGIBLE_REQUEST"}
+                    marker.provider="MEDIA3_DEFAULT"
                     baseline.createDataSource()
                 }
                 source=selected
@@ -410,6 +416,9 @@ internal object PlanRMediaTransport {
                     listeners.forEach(ordinary::addTransferListener)
                     ordinary.open(dataSpec)
                 }
+                // Successful HTTP open is response evidence even outside a
+                // benchmark. Do not infer a send from provider invocation alone.
+                marker.responseHeadersSeen = true
                 request?.let {
                     it.openEndNs=SystemClock.elapsedRealtimeNanos()
                     val actual=source
@@ -473,10 +482,16 @@ internal object PlanRMediaTransport {
                 recordFailure(error)
                 throw error
             } finally {
-                // Record exactly once even if close throws. Native retirement
-                // can explicitly fail; retain that owner for a close retry.
+                // Record benchmark response once, but keep every provider's
+                // actual owner until its close succeeds. Dropping a failed
+                // Cronet/OkHttp close would make the next call falsely report
+                // retirement and release the enclosing origin recovery gate.
                 trial = null
-                if (retired || owner !is NativePlanRMediaSource) {
+                marker.recoveryRequestId?.let { id ->
+                    if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlayback",
+                        "A2_PROVIDER_CLOSE id=$id provider=${marker.provider} confirmed=$retired")
+                }
+                if (retired) {
                     source = null
                     val oldProvider = provider
                     provider = null
@@ -495,7 +510,7 @@ internal object PlanRMediaTransport {
                 if(marker.connectionEventsObserved)marker.connections?.snapshot()?.let { observed?.recordConnectionEvents(it) }
                 marker.recoveryRequestId?.let { id ->
                     if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlayback",
-                        "A2_PROVIDER_REQUEST id=$id protocol=${PlanVTransportSchedule.actual(marker.protocol.lowercase())} requestHeadersSent=${if(marker.okHttpEventsObserved)marker.requestHeadersSent else "UNKNOWN"} responseHeaders=${marker.responseHeadersSeen} callFailed=${if(marker.okHttpEventsObserved)marker.callFailed else "UNKNOWN"} cancelled=${marker.callCancelled}")
+                        "A2_PROVIDER_REQUEST id=$id provider=${marker.provider} protocol=${PlanVTransportSchedule.actual(marker.protocol.lowercase())} wire=${when { marker.responseHeadersSeen -> "RESPONSE_OBSERVED"; marker.requestHeadersSent -> "REQUEST_HEADERS_SENT"; failureKind=="NATIVE_ADMISSION"&&!marker.fallback -> "NOT_OPENED"; else -> "UNKNOWN" }} requestHeadersSent=${if(marker.okHttpEventsObserved)marker.requestHeadersSent else "UNKNOWN"} responseHeaders=${marker.responseHeadersSeen} callFailed=${if(marker.okHttpEventsObserved)marker.callFailed else "UNKNOWN"} cancelled=${marker.callCancelled}")
                 }
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()

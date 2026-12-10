@@ -18,11 +18,11 @@
     },
     "A2-03": {
       "coding": "PARTIAL",
-      "scope": "typed no-wire origin/native admission, per-request trace and retained normalized upstream origin for shared retry; full provider wire correlation and mobile physical qualification pending"
+      "scope": "Typed no-wire origin/native admission and safe request IDs correlated to actual provider/response evidence across OkHttp, Cronet, Rust and default HTTP, unknown send remains unknown; actual close retry evidence fixture added; mobile physical qualification pending"
     },
     "A2-04": {
       "coding": "PARTIAL",
-      "scope": "notification deadline waits and network epoch wake; actual ordinary/composed Media3 retry scheduling shares normalized upstream origin reservations and callback retires old epochs, no synthetic MPD origin; immediate archive worker retry and actual physical fault tests pending"
+      "scope": "Notification deadlines and network epoch wake, actual shared upstream retry admission, retained every failed-close provider owner until real retry succeeds and explicit close receipt; actual nested fixture added, immediate archive worker retry and physical faults pending"
     },
     "A2-05": {
       "coding": "PARTIAL",
