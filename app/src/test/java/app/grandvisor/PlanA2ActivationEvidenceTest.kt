@@ -26,6 +26,24 @@ class PlanA2ActivationEvidenceTest {
             assertEquals(0L,e.snapshot(first).getJSONObject("counts").getLong("MAP_NATIVE_DRAW"))
         } finally { e.end(next) }
     }
+    @Test fun boundaryMetricsAreSessionScopedAndIgnoreNegativeValues() {
+        val evidence=PlanA2ActivationEvidence
+        val metric=PlanA2ActivationEvidence.Metric.HUD_PLACEMENT_PACKET_BYTES
+        evidence.record(metric,44)
+        val first=evidence.begin()
+        try {
+            evidence.record(metric,104)
+            evidence.record(metric,-1)
+            assertEquals(104L,evidence.snapshot(first).getJSONObject("boundaryMetrics").getLong(metric.name))
+            assertEquals("OBSERVED_HUD_CALLS_AND_PAYLOAD_BYTES_ONLY_NOT_TOTAL_JNI_OR_MEMORY",
+                evidence.snapshot(first).getString("boundaryMetricsScope"))
+        } finally { evidence.end(first) }
+        val second=evidence.begin()
+        try {
+            assertEquals(0L,evidence.snapshot(second).getJSONObject("boundaryMetrics").getLong(metric.name))
+        } finally { evidence.end(second) }
+    }
+
     @Test fun actualLaneDecisionAndMismatchAreSeparateCounters() {
         val e=PlanA2ActivationEvidence
         val arm=e.begin()

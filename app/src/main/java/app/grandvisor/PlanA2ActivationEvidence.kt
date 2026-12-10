@@ -16,11 +16,25 @@ internal object PlanA2ActivationEvidence {
         LANE_APPLIED, LANE_FALLBACK, DESCRIPTOR_ELIGIBLE, DESCRIPTOR_NOT_ELIGIBLE,
         DESCRIPTOR_CREATED, MAP_NATIVE_DRAW, MAP_FALLBACK
     }
+    /** Actual candidate boundary work; process-scoped, not proof that all
+     * other JNI callers have been instrumented. Bytes are payload bytes and
+     * do not claim total heap, GPU or platform copy sizes. */
+    enum class Metric {
+        HUD_PRESENCE_JNI_CALLS, HUD_PRESENCE_INPUT_BYTES, HUD_PRESENCE_OUTPUT_BYTES,
+        HUD_UPLOAD_JNI_CALLS, HUD_UPLOAD_PIXEL_COPY_BYTES,
+        HUD_DRAW_JNI_CALLS, HUD_PLACEMENT_PACKET_BYTES, HUD_KOTLIN_PLACEMENT_RECORDS
+    }
     class Session internal constructor(internal val startMonoNs:Long) {
         internal val counts=AtomicLongArray(Event.entries.size)
+        internal val metrics=AtomicLongArray(Metric.entries.size)
     }
     private val active=AtomicReference<Session?>()
     fun begin():Session=Session(System.nanoTime()).also { check(active.compareAndSet(null,it)) }
     fun mark(event:Event) { active.get()?.counts?.incrementAndGet(event.ordinal) }
+    /** Only nonnegative bounded increments are accepted; inactive = no work. */
+    fun record(metric:Metric,amount:Long=1L) {
+        if(amount<0L)return
+        active.get()?.metrics?.addAndGet(metric.ordinal,amount)
+    }
     fun end(session:Session) { active.compareAndSet(session,null) }
 }
