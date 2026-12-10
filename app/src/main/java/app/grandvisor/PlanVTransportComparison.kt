@@ -157,6 +157,9 @@ internal object PlanVTransportComparison {
         val inputs=configuration(app)
         val network=PlanSProgressiveNetwork.observe(context)
         val cm=context.getSystemService(android.net.ConnectivityManager::class.java)
+        PlanRMediaTransport.configure(context)
+        val networkEpoch=DefaultNetworkEpoch.snapshot().generation
+        val proxy=TransportProxyScope.observe(cm)
         val power=context.getSystemService(PowerManager::class.java)
         val metered=cm?.isActiveNetworkMetered ?: true
         val byteLimit=if(config.quick)Long.MAX_VALUE else if(metered)METERED_BUDGET else BUDGET
@@ -173,7 +176,7 @@ internal object PlanVTransportComparison {
         }
         val thermalAtStart=power?.currentThermalStatus ?: -1
         val fingerprint=PlanVTransportSchedule.digest(listOf(BuildConfig.SOURCE_SHA,Build.FINGERPRINT,inputs,network.transport,
-            cm?.activeNetwork?.networkHandle,if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,config.campaign,config.bodyIdentity,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
+            cm?.activeNetwork?.networkHandle,proxy.checkpointIdentity(),if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,config.campaign,config.bodyIdentity,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
         val prefs=context.getSharedPreferences("plan-v-media-transport",Context.MODE_PRIVATE)
         val savedKey="checkpoint-$fingerprint"
         withContext(Dispatchers.IO) {
@@ -233,7 +236,9 @@ internal object PlanVTransportComparison {
                 nextNetworkCheck=now+500
                 if(receivedBytes()>=byteLimit)return Issue("CHUNK_BUDGET_REACHED",true)
                 if(configuration(app)!=inputs)return Issue("WORKLOAD_CHANGED",true)
-                if(!network.validated || PlanSProgressiveNetwork.observe(context)!=network)return Issue("NETWORK_CHANGED",true)
+                if(!network.validated || PlanSProgressiveNetwork.observe(context)!=network ||
+                    DefaultNetworkEpoch.snapshot().generation!=networkEpoch)return Issue("NETWORK_CHANGED",true)
+                if(TransportProxyScope.observe(cm)!=proxy)return Issue("PROXY_CHANGED",true)
                 PlanVTransportRunPolicy.thermalStop(thermalAtStart,observeThermal(),config.quick)?.let{return Issue(it,true)}
             }
             return null
@@ -353,7 +358,7 @@ internal object PlanVTransportComparison {
             withContext(NonCancellable+Dispatchers.IO) {
                 val record=JSONObject().put("schema",1).put("kind","MEDIA_TRANSPORT_ATTEMPT").put("run",id)
                     .put("seed",seed).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
-                    .put("network",network.json()).put("pipeline",pipeline.name).put("anchorMs",anchor)
+                    .put("network",network.json()).put("osProxyScope",proxy.mode.name).put("pipeline",pipeline.name).put("anchorMs",anchor)
                     .put("inputsDigest",fingerprint).put("quickScreening",config.quick).put("failedOnly",config.failedOnly).put("steadyTargetMs",config.steadyMs).put("attempt",row)
                 // Seal the complete record privately before advancing the cursor. A
                 // failed Downloads export must not replay a completed media cell.
@@ -378,6 +383,7 @@ internal object PlanVTransportComparison {
         try {
             // Retry a sealed export before admitting any further playback work.
             withContext(Dispatchers.IO) { recoverPendingExports() }
+            if(!proxy.comparable){outcome="UNMATCHED_ANDROID_PROXY_SCOPE";return}
             if(!network.validated || (app.tiles.size!=1 && app.benchmarkPlaybackOwner?.archiveSceneSession==null))
                 {outcome="UNSUPPORTED_ROUTE";return}
             // Every arm starts with the same ordinary incumbent at the same anchor. The
@@ -513,7 +519,8 @@ internal object PlanVTransportComparison {
                 fun mayRestore():Boolean {
                     if(!ownsPlayback || !stillOwnsPlayback() || configuration(app)!=inputs)return false
                     return PlanVTransportRunPolicy.mayRestore(true,true,true,
-                        PlanSProgressiveNetwork.observe(context)==network,power?.currentThermalStatus ?: -1,PowerManager.THERMAL_STATUS_SEVERE,
+                        PlanSProgressiveNetwork.observe(context)==network && DefaultNetworkEpoch.snapshot().generation==networkEpoch &&
+                            TransportProxyScope.observe(cm)==proxy,power?.currentThermalStatus ?: -1,PowerManager.THERMAL_STATUS_SEVERE,
                         withinDeadline=time()<hardDeadline)
                 }
                 val waitUntil=minOf(time()+20_000,hardDeadline)
@@ -549,7 +556,7 @@ internal object PlanVTransportComparison {
                     val report=JSONObject().put("schema",1).put("kind","MEDIA_TRANSPORT_CROSSOVER")
                         .put("run",id).put("sourceSha",BuildConfig.SOURCE_SHA).put("seed",seed).put("device",Build.FINGERPRINT)
                         .put("pipeline",if(config.bothPipelines)"BOTH" else config.pipeline.name)
-                        .put("pipelines",JSONArray(config.pipelines.map{it.name})).put("network",network.json()).put("anchorMs",anchor)
+                        .put("pipelines",JSONArray(config.pipelines.map{it.name})).put("network",network.json()).put("osProxyScope",proxy.mode.name).put("anchorMs",anchor)
                         .put("scheduled",total).put("completedAttempts",summaries.length()).put("summaries",summaries)
                         .put("paired",PlanVTransportComparisonResults.compare(summaries,config))
                         .put("chunkObservedReceiveBytes",receivedBytes()).put("uidReceiveCounterSupported",uidBytesAtStart>=0)
