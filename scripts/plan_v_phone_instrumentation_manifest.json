@@ -25,6 +25,9 @@
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#nativeControlPreEffectsMatchKotlinAndRejectUnknownWire",
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#batchedNativeMapPoseMatchesActualKotlinDrawOwner",
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#shadowChannelChecksVersionAndOwnerGeneration",
-    "app.grandvisor.PlanA2SelectionShadowObserverAndroidTest#authoritativeCoordinatorObservesRealNativeEventsAndKeepsOldPresentation"
+    "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#metadataLookupCandidateUsesFreshExactMembershipAndRetiresOnMismatch",
+    "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#nativeArchiveLaneCandidateRunsActualFifoOwnerAndRetiresOnClose",
+    "app.grandvisor.PlanA2SelectionShadowObserverAndroidTest#authoritativeCoordinatorObservesRealNativeEventsAndKeepsOldPresentation",
+    "app.grandvisor.PlanA2SelectionShadowObserverAndroidTest#nativeCandidateAppliesSelectionAndLatestSeekBeforeKotlinEffects"
   ]
 }

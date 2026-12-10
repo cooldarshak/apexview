@@ -50,7 +50,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
 
     def test_named_instrumentation_manifest_requires_each_exact_status_once(self):
         selected=instrumentation.cases()
-        self.assertEqual(25,len(selected))
+        self.assertEqual(28,len(selected))
         def report(rows,footer=None):
             footer=len(selected) if footer is None else footer
             out=[]
@@ -61,7 +61,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
                         f"INSTRUMENTATION_STATUS: test={method}",f"INSTRUMENTATION_STATUS_CODE: {code}"]
             out.append(f"OK ({footer} tests)")
             return "\n".join(out)
-        self.assertEqual(25,instrumentation.verify(report([(x,"0") for x in selected])))
+        self.assertEqual(28,instrumentation.verify(report([(x,"0") for x in selected])))
         invalid=(selected[:-1],selected+[selected[0]])
         for rows in invalid:
             with self.assertRaises(ValueError):instrumentation.verify(report([(x,"0") for x in rows]))
@@ -193,7 +193,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
                     "tiled.ArchiveLaneCandidateTest", "tiled.CmafHttpReaderTest",
                     "tiled.MetadataIndexCandidateTest", "tiled.ProgressiveReuseGateTest"):
             self.assertIn("app.grandvisor." + cls, classes)
-        for cls, count in (("PlanA2NativeSessionShadowAndroidTest", 4), ("PlanA2SelectionShadowObserverAndroidTest", 1)):
+        for cls, count in (("PlanA2NativeSessionShadowAndroidTest", 6), ("PlanA2SelectionShadowObserverAndroidTest", 2)):
             self.assertEqual(count, sum(case.startswith("app.grandvisor." + cls + "#")
                                         for case in instrumentation.cases()))
 

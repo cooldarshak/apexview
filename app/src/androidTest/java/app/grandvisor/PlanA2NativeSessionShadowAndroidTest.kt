@@ -1,5 +1,9 @@
 package app.grandvisor
 
+import app.grandvisor.tiled.ArchiveLaneCandidate
+import app.grandvisor.tiled.ArchiveVodMediaException
+import app.grandvisor.tiled.ArchiveWorkAdmission
+import app.grandvisor.tiled.MetadataIndexShadow
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
 import org.junit.Test
@@ -8,6 +12,90 @@ import org.junit.runner.RunWith
 /** The actual JNI ABI, not a Kotlin simulation. No real playback effects. */
 @RunWith(AndroidJUnit4::class)
 class PlanA2NativeSessionShadowAndroidTest {
+    @Test fun metadataLookupCandidateUsesFreshExactMembershipAndRetiresOnMismatch() {
+        val none=emptySet<String>()
+        val retained=setOf("manifest")
+        MetadataIndexShadow().use { index->
+            index.prune(1,none,none)
+            index.put(1,"manifest","wifi",100,10,true,retained,none)
+            index.prune(50,retained,none)
+            assertEquals(true,index.lookup(1,"manifest","wifi",true,true,true,retained,none,candidate=true,prunedAt=50))
+            assertEquals(false,index.lookup(1,"manifest","mobile",true,false,false,retained,none,candidate=true,prunedAt=50))
+            assertEquals(false,index.lookup(1,"missing","wifi",true,false,false,retained,none,candidate=true,prunedAt=50))
+            assertEquals(true,index.lookup(1,"manifest","wifi",true,false,true,retained,none,candidate=true,prunedAt=50))
+            index.prune(100,none,none)
+            assertEquals(false,index.lookup(1,"manifest","wifi",true,false,false,none,none,candidate=true,prunedAt=100))
+        }
+        MetadataIndexShadow().use { index->
+            index.prune(1,none,none)
+            index.put(1,"manifest","wifi",100,10,false,retained,none)
+            index.prune(50,retained,none)
+            assertNull(index.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=true,prunedAt=50))
+            // A divergent model is retired rather than consulted again.
+            assertNull(index.lookup(1,"manifest","wifi",true,false,true,retained,none,candidate=true,prunedAt=50))
+        }
+    }
+
+    @Test fun nativeArchiveLaneCandidateRunsActualFifoOwnerAndRetiresOnClose() {
+        val lines=java.util.Collections.synchronizedList(mutableListOf<String>())
+        val seconds=java.util.concurrent.TimeUnit.SECONDS
+        val budget=seconds.toNanos(10)
+        val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
+        fun owner(max:Int)=ArchiveWorkAdmission(max,ArchiveLaneCandidate(max,isEnabled={true},report={lines.add(it)}))
+        fun waitQueued(lane:ArchiveWorkAdmission,expected:Int) {
+            val start=System.nanoTime()
+            while(lane.queued()!=expected){
+                assertTrue("Expected $expected queued work groups",System.nanoTime()-start<budget)
+                Thread.yield()
+            }
+        }
+        try {
+            owner(2).use { lane->
+                val entered=java.util.concurrent.CountDownLatch(1)
+                val release=java.util.concurrent.CountDownLatch(1)
+                val order=java.util.Collections.synchronizedList(mutableListOf<Int>())
+                try {
+                    val first=pool.submit<Int>{lane.run(budget){entered.countDown();assertTrue(release.await(10,seconds));order.add(0);0}}
+                    assertTrue(entered.await(10,seconds))
+                    val second=pool.submit<Int>{lane.run(budget){order.add(1);1}}
+                    waitQueued(lane,1)
+                    val third=pool.submit<Int>{lane.run(budget){order.add(2);2}}
+                    waitQueued(lane,2)
+                    val full=runCatching{lane.run(budget){error("Full queue ran work")}}.exceptionOrNull()
+                    assertTrue(full is ArchiveVodMediaException && full.retryable)
+                    release.countDown()
+                    assertEquals(0,first.get(10,seconds).toInt())
+                    assertEquals(1,second.get(10,seconds).toInt())
+                    assertEquals(2,third.get(10,seconds).toInt())
+                    assertEquals(listOf(0,1,2),order)
+                } finally { release.countDown() }
+            }
+            owner(1).use { lane->
+                val entered=java.util.concurrent.CountDownLatch(1)
+                val release=java.util.concurrent.CountDownLatch(1)
+                try {
+                    val active=pool.submit<Int>{lane.run(budget){entered.countDown();assertTrue(release.await(10,seconds));7}}
+                    assertTrue(entered.await(10,seconds))
+                    val waiter=pool.submit<Int>{lane.run(budget){error("Closed waiter ran work")}}
+                    waitQueued(lane,1)
+                    lane.close()
+                    val closed=runCatching{waiter.get(10,seconds)}.exceptionOrNull()
+                    assertTrue(closed is java.util.concurrent.ExecutionException && closed.cause is java.io.IOException)
+                    assertFalse(active.isDone)
+                    release.countDown()
+                    assertEquals(7,active.get(10,seconds).toInt())
+                } finally { release.countDown() }
+            }
+            assertTrue(lines.any{"op=3 " in it&&"verdict=APPLIED" in it})
+            assertTrue(lines.any{"op=4 " in it&&"verdict=APPLIED" in it})
+            assertEquals(2,lines.count{"close=CONFIRMED" in it})
+            assertFalse(lines.any{"FALLBACK" in it||"UNAVAILABLE" in it||"UNCONFIRMED" in it})
+        } finally {
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(10,seconds))
+        }
+    }
+
     @Test fun schedulerShadowRetiresExactGroupAcrossSeekGeneration() {
         val v=NativeSessionShadow.VERSION
         assertEquals(0L,NativeSessionShadow.nativeSchedulerOpen(v+1,1))

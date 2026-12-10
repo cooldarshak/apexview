@@ -28,4 +28,38 @@ class PlanA2SelectionShadowObserverAndroidTest {
         }finally{coordinator.disableNativeShadow()}
         assertTrue(lines.any{"close=CONFIRMED" in it})
     }
+    @Test fun nativeCandidateAppliesSelectionAndLatestSeekBeforeKotlinEffects() {
+        val lines=java.util.Collections.synchronizedList(mutableListOf<String>())
+        val coordinator=SelectionTransitionCoordinator<Any,Any>()
+        val installed=Any()
+        coordinator.publishInstalled(installed)
+        assertTrue(coordinator.enableNativeCandidate{lines.add(it)})
+        try {
+            val first=coordinator.begin(installed,Any())
+            val second=coordinator.begin(installed,Any())
+            coordinator.cancel(first)
+            assertFalse(coordinator.accept(first))
+            assertTrue(coordinator.accept(second))
+            assertSame(installed,coordinator.installed)
+            assertNull(coordinator.pending)
+            val replacement=Any()
+            coordinator.publishInstalled(replacement)
+            assertSame(replacement,coordinator.installed)
+            val seek=ControlSeekBatch()
+            seek.setCandidate(coordinator::decideSeek)
+            assertTrue(seek.offer(-25))
+            assertFalse(seek.offer(8000))
+            assertEquals(8000L,seek.take())
+            assertTrue(seek.offer(100))
+            seek.clear()
+            assertNull(seek.take())
+            assertTrue(lines.count{"A2_SELECTION_SHADOW" in it&&"authority=CANDIDATE" in it&&"verdict=MATCH" in it}>=7)
+            assertEquals(6,lines.count{"A2_SEEK_SHADOW" in it&&"authority=CANDIDATE" in it&&"verdict=MATCH" in it})
+            assertFalse(lines.any{"UNQUALIFIED" in it||"UNAVAILABLE" in it})
+        } finally { coordinator.disableNativeShadow() }
+        val start=android.os.SystemClock.elapsedRealtime()
+        fun retired()=synchronized(lines){lines.any{"close=CONFIRMED" in it}}
+        while(!retired() && android.os.SystemClock.elapsedRealtime()-start<2000){android.os.SystemClock.sleep(10)}
+        assertTrue(retired())
+    }
 }
