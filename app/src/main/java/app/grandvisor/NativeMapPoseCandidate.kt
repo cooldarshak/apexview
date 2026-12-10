@@ -4,68 +4,100 @@ import app.grandvisor.tiled.NativeHotPath
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Experimental draw-owned state. No JNI address or native handle survives a
- * call, and no command or buffer is shared with a later render submission. */
-internal class NativeMapPoseCandidate(projection:FloatArray, roster:Collection<String>) {
-    private val slots=roster.distinct().sorted().mapIndexed{index,number->number to index}.toMap()
-    private val packet=ByteBuffer.allocateDirect(PACKET_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-    private var failed=false
-    private var reported=false
-    private var qualityControl=false
+/**
+ * A3 retained pose state candidate. Rust keeps the immutable projection and
+ * temporal smoothing history in a generation-scoped owner. Kotlin supplies
+ * the current roster's positions and draws returned commands in the existing
+ * renderer; this is deliberately not reported as a Rust GLES renderer.
+ */
+internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection<String>) : AutoCloseable {
+    private val slots = roster.distinct().sorted().mapIndexed { index, number -> number to index }.toMap()
+    private val input = ByteBuffer.allocateDirect(INPUT_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+    private val output = ByteBuffer.allocateDirect(OUTPUT_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+    private val owner = if (projection.size == 7 && slots.size <= MAX_DRIVERS)
+        NativeHotPath.createRetainedMapPose(projection.copyOf()) else 0L
+    private var closed = false
+    private var nativeFailed = false
+    private var failureReported = false
+    private var qualityControl = false
+    private var successfulFrames = 0L
+    private var submittedCommands = 0L
+
     init {
-        packet.putInt(0,1)
-        if(projection.size==7)projection.forEachIndexed{i,value->packet.putFloat(4+i*4,value)}
-        packet.putLong(32,-1L)
-        if(slots.size>MAX_DRIVERS||projection.size!=7)unavailable("INITIAL_GEOMETRY_OR_ROSTER")
+        if (owner == 0L) reportFallback(if (projection.size != 7 || slots.size > MAX_DRIVERS) "INITIAL_GEOMETRY_OR_ROSTER" else "NATIVE_OWNER_UNAVAILABLE")
+        else android.util.Log.i(TAG, "MAP_POSE owner=RUST_RETAINED_STATE renderer=EXISTING_ANDROID proof=OWNER_CREATED")
     }
 
-    /** Native commands remain private until the synchronous draw adapter
-     * consumes them in the original driver order. A rejected frame draws
-     * nothing here; the original Kotlin implementation owns the fallback. */
-    @Synchronized fun draw(cars:List<OverlayMotionCar>,time:Long,epoch:Long,lag:Float,
-                           present:(OverlayMotionCar,Float,Float)->Unit):Boolean {
-        if(failed)return false
-        qualityControl=false
-        if(cars.size>MAX_DRIVERS)return unavailable("CAPACITY")
-        for(i in cars.indices){
-            val car=cars[i]
-            val slot=slots[car.number]?:return unavailable("ROSTER")
-            val at=INPUT_AT+i*12
-            packet.putInt(at,slot)
-            packet.putFloat(at+4,car.x);packet.putFloat(at+8,car.y)
+    /** Current coordinates cross JNI; persistent projection/history do not. */
+    @Synchronized fun draw(cars: List<OverlayMotionCar>, time: Long, epoch: Long, lag: Float,
+                           present: (OverlayMotionCar, Float, Float) -> Unit): Boolean {
+        if (closed || owner == 0L || qualityControl || nativeFailed) return false
+        if (cars.size > MAX_DRIVERS) return unavailable("CAPACITY")
+        input.clear()
+        for (i in cars.indices) {
+            val car = cars[i]
+            val slot = slots[car.number] ?: return unavailable("ROSTER")
+            val at = i * INPUT_STRIDE
+            input.putInt(at, slot)
+            input.putFloat(at + 4, car.x)
+            input.putFloat(at + 8, car.y)
         }
-        if(!NativeHotPath.mapPoseFrame(packet,time,epoch,lag,cars.size))return unavailable("NATIVE_REJECTED")
-        if(!reported){
-            reported=true
-            android.util.Log.i("PitwallPlanA2","MAP_POSE requested=RUST actual=RUST proof=COMMANDS_ONLY")
+        if (!NativeHotPath.retainedMapPoseFrame(owner, time, epoch, lag, cars.size, input, output))
+            return unavailable("NATIVE_REJECTED")
+        for (i in cars.indices) {
+            val at = i * OUTPUT_STRIDE
+            present(cars[i], output.getFloat(at), output.getFloat(at + 4))
         }
-        for(i in cars.indices){
-            val at=OUTPUT_AT+i*8
-            present(cars[i],packet.getFloat(at),packet.getFloat(at+4))
+        successfulFrames++
+        submittedCommands += cars.size
+        if (cars.isNotEmpty()) PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_NATIVE_DRAW)
+        if (successfulFrames == 1L || successfulFrames % 600L == 0L) {
+            android.util.Log.i(TAG, "MAP_POSE owner=RUST_RETAINED_STATE active_frames=$successfulFrames commands=$submittedCommands renderer=EXISTING_ANDROID")
         }
-        if(cars.isNotEmpty())PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_NATIVE_DRAW)
         return true
     }
 
     @Synchronized fun qualityTraceControl() {
-        if(failed||qualityControl)return
-        qualityControl=true;reported=false
+        if (closed || qualityControl) return
+        qualityControl = true
         PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_FALLBACK)
-        packet.putLong(32,-1L);packet.putLong(40,0L);packet.putLong(48,0L)
-        repeat(MAX_DRIVERS){packet.putInt(56+it*40,0)}
-        android.util.Log.i("PitwallPlanA2","MAP_POSE requested=RUST actual=KOTLIN reason=DETAILED_QUALITY")
+        android.util.Log.i(TAG, "MAP_POSE owner=KOTLIN reason=DETAILED_QUALITY")
     }
 
-    private fun unavailable(reason:String):Boolean {
-        failed=true
-        PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_FALLBACK)
-        android.util.Log.i("PitwallPlanA2","MAP_POSE requested=RUST actual=KOTLIN reason=$reason")
+    @Synchronized override fun close() {
+        if (closed) return
+        closed = true
+        if (owner > 0L && !NativeHotPath.destroyRetainedMapPose(owner)) {
+            android.util.Log.w(TAG, "MAP_POSE owner=RUST_RETAINED_STATE retirement=UNVERIFIED")
+        } else if (owner > 0L) {
+            android.util.Log.i(TAG, "MAP_POSE owner=RUST_RETAINED_STATE retirement=RELEASED active_frames=$successfulFrames")
+        }
+    }
+
+    private fun unavailable(reason: String): Boolean {
+        nativeFailed = true
+        if (!failureReported) {
+            failureReported = true
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_FALLBACK)
+            android.util.Log.w(TAG, "MAP_POSE owner=KOTLIN fallback_reason=$reason rust_frames=$successfulFrames")
+        }
         return false
     }
+
+    private fun reportFallback(reason: String) {
+        if (!failureReported) {
+            failureReported = true
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_FALLBACK)
+            android.util.Log.i(TAG, "MAP_POSE owner=KOTLIN fallback_reason=$reason")
+        }
+    }
+
     companion object {
-        const val PACKET_BYTES=1976
-        const val INPUT_AT=1336
-        const val OUTPUT_AT=1720
-        const val MAX_DRIVERS=32
+        private const val TAG = "GrandVisorA3HUD"
+        private const val MAX_DRIVERS = 32
+        private const val INPUT_STRIDE = 12
+        private const val OUTPUT_STRIDE = 8
+        private const val INPUT_BYTES = MAX_DRIVERS * INPUT_STRIDE
+        private const val OUTPUT_BYTES = MAX_DRIVERS * OUTPUT_STRIDE
     }
 }

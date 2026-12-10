@@ -483,6 +483,27 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return false; }
     }
     private static native int nativeMapPoseFrame(ByteBuffer packet,long time,long epoch,float lag,int count);
+    public static long createRetainedMapPose(float[] projection) {
+        if (!available() || projection.length != 7) return 0;
+        try { return nativeCreateRetainedMapPose(projection); }
+        catch (LinkageError | RuntimeException failed) { return 0; }
+    }
+    private static native long nativeCreateRetainedMapPose(float[] projection);
+    public static boolean retainedMapPoseFrame(long owner,long time,long epoch,float lag,int count,
+            ByteBuffer input,ByteBuffer output) {
+        if (!available() || owner <= 0 || !input.isDirect() || !output.isDirect() ||
+                input.isReadOnly() || output.isReadOnly()) return false;
+        try { return nativeRetainedMapPoseFrame(owner,time,epoch,lag,count,input,output)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeRetainedMapPoseFrame(long owner,long time,long epoch,float lag,int count,
+            ByteBuffer input,ByteBuffer output);
+    public static boolean destroyRetainedMapPose(long owner) {
+        if (!available() || owner <= 0) return false;
+        try { return nativeDestroyRetainedMapPose(owner)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeDestroyRetainedMapPose(long owner);
     public static boolean prepareGeometry(float[] outline, ByteBuffer packet) {
         if (!available()) return false;
         try { return nativePrepareGeometry(outline,packet)==1; }

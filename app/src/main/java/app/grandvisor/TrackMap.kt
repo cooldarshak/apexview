@@ -986,6 +986,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     val rustPose = remember(fit,timing.radioBase,timing.startUtcMs,timing.drivers.keys,nativePoseRequested) {
         if(nativePoseRequested)NativeMapPoseCandidate(fit.nativeProjection(),timing.drivers.keys) else null
     }
+    DisposableEffect(rustPose) { onDispose { rustPose?.close() } }
     val turns = turnLabels
     val marks = lineMarks
     val finishLabel = finishText
