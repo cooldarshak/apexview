@@ -62,14 +62,18 @@ impl Index {
                 }
                 result=3;
                 if let Some(i)=self.entries.iter().position(|e|e.is_some_and(|e|e.key==key&&e.kind==kind)){
-                    let order=self.touch()?;
-                    let e=self.entries[i].as_mut()?;
-                    // LinkedHashMap access-order also touches a present
-                    // playlist whose optional exact network filter rejects.
-                    e.order=order;
-                    if flags&1==0 || scope!=0&&e.scope==scope{
-                        result=2;
-                        if flags&2==0{e.warm=false;}
+                    let accepted=flags&1==0 || scope!=0&&self.entries[i]?.scope==scope;
+                    // In the single-owner candidate, Kotlin does not touch the
+                    // payload map after a scope-rejected native miss. Legacy
+                    // op2/op5 preserve their existing mirror-access behavior.
+                    if op!=6 || accepted {
+                        let order=self.touch()?;
+                        let e=self.entries[i].as_mut()?;
+                        e.order=order;
+                        if accepted {
+                            result=2;
+                            if flags&2==0{e.warm=false;}
+                        }
                     }
                 }
             },
@@ -120,6 +124,21 @@ mod tests{
         assert_eq!(i.command(2,1,2,0,0,0,0,&[1,3]),Some(3));
         assert_eq!(i.command(2,1,3,0,0,0,0,&[1,3]),Some(2));
         assert_eq!(i.command(3,0,0,0,100,0,0,&[1]),None);
+    }
+    #[test]
+    fn rejected_candidate_scope_does_not_promote_lru_before_eviction(){
+        let mut i=Index::default();
+        for key in 1..=24 {
+            let ids:Vec<i64>=(1..=key).collect();
+            assert_eq!(i.command(1,1,key,7,100,1,0,&ids),Some(1));
+        }
+        let serial=i.serial;
+        assert_eq!(i.command(6,1,1,8,50,0,1,&[]),Some(3));
+        assert_eq!(i.serial,serial);
+        let survivors:Vec<i64>=(2..=25).collect();
+        assert_eq!(i.command(1,1,25,7,100,1,0,&survivors),Some(1));
+        assert_eq!(i.command(6,1,1,7,50,0,1,&[]),Some(3));
+        assert_eq!(i.command(6,1,2,7,50,0,1,&[]),Some(2));
     }
     #[test]
     fn owner_lookup_uses_last_committed_membership_without_copying_keys(){

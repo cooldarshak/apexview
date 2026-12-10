@@ -457,8 +457,8 @@ internal class ArchiveWorkAdmission(
         val native=nativeLane?.candidateDecision(ArchiveLaneCandidate.POLL,ticket)
             ?:return if(closed)ArchiveLaneCandidate.CLOSED else if(locallyReady)ArchiveLaneCandidate.READY else ArchiveLaneCandidate.WAIT
         val consistent=when(native){
-            ArchiveLaneCandidate.READY -> locallyReady
-            ArchiveLaneCandidate.WAIT -> !locallyReady
+            ArchiveLaneCandidate.READY -> !closed&&locallyReady
+            ArchiveLaneCandidate.WAIT -> !closed&&!locallyReady
             ArchiveLaneCandidate.CLOSED -> closed
             else -> false
         }
@@ -499,9 +499,10 @@ internal class ArchiveWorkAdmission(
                         remaining=changed.awaitNanos(remaining)
                     }
                     val claim=nativeLane?.candidateDecision(ArchiveLaneCandidate.CLAIM,nativeTicket)
-                    val granted=if(claim==ArchiveLaneCandidate.ACTIVE&&!busy&&waiting.peekFirst()===ticket)
+                    val granted=if(claim==ArchiveLaneCandidate.ACTIVE&&!closed&&!busy&&waiting.peekFirst()===ticket)
                         ArchiveLaneCandidate.ACTIVE else {
                             nativeLane?.fallback(ArchiveLaneCandidate.CLAIM,nativeTicket,"LOCK_STATE")
+                            if(closed)throw IOException("Archive work admission closed")
                             if(!busy&&waiting.peekFirst()===ticket)ArchiveLaneCandidate.ACTIVE
                             else ArchiveLaneCandidate.WAIT
                         }

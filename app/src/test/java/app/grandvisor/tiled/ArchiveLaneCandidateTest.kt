@@ -7,7 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArchiveLaneCandidateTest {
-    private class Model(private val failClaim:Boolean=false) {
+    private class Model(private val failClaim:Boolean=false,private val closedPoll:Int?=null) {
         var active:Long?=null
         val queue=ArrayDeque<Long>()
         var closed=false
@@ -19,7 +19,7 @@ class ArchiveLaneCandidateTest {
                     ENTER->if(closed)CLOSED else if(active==null&&queue.isEmpty()){
                         active=ticket;ACTIVE
                     }else if(queue.size==1)FULL else{queue.addLast(ticket);QUEUED}
-                    POLL->if(closed)CLOSED else if(active==null&&queue.firstOrNull()==ticket)READY else WAIT
+                    POLL->if(closed)closedPoll?:CLOSED else if(active==null&&queue.firstOrNull()==ticket)READY else WAIT
                     CLAIM->if(failClaim)0 else{
                         check(active==null&&queue.removeFirst()==ticket);active=ticket;ACTIVE
                     }
@@ -79,4 +79,29 @@ class ArchiveLaneCandidateTest {
             assertTrue(model.events.any{it.contains("op=3")&&it.contains("verdict=FALLBACK")})
         }finally{release.countDown();admission.close();pool.shutdownNow()}
     }
+    @Test fun malformedReadyOrWaitAfterCloseCannotStartQueuedWork() {
+        for(wrong in listOf(ArchiveLaneCandidate.READY,ArchiveLaneCandidate.WAIT)) {
+            val model=Model(closedPoll=wrong)
+            val admission=ArchiveWorkAdmission(1,model.lane)
+            val pool=Executors.newFixedThreadPool(2)
+            val entered=CountDownLatch(1);val release=CountDownLatch(1)
+            val calls=java.util.concurrent.atomic.AtomicInteger()
+            val timeout=TimeUnit.SECONDS.toNanos(5)
+            try {
+                val first=pool.submit<Int>{admission.run(timeout){entered.countDown();check(release.await(5,TimeUnit.SECONDS));1}}
+                assertTrue(entered.await(5,TimeUnit.SECONDS))
+                val next=pool.submit<Int>{admission.run(timeout){calls.incrementAndGet()}}
+                waitQueued(admission)
+                admission.close()
+                val cause=runCatching{next.get(5,TimeUnit.SECONDS)}.exceptionOrNull()
+                assertTrue(cause is java.util.concurrent.ExecutionException)
+                assertTrue(cause!!.cause is java.io.IOException)
+                assertEquals(0,calls.get())
+                assertTrue(model.events.any{it.contains("reason=LOCK_STATE")})
+                release.countDown();assertEquals(1,first.get(5,TimeUnit.SECONDS))
+                assertEquals(1,model.retired)
+            } finally {release.countDown();admission.close();pool.shutdownNow()}
+        }
+    }
+
 }
