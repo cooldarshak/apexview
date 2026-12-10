@@ -43,12 +43,14 @@ internal class NativeMapPoseCandidate(projection:FloatArray, roster:Collection<S
             val at=OUTPUT_AT+i*8
             present(cars[i],packet.getFloat(at),packet.getFloat(at+4))
         }
+        if(cars.isNotEmpty())PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_NATIVE_DRAW)
         return true
     }
 
     @Synchronized fun qualityTraceControl() {
         if(failed||qualityControl)return
         qualityControl=true;reported=false
+        PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_FALLBACK)
         packet.putLong(32,-1L);packet.putLong(40,0L);packet.putLong(48,0L)
         repeat(MAX_DRIVERS){packet.putInt(56+it*40,0)}
         android.util.Log.i("PitwallPlanA2","MAP_POSE requested=RUST actual=KOTLIN reason=DETAILED_QUALITY")
@@ -56,6 +58,7 @@ internal class NativeMapPoseCandidate(projection:FloatArray, roster:Collection<S
 
     private fun unavailable(reason:String):Boolean {
         failed=true
+        PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_FALLBACK)
         android.util.Log.i("PitwallPlanA2","MAP_POSE requested=RUST actual=KOTLIN reason=$reason")
         return false
     }

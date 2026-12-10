@@ -810,6 +810,7 @@ class FeedPlayer(
             deferredClearOrdinarySource = true
             parkedForArchive = true
             buffering = false
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.DESCRIPTOR_CREATED)
         }
         initializePlayer = { initializePlayer = null; initializePlayerImpl(context, stream, ascendon, entitlement, userAgent, forceL3, startWithVideo, startMs, initialArchiveSoftBudgetMiB, deferClearOrdinaryPrepare, if (descriptorOnly) captionsSelected else subtitles, commentary, if (descriptorOnly) selectedCaptionLanguage else captionLanguage, if (descriptorOnly) selectedVideoQuality else videoQuality) }
         if (!descriptorOnly) initializePlayer?.invoke()

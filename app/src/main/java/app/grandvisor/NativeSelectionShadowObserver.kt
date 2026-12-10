@@ -21,6 +21,7 @@ internal class NativeSelectionShadowObserver private constructor(
     private var sequence=0
     private fun nextEvent():Int? {
         if(sequence>=4096){
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
             safeReport("A2_SHADOW_TRACE trace=$trace verdict=UNQUALIFIED reason=EVENT_LIMIT")
             close();return null
         }
@@ -49,13 +50,16 @@ internal class NativeSelectionShadowObserver private constructor(
                 words[3]==expectedPending && words[4]==(pendingEpoch?:0L)
             safeReport("A2_SELECTION_SHADOW trace=$trace seq=$event scope=SELECTION_ONLY epoch=$epoch op=$op arg=$arg request=$request "+
                 "expected=$effect,${epoch-baseEpoch},$id,$expectedPending,${pendingEpoch?:0L} verdict=${if(ok)"MATCH" else "UNQUALIFIED"} authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
+            PlanA2ActivationEvidence.mark(if(!ok)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else if(candidate&&op!=4)PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH else PlanA2ActivationEvidence.Event.SELECTION_SHADOW_MATCH)
             if(!ok){close();null}
             else NativeSelectionResult(words[0].toInt(),Math.addExact(baseEpoch,words[1]),
                 words[3].takeIf{it!=0L}?.let{Math.addExact(baseEpoch,it)})
         }catch(error:Exception){
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
             safeReport("A2_SELECTION_SHADOW verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
             close();null
         }catch(error:LinkageError){
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
             safeReport("A2_SELECTION_SHADOW verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
             close();null
         }
@@ -71,6 +75,7 @@ internal class NativeSelectionShadowObserver private constructor(
             seekWords[0]==expected.effect.toLong()&&seekWords[1]==expected.returned&&seekWords[2]==expected.pending}
             catch(_:Exception){false}catch(_:LinkageError){false}
         safeReport("A2_SEEK_SHADOW trace=$trace seq=$event op=$op arg=$arg expected=${expected.effect},${expected.returned},${expected.pending} verdict=${if(ok)"MATCH" else "UNQUALIFIED"} scope=LATEST_TARGET_ONLY authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
+        PlanA2ActivationEvidence.mark(if(!ok)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else if(candidate)PlanA2ActivationEvidence.Event.SEEK_CANDIDATE_MATCH else PlanA2ActivationEvidence.Event.SEEK_SHADOW_MATCH)
         if(!ok){close();return null}
         return NativeSeekResult(seekWords[0].toInt(),seekWords[1],seekWords[2])
     }
@@ -114,6 +119,7 @@ internal class NativeSelectionShadowObserver private constructor(
             catch(_:Exception){0L}
             catch(_:LinkageError){0L}
             if(handle<=0L) {
+                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
                 runCatching { report("A2_SELECTION_SHADOW verdict=UNAVAILABLE") }
                 return null
             }

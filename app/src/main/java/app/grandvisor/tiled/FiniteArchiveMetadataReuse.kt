@@ -70,7 +70,15 @@ internal class FiniteArchiveMetadataReuse(
     }
 
     private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
-    private fun count(metric: Lookup) { lookups.incrementAndGet(metric.ordinal) }
+    private fun count(metric: Lookup) {
+        lookups.incrementAndGet(metric.ordinal)
+        when(metric) {
+            Lookup.INDEX_CANDIDATE_HIT -> app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.INDEX_CANDIDATE_HIT)
+            Lookup.INDEX_CANDIDATE_MISS -> app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.INDEX_CANDIDATE_MISS)
+            Lookup.INDEX_CANDIDATE_FALLBACK -> app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.INDEX_CANDIDATE_FALLBACK)
+            else -> Unit
+        }
+    }
 
     /** Lifetime totals. Sampling does not lock the cache or identify any source URL. */
     fun lookupTotals(): Map<String, Long> =

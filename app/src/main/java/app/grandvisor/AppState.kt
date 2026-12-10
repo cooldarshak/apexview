@@ -227,6 +227,7 @@ class AppState(
                 catch(_:Exception){0}catch(_:LinkageError){0}
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
                 "A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$flags expected=$expected verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
+            PlanA2ActivationEvidence.mark(if(result!=expected)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else if(candidate)PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH else PlanA2ActivationEvidence.Event.CONTROL_SHADOW_MATCH)
             if(result!=expected)disableNativeSelection()
             else if(candidate)return PlaybackControlEffectPolicy.Decision.entries[result-1]
         }
