@@ -30,11 +30,11 @@
     },
     "A2-06": {
       "coding": "IMPLEMENTED",
-      "scope": "Authorized offer/login/network generation and serialized request ownership, cached established sessions retained; reentrant offer/timing and generation tests passed; capture-ticket and retry/cast reentrant fence included in full 1847-test Android verification"
+      "scope": "Authorized offer/login/network generation and serialized request ownership, cached established sessions retained; reentrant offer/timing and generation tests passed; capture-ticket and retry/cast reentrant fence included in corrected full 1927-test Android verification"
     },
     "A2-07": {
       "coding": "IMPLEMENTED",
-      "scope": "Descriptor-safe batch staging, registered before fallible configuration, staged owner cleanup, new owner cleanup on speed/remote setup failure; actual Robolectric deferred/terminal descriptor diagnostics pass, full Android suite 1847/0/0; physical mixed-route qualification pending"
+      "scope": "Descriptor-safe batch staging, registered before fallible configuration, staged owner cleanup, new owner cleanup on speed/remote setup failure; 8 actual Robolectric deferred/terminal descriptor tests across API 34/36 pass; full corrected Android suite 1927/0/0; physical mixed-route qualification pending"
     },
     "A2-08": {
       "coding": "IMPLEMENTED",
@@ -78,7 +78,7 @@
     },
     "A2-18": {
       "coding": "PARTIAL",
-      "scope": "Actual group and metadata lane shadow plus validated TTL/LRU exact membership shadow, explicit disable/retirement and empty-cache attachment; actual production Kotlin adapter and JNI host proof pass; 171 Rust+Clippy, 4 ABIs/94 exports; integrated Android verification passed, delayed-proof LRU correction under subsequent verification; real provider/cache authority parity pending"
+      "scope": "Actual group and metadata lane shadow plus validated TTL/LRU exact membership shadow, explicit disable/retirement and empty-cache attachment; actual production Kotlin adapter and JNI host proof pass; 171 Rust+Clippy, 4 ABIs/94 exports; 11 real metadata cache tests including delayed-proof LRU corrections and corrected 1927 Android tests pass; real provider/cache authority parity pending"
     },
     "A2-19": {
       "coding": "IMPLEMENTED",
@@ -150,7 +150,7 @@
     },
     "A2-36": {
       "coding": "PARTIAL",
-      "scope": "consolidated scope/declined experiments and source checkpoint ledger, no release or U/V/A1 physical promotion; final local/CI/physical evidence and remaining implementation disposition pending"
+      "scope": "Consolidated scope/declined experiments, source checkpoint ledger, 1927 executed Android tests across API 33/34/36 (no discovery placeholders), 637 Python tests, 171 Rust tests and 4-ABI proof; no release or U/V/A1 physical promotion; remaining manual audit and conditional physical qualification/authority disposition pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
