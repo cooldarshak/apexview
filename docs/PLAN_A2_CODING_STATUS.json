@@ -42,7 +42,7 @@
     },
     "A2-09": {
       "coding": "PARTIAL",
-      "scope": "add, switch, remove and batch share same selection intent token and native shadow events, stale tile menu rejected before PLAY, stop cancels pending separately from installed; actual moving-picture parity and unified handoff transaction still pending"
+      "scope": "Common selection coordinator for add/switch/remove/batch/route, exact immutable installed tile/label/window binding for clear and rolling archive/live; preflight mapping and retained picture/chrome for incompatible desired selection, stale menu fencing, explicit logical acceptance; latest compile/test and physical frame parity pending"
     },
     "A2-10": {
       "coding": "IMPLEMENTED",

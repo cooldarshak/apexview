@@ -14,6 +14,23 @@ class InstalledClearTileBindingTest {
         assertNull(binding.source(3,"nor"))
         assertNull(binding.source(999,"main"))
     }
+    @Test fun rollingAndFiniteUseExactTileIdentityEvenWhenEveryRequestedLabelAlreadyExists() {
+        val labels=listOf("main","driver-a","driver-b")
+        val binding=InstalledClearTileBinding(labels,listOf(10 to "main",20 to "driver-a",30 to "driver-b"))
+        val swapped=listOf(10 to "main",20 to "driver-b",30 to "driver-a")
+        assertTrue(swapped.all{it.second in labels})
+        assertFalse(binding.matches(swapped))
+        assertEquals(listOf(0,null,null),swapped.map{(id,label)->binding.source(id,label)})
+        val coordinator=SelectionTransitionCoordinator<InstalledClearTileBinding,List<Pair<Int,String>>>()
+        coordinator.publishInstalled(binding)
+        val token=coordinator.begin(binding,swapped)
+        assertTrue(coordinator.accept(token))
+        assertSame(binding,coordinator.installed)
+        val replacement=InstalledClearTileBinding(labels,swapped)
+        coordinator.publishInstalled(replacement)
+        assertTrue(replacement.matches(swapped))
+        assertEquals(listOf(0,2,1),swapped.map{(id,label)->replacement.source(id,label)})
+    }
     @Test fun missingOrDuplicateInstalledIdentityCannotBePublished() {
         assertThrows(IllegalArgumentException::class.java) {
             InstalledClearTileBinding(listOf("a","b"), listOf(0 to "a",0 to "b"))

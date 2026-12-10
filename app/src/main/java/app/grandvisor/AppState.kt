@@ -120,14 +120,14 @@ class AppState(
     private var singleDecoderFallbackTileId by mutableStateOf<Int?>(null)
     private var protectedCompositionAudioMaster: Tile? = null
     private var nativeArchiveTiles by mutableStateOf<List<Tile>>(emptyList())
-    private data class ClearSceneBinding(
+    private data class InstalledSceneBinding(
         val atlas: app.grandvisor.scene.InstalledAtlasDescriptor,
         val tiles: InstalledClearTileBinding,
         val presentation: Map<Int, InstalledClearTilePresentation>,
     )
-    private var clearSceneBinding by mutableStateOf<ClearSceneBinding?>(null)
+    private var clearSceneBinding by mutableStateOf<InstalledSceneBinding?>(null)
     private data class BatchSelectionIntent(val removedTileIds: List<Int>, val additions: List<Channel>)
-    private val selectionTransitions = SelectionTransitionCoordinator<ClearSceneBinding, BatchSelectionIntent>()
+    private val selectionTransitions = SelectionTransitionCoordinator<InstalledSceneBinding, BatchSelectionIntent>()
 
     /** Opt-in local Track map pose experiment, independent of other Rust paths. */
     var rustMapPoseEnabled by mutableStateOf(false)
@@ -194,7 +194,7 @@ class AppState(
 
     private fun bindInstalledClearScene(host: FeedPlayer, selected: List<Tile>) {
         val atlas = checkNotNull(host.installedArchiveAtlas)
-        clearSceneBinding = ClearSceneBinding(atlas, InstalledClearTileBinding(atlas.sourceLabels,
+        clearSceneBinding = InstalledSceneBinding(atlas, InstalledClearTileBinding(atlas.sourceLabels,
             selected.map { it.id to it.feed.sourceStream.profileLabel }), installedTilePresentation(selected))
         selectionTransitions.publishInstalled(clearSceneBinding)
     }
@@ -203,39 +203,54 @@ class AppState(
         selected.associate { tile -> tile.id to InstalledClearTilePresentation(tile.id,
             tile.feed.sourceStream.profileLabel,tile.channel,tile.pinned,isMainTile(tile)) }
 
+    private fun currentInstalledSceneBinding():InstalledSceneBinding? =
+        protectedRollingScene?.binding ?: clearSceneBinding
+
+    private fun bindingFor(atlas:app.grandvisor.scene.InstalledAtlasDescriptor):InstalledSceneBinding? =
+        currentInstalledSceneBinding()?.takeIf { it.atlas===atlas && selectionTransitions.installed===it }
+
     internal fun installedClearTilePresentation(atlas:app.grandvisor.scene.InstalledAtlasDescriptor,
         window:app.grandvisor.scene.VideoWindow):InstalledClearTilePresentation? {
-        val binding=clearSceneBinding?.takeIf { it.atlas === atlas && selectionTransitions.installed === it } ?: return null
+        val binding=bindingFor(atlas) ?: return null
         val tile=binding.presentation[window.id] ?: return null
         return tile.takeIf { atlas.sourceLabels.getOrNull(window.source)==it.sourceLabel &&
             binding.tiles.source(it.id,it.sourceLabel)==window.source }
     }
 
     internal fun selectionMatchesInstalledAtlas(atlas: app.grandvisor.scene.InstalledAtlasDescriptor): Boolean {
-        if (protectedRollingSceneActive) return tiles.all { it.feed.sourceStream.profileLabel in atlas.sourceLabels }
-        val binding = clearSceneBinding?.takeIf { it.atlas === atlas && selectionTransitions.installed === it } ?: return false
+        val binding = bindingFor(atlas) ?: return false
         return tiles.all { binding.tiles.source(it.id, it.feed.sourceStream.profileLabel) != null }
     }
     private data class ProtectedRollingScene(
         val descriptor: app.grandvisor.scene.InstalledAtlasDescriptor,
         val layout: app.grandvisor.tiled.ProtectedHevcSceneGeometry.Layout,
+        val binding: InstalledSceneBinding,
     ) {
         val sourceLabels: List<String> get() = descriptor.sourceLabels
     }
 
-    private fun installedRollingScene(
+    private fun publishInstalledRollingScene(
         host: FeedPlayer,
         labels: List<String>,
         layout: app.grandvisor.tiled.ProtectedHevcSceneGeometry.Layout,
-    ): ProtectedRollingScene {
+        selected:List<Tile>,
+        mapping:InstalledClearTileBinding,
+    ) {
         val geometry = layout.geometry
-        return ProtectedRollingScene(app.grandvisor.scene.InstalledAtlasDescriptor(
+        check(mapping.matches(selected.map{it.id to it.feed.sourceStream.profileLabel})) {
+            "Rolling selection owner changed before publication"
+        }
+        val presentation=installedTilePresentation(selected)
+        val descriptor=app.grandvisor.scene.InstalledAtlasDescriptor(
             host, labels, layout.atlasWidth, layout.atlasHeight, layout.codedWidth, layout.codedHeight,
             geometry.atlasColumns, geometry.codedWidth, geometry.codedHeight,
             geometry.displayWidth, geometry.displayHeight,
             geometry.mixedSourceRects.map { app.grandvisor.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
             layout.frameRate, host.rollingAtlasRepresentationId(),
-        ).also(host::commitRollingAtlas), layout)
+        ).also(host::commitRollingAtlas)
+        val binding=InstalledSceneBinding(descriptor,mapping,presentation)
+        protectedRollingScene=ProtectedRollingScene(descriptor,layout,binding)
+        selectionTransitions.publishInstalled(binding)
     }
     private fun sameRollingAtlasGeometry(a: app.grandvisor.tiled.ProtectedHevcSceneGeometry.Layout,
                                          b: app.grandvisor.tiled.ProtectedHevcSceneGeometry.Layout): Boolean =
@@ -2506,7 +2521,7 @@ class AppState(
                 android.util.Log.i("PitwallPlayback","DEFERRED_SCENE_FAILURE_RESTORE_DEFERRED pendingSelection=true")
                 return
             }
-            val token=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),emptyList()))
+            val token=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),emptyList()))
             deferredSceneFailureToken=token
             val selected=tiles.toSet()
             fun owns()=deferredSceneFailureToken==token&&selectionTransitions.isPending(token)&&tiles.toSet()==selected
@@ -2593,18 +2608,14 @@ class AppState(
             survivor != null -> listOf(survivor)
             else -> tiles
         }
-        val binding = clearSceneBinding?.takeIf { it.atlas === atlas && selectionTransitions.installed === it }?.tiles
+        val binding = bindingFor(atlas)?.tiles
         val windows = visibleTiles.mapNotNull { tile ->
             val label = tile.feed.sourceStream.profileLabel
-            val source = if (protectedRollingSceneActive) atlas.sourceLabels.indexOf(label)
-                else binding?.source(tile.id,label) ?: -1
+            val source = binding?.source(tile.id,label) ?: -1
             if (source < 0 || tile.w <= 0f || tile.h <= 0f) null
             else if (inPip) app.grandvisor.scene.VideoWindow(tile.id, source, 0f, 0f, width, height, tile.z)
             else app.grandvisor.scene.VideoWindow(tile.id, source, tile.x, tile.y, tile.w, tile.h, tile.z)
         }
-        if (protectedRollingSceneActive) require(
-            windows.isNotEmpty() && windows.map { it.source }.distinct().size == windows.size
-        ) { "Protected scene window mapping lost its source identity" }
         return atlas.scene(width, height, windows)
     }
     private fun logStitchingEngine(path: NativeStitchingSelection.Path) {
@@ -2633,7 +2644,7 @@ class AppState(
     private fun restoreDeferredOrdinaryRoute(reason:String,routeCurrent:()->Boolean={true},afterRestore:()->Unit) {
         if(deferredRouteRestoreToken?.let(selectionTransitions::isPending)==true)return
         if(selectionTransitions.pending!=null){message="Wait for the current feed selection, then retry.";return}
-        val token=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),emptyList()))
+        val token=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),emptyList()))
         deferredRouteRestoreToken=token;deferredRouteRestoreIsCast=reason=="Cast"
         val selected=tiles.toSet()
         fun owns()=deferredRouteRestoreToken==token&&selectionTransitions.isPending(token)&&tiles.toSet()==selected&&routeCurrent()
@@ -2689,7 +2700,7 @@ class AppState(
         if(deferredModeRestoreToken?.let(selectionTransitions::isPending)==true &&
             deferredModeForTileTest==forTileTest && deferredModePersistsPreference==persistPreference)return
         cancelDeferredModeRestore()
-        val token=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),emptyList()))
+        val token=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),emptyList()))
         deferredModeRestoreToken=token;deferredModeForTileTest=forTileTest
         deferredModePersistsPreference=persistPreference
         val selected=tiles.toSet()
@@ -4800,7 +4811,7 @@ class AppState(
         }
         if (finalCount == 0) { stopAll(); return }
         val plan = FeedSelectionBatch.plan(freed, adds)
-        val transition = selectionTransitions.begin(clearSceneBinding,
+        val transition = selectionTransitions.begin(currentInstalledSceneBinding(),
             BatchSelectionIntent(freed.map { it.id }, adds.toList()))
         val selectionJob = taskWithJob("Updating selected feeds", playbackOffer = true) {
             fun currentSelection() = selectionTransitions.isPending(transition) &&
@@ -5633,7 +5644,7 @@ class AppState(
                         check(installed.owner === host.feed && installed.sourceLabels == session.sourceLabels) {
                             "Installed clear atlas identity changed during handoff"
                         }
-                        clearSceneBinding = ClearSceneBinding(installed, tileBinding, installedTilePresentation(selected))
+                        clearSceneBinding = InstalledSceneBinding(installed, tileBinding, installedTilePresentation(selected))
                         selectionTransitions.publishInstalled(clearSceneBinding)
                         observeSelectionOwner(host.feed,actionTrace)
                         host.feed.traceInstalledCodec(actionTrace,session,installed)
@@ -5882,6 +5893,7 @@ class AppState(
             applyVideoBudget()
             return
         }
+        val rollingTileBinding=InstalledClearTileBinding(labels,selectedTiles.map{it.id to it.feed.sourceStream.profileLabel})
         val selectedQualities = selectedTiles.map(::qualityFor)
         val mixedRequested = PerFeedQualityPolicy.commonDecoderQuality(selectedQualities) == null
         val composedQuality = PerFeedQualityPolicy.commonDecoderQuality(selectedQualities) ?: VideoQuality.AUTO
@@ -6367,7 +6379,7 @@ class AppState(
                         // This state is the final activation signal, including
                         // after orientation changes and repeated seek/restarts.
                         recordProtectedRenditions(labels, window.sourceGeometry)
-                        protectedRollingScene = installedRollingScene(host.feed, labels, scene)
+                        publishInstalledRollingScene(host.feed, labels, scene, selectedTiles, rollingTileBinding)
                         singleDecoderFallbackTileId=null
                         if (finiteTransitionRetired) applyCaptionPreference()
                         android.util.Log.i("GrandVisorSingleDecoder",
@@ -6488,7 +6500,7 @@ class AppState(
                         rollingPublication.published(requireNotNull(outputVersion))
                         recordProtectedRenditions(labels, updated.sourceGeometry)
                         if (geometryChanged) {
-                            protectedRollingScene = installedRollingScene(host.feed, labels, nextLayout)
+                            publishInstalledRollingScene(host.feed, labels, nextLayout, selectedTiles, rollingTileBinding)
                             android.util.Log.i("GrandVisorSingleDecoder", "F1_PROTECTED_SCENE_GEOMETRY_CHANGED atlas=" +
                                 nextLayout.atlasWidth + "x" + nextLayout.atlasHeight + " replacement=VALIDATED_SOURCE")
                         }
@@ -6607,7 +6619,7 @@ class AppState(
         val labels = sessionTiles.map { tile ->
             tile.channel.channelId?.let { "channel-$it" } ?: "default-channel"
         }
-        if (labels.distinct().size != labels.size) return
+        if (labels.distinct().size != labels.size || sessionTiles.map{it.feed.sourceStream.profileLabel}!=labels) return
         // An exact live owner can keep its last verified window until the
         // replacement is ready; incompatible routes retain explicit retirement.
         if (protectedCompositionHost != null && !canRetainLiveHost(contentId,labels))
@@ -6650,6 +6662,13 @@ class AppState(
             message = "Could not start F1 tile capture: selected feed URLs are not all available."
             return
         }
+        val selectedTiles = labels.map { byLabel.getValue(it) }
+        val rollingTileBinding=try {
+            InstalledClearTileBinding(labels,selectedTiles.map{it.id to it.feed.sourceStream.profileLabel})
+        } catch(_:IllegalArgumentException) {
+            message="Selected programme identity changed; retry the live selection."
+            return
+        }
         val retainLive=canRetainLiveHost(contentId,labels)
         val previousScene=protectedRollingScene.takeIf{retainLive}
         val retainedHost=protectedCompositionHost.takeIf{retainLive}
@@ -6670,7 +6689,6 @@ class AppState(
         playbackWork.prepareCapture(capture) {
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
-        val selectedTiles = labels.mapNotNull { byLabel[it] }
         val host = retainedHost?:selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
         val audioTile = retainedAudio?:selectedTiles.firstOrNull { it !== host && it.audible }
         if (audioTile != null && host.audible) setAudio(audioTile)
@@ -6825,7 +6843,7 @@ class AppState(
                                 showProtectedCompositionPresentation(host, selectedTiles, audioTile, sceneLayout = true)
                                 check(protectedCompositionHost===host)
                                 recordProtectedRenditions(labels,outputWindow.sourceGeometry)
-                                protectedRollingScene = installedRollingScene(host.feed, labels, layout)
+                                publishInstalledRollingScene(host.feed, labels, layout, selectedTiles, rollingTileBinding)
                                 singleDecoderFallbackTileId=null
                                 archiveCompositionStarting=false
                                 composedPlaybackStarted=true
@@ -6852,7 +6870,7 @@ class AppState(
                             publication.published(requireNotNull(latestOutputVersion))
                             recordProtectedRenditions(labels, outputWindow.sourceGeometry)
                             if (geometryChanged) {
-                                protectedRollingScene = installedRollingScene(host.feed, labels, layout)
+                                publishInstalledRollingScene(host.feed, labels, layout, selectedTiles, rollingTileBinding)
                                 firstFrameDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L
                                 android.util.Log.i("GrandVisorSingleDecoder", "F1_LIVE_SCENE_GEOMETRY_CHANGED atlas=" +
                                     layout.atlasWidth + "x" + layout.atlasHeight + " replacement=VALIDATED_SOURCE")
@@ -7164,7 +7182,7 @@ class AppState(
         val dropped = requested.size - picks.size
         val selection=tiles.map{Triple(it.id,it.feed,it.channel)}
         val requestedMode=settings.decoderMode
-        val transition=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),picks))
+        val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),picks))
         val addJob=task("Starting feeds", playbackOffer = true) {
             fun currentAddition()=selectionTransitions.isPending(transition)&&
                 selection==tiles.map{Triple(it.id,it.feed,it.channel)}&&requestedMode==settings.decoderMode
@@ -8294,7 +8312,7 @@ class AppState(
         val requestedOwner = tile.feed
         val requestedChannel = tile.channel
         val requestedMode=settings.decoderMode
-        val transition=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(listOf(tile.id),listOf(channel)))
+        val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(listOf(tile.id),listOf(channel)))
         val switchJob = taskWithJob("Switching to ${channel.title}", playbackOffer = true) {
             fun currentSwitch()=selectionTransitions.isPending(transition)&&tile in tiles&&
                 tile.feed===requestedOwner&&tile.channel==requestedChannel&&settings.decoderMode==requestedMode
@@ -10813,7 +10831,7 @@ class AppState(
 
     private fun removeCommitted(tile:Tile,preparedSurvivor:Pair<Tile,FeedPlayer>?=null,cancelOffer:Boolean=true){
         if(tile !in tiles)return
-        val transition=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(listOf(tile.id),emptyList()))
+        val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(listOf(tile.id),emptyList()))
         try {
             endArrange()
             if(cancelOffer)playbackWork.cancelOffer()
