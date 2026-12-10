@@ -44,3 +44,25 @@ map path is in use. A selected switch without activation evidence is not a
 successful experiment. Separately qualify mobile and Wi-Fi; do not infer
 one network's negotiated transport from the other. Detailed physical campaign
 and accepted thresholds remain in the A2 plan and sealed receipt tools.
+
+## Library selection decision
+
+- **Tokio 1.48.0 + Reqwest 0.13.2 + Rustls** already ship in the native
+  transport candidate, including HTTP/2 and HTTP/3 capability. Reuse the
+  existing bounded buffers, cancellation and connection pooling. Capability
+  does not prove actual CDN ALPN; retain the transport benchmark and evidence.
+- **Cargo, cargo-ndk, Gradle** are the actual locked multi-ABI build chain.
+  Native dependencies are reused by exact identity; app APKs must be rebuilt
+  when production source changes.
+- **Serde / tracing** are already in Cargo.lock as transitive dependencies.
+  Use them directly only for measured serialization or logging needs. The
+  existing hot paths use compact typed buffers and bounded redacted log
+  receipts, not JSON per frame. No new dependency for a label alone.
+- **SQLite/rusqlite** may be valuable for a measured high-cardinality durable
+  index, but current replay playback uses bounded in-memory cache, immutable
+  media leases and platform preferences. Do not introduce a disk round trip,
+  second persistence authority or duplicate SQLite library to the segment
+  hot path without an identified bottleneck, migration/rollback and data
+  retention proof.
+- **Slint** is isolated, not shipped. Pinned Android implementation has
+  demonstrated integration blockers; the existing platform UI remains.
