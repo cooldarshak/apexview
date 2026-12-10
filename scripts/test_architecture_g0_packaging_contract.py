@@ -233,12 +233,40 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("retirement.finish()",producer)
         self.assertNotIn("nativeFragment.copyBytes()",producer)
 
-    def test_only_jni_module_can_use_unsafe(self):
+    def test_only_audited_android_jni_modules_can_use_unsafe(self):
         lib=(ROOT/"native/architecture-g/src/lib.rs").read_text()
         self.assertIn("#![deny(unsafe_code)]",lib)
-        self.assertIn("#[allow(unsafe_code)]\nmod jni_bridge;",lib)
+        expected=("jni_bridge","hud_jni","hud_gl_jni")
+        actual=tuple(line.split("mod ",1)[1].removesuffix(";") for line in lib.splitlines()
+            if line.startswith("mod ") and any(name in line for name in expected))
+        self.assertEqual(expected,actual)
+        self.assertEqual(lib.count("#[allow(unsafe_code)]"),len(expected))
+        for module in expected:
+            self.assertIn(f"#[cfg(target_os = \"android\")]\n#[allow(unsafe_code)]\nmod {module};",lib)
         annex=(ROOT/"native/architecture-g/src/annex_b.rs").read_text()
         self.assertNotIn("unsafe {",annex)
+
+    def test_retained_hud_jni_is_owner_thread_bounded_and_part_of_the_probe(self):
+        rust=(ROOT/"native/architecture-g/src/hud_gl_jni.rs").read_text()
+        kotlin=(ROOT/"app/src/main/java/app/grandvisor/NativeRetainedHudGl.kt").read_text()
+        bridge=(ROOT/"app/src/main/java/app/grandvisor/tiled/NativeHotPath.java").read_text()
+        probe=(ROOT/"scripts/plan_a2_map_pose_host_probe.sh").read_text()
+        self.assertIn('#[link(name = "EGL")]',rust)
+        self.assertIn('#[link(name = "GLESv2")]',rust)
+        self.assertIn("thread: ThreadId",rust)
+        self.assertIn("self.thread == std::thread::current().id()",rust)
+        self.assertIn("MAX_ASSETS: usize = 128",rust)
+        self.assertIn("MAX_TEXTURE_BYTES: usize = 4 * 1024 * 1024",rust)
+        self.assertIn("nativeHudGlTexturePresence",rust)
+        self.assertIn("nativeHudGlAbandon",rust)
+        self.assertIn("abandonAfterContextDestroyed",kotlin)
+        self.assertIn("hudGlMetrics",bridge)
+        self.assertIn("hudGlTexturePresence(owner,textureIds,frame.sprites.size,texturePresence)",kotlin)
+        self.assertNotIn("hudGlHasTexture(owner",kotlin)
+        renderer=(ROOT/"app/src/main/java/app/grandvisor/OverlaySpriteRenderer.kt").read_text()
+        self.assertIn("if(vector.nativeRetainedHudCandidate)OverlayRendererProofWindows.RUST_HUD else 0",renderer)
+        self.assertIn('cp "$native/src/hud_jni.rs"',probe)
+        self.assertIn("mod hud_jni;",probe)
 
 if __name__ == "__main__":
     unittest.main()

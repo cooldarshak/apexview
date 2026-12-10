@@ -498,12 +498,68 @@ public final class NativeHotPath {
     }
     private static native int nativeRetainedMapPoseFrame(long owner,long time,long epoch,float lag,int count,
             ByteBuffer input,ByteBuffer output);
+    public static boolean resetRetainedMapPose(long owner) {
+        if (!available() || owner <= 0) return false;
+        try { return nativeResetRetainedMapPose(owner)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeResetRetainedMapPose(long owner);
     public static boolean destroyRetainedMapPose(long owner) {
         if (!available() || owner <= 0) return false;
         try { return nativeDestroyRetainedMapPose(owner)==1; }
         catch (LinkageError | RuntimeException failed) { return false; }
     }
     private static native int nativeDestroyRetainedMapPose(long owner);
+    public static long createHudGl(int width,int height) {
+        if (!available() || width<=0 || height<=0) return 0;
+        try { return nativeHudGlCreate(width,height); }
+        catch (LinkageError | RuntimeException failed) { return 0; }
+    }
+    private static native long nativeHudGlCreate(int width,int height);
+    public static boolean hudGlTexturePresence(long owner,ByteBuffer assetIds,int count,ByteBuffer output) {
+        if (!available() || owner<=0 || count<0 || !assetIds.isDirect() || !output.isDirect() ||
+                assetIds.isReadOnly() || output.isReadOnly() || assetIds.capacity()!=count*8 || output.capacity()!=count*4) return false;
+        try { return nativeHudGlTexturePresence(owner,assetIds,count,output)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeHudGlTexturePresence(long owner,ByteBuffer assetIds,int count,ByteBuffer output);
+    public static boolean hudGlUploadTexture(long owner,long assetId,int width,int height,int[] pixels) {
+        if (!available() || owner<=0 || assetId<=0 || pixels.length!=width*height) return false;
+        try { return nativeHudGlUploadTexture(owner,assetId,width,height,pixels)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeHudGlUploadTexture(long owner,long assetId,int width,int height,int[] pixels);
+    /** Returns draw-call count, or a negative value when this owner cannot draw. */
+    public static int hudGlDraw(long owner,int width,int height,ByteBuffer packet,int count) {
+        if (!available() || owner<=0 || !packet.isDirect() || packet.isReadOnly()) return -1;
+        try { return nativeHudGlDraw(owner,width,height,packet,count); }
+        catch (LinkageError | RuntimeException failed) { return -1; }
+    }
+    private static native int nativeHudGlDraw(long owner,int width,int height,ByteBuffer packet,int count);
+    public static boolean hudGlTrim(long owner) {
+        if (!available() || owner<=0) return false;
+        try { return nativeHudGlTrim(owner)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeHudGlTrim(long owner);
+    public static boolean hudGlMetrics(long owner,long[] output) {
+        if (!available() || owner<=0 || output.length!=5) return false;
+        try { return nativeHudGlMetrics(owner,output)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeHudGlMetrics(long owner,long[] output);
+    public static boolean destroyHudGl(long owner) {
+        if (!available() || owner<=0) return false;
+        try { return nativeHudGlDestroy(owner)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeHudGlDestroy(long owner);
+    public static boolean abandonHudGlAfterContextDestroyed(long owner) {
+        if (!available() || owner<=0) return false;
+        try { return nativeHudGlAbandon(owner,1)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeHudGlAbandon(long owner,int contextDestroyed);
     public static boolean prepareGeometry(float[] outline, ByteBuffer packet) {
         if (!available()) return false;
         try { return nativePrepareGeometry(outline,packet)==1; }

@@ -9,10 +9,12 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src" "$work/classes"
 native="$root/native/architecture-g"
 cp "$native/src/map_pose.rs" "$work/src/"
+cp "$native/src/hud_jni.rs" "$work/src/"
 cp "$native/Cargo.lock" "$work/"
 sed 's/\[target\.\x27cfg(target_os = "android")\x27\.dependencies\]/[dependencies]/' "$native/Cargo.toml" > "$work/Cargo.toml"
 cat > "$work/src/lib.rs" <<'RS'
 mod map_pose;
+mod hud_jni;
 use jni::{objects::{JClass,JByteBuffer},sys::{jlong,jint},JNIEnv};
 use std::{panic::{catch_unwind,AssertUnwindSafe},slice};
 RS
@@ -29,7 +31,10 @@ final class NativeStitchingEngine {
 JAVA
 cat > "$work/Log.java" <<'JAVA'
 package android.util;
-public final class Log { public static int i(String tag,String text){return 0;} }
+public final class Log {
+    public static int i(String tag,String text){return 0;}
+    public static int w(String tag,String text){return 0;}
+}
 JAVA
 javac -d "$work/classes" "$work/NativeHotPath.java" "$work/NativeStitchingEngine.java" "$work/Log.java"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"

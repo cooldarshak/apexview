@@ -23,7 +23,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private val damageRequested: Boolean = false,
     swappyActivity:android.app.Activity?=null,
     presentationEligible:Boolean=false, private val recording:Boolean=OverlayAtlasExperiment.recording,
-    private val translationGeometry: Boolean = OverlayAtlasExperiment.translationGeometry) : AutoCloseable {
+    private val translationGeometry: Boolean = OverlayAtlasExperiment.translationGeometry,
+    private val nativeHudRequested:Boolean=false) : AutoCloseable {
     private val gpuAdmission = OverlayGpuAdmission.acquire()
     private val lease = try { SceneEglDisplays.acquire() }
         catch(error:Throwable){OverlayGpuAdmission.release(gpuAdmission);throw error}
@@ -41,8 +42,12 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     private var viewport = -1
     // One bounded direct geometry buffer per worker. Six vertices per sprite;
     // adjacent equal textures can be drawn together without reordering alpha.
-    private val vertices = ByteBuffer.allocateDirect(OVERLAY_MAX_PLACEMENTS * 6 * 8 * 4)
-        .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    // Lazily allocate Kotlin staging only for the Kotlin GLES fallback. The
+    // Rust candidate owns its own bounded retained CPU/GPU geometry.
+    private val vertices by lazy(LazyThreadSafetyMode.NONE) {
+        ByteBuffer.allocateDirect(OVERLAY_MAX_PLACEMENTS * 6 * 8 * 4)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    }
     // GPU caches must not retain an asset's raster or its painter closure.
     // damageId is an immutable process-unique asset identity, not a content
     // hash. The latest frame alone owns the actual upload source.
@@ -99,6 +104,10 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     var lastUsedDamage=false
         private set
     private var swappy:HudSwappy?=null
+    private var nativeHud:NativeRetainedHudGl?=null
+    var lastUsedNativeHud=false
+        private set
+    val nativeHudActive get()=nativeHud!=null
     var lastUsedSwappy=false
         private set
     private var closed = false
@@ -142,6 +151,14 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 if(recording)fenceProbe=HudGpuFenceProbe()
                 instanced=OverlayInstancedSprites.create()
             }
+            val nativeEligible=nativeHudRequested&&surface!=null&&!atlasRequested&&!instancingRequested&&!damageRequested&&swappyActivity==null
+            if(nativeEligible)nativeHud=runCatching{NativeRetainedHudGl(width,height)}.getOrNull()
+            if(nativeHudRequested&&nativeHud==null)android.util.Log.i("GrandVisorA3HUD",
+                "HUD_GLES requested=RUST actual=ANDROID_GLES fallback=INITIALIZATION_OR_UNSUPPORTED_VECTOR")
+            graphics.record(graphicsId,app.grandvisor.scene.SceneGraphicsOwners.Owner(
+                "HUD_GLES",graphicsId,0L,1,if(surface==null) 0 else 1,0,0,0,width,height,
+                pbuffers=if(surface==null) 1 else 0))
+            if(nativeHud==null){
             // VBOs are core GLES2. A failed admission retains the existing
             // client-buffer path; never change the video EGL context.
             val ids=IntArray(1)
@@ -156,9 +173,6 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 legacyVbo=0
                 repeat(8){GL.glGetError()}
             }
-            graphics.record(graphicsId,app.grandvisor.scene.SceneGraphicsOwners.Owner(
-                "HUD_GLES",graphicsId,0L,1,if(surface==null) 0 else 1,0,0,0,width,height,
-                pbuffers=if(surface==null) 1 else 0))
             if(damageHistory!=null) {
                 val extensions=EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ')?.toSet().orEmpty()
                 damageAvailable="EGL_EXT_buffer_age" in extensions && "EGL_KHR_partial_update" in extensions &&
@@ -227,6 +241,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             }
             if(swappyActivity!=null && surface is android.view.Surface && !damageRequested)
                 swappy=HudSwappy.open(swappyActivity,surface)
+            }
         } catch (error: Exception) {
             try { close() } catch (retirement:Exception) {
                 error.addSuppressed(retirement)
@@ -472,6 +487,15 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
         check(retained.frame===frame)
         check(!closed && frame.ready)
+        lastUsedNativeHud=false
+        lastUsedAtlas=false;lastUsedInstancing=false;lastUsedDamage=false;lastUsedSwappy=false
+        nativeHud?.let{renderer->
+            lastDrawCalls=renderer.draw(frame,retained)
+            uploads+=renderer.lastUploads
+            lastUsedNativeHud=true
+            if(swap)swap()
+            return
+        }
         GL.glViewport(0, 0, frame.width, frame.height)
         beginDamage(frame)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)
@@ -643,6 +667,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
      * decoder or additional graphics allocation. A later draw uploads again. */
     fun trimHidden(){
         check(!closed)
+        nativeHud?.let{it.trimHidden();return}
         clearIndividualTextures();clearAtlas()
         legacyDelta.invalidate();instanced?.invalidateGeometry()
         damageHistory?.reset();pendingDamage=null
@@ -659,9 +684,16 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
         steps.run("swappy") { swappy?.close() }; swappy=null
         var current=false
+        var nativeRetired=nativeHud==null
+        var contextDestroyed=false
         if(context!=EGL14.EGL_NO_CONTEXT && window!=EGL14.EGL_NO_SURFACE)
             steps.run("make-current") { check(EGL14.eglMakeCurrent(display,window,window,context));current=true }
         if(current) {
+            val nativeOwner=nativeHud
+            if(nativeOwner!=null){
+                nativeRetired=runCatching{nativeOwner.retire()}.getOrDefault(false)
+                if(!nativeRetired)android.util.Log.w("GrandVisorA3HUD","HUD_GLES retirement=DEFERRED_TO_EGL_CONTEXT_DESTROY")
+            }
             steps.run("presentation") {
                 presentation?.close()
                 if(presentation!=null)EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
@@ -679,7 +711,18 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
         }
         steps.run("unbind") { check(EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)) }
         steps.run("window") { if(window!=EGL14.EGL_NO_SURFACE) check(EGL14.eglDestroySurface(display,window)) }
-        steps.run("context") { if(context!=EGL14.EGL_NO_CONTEXT) check(EGL14.eglDestroyContext(display,context)) }
+        steps.run("context") {
+            if(context!=EGL14.EGL_NO_CONTEXT){
+                check(EGL14.eglDestroyContext(display,context));contextDestroyed=true;context=EGL14.EGL_NO_CONTEXT
+            } else contextDestroyed=true
+        }
+        if(!nativeRetired&&contextDestroyed){
+            steps.run("native-hud-context-release"){
+                check(nativeHud?.abandonAfterContextDestroyed()==true)
+                nativeRetired=true
+            }
+        }
+        if(nativeRetired)nativeHud=null
         steps.run("egl-thread") { check(EGL14.eglReleaseThread()) }
         steps.run("display") { lease.close() }
         graphics.remove(graphicsId,steps.failedCount)

@@ -572,7 +572,8 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     private val hintRequested:Boolean?=null,
     private val motionAdmissionRequested: Boolean = OverlayAtlasExperiment.motionAdmission,
-    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
+    private val nativeHudRequested:Boolean=false,
+    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val onInvalidated:()->Unit={},
     private val onTexturePresented:((Boolean)->Unit)?=null,
     private val failed: () -> Unit) :
@@ -645,10 +646,10 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         try {
             worker = OverlayGlWorker(context.applicationContext, window?:surface, role, atlasRequested, instancingRequested, damageRequested,
                 releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,
-                recording=recording,hintRequested=hintRequested,motionAdmission=motionAdmissionEnabled,
+                recording=recording,hintRequested=hintRequested,motionAdmission=motionAdmissionEnabled,nativeHudRequested=nativeHudRequested,
                 motionAvailable=if(motionAdmissionEnabled)({if(surfaceEpoch==epoch&&!released)ticker.onMotionAvailable()})else null,
-                firstEffective=firstEffective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean,f:Boolean->
-                    if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h,f)
+                firstEffective=firstEffective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean,f:Boolean,rust:Boolean->
+                    if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h,f,rust)
                 }},
                 failed={ if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow) failed() })
             activeSurface = surface
@@ -734,7 +735,8 @@ internal object OverlayRendererProofWindows {
     const val ATLAS=1
     const val INSTANCING=2
     const val FINE=32
-    const val FEATURE_MASK=ATLAS or INSTANCING or FINE
+    const val RUST_HUD=128
+    const val FEATURE_MASK=ATLAS or INSTANCING or FINE or RUST_HUD
     private const val STALE=64
     private val owners=java.util.concurrent.atomic.AtomicLong()
     fun ownerId():Long=owners.incrementAndGet()
@@ -782,7 +784,7 @@ internal object OverlayRendererProofWindows {
         @Synchronized fun evidence(startNs:Long,endNs:Long):org.json.JSONObject {
             closed=true
             fun summarize(values:Frames):org.json.JSONObject {
-                var count=0;var atlas=0;var instancing=0;var fine=0;var stale=0
+                var count=0;var atlas=0;var instancing=0;var fine=0;var native=0;var stale=0
                 var first=-1
                 var ownerChanged=false
                 for(i in 0 until values.count){
@@ -795,10 +797,12 @@ internal object OverlayRendererProofWindows {
                     if(flags and ATLAS!=0)atlas++
                     if(flags and INSTANCING!=0)instancing++
                     if(flags and FINE!=0)fine++
+                    if(flags and RUST_HUD!=0)native++
                     if(flags and STALE!=0)stale++
                 }
                 return org.json.JSONObject().put("frames",count).put("atlasFrames",atlas)
                     .put("instancedFrames",instancing).put("fineFrames",fine).put("staleFrames",stale)
+                    .put("nativeRustFrames",native)
                     .put("ownerChanged",ownerChanged).put("overflow",values.overflow)
             }
             return org.json.JSONObject().put("scope","NONEMPTY_GLES_SWAPS_NOT_PHYSICAL_PRESENTATION")
@@ -817,7 +821,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     hintRequested:Boolean?=null,
     private val motionAdmission:Boolean=false,
-    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
+    private val nativeHudRequested:Boolean=false,
+    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val motionAvailable:(()->Unit)?=null,
     private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context,hintRequested)
@@ -932,7 +937,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     val start = if(sampleTotal)System.nanoTime()else 0L
                     val revision=proofRevision.get()
                     val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity,
-                        presentationEligible=surfaceOwnerThread!=null,recording=recording).also { gl = it }
+                        presentationEligible=surfaceOwnerThread!=null,recording=recording,nativeHudRequested=nativeHudRequested).also { gl = it }
                     val countUploads=recording||sampleTotal||sampleSubmit
                     val before = if(countUploads)renderer.uploads else 0L
                     val geometryBefore = if(recording)renderer.geometryUploadBytes else 0L
@@ -973,7 +978,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                                 (if(renderer.lastUsedDamage)4 else 0) or
                                 (if(renderer.lastUsedSwappy)8 else 0) or
                                 (if(hint.active)16 else 0) or
-                                (if(role=="tower" && frame.sprites.any{it.asset.fineTowerRegion})32 else 0)
+                                (if(role=="tower" && frame.sprites.any{it.asset.fineTowerRegion})32 else 0) or
+                                (if(renderer.lastUsedNativeHud)OverlayRendererProofWindows.RUST_HUD else 0)
                             val motionGeneration=pending?.generation?:Long.MIN_VALUE
                             val stale=proofRevision.get()!=revision ||
                                 (pending!=null&&!generation.isCurrent(pending.generation))
@@ -982,7 +988,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                                 val next=effectiveProof.observe(revision,motionGeneration,flags)
                                 if(next!=null)main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision &&
                                     (pending == null || generation.isCurrent(pending.generation)))
-                                    notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0,next and 32!=0)}
+                                    notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0,next and 32!=0,renderer.nativeHudActive)}
                             }
                         }
                     }
@@ -1109,7 +1115,8 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                 fun qualify(){
                     if(!scene.ownsPanel(panel,lease[0])||observed[0]==0)return
                     val required=(if(vector.atlas)1 else 0) or (if(vector.instancing)2 else 0) or
-                        (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
+                        (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0) or
+                        (if(vector.nativeRetainedHudCandidate)OverlayRendererProofWindows.RUST_HUD else 0)
                     if(observed[1] and required==required)scene.activate(panel,"RAW_GLES","texture_acquired composition=${if(vector.combinedRaw)"shared_clock_layers" else "panel_layer"} flags="+observed[1]+" full="+rawRequired)
                     else scene.unavailable(panel,"RAW_GL_FLAGS_NOT_OBSERVED")
                 }
@@ -1127,7 +1134,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated||vector.combinedRaw,recording=DiagnosticLogs.recording,
-                    hintRequested=vector.adpf,firstEffective={a,i,d,s,h,_->
+                    hintRequested=vector.adpf,firstEffective={a,i,d,s,h,_,_->
                         observed[1]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
                         glReady[0]=true;presentIfReady()
                     },onTexturePresented={shown->
@@ -1149,14 +1156,16 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                         (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
                     if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
                     else if(flags and required!=required)scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED flags=$flags required=$required")
-                    else scene.activate(panel,"GLES","swap_observed atlas=${flags and 1!=0} instancing=${flags and 2!=0} damage=${flags and 4!=0} swappy=${flags and 8!=0} adpf=${flags and 16!=0} motionAdmission=${vector.motionAdmission} fineSprites=${flags and 32!=0} texture_acquired=true")
+                    else scene.activate(panel,if(vector.nativeRetainedHudCandidate)"RUST_GLES2_MARKER_LAYER" else "GLES",
+                        "swap_observed atlas=${flags and 1!=0} instancing=${flags and 2!=0} damage=${flags and 4!=0} swappy=${flags and 8!=0} adpf=${flags and 16!=0} motionAdmission=${vector.motionAdmission} fineSprites=${flags and 32!=0} nativeHud=${flags and OverlayRendererProofWindows.RUST_HUD!=0} texture_acquired=true")
                 }
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
-                    hintRequested=vector.adpf,motionAdmissionRequested=vector.motionAdmission,firstEffective={a,i,d,s,h,f->
-                        effective[0]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0) or (if(f)32 else 0)
+                    hintRequested=vector.adpf,motionAdmissionRequested=vector.motionAdmission,
+                    nativeHudRequested=vector.nativeRetainedHudCandidate,firstEffective={a,i,d,s,h,f,rust->
+                        effective[0]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0) or (if(f)32 else 0) or (if(rust)OverlayRendererProofWindows.RUST_HUD else 0)
                         qualify()
                     },onTexturePresented={shown->
                         acquired[0]=shown

@@ -228,7 +228,7 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
                             try {
                                 worker=OverlayGlWorker(context,holder.surface,role,atlas,instancing,damage,
                                     releaseTarget={},firstPresented=first,swappyActivity=swappyActivity,surfaceOwnerThread=thread,
-                                    recording=recording,hintRequested=hintRequested,firstEffective=effective?.let{notify->{a,b,c,d,e,_->notify(a,b,c,d,e)}},failed=failed)
+                                    recording=recording,hintRequested=hintRequested,firstEffective=effective?.let{notify->{a,b,c,d,e,_,_->notify(a,b,c,d,e)}},failed=failed)
                                 main.post{if(!closing.get())ready()}
                             }catch(error:RuntimeException){
                                 android.util.Log.w("PitwallOverlayPerf","HUD_RAW_WORKER_ADMISSION_FAILED",error)

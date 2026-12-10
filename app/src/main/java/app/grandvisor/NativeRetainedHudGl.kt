@@ -1,0 +1,127 @@
+package app.grandvisor
+
+import app.grandvisor.tiled.NativeHotPath
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** GLES2 candidate owned by the existing serialized OverlayGlWorker EGL thread. */
+internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
+    private val packet = ByteBuffer.allocateDirect(MAX_PLACEMENTS * SPRITE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+    private val textureIds = ByteBuffer.allocateDirect(MAX_PLACEMENTS * Long.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+    private val texturePresence = ByteBuffer.allocateDirect(MAX_PLACEMENTS * Int.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+    private val owner = NativeHotPath.createHudGl(width, height)
+    private var closed = false
+    private var frames = 0L
+    private var uploadedAssets = 0L
+    private var uploadedBytes = 0L
+    private var texturePresenceBatches = 0L
+    private var placementPacketBytes = 0L
+    private var peakResidentBytes = 0L
+    var lastUploads = 0
+        private set
+    var lastDrawCalls = 0
+        private set
+
+    init { check(owner > 0L) { "Native GLES owner unavailable" } }
+
+    fun draw(frame: OverlaySpriteFrame, retained: OverlayRasterFrame): Int {
+        check(!closed && frame.ready && frame.sprites.size <= MAX_PLACEMENTS)
+        check(retained.frame === frame)
+        lastUploads = 0
+        placementPacketBytes += frame.sprites.size.toLong() * SPRITE_BYTES
+        packet.clear()
+        textureIds.clear()
+        for(sprite in frame.sprites) textureIds.putLong(sprite.asset.damageId)
+        if(frame.sprites.isNotEmpty()){
+            check(NativeHotPath.hudGlTexturePresence(owner,textureIds,frame.sprites.size,texturePresence)) {
+                "Native GLES batched texture query failed"
+            }
+            texturePresenceBatches++
+        }
+        val uploadedInFrame=HashSet<Long>()
+        for ((index, sprite) in frame.sprites.withIndex()) {
+            val asset = sprite.asset
+            check(asset.width in 1..1024 && asset.height in 1..1024)
+            val id = asset.damageId
+            if (texturePresence.getInt(index * Int.SIZE_BYTES)==0 && uploadedInFrame.add(id)) {
+                val pixels = IntArray(asset.width * asset.height)
+                retained.bitmap(asset).getPixels(pixels, 0, asset.width, 0, 0, asset.width, asset.height)
+                check(NativeHotPath.hudGlUploadTexture(owner, id, asset.width, asset.height, pixels)) {
+                    "Native GLES asset upload failed"
+                }
+                uploadedAssets++
+                uploadedBytes += asset.bytes
+                lastUploads++
+            }
+            val at = index * SPRITE_BYTES
+            packet.putLong(at, id)
+            packet.putInt(at + 8, asset.width)
+            packet.putInt(at + 12, asset.height)
+            packet.putFloat(at + 16, sprite.x)
+            packet.putFloat(at + 20, sprite.y)
+            packet.putFloat(at + 24, sprite.scaleX)
+            packet.putFloat(at + 28, sprite.scaleY)
+            packet.putFloat(at + 32, sprite.rotationDegrees)
+            val clip = sprite.clip
+            packet.putFloat(at + 36, clip?.left ?: 0f)
+            packet.putFloat(at + 40, clip?.top ?: 0f)
+            packet.putFloat(at + 44, clip?.right ?: frame.width.toFloat())
+            packet.putFloat(at + 48, clip?.bottom ?: frame.height.toFloat())
+        }
+        val draws = NativeHotPath.hudGlDraw(owner, frame.width, frame.height, packet, frame.sprites.size)
+        check(draws >= 0) { "Native GLES draw failed" }
+        frames++
+        lastDrawCalls = draws
+        if (frames == 1L || frames % 600L == 0L) {
+            reportMetrics(frame.sprites.size)
+        }
+        return draws
+    }
+
+    fun trimHidden() {
+        check(!closed)
+        check(NativeHotPath.hudGlTrim(owner)) { "Native GLES trim failed" }
+    }
+
+    override fun close() {
+        check(retire()) { "Native GLES retirement unverified" }
+    }
+
+    /** Attempt GL deletion while the EGL context created by this owner is current. */
+    fun retire(): Boolean {
+        if (closed) return true
+        val metrics=LongArray(5).takeIf{NativeHotPath.hudGlMetrics(owner,it)}
+        if (!NativeHotPath.destroyHudGl(owner)) return false
+        closed = true
+        android.util.Log.i(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_MARKER_LAYER retirement=RELEASED frames=$frames " +
+            "uploadedAssets=$uploadedAssets uploadedBytes=$uploadedBytes geometryUploadBytes=${metrics?.get(2) ?: -1L}")
+        return true
+    }
+
+    /** EGL context destruction releases remaining GL names after a failed delete. */
+    fun abandonAfterContextDestroyed(): Boolean {
+        if (closed) return true
+        if (!NativeHotPath.abandonHudGlAfterContextDestroyed(owner)) return false
+        closed = true
+        android.util.Log.w(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_MARKER_LAYER retirement=EGL_CONTEXT_DESTROYED frames=$frames")
+        return true
+    }
+
+    private fun reportMetrics(spriteCount:Int) {
+        val metrics=LongArray(5)
+        if(!NativeHotPath.hudGlMetrics(owner,metrics))return
+        peakResidentBytes=maxOf(peakResidentBytes,metrics[1])
+        android.util.Log.i(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_MARKER_LAYER frames=$frames sprites=$spriteCount " +
+            "drawCalls=${metrics[4]} uploadedAssets=${metrics[3]} residentTextures=${metrics[0]} " +
+            "residentTextureBytes=${metrics[1]} peakResidentTextureBytes=$peakResidentBytes " +
+                "geometryUploadBytes=${metrics[2]} texturePresenceBatches=$texturePresenceBatches " +
+                "placementPacketBytes=$placementPacketBytes kotlinRasterLeaseRetained=true " +
+                "perSpritePlacementPacket=true proof=CURRENT_EGL_CONTEXT")
+    }
+
+    companion object {
+        private const val TAG = "GrandVisorA3HUD"
+        private const val MAX_PLACEMENTS = 1024
+        private const val SPRITE_BYTES = 52
+    }
+}

@@ -2348,7 +2348,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("unsafe {", engine)
         self.assertNotIn("allow(unsafe_code)", engine)
         self.assertIn("#![deny(unsafe_code)]", lib)
-        self.assertEqual(lib.count("#[allow(unsafe_code)]"), 1)
+        unsafe_modules = re.findall(
+            r'#\[cfg\(target_os = "android"\)\]\n#\[allow\(unsafe_code\)\]\nmod (\w+);', lib)
+        self.assertEqual(unsafe_modules, ["jni_bridge", "hud_jni", "hud_gl_jni"])
+        self.assertEqual(lib.count("#[allow(unsafe_code)]"), len(unsafe_modules))
         self.assertIn("#[allow(unsafe_code)]\nmod jni_bridge;", lib)
         self.assertIn('fn ATrace_beginSection(name: *const std::ffi::c_char);', bridge)
         self.assertIn("std::marker::PhantomData<std::rc::Rc<()>>", bridge)

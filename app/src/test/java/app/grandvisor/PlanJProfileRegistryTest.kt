@@ -39,12 +39,22 @@ class PlanJProfileRegistryTest {
     }
     @Test fun preservesApprovedMenuCountsAndLegacyIdentity() {
         val r = PlanJProfileRegistry
-        assertEquals(8,r.mobile.size)
-        assertEquals(7,r.tv.size)
+        assertEquals(9,r.mobile.size)
+        assertEquals(8,r.tv.size)
         assertEquals(r.find("J-MOB-00")!!.canonical,r.find("J-TV-00")!!.canonical)
         assertNull(r.find("J-MOB-00")!!.vector)
         assertNotEquals(r.find("J-TV-06")!!.canonical,r.find("J-TV-00")!!.canonical)
         assertNull(r.find("future-unknown"))
+    }
+    @Test fun rustRetainedHudIsAnExplicitBaselineGles2Candidate(){
+        val vector=PlanJProfileRegistry.find("J-MOB-08")!!.vector!!
+        assertTrue(vector.nativeRetainedHudCandidate)
+        assertTrue(vector.productionErrors().isEmpty())
+        assertEquals(PlanJProfileRegistry.find("J-MOB-03")!!.vector!!.copy(nativeRetainedHudCandidate=true),vector)
+        assertTrue(vector.copy(map=PlanJProfileRegistry.MapBackend.COMPOSE).productionErrors().contains("RUST_HUD_REQUIRES_GLES_MAP"))
+        assertTrue(vector.copy(atlas=true).productionErrors().contains("RUST_HUD_REQUIRES_BASELINE_GLES2"))
+        assertTrue(PlanJSelectionCodec.decode(PlanJSelectionCodec.encode(PlanJSelection("J-MOB-08")))
+            .vector!!.nativeRetainedHudCandidate)
     }
     @Test fun exactSharedAliasesAndDistinctAtlasProfiles() {
         val r = PlanJProfileRegistry
@@ -91,7 +101,7 @@ class PlanJProfileRegistryTest {
     @Test fun nativeCastNamedTvProfilesAdmitTrackAndTowerWithoutAliases(){
         val requested=setOf("map","tower")
         val profiles=PlanJAutoSchedule.profilesFor(true)
-        assertEquals(9,profiles.size)
+        assertEquals(10,profiles.size)
         for(profile in profiles){
             assertTrue(app.grandvisor.cast.receiverExcludedRoles(profile.vector,MapMode.TRACK,requested).isEmpty())
             if(profile.vector!=null)
@@ -122,7 +132,7 @@ class PlanJProfileRegistryTest {
     }
     @Test fun versionedAutomaticInventoryMatchesCanonicalPhoneAndTvRows(){
         assertEquals(1,PlanJProfileRegistry.VERSION)
-        assertEquals(listOf("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06"),
+        assertEquals(listOf("J-MOB-00","J-MOB-01","J-MOB-02","J-MOB-03","J-MOB-04","J-MOB-05","J-MOB-06","J-MOB-08"),
             PlanJAutoSchedule.profilesFor(false).map{it.id})
         assertEquals(listOf("J-MOB-00","J-MOB-01","J-MOB-03","J-TV-03","J-MOB-04","J-TV-05","J-MOB-02","J-MOB-05","J-MOB-06"),
             PlanJAutoSchedule.profilesFor(true).map{it.id})

@@ -31,7 +31,10 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
     /** Current coordinates cross JNI; persistent projection/history do not. */
     @Synchronized fun draw(cars: List<OverlayMotionCar>, time: Long, epoch: Long, lag: Float,
                            present: (OverlayMotionCar, Float, Float) -> Unit): Boolean {
-        if (closed || owner == 0L || qualityControl || nativeFailed) return false
+        if (closed || owner == 0L || nativeFailed) return false
+        // The diagnostic caller invokes qualityTraceControl() instead of
+        // draw() for the sampled frame. Clear that one-frame marker here.
+        qualityControl = false
         if (cars.size > MAX_DRIVERS) return unavailable("CAPACITY")
         input.clear()
         for (i in cars.indices) {
@@ -60,6 +63,10 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
     @Synchronized fun qualityTraceControl() {
         if (closed || qualityControl) return
         qualityControl = true
+        if (owner > 0L && !NativeHotPath.resetRetainedMapPose(owner)) {
+            unavailable("TRACE_HANDOFF_RESET_FAILED")
+            return
+        }
         PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_FALLBACK)
         android.util.Log.i(TAG, "MAP_POSE owner=KOTLIN reason=DETAILED_QUALITY")
     }

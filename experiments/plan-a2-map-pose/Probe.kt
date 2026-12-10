@@ -46,4 +46,6 @@ fun main(){
     val invalid=NativeMapPoseCandidate(floatArrayOf(Float.NaN,1f,2f,10f,20f,-5f,30f),roster)
     check(!invalid.draw(listOf(a),time,epoch,1.5f){_,_,_->error("invalid projection drew")})
     println("A2_MAP_POSE_HOST_JNI_PASS frames=1200 commands=$commands maxErrorPx=$maxError duplicate=REJECTED invalid=REJECTED scope=ACTUAL_COMMANDS_NOT_ANDROID_DISPLAY")
+    candidate.close()
+    invalid.close()
 }

@@ -56,6 +56,9 @@ mod jni_bridge;
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod hud_jni;
+#[cfg(target_os = "android")]
+#[allow(unsafe_code)]
+mod hud_gl_jni;
 
 /// Mirrors the current JVM clear sizing kernel. Four-byte prefixes have a
 /// sizing-only fast path; this function is NOT a NAL validator.
