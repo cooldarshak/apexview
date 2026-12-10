@@ -1,0 +1,199 @@
+{
+  "schema": 1,
+  "plan": "docs/GRANDVISOR_PLAN_A3_NATIVE_RUST_REVISION_2_2026-12-10.md",
+  "branch": "native-rust",
+  "baseline": "7a528a1f6da8f3018f8a2828313a4eb578e960ab",
+  "planCommit": "4d51b9863c251e888787d7d5c3f18e4440402ba8",
+  "physical": "PENDING",
+  "items": {
+    "A3-01": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-02": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-03": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-04": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-05": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-06": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-07": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-08": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-09": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-10": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-11": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-12": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Not yet verified"
+    },
+    "A3-13": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-14": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-15": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-16": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-17": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-18": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-19": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-20": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-21": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-22": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-23": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-24": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-25": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-26": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-27": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-28": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-29": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-30": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-31": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-32": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-33": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-34": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-35": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-36": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-37": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-38": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-39": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-40": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-41": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-42": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-43": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-44": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-45": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-46": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    },
+    "A3-47": {
+      "coding": "PLANNED",
+      "evidence": "Not yet verified"
+    }
+  },
+  "progressPolicy": "Report disposition counts, not estimated Rust implementation percent. IMPLEMENTED requires actual active scoped path and tests; CONDITIONAL/DECLINED are distinct; physical qualification always separate. No build dispatch until available implementation and tests are complete."
+}
