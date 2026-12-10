@@ -50,6 +50,19 @@ class ProductionWiringTests(unittest.TestCase):
         publisher=contents("app/src/main/java/app/grandvisor/cast/CastTimingPublisher.kt")
         self.assertGreaterEqual(publisher.count("currentTimingOverlayKey(app.timingOverlayOwner,app.timing)"),3)
 
+    def test_native_engine_retirement_releases_registry_mutex_but_fences_admission(self):
+        native=contents("native/architecture-g/src/jni_bridge.rs")
+        close=native.split("fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeClose(",1)[1].split("fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeProtectedHeader",1)[0]
+        self.assertLess(close.index("r.retirement.begin(handle)"),close.index("r.active.take()"))
+        self.assertLess(close.index("r.active.take()"),close.index("\n        };\n        let joined=session.engine.close()"))
+        self.assertLess(close.index("drop(session)"),close.index("r.retirement.finish(handle)"))
+        self.assertIn("if r.active.is_some()||r.retirement.retiring(){return BACKPRESSURE;}",native)
+        self.assertIn("if r.retirement.retiring(){return usize::MAX;}",native)
+        self.assertIn("if r.retirement.retiring(){return std::ptr::null_mut();}",native)
+        archive=contents("app/src/main/java/app/grandvisor/tiled/HevcArchiveVodSession.kt")
+        self.assertIn("retirement.run { synchronized(cacheLock) { preparedHandoff.clear() } }",archive)
+        self.assertIn("retirement.run { releaseOwner() }",archive)
+
     def test_optional_playback_trim_keeps_cast_and_new_owner_generations(self):
         activity=contents("app/src/main/java/app/grandvisor/MainActivity.kt")
         start=activity.split("override fun onStart()",1)[1].split("override fun onStop()",1)[0]

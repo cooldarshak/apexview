@@ -125,10 +125,19 @@ struct Session {
     input:Option<BridgeBuffer>,
     output:Option<BridgeBuffer>,
 }
-struct Registry {serial:i64,active:Option<Session>}
+struct Registry {serial:i64,active:Option<Session>, retirement:crate::retirement_fence::RetirementFence}
 static ENGINES:OnceLock<Mutex<Registry>>=OnceLock::new();
 fn registry()->&'static Mutex<Registry> {
-    ENGINES.get_or_init(||Mutex::new(Registry{serial:0,active:None}))
+    ENGINES.get_or_init(||Mutex::new(Registry{serial:0,active:None,retirement:Default::default()}))
+}
+fn registry_commitment(r:&Registry)->usize{
+    // The detached worker may still hold/reserve its full arena. Until its
+    // exact destruction receipt, admit no incremental headroom allocation.
+    if r.retirement.retiring(){return usize::MAX;}
+    r.active.as_ref().map_or(0,|s|{
+        let bridge=s.input.as_ref().map_or(0,BridgeBuffer::capacity)+s.output.as_ref().map_or(0,BridgeBuffer::capacity);
+        s.engine.future_commitment(bridge)
+    })
 }
 fn guarded(f:impl FnOnce()->i64)->jlong {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(i64::from(PANIC))
@@ -164,7 +173,7 @@ fn open_session(slots:jint,input:jint,output:jint,ceiling:jlong,compact:bool)->j
         let reserved=if compact {budget.atlas_required()} else {budget.reserved()};
         if reserved.is_none(){return i64::from(INVALID);}
         let mut r=registry().lock().expect("engine registry");
-        if r.active.is_some(){return BACKPRESSURE;}
+        if r.active.is_some()||r.retirement.retiring(){return BACKPRESSURE;}
         // Do not retain idle fragment backing while admitting a new atlas.
         // Live immutable leases remain untouched.
         crate::fragment_storage::trim();
@@ -405,14 +414,18 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeSee
 pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeClose(
     _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong)->jlong {
     guarded(||{
-        let mut r=registry().lock().expect("engine registry");
-        if !r.active.as_ref().is_some_and(|s|s.id==handle){return CLOSED;}
-        // Java has dropped private views. Join while admission remains locked,
-        // then drop the slots and both native bridge allocations together.
-        let mut session=r.active.take().expect("active engine");
+        let mut session={
+            let mut r=registry().lock().expect("engine registry");
+            if !r.active.as_ref().is_some_and(|s|s.id==handle)||!r.retirement.begin(handle){return CLOSED;}
+            // Revoke the exact handle before taking its private allocations.
+            // Keep admission closed but never hold registry lock during join.
+            r.active.take().expect("active engine")
+        };
         let joined=session.engine.close();
         drop(session);
         crate::fragment_storage::trim();
+        let mut r=registry().lock().expect("engine registry");
+        if !r.retirement.finish(handle){return i64::from(PANIC);}
         if joined{1}else{i64::from(PANIC)}
     })
 }
@@ -574,10 +587,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFra
     guarded(|| {
         let (Ok(size),Ok(incremental))=(usize::try_from(size),usize::try_from(incremental)) else {return i64::from(INVALID);};
         let r=registry().lock().expect("engine registry");
-        let committed=r.active.as_ref().map_or(0,|s| {
-            let bridge=s.input.as_ref().map_or(0,BridgeBuffer::capacity)+s.output.as_ref().map_or(0,BridgeBuffer::capacity);
-            s.engine.future_commitment(bridge)
-        });
+        let committed=registry_commitment(&r);
         crate::fragment_storage::allocate_headroom(size,incremental.saturating_sub(committed)).unwrap_or(BACKPRESSURE)
     })
 }
@@ -636,6 +646,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeEng
 ) -> jni::sys::jlongArray {
     catch_unwind(AssertUnwindSafe(|| {
         let r = registry().lock().expect("engine registry");
+        if r.retirement.retiring(){return std::ptr::null_mut();} // unknown, never zero
         let values = r.active.as_ref().map_or([0,0,0,0,0,0,0,0,0,0,0,1], |s| {
             let bridge=s.input.as_ref().map_or(0,BridgeBuffer::capacity)+s.output.as_ref().map_or(0,BridgeBuffer::capacity);
             let snapshot=s.engine.memory_snapshot(bridge).map(|v|i64::try_from(v).unwrap_or(i64::MAX));
@@ -1898,10 +1909,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_deliv
         descriptor.extend_from_slice(&clock.to_be_bytes());
         descriptor.extend_from_slice(init);
         let r=registry().lock().ok()?;
-        let committed=r.active.as_ref().map_or(0,|s| {
-            let bridge=s.input.as_ref().map_or(0,BridgeBuffer::capacity)+s.output.as_ref().map_or(0,BridgeBuffer::capacity);
-            s.engine.future_commitment(bridge)
-        });
+        let committed=registry_commitment(&r);
         let id=crate::fragment_storage::adopt_progressive(unit,0,incremental.saturating_sub(committed))?;
         descriptor[..8].copy_from_slice(&id.to_be_bytes());
         let result=env.byte_array_from_slice(&descriptor);
@@ -1973,10 +1981,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeProgressiveDownload_finis
         // The existing engine may have committed capacity not yet resident.
         // Keep exactly the same headroom fence as ordinary output adoption.
         let r=registry().lock().ok()?;
-        let committed=r.active.as_ref().map_or(0,|s| {
-            let bridge=s.input.as_ref().map_or(0,BridgeBuffer::capacity)+s.output.as_ref().map_or(0,BridgeBuffer::capacity);
-            s.engine.future_commitment(bridge)
-        });
+        let committed=registry_commitment(&r);
         let id=crate::fragment_storage::adopt_progressive(packet,offset,incremental.saturating_sub(committed))?;
         descriptor[..8].copy_from_slice(&id.to_be_bytes());
         let result=env.byte_array_from_slice(&descriptor);

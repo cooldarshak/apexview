@@ -291,19 +291,23 @@ internal class HevcArchiveVodSession(
         private var moved=false
         fun transfer(target:Any):List<FetchedFeed>{
             check(!moved)
+            // Do not transfer a list which the caller will never receive
+            // if retiring the forecast itself fails.
+            reservation.close()
             app.grandvisor.MediaMemoryAccounting.process.transfer(owner,target,
                 app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,feeds.sumOf{it.bytes.size.toLong()})
             moved=true
-            reservation.close()
             return feeds
         }
         override fun close(){
             if(!moved){
                 moved=true
-                feeds.forEach{it.bytes.fill(0)}
-                app.grandvisor.MediaMemoryAccounting.process.record(owner,
-                    app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
-                reservation.close()
+                val retirement=ArchiveRetirementSteps()
+                feeds.forEach{feed->retirement.run{feed.prepared?.close()};retirement.run{feed.bytes.fill(0)}}
+                retirement.run{app.grandvisor.MediaMemoryAccounting.process.record(owner,
+                    app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)}
+                retirement.run{reservation.close()}
+                retirement.finish()
             }
         }
     }
@@ -1375,6 +1379,8 @@ internal class HevcArchiveVodSession(
         val planRTrial=activeDiagnosticTrial()
         var networkCapture:ProgressiveNetworkCapture?=null
         var streamedResult:ProgressiveNetworkCapture.Result?=null
+        var primaryFailure:Throwable?=null
+        try {
         try {
             val anchor = number
             ahead.cancelUnless(number,epoch)
@@ -1581,6 +1587,7 @@ internal class HevcArchiveVodSession(
             var publishedInitialization = false
             val nativeFragment = produced.nativeMedia
             var publishedNative = false
+            var outputFailure:Throwable?=null
             try {
                 // Validation/composition has finished borrowing the source.
                 // The single-source pass-through transferred its source
@@ -1844,10 +1851,15 @@ internal class HevcArchiveVodSession(
                     "clock=PLAYER_REQUEST cache=$cacheEntries cachedBytes=$cachedByteCount " +
                     "cacheUniqueBytes=${memory.unique} cachePinnedBytes=${memory.pinned} cacheRetiredPinnedBytes=${memory.retiredPinned} " +
                     "cacheDeferredRetiredBytesTotal=${memory.deferredRetiredBytes} cacheDeferredRetiredEntriesTotal=${memory.deferredRetiredEntries}")
+            } catch(error:Throwable) {
+                outputFailure=error
+                throw error
             } finally {
-                if (!publishedInitialization) composed.initializationSegment.fill(0)
-                composed.mediaFragments.forEach { if (it !== publishedFragment) it.fill(0) }
-                if (!publishedNative) nativeFragment?.close()
+                val retirement=ArchiveRetirementSteps(outputFailure)
+                if (!publishedInitialization) retirement.run{composed.initializationSegment.fill(0)}
+                composed.mediaFragments.forEach { if (it !== publishedFragment) retirement.run{it.fill(0)} }
+                if (!publishedNative) retirement.run{nativeFragment?.close()}
+                retirement.finish()
             }
         } catch (error: Exception) {
             bufferProduction.reset()
@@ -1867,11 +1879,18 @@ internal class HevcArchiveVodSession(
                 else CaptureFailure.from(root).reason
             val retryable = root !is IllegalArgumentException && root !is IllegalStateException && CaptureFailure.from(root).retryable
             throw ArchiveVodMediaException("Archive segment $number: $message", retryable, root)
+        }
+        } catch(error:Throwable){
+            primaryFailure=error
+            throw error
         } finally {
-            networkCapture?.close();streamedResult?.close()
-            preparedInputs.forEach{it?.close()}
-            batches.forEach { batch -> batch.forEach { it.fill(0) } }
-            app.grandvisor.MediaMemoryAccounting.process.record(sourceOwner, app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE, 0L)
+            val retirement=ArchiveRetirementSteps(primaryFailure)
+            retirement.run{networkCapture?.close()}
+            retirement.run{streamedResult?.close()}
+            preparedInputs.forEach{input->retirement.run{input?.close()}}
+            batches.forEach { batch -> batch.forEach { retirement.run{it.fill(0)} } }
+            retirement.run{app.grandvisor.MediaMemoryAccounting.process.record(sourceOwner, app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE, 0L)}
+            retirement.finish()
         }
     }
 
@@ -1973,6 +1992,7 @@ internal class HevcArchiveVodSession(
             val inspectionOwner=Any()
             var published=false
             var proof:HevcClearCmafGridComposer.PreparedFeed?=null
+            var workerFailure:Throwable?=null
             try {
             if(response?.transferCharge(inspectionOwner)!=true)
                 app.grandvisor.MediaMemoryAccounting.process.record(inspectionOwner,
@@ -2026,11 +2046,20 @@ internal class HevcArchiveVodSession(
                     published=true
                 }
                 FetchedFeed(bytes,inspected,inspectMs,proof)
+            } catch(error:Throwable) {
+                workerFailure=error
+                throw error
             } finally {
-                if(!published){progressiveFeed?.decline();proof?.close();bytes.fill(0)}
-                response?.closeCharge()
-                app.grandvisor.MediaMemoryAccounting.process.record(inspectionOwner,
-                    app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)
+                val retirement=ArchiveRetirementSteps(workerFailure)
+                if(!published){
+                    retirement.run{progressiveFeed?.decline()}
+                    retirement.run{proof?.close()}
+                    retirement.run{bytes.fill(0)}
+                }
+                retirement.run{response?.closeCharge()}
+                retirement.run{app.grandvisor.MediaMemoryAccounting.process.record(inspectionOwner,
+                    app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,0L)}
+                retirement.finish()
             }
         } }
             val result = try {
@@ -2051,30 +2080,32 @@ internal class HevcArchiveVodSession(
                 cacheHits.count{it},lane===fetchers,queueMs,readMs,System.nanoTime()-fetchStartedNs)
             planRTrial?.group(cacheHits.count{it})
             return result
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             // Future.get clears the interrupt flag before throwing InterruptedException.
             // Restore it so cancelled warm producers cannot publish stale media.
             if (error is InterruptedException) Thread.currentThread().interrupt()
             aborted.set(true)
-            batch.cancel()
-            try{networkCapture?.close()}catch(cleanup:Exception){if(cleanup!==error)error.addSuppressed(cleanup)}
+            val retirement=ArchiveRetirementSteps(error)
+            retirement.run{batch.cancel()}
+            retirement.run{networkCapture?.close()}
             // A cancelled Future may complete before its reader exits.
             // Wait only inside the remaining original group deadline, with a
             // short ceiling and no wait at all for interrupted callers.
-            val drained=batch.awaitWorkerExit(minOf(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250),
-                ArchiveFetchDeadline.remainingNs(fetchStartedNs,System.nanoTime())))
-            if(app.grandvisor.DiagnosticLogs.recording)android.util.Log.i("GrandVisorSingleDecoder",
-                "A2_ARCHIVE_FETCH_DRAIN segment=$number workerExit=$drained outstanding=${batch.outstandingWorkers()} providerClose=SEPARATE_EVIDENCE")
-            synchronized(retained) {
-                retainedProofs.forEach{proof->
-                    try{proof.close()}catch(cleanup:Exception){if(cleanup!==error)error.addSuppressed(cleanup)}
-                }
-                retainedProofs.clear()
-                retained.forEach { it.fill(0) }
-                retained.clear()
-                app.grandvisor.MediaMemoryAccounting.process.record(sourceOwner,
-                    app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE, 0L)
+            retirement.run{
+                val drained=batch.awaitWorkerExit(minOf(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250),
+                    ArchiveFetchDeadline.remainingNs(fetchStartedNs,System.nanoTime())))
+                if(app.grandvisor.DiagnosticLogs.recording)android.util.Log.i("GrandVisorSingleDecoder",
+                    "A2_ARCHIVE_FETCH_DRAIN segment=$number workerExit=$drained outstanding=${batch.outstandingWorkers()} providerClose=SEPARATE_EVIDENCE")
             }
+            synchronized(retained) {
+                retainedProofs.forEach{proof->retirement.run{proof.close()}}
+                retainedProofs.clear()
+                retained.forEach { retirement.run{it.fill(0)} }
+                retained.clear()
+                retirement.run{app.grandvisor.MediaMemoryAccounting.process.record(sourceOwner,
+                    app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE, 0L)}
+            }
+            retirement.finish()
             throw error
         }
     }

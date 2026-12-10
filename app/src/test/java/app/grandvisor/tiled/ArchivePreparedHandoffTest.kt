@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArchivePreparedHandoffTest {
+    @Test fun failingPreparedLeaseDoesNotSkipIndependentBaseOwnerRelease() {
+        val slot=ArchivePreparedHandoff({100L})
+        val primary=AssertionError("prepared owner")
+        val secondary=IllegalStateException("base owner")
+        var releases=0
+        slot.install(7,2,ArchiveFragmentLease(byteArrayOf(1)){throw primary})
+        val retirement=ArchiveRetirementSteps()
+        retirement.run{slot.clear()}
+        retirement.run{releases++;throw secondary}
+        assertSame(primary,runCatching{retirement.finish()}.exceptionOrNull())
+        assertEquals(listOf(secondary),primary.suppressed.toList())
+        assertEquals(1,releases)
+        assertNull(slot.take(7,2))
+    }
+
     @Test fun transferRetainsSameStorageAndReleasesExactlyOnce() {
         var now = 100L
         var closed = 0

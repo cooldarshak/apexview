@@ -42,6 +42,8 @@ pub mod control_policy;
 pub mod session_channel;
 pub mod demand_scheduler;
 pub mod metadata_index;
+#[cfg(any(target_os = "android", test))]
+mod retirement_fence;
 pub mod map_pose;
 pub use annex_b::{convert_length_prefixed, convert_fixed_batch};
 use std::sync::atomic::{AtomicUsize, Ordering};
