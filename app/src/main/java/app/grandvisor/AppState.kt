@@ -1106,7 +1106,10 @@ class AppState(
         sendCaptionPreferenceToReceiver()
         tiles.forEach { it.feed.suspendForRemotePlayback(true) }
         if ((nativeComposedCast != null || directCast != null) && (protectedCompositionHost != null || playbackWork.captureJob != null)) {
-            stopProtectedCompositionPresentation(keepSourceVideoDisabled = true)
+            // A late remote acknowledgement must not synchronously restore a
+            // still-parked descriptor source. The finite session is already
+            // suspended and returnCastPlayback can resume its exact owner.
+            if(!needsDeferredModeRestore())stopProtectedCompositionPresentation(keepSourceVideoDisabled = true)
             tiles.forEach { it.feed.suspendForRemotePlayback(true) }
         }
         radioPlayer?.pause()
@@ -1395,8 +1398,21 @@ class AppState(
             return
         }
         if (castTiles.any { it.feed.isDescriptorOnly }) {
-            castStatus = "Wait for the selected feeds to finish preparing before casting."
-            message = castStatus
+            if(needsDeferredModeRestore()&&!castingActive&&!castPlaybackHandedOff) {
+                castStatus="Preparing the ordinary feeds for Cast while retaining the current scene."
+                message=castStatus
+                val generation=castPreparationGeneration
+                val connection=localConnection
+                val google=googleCastRemoteClient
+                val chosenLocal=localChosen
+                restoreDeferredOrdinaryRoute("Cast",routeCurrent={
+                    generation==castPreparationGeneration&&localChosen==chosenLocal&&
+                        (if(chosenLocal)localReady&&localConnection===connection else googleCastRemoteClient===google)
+                }){prepareFullSceneCast(replace,qualityReplacement)}
+            }else{
+                castStatus = "Wait for the selected feeds to finish preparing before casting."
+                message = castStatus
+            }
             return
         }
         val liveSources = castTiles.any {
@@ -1996,6 +2012,7 @@ class AppState(
         stopCasting(true)
     }
     private fun stopCasting(resumeLocal: Boolean) {
+        cancelDeferredRouteRestore(onlyCast=true)
         playbackWork.cancelCastRestart()
         castVideoOnlyOffer = false
         googleVideoOnlyConsent = false
@@ -2596,6 +2613,54 @@ class AppState(
         android.util.Log.i("GrandVisorSingleDecoder",choice.diagnostic(path))
     }
 
+    private var deferredRouteRestoreToken:Long?=null
+    private var deferredRouteRestoreIsCast=false
+    private fun cancelDeferredRouteRestore(onlyCast:Boolean=false) {
+        if(onlyCast&&!deferredRouteRestoreIsCast)return
+        val token=deferredRouteRestoreToken?:return
+        deferredRouteRestoreToken=null;deferredRouteRestoreIsCast=false
+        if(selectionTransitions.isPending(token)){
+            selectionTransitions.cancel(token)
+            playbackWork.cancelOffer()
+        }
+    }
+
+    /** A route that needs ordinary source players may not tear down a clear
+     * descriptor atlas until the exact silent replacements have timelines.
+     * This transaction is separate from user selection and mode ownership. */
+    private fun restoreDeferredOrdinaryRoute(reason:String,routeCurrent:()->Boolean={true},afterRestore:()->Unit) {
+        if(deferredRouteRestoreToken?.let(selectionTransitions::isPending)==true)return
+        if(selectionTransitions.pending!=null){message="Wait for the current feed selection, then retry.";return}
+        val token=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),emptyList()))
+        deferredRouteRestoreToken=token;deferredRouteRestoreIsCast=reason=="Cast"
+        val selected=tiles.toSet()
+        fun owns()=deferredRouteRestoreToken==token&&selectionTransitions.isPending(token)&&tiles.toSet()==selected&&routeCurrent()
+        val job=playbackWork.launchOffer(scope) {
+            var committed=false
+            try {
+                restoreCompositionForSelection(true,selected,::owns)
+                if(!owns())return@launchOffer
+                selectionTransitions.accept(token)
+                deferredRouteRestoreToken=null;deferredRouteRestoreIsCast=false
+                committed=true
+                resumeLocalSingleFallback(tiles.toList(),tiles.firstOrNull{it.audible})
+                afterRestore()
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(error:Exception){
+                if(committed)message="Ordinary feeds restored, but $reason did not start. Retry."
+                else if(owns())message="Could not prepare ordinary feeds for $reason; previous presentation retained. Retry."
+                android.util.Log.w("PitwallPlayback","DEFERRED_ROUTE_RESTORE_FAILED route=$reason type=${error.javaClass.simpleName}")
+            }finally{
+                if(deferredRouteRestoreToken==token){deferredRouteRestoreToken=null;deferredRouteRestoreIsCast=false}
+                selectionTransitions.cancel(token)
+            }
+        }
+        job.invokeOnCompletion {
+            selectionTransitions.cancel(token)
+            scope.launch { if(deferredRouteRestoreToken==token){deferredRouteRestoreToken=null;deferredRouteRestoreIsCast=false} }
+        }
+    }
+
     private var deferredModeRestoreToken:Long?=null
     private var deferredModeForTileTest=false
     private var deferredModePersistsPreference=false
@@ -2690,7 +2755,8 @@ class AppState(
 
     fun retrySingleDecoder() {
         if (settings.decoderMode != DecoderMode.SINGLE || archiveCompositionStarting ||
-            deferredSceneFailureToken?.let(selectionTransitions::isPending)==true) return
+            deferredSceneFailureToken?.let(selectionTransitions::isPending)==true ||
+            deferredRouteRestoreToken?.let(selectionTransitions::isPending)==true) return
         val leader = leaderTile() ?: return
         playbackWork.cancelRetry()
         android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_VOD_RETRY requested=USER")
@@ -2843,6 +2909,7 @@ class AppState(
 
     fun close() {
         cancelDeferredModeRestore()
+        cancelDeferredRouteRestore()
         updateRustMapPose(false)
         updateRustSelectionShadow(false)
         updateRustArchiveSchedulerShadow(false)
@@ -5816,6 +5883,10 @@ class AppState(
 
     /** Validate authorised archive media completely before changing any source decoder. */
     private fun startRollingArchiveSingleDecoderComposition(contentId: Long, attempt: Int = 0) {
+        if(needsDeferredModeRestore()) {
+            restoreDeferredOrdinaryRoute("rolling playback"){startRollingArchiveSingleDecoderComposition(contentId,attempt)}
+            return
+        }
         logStitchingEngine(NativeStitchingSelection.Path.PROTECTED)
         val selectedTiles = tiles.filter { it.contentId == contentId }
         val previousLayout = layoutMode
@@ -6994,8 +7065,12 @@ class AppState(
                 val prepared = preparedDescriptors[it]
                 if (prepared != null) {
                     val descriptor = it.feed
-                    descriptor.release()
+                    // Install the verified candidate before retiring the
+                    // detached descriptor; cleanup failure must not erase it.
                     it.feed = prepared
+                    retirePlaybackOwners(listOf(descriptor),{it.release()}) { error ->
+                        android.util.Log.w("PitwallPlayback","DETACHED_DESCRIPTOR_RELEASE_FAILED type=${error.javaClass.simpleName}")
+                    }
                 }
                 if (it in descriptors) it.feed.playerOrNull?.playWhenReady = playing
                 else it.feed.stopProtectedComposedPlayback(resumePositionMs, playing, enableVideo = false)

@@ -1032,7 +1032,12 @@ class ProductionWiringTests(unittest.TestCase):
         stop = state.split("fun stopProtectedCompositionPresentation(",1)[1].split("private fun renderedDirectSurvivor",1)[0]
         self.assertNotIn("materializeDeferredSource(",stop)
         self.assertLess(stop.index("Deferred source timeline is not verified"),stop.index("playbackWork.cancelCapture()"))
-        self.assertLess(stop.index("descriptor.release()"),stop.index("it.feed = prepared"))
+        self.assertLess(stop.index("it.feed = prepared"),stop.index("retirePlaybackOwners(listOf(descriptor)"))
+        route=state.split("private fun restoreDeferredOrdinaryRoute(",1)[1].split("private var deferredModeRestoreToken",1)[0]
+        self.assertIn("routeCurrent()",route)
+        self.assertLess(route.index("restoreCompositionForSelection(true,selected,::owns)"),route.index("afterRestore()"))
+        self.assertIn('restoreDeferredOrdinaryRoute("rolling playback")',state)
+        self.assertIn('restoreDeferredOrdinaryRoute("Cast",routeCurrent=',state)
 
     def test_plan_r_batch_picker_and_rolling_controls(self):
         state = contents("app/src/main/java/app/grandvisor/AppState.kt")

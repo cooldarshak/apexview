@@ -38,7 +38,7 @@
     },
     "A2-08": {
       "coding": "PARTIAL",
-      "scope": "Async silent fresh restoration for selection add/remove/batch/replace, Multiple decoder preference/Tile test, renderer failure and clear capture rollback; exact owner and timeline/cancellation, failure respects pending newer selection; remaining rolling/Cast scope and Android fault/physical proof pending"
+      "scope": "Async fresh silent exact-owner descriptor restoration for add/remove/batch/replace, Multiple decoder/Tile test, renderer/capture rollback, rolling and Cast route entry; Cast connection generation and cancellation fenced; late remote acknowledgment keeps exact suspended finite owner; descriptor candidate published before independent cleanup; Android restoration fault and physical route qualification pending"
     },
     "A2-09": {
       "coding": "PARTIAL",
@@ -142,7 +142,7 @@
     },
     "A2-34": {
       "coding": "IMPLEMENTED",
-      "scope": "Fresh pinned four Android ABI root links, exact dependency cache reuse, latest 86 required JNI exports and 16KiB alignment, independent baseline/thin-LTO/PGO synthetic held-out host probe; no shipping profile promotion, actual Android runtime, CI wall and physical performance separate"
+      "scope": "Pinned four Android ABI links, exact dependency cache, latest 89 JNI exports and 16KiB alignment, independent thin-LTO/PGO held-out host probe; no shipping profile promotion, runtime and physical measurements separate"
     },
     "A2-35": {
       "coding": "PARTIAL",
