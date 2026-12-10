@@ -7104,3 +7104,7 @@ The actual failed-job logs of run 48470837823 identify the same expired BtbN aut
 Validation: a clean Ubuntu 24.04.5 container without FFmpeg successfully installed the real signed distribution package (FFmpeg/ffprobe 6.1.1-3ubuntu5), including all prerequisite capability checks, independently encoded/decoded the full four-feed HEVC scene (tower and moving tracker), and passed both existing marked-fixture motion/pixel tests. Four runner provisioning regressions passed, covering cold installation, ready runner, repository failure, and shadowed distribution executables. Full Android assembly and device instrumentation remain fresh CI gates.
 
 Full host regression after final test additions: 606/606 passed locally.
+
+### GrandVisor launcher branding asset update
+
+Owner supplied the navy/white helmet and GrandVisor Multiview wordmark references. Recreated the helmet outline in the reproducible icon generator, regenerated adaptive foregrounds and both legacy masks at all five densities, replaced the background color and regenerated the 640x360 Android TV banner. Existing manifest resource references and application ID `app.grandvisor` are unchanged. Validated all PNG dimensions, manifest/adaptive resource references, matching background pixels and the visible helmet within the central 66dp adaptive mask. No playback, native code or build gate changes.
