@@ -4,6 +4,10 @@ import argparse
 import functools
 import http.server
 import pathlib
+import json
+import os
+import time
+import urllib.request
 import re
 import shutil
 import subprocess
@@ -30,7 +34,73 @@ class OfflineFixtureHandler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-def run_proof(browser, root, *, ci_offline_no_sandbox=False):
+def run_cdp_proof(cmd, profile, url):
+    """Use local CDP to observe the actual DOM result without waiting for
+    Chromium's virtual-time/dump-dom shutdown on repeating receiver tasks."""
+    try:
+        from websockets.sync.client import connect
+    except ImportError as error:
+        raise SystemExit("CDP mode requires Python websockets>=14") from error
+    # Isolate the fixture browser from the user's profile and network.
+    cmd = cmd + ["--disable-gpu", "--remote-debugging-address=127.0.0.1",
+                 "--remote-debugging-port=0",
+                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", url]
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with tempfile.TemporaryFile(mode="w+t") as logs:
+        proc = subprocess.Popen(cmd, stdout=logs, stderr=logs, env={**os.environ,"HOME":profile})
+        try:
+            until = time.monotonic()+45
+            portfile = pathlib.Path(profile)/"DevToolsActivePort"
+            while not portfile.exists() and time.monotonic()<until:
+                if proc.poll() is not None:
+                    raise RuntimeError("browser exited before fixture")
+                time.sleep(.1)
+            port = int(portfile.read_text().splitlines()[0])
+            target = None
+            while time.monotonic()<until:
+                with opener.open(f"http://127.0.0.1:{port}/json/list",timeout=2) as response:
+                    targets=json.load(response)
+                target=next((t for t in targets if t["type"]=="page" and t["url"]==url),None)
+                if target:
+                    break
+                time.sleep(.1)
+            if target is None:
+                raise RuntimeError("offline fixture target not found")
+            with connect(target["webSocketDebuggerUrl"],open_timeout=5,proxy=None) as ws:
+                serial=0
+                while time.monotonic()<until:
+                    serial+=1
+                    ws.send(json.dumps({"id":serial,"method":"Runtime.evaluate","params":{
+                        "expression":'Array.from(document.querySelectorAll("pre#result"), n => n.textContent)',
+                        "returnByValue":True}}))
+                    response=json.loads(ws.recv(timeout=5))
+                    if response.get("id")!=serial:
+                        continue
+                    values=response.get("result",{}).get("result",{}).get("value")
+                    if isinstance(values,list) and values:
+                        if len(values)!=1:
+                            raise RuntimeError("ambiguous browser result element")
+                        value=values[0]
+                        if value!="PENDING":
+                            if value!=PASS:
+                                raise RuntimeError("actual browser result: "+str(value))
+                            print(PASS)
+                            return
+                    time.sleep(.2)
+                raise RuntimeError("offline fixture result timed out")
+        except (OSError,ValueError,RuntimeError,TimeoutError) as error:
+            logs.seek(0)
+            raise SystemExit(f"Browser CDP proof failed: {error}\n"+logs.read()[-4000:]) from error
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill();proc.wait()
+
+
+def run_proof(browser, root, *, ci_offline_no_sandbox=False, local_cdp=False):
     with tempfile.TemporaryDirectory(prefix="pitwall-offline-fixture-") as directory, \
          tempfile.TemporaryDirectory(prefix="pitwall-browser-profile-") as profile:
         served = pathlib.Path(directory)
@@ -46,13 +116,17 @@ def run_proof(browser, root, *, ci_offline_no_sandbox=False):
                 cmd = [browser, "--headless", "--disable-dev-shm-usage", "--no-first-run",
                        "--disable-background-networking", "--disable-component-update",
                        "--disable-sync", "--no-default-browser-check",
-                       "--user-data-dir=" + profile, "--virtual-time-budget=10000", "--dump-dom"]
+                       "--user-data-dir=" + profile]
                 if ci_offline_no_sandbox:
                     # Explicit CI-only opt-in for the hosted Ubuntu runner's
                     # restricted user namespaces. Only the allowlisted local
                     # fixture is served, with no media, secrets or credentials.
                     cmd.append("--no-sandbox")
-                cmd.append(f"http://127.0.0.1:{server.server_port}/tools/cast_browser_pixel_proof.html")
+                url=f"http://127.0.0.1:{server.server_port}/tools/cast_browser_pixel_proof.html"
+                if local_cdp:
+                    run_cdp_proof(cmd,profile,url)
+                    return
+                cmd.extend(["--virtual-time-budget=10000","--dump-dom",url])
                 try:
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
                 except subprocess.TimeoutExpired as error:
@@ -75,13 +149,14 @@ def main():
     parser.add_argument("--browser", help="Path to an existing Chromium or Chrome executable")
     parser.add_argument("--ci-offline-no-sandbox", action="store_true",
                         help="Opt in only on isolated CI runners for the trusted offline fixture")
+    parser.add_argument("--local-cdp",action="store_true",help="Observe actual fixture DOM via loopback CDP instead of virtual-time dump-dom")
     args = parser.parse_args()
     browser = args.browser or next((p for name in ("google-chrome", "chromium", "chromium-browser")
                                     if (p := shutil.which(name))), None)
     if not browser:
         raise SystemExit("Chromium/Chrome is required; proof not run")
     root = pathlib.Path(__file__).resolve().parents[1]
-    run_proof(browser, root, ci_offline_no_sandbox=args.ci_offline_no_sandbox)
+    run_proof(browser, root, ci_offline_no_sandbox=args.ci_offline_no_sandbox, local_cdp=args.local_cdp)
 
 
 if __name__ == "__main__":

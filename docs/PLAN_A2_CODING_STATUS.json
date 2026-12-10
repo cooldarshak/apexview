@@ -130,7 +130,7 @@
     },
     "A2-31": {
       "coding": "IMPLEMENTED",
-      "scope": "Retained route/relay ownership and CAF event-driven RAF + bounded fallback, separate actual nested mux/publication/disk clocks; 10 BakedCastHlsSession tests passed unskipped, real TS decode and Node receiver geometry/protocol/event tests pass; headless browser unavailable in cloud (timeout), physical receiver/TV and resource proof pending"
+      "scope": "Retained route/relay and CAF event-driven RAF, separated actual mux/publication/disk clocks; 10 Baked HLS tests + real TS decode, Node receiver tests and actual isolated Chromium canvas pixel/seek/motion/route proof passed via loopback CDP; physical receiver/TV resource qualification pending"
     },
     "A2-32": {
       "coding": "IMPLEMENTED",

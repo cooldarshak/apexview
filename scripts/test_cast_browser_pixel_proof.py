@@ -42,6 +42,19 @@ class BrowserPixelProofGateTest(unittest.TestCase):
             run_proof("chrome",self.root,ci_offline_no_sandbox=True)
         self.assertEqual(PASS,out.getvalue().strip())
 
+    def test_cdp_mode_still_uses_same_allowlisted_offline_fixture(self):
+        def cdp(cmd,profile,url):
+            self.assertNotIn("--no-sandbox",cmd)
+            self.assertNotIn("--dump-dom",cmd)
+            with urllib.request.urlopen(url,timeout=5) as response:
+                self.assertEqual(FIXTURE_FILES[0],response.read().decode())
+                self.assertIn("connect-src 'none'",response.headers["Content-Security-Policy"])
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(url.rsplit("/tools/",1)[0]+"/keystore.properties",timeout=5)
+        with patch("run_cast_browser_pixel_proof.run_cdp_proof",side_effect=cdp) as proof:
+            run_proof("chrome",self.root,local_cdp=True)
+            proof.assert_called_once()
+
     def test_default_retains_sandbox_and_negative_results_fail(self):
         for code,dom in (
             (1,f'<pre id="result">{PASS}</pre>'),
