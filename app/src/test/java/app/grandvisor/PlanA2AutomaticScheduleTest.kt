@@ -82,6 +82,22 @@ class PlanA2AutomaticScheduleTest {
         assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(receipt(0,0),factor,true))
     }
 
+    @Test fun selectionAuthorityRequiresActualReducerEventAndHonoursNotExercised(){
+        val factor=PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE
+        fun row(result:String,vararg counts:Pair<String,Long>)=JSONObject().put("result",result)
+            .put("nativeActivation",JSONObject().put("counts",JSONObject().also{json->
+                counts.forEach{(key,value)->json.put(key,value)}
+            }))
+        assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(
+            row("OBSERVED","SEEK_CANDIDATE_MATCH" to 1,"CONTROL_CANDIDATE_MATCH" to 1),factor,true))
+        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(
+            row("OBSERVED","SELECTION_CANDIDATE_MATCH" to 1),factor,true))
+        assertEquals("NOT_EXERCISED_SINGLE_FEED_ROUTE",PlanA2AutomaticRunner.activation(
+            row("NOT_EXERCISED_SINGLE_FEED_ROUTE","SELECTION_CANDIDATE_MATCH" to 1),factor,true))
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(
+            row("OBSERVED","SELECTION_CANDIDATE_MATCH" to 1,"SELECTION_FALLBACK" to 1),factor,true))
+    }
+
     @Test fun descriptorTrialSeparatesIneligibleRouteFromFailedActivation(){
         val factor=PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY
         fun receipt(vararg counts:Pair<String,Long>)=JSONObject().put("nativeActivation",JSONObject().put("counts",

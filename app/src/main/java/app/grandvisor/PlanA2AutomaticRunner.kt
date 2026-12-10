@@ -186,8 +186,11 @@ internal object PlanA2AutomaticRunner {
                         try{row.put("nativeActivation",PlanA2ActivationEvidence.snapshot(session))}
                         finally{PlanA2ActivationEvidence.end(session)}
                     }
-                    row.put("activationEvidence",activation(row,pair.factor,candidate))
+                    // Classify only after recording the actual terminal disposition.
+                    // Otherwise a NOT_EXERCISED arm can be labeled as a native
+                    // activation merely because setup emitted a process event.
                     row.put("result",result).put("actionIndexEndExclusive",actions.length())
+                    row.put("activationEvidence",activation(row,pair.factor,candidate))
                     row.put("actions",JSONArray().also{out->for(index in actionStart until actions.length())out.put(actions.getJSONObject(index))})
                     rows.put(row)
                     reported.add(id)
@@ -218,7 +221,9 @@ internal object PlanA2AutomaticRunner {
             PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW ->
                 any("SELECTION_SHADOW_MATCH","SEEK_SHADOW_MATCH","CONTROL_SHADOW_MATCH") to any("SELECTION_FALLBACK")
             PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE ->
-                any("SELECTION_CANDIDATE_MATCH","SEEK_CANDIDATE_MATCH","CONTROL_CANDIDATE_MATCH") to any("SELECTION_FALLBACK")
+                // Seek/control candidates still compare Kotlin policy: only the
+                // selection reducer event proves this A3 authority candidate ran.
+                any("SELECTION_CANDIDATE_MATCH") to any("SELECTION_FALLBACK")
             PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW ->
                 any("ARCHIVE_GROUP_MATCH","ARCHIVE_METADATA_MATCH") to any("ARCHIVE_MODEL_FALLBACK")
             PlanA2AutomaticSchedule.Factor.METADATA_INDEX ->
