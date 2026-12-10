@@ -133,6 +133,89 @@ private fun replayModels(lines:Sequence<String>):Int {
     }
 }
 
+/** Actual production Kotlin lane owner plus actual native candidate, with
+ * controlled local callable effects only (no provider/physical claim). */
+private fun probeArchiveLaneOwner() {
+    val candidate=app.grandvisor.tiled.ArchiveLaneCandidate.Companion
+    val previous=candidate.enabled
+    candidate.enabled=true
+    val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
+    val seconds=java.util.concurrent.TimeUnit.SECONDS
+    val limit=seconds.toNanos(5)
+    fun queued(owner:app.grandvisor.tiled.ArchiveWorkAdmission,expected:Int) {
+        val start=System.nanoTime()
+        while(owner.queued()!=expected){
+            check(System.nanoTime()-start<limit){"lane wait did not reach $expected"}
+            Thread.yield()
+        }
+    }
+    val logsStart=android.util.Log.events.size
+    try {
+        app.grandvisor.tiled.ArchiveWorkAdmission(2).use { owner->
+            val active=java.util.concurrent.CountDownLatch(1)
+            val release=java.util.concurrent.CountDownLatch(1)
+            val order=java.util.Collections.synchronizedList(mutableListOf<Int>())
+            try {
+                val first=pool.submit<Int>{owner.run(limit){active.countDown();check(release.await(5,seconds));order.add(0);0}}
+                check(active.await(5,seconds))
+                val second=pool.submit<Int>{owner.run(limit){order.add(1);1}}
+                queued(owner,1)
+                val third=pool.submit<Int>{owner.run(limit){order.add(2);2}}
+                queued(owner,2)
+                val full=runCatching{owner.run(limit){error("full queue ran work")}}.exceptionOrNull()
+                check(full is app.grandvisor.tiled.ArchiveVodMediaException && full.retryable)
+                release.countDown()
+                check(first.get(5,seconds)==0 && second.get(5,seconds)==1 && third.get(5,seconds)==2)
+                check(order==listOf(0,1,2))
+            } finally { release.countDown() }
+        }
+        app.grandvisor.tiled.ArchiveWorkAdmission(1).use { owner->
+            val active=java.util.concurrent.CountDownLatch(1)
+            val release=java.util.concurrent.CountDownLatch(1)
+            try {
+                val first=pool.submit<Int>{owner.run(limit){active.countDown();check(release.await(5,seconds));7}}
+                check(active.await(5,seconds))
+                val waiter=pool.submit<Int>{owner.run(limit){error("closed waiter ran work")}}
+                queued(owner,1)
+                owner.close()
+                val closed=runCatching{waiter.get(5,seconds)}.exceptionOrNull()
+                check(closed is java.util.concurrent.ExecutionException && closed.cause is java.io.IOException)
+                check(!first.isDone)
+                release.countDown()
+                check(first.get(5,seconds)==7)
+            } finally { release.countDown() }
+        }
+        val normalLogs=android.util.Log.events.drop(logsStart).filter{"A2_NATIVE_ARCHIVE_LANE" in it}
+        check(normalLogs.any{"op=3 " in it && "verdict=APPLIED" in it})
+        check(normalLogs.any{"op=4 " in it && "verdict=APPLIED" in it})
+        check(normalLogs.count{"close=CONFIRMED" in it}==2)
+        check(normalLogs.none{"FALLBACK" in it || "UNAVAILABLE" in it || "UNCONFIRMED" in it})
+        // Deliberately corrupt the JNI return after its real native mutation.
+        // The validated Kotlin owner must retire that model and run once.
+        var modelCalls=0
+        var effects=0
+        val v=NativeSessionShadow.VERSION
+        val divergent=app.grandvisor.tiled.ArchiveLaneCandidate(1,event={h,op,ticket->
+            val actual=NativeSessionShadow.nativeLaneEvent(v,h,op,ticket)
+            modelCalls++
+            if(op==candidate.ENTER) { check(actual==candidate.ACTIVE);candidate.QUEUED } else actual
+        })
+        app.grandvisor.tiled.ArchiveWorkAdmission(1,divergent).use { owner->
+            check(owner.run(limit){++effects}==1)
+            check(owner.run(limit){++effects}==2)
+        }
+        check(effects==2&&modelCalls==1)
+        val divergenceLogs=android.util.Log.events.drop(logsStart+normalLogs.size)
+        check(divergenceLogs.any{"verdict=FALLBACK" in it})
+        check(divergenceLogs.any{"close=CONFIRMED" in it})
+    } finally {
+        candidate.enabled=previous
+        pool.shutdownNow()
+        check(pool.awaitTermination(5,seconds))
+    }
+    println("A2_ARCHIVE_LANE_OWNER_HOST_PASS scope=ACTUAL_KOTLIN_JNI_FIFO_CLOSE_FALLBACK")
+}
+
 fun main(args:Array<String>) {
     if(args.size==2&&args[0]=="--models"){
         val events=File(args[1]).useLines { replayModels(it) }
@@ -344,5 +427,6 @@ fun main(args:Array<String>) {
     check(laneEvent(1,6)==0)
     check(NativeSessionShadow.nativeLaneRetire(v,lane)==0)
     println("A2_LANE_CANDIDATE_HOST_JNI_PASS scope=BOUNDED_FIFO_CANCELLATION_AND_CLOSE")
+    probeArchiveLaneOwner()
 
 }

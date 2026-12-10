@@ -35,9 +35,19 @@ cat > "$work/DiagnosticLogs.kt" <<'KT'
 package app.grandvisor
 internal object DiagnosticLogs { const val recording=true }
 KT
+# Compile the exact production lane owner, without dragging in Android's
+# unrelated media holders in the same source file. Fail closed if extraction
+# stops finding the class or its exception type.
+{
+    printf '%s\n' 'package app.grandvisor.tiled' 'import java.io.IOException'
+    grep '^internal class ArchiveVodMediaException(' "$java/tiled/HevcArchiveVodSession.kt"
+    awk '/^internal class ArchiveWorkAdmission\(/{capture=1} capture{print} capture && /^}/{exit}' "$java/tiled/ArchiveBufferPolicy.kt"
+} > "$work/ArchiveWorkAdmission.kt"
+grep -q '^internal class ArchiveWorkAdmission(' "$work/ArchiveWorkAdmission.kt"
+grep -q '^}$' "$work/ArchiveWorkAdmission.kt"
 javac -d "$work/classes" "$java/NativeSessionShadow.java" "$work/SystemClock.java" "$work/Log.java"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--cfg reqwest_unstable"
 cargo +1.91.1 build --locked --lib --manifest-path "$work/Cargo.toml"
-kotlinc -cp "$work/classes" "$java/NativeSelectionShadowObserver.kt" "$java/SelectionTransitionCoordinator.kt" "$java/ControlSeekBatch.kt" "$java/PlaybackControlEffectPolicy.kt" "$java/tiled/ArchiveModelTrace.kt" "$java/tiled/ArchiveSchedulerShadow.kt" "$java/tiled/ArchiveMetadataSchedulerShadow.kt" "$java/tiled/MetadataIndexShadow.kt" "$work/DiagnosticLogs.kt" "$root/experiments/plan-a2-session-shadow/Probe.kt" -include-runtime -d "$work/probe.jar"
+kotlinc -cp "$work/classes" "$java/NativeSelectionShadowObserver.kt" "$java/SelectionTransitionCoordinator.kt" "$java/ControlSeekBatch.kt" "$java/PlaybackControlEffectPolicy.kt" "$java/tiled/ArchiveModelTrace.kt" "$java/tiled/ArchiveSchedulerShadow.kt" "$java/tiled/ArchiveMetadataSchedulerShadow.kt" "$java/tiled/MetadataIndexShadow.kt" "$java/tiled/ArchiveLaneCandidate.kt" "$work/ArchiveWorkAdmission.kt" "$work/DiagnosticLogs.kt" "$root/experiments/plan-a2-session-shadow/Probe.kt" -include-runtime -d "$work/probe.jar"
 java -Djava.library.path="$CARGO_TARGET_DIR/debug" -cp "$work/classes:$work/probe.jar" app.grandvisor.ProbeKt "$@"
