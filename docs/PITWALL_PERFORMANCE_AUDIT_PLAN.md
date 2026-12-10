@@ -7491,3 +7491,9 @@ A2-10 direct prepare/callback/period/seek/SurfaceHolder clock and separate compo
 ### A2-08/15/23 coding acceptance; A2-31 separate mux and publication clocks
 
 Immutable `50cf6890` passed all 11 targeted tests unskipped (3 control vectors/identity, 6 overlay-comparison, actual Media3 event timeline and actual Settings non-persistence) in 2m59. This closes the A2-08 coding gate, A2-15 control code and A2-23 independent renderer experiment implementation; physical route/renderer proof remains separate. Baked Cast publication previously had only a combined `muxPublishMs` counter. The ordered HLS append now returns separately measured mux and publication wall clocks and the nested actual disk write time; no overlapping phases are presented as CPU. Existing exact URI lifetime, single continuity owner and immutable lease retirement unchanged. Added timing assertions to actual rolling HTTP/TS fixture. Browser/pipeline validation pending.
+
+### A2-27 actual JNI command parity; A2-33 isolated package control
+
+The host map pose probe executes the exact production JNI function, private packet and Kotlin adapter/reference damping for 1,200 frames and 19,074 actual emitted commands, maximum position error 0 pixels, duplicate and invalid packet rejected. A2-27 coding criterion met. Host-only stubs do not constitute Android display or CPU evidence; candidate stays opt-in.
+
+Isolated Slint and Compose dashboard packages both assembled (separate application identifiers, no production or network dependency); same synthetic tile counts and timing rows, interactive controls. The matched package workload still needs phone/TV PSS/startup, focus/IME, font and accessibility testing, then independent video-surface feasibility. No production migration.
