@@ -6,7 +6,7 @@
   "items": {
     "A2-00": {
       "coding": "OPEN",
-      "scope": "Post-rename tree reconciled and additional exact file/range receipts recorded; complete manual audit still open, six read-only specialist quota limits interrupted remaining coverage."
+      "scope": "Post-rename tree reconciled; six resumed specialist audits with exact source/range receipts in docs/evidence/.../resumed-specialists. Assigned UI/Android/timing fresh manual review complete, remaining unread ranges in other module receipts remain OPEN."
     },
     "A2-01": {
       "coding": "IMPLEMENTED",
@@ -73,12 +73,12 @@
       "scope": "Actual Kotlin selection/seek/control JNI shadow with bounded safe sequence/expected-snapshot trace and exact replay of one process; host actual production JNI+Kotlin 2456 mixed synthetic reorder/seek/control events pass and scheduler JNI group test passes; device-recorded physical stream not yet available"
     },
     "A2-17": {
-      "coding": "PARTIAL",
-      "scope": "Versioned bounded native registry, primitive snapshots, nonblocking admission, exact background close-on-contention; 2456-event host JNI parity/replay passes. Selectable production authority remains explicitly conditional on recorded physical parity."
+      "coding": "IMPLEMENTED",
+      "scope": "Actual selectable pre-effect native selection epoch/pending, exact latest seek and pure control effects connected to production coordinator and AppState Diagnostics; Kotlin exact safety check/fallback on mismatch or unavailable result, actual platform proof remains existing owner. Real Kotlin/JNI host pre-effect path passes; integrated 1955 Android host tests pass; packaged Android instrumentation and recorded physical parity pending. No default promotion."
     },
     "A2-18": {
-      "coding": "PARTIAL",
-      "scope": "Actual group, metadata lane and validated TTL/LRU membership shadow plus complete bounded scalar transcripts. Actual Kotlin/JNI replay proves positive and rejects tampered/truncated transcripts; queued cancellation cannot qualify a running producer. 172 Rust tests/Clippy, 4 ABI links/94 JNI exports. Real provider/cache authority parity, deadlines not available at metadata layer and physical promotion remain conditional."
+      "coding": "IMPLEMENTED",
+      "scope": "Actual independently selectable native finite validated cache hit/miss (op5 exact prune/scope/membership) and native FIFO lanes in real archive group admission, with Kotlin resource/deadline/exact safety and fallback. Full Kotlin/JNI concurrent host FIFO/close/cancel/fallback and cache op5 tests pass; 1955 Android host tests, 176 Rust/Clippy, 4 ABIs/97 exports. Actual recorded model/lane replay implemented. Full demand-first provider replacement explicitly conditional on measured physical parity; no false native provider or byte ownership claim."
     },
     "A2-19": {
       "coding": "IMPLEMENTED",
@@ -98,7 +98,7 @@
     },
     "A2-23": {
       "coding": "IMPLEMENTED",
-      "scope": "Independent actual six-window atlas-only and instancing-on-atlas collectors, exact runtime flag evidence and matched identity/CPU scopes, transient settings restore without persistence; pair and settings tests passed; physical renderer qualification and promotion pending"
+      "scope": "Independent actual six-window atlas/instancing collectors, exact fresh surface and per-swap GLES activation matched to CPU window, rejects transient fallback/incomplete/overflow; HWUI role proof is separate. Targeted 9 + integrated 1955 tests pass; physical renderer qualification pending."
     },
     "A2-24": {
       "coding": "IMPLEMENTED",
@@ -137,12 +137,12 @@
       "scope": "isolated actual Kotlin catalogue card policy vs narrow scalar Rust JNI probe: 4,816 exact-bit vectors and eight alternating million-call pairs; no host benefit, candidate declined for production; no UI/font/focus/accessibility changes and no Android performance claim"
     },
     "A2-33": {
-      "coding": "PARTIAL",
-      "scope": "Isolated locked Slint and matched Compose packages, shared TV synthetic launcher/banner and exact two ABI configuration. Read-only exact-package startup/PSS screen with confirmed process exits and balanced paired descriptive 20% resource threshold; physical UI/focus/IME/accessibility/PSS and separate hardware video-surface feasibility pending."
+      "coding": "IMPLEMENTED",
+      "scope": "Isolated pinned Slint + matched Compose packages and exact process-exit/PSS/startup comparison harness built. Current Android backend source confirms Skia NativeActivity, no accessibility bridge, wrong focus-loss event, unimplemented scroll handler and no qualified embedded Media3 surface. Evaluated and declined shipping this toolkit at pinned version, isolated only and no production APK dependency. Not a physical CPU/PSS comparison claim."
     },
     "A2-34": {
       "coding": "IMPLEMENTED",
-      "scope": "Pinned four Android ABI links, exact dependency cache, 94 actual JNI exports and 16KiB LOAD alignment on 64-bit/4KiB on 32-bit; independent thin-LTO/PGO held-out host probe. No shipping profile promotion, runtime and physical measurements separate."
+      "scope": "Pinned four Android ABI links, exact dependency cache, 97 actual JNI exports and 16KiB LOAD alignment on 64-bit/4KiB on 32-bit; independent thin-LTO/PGO held-out host probe. No shipping profile promotion; runtime and physical measurement separate."
     },
     "A2-35": {
       "coding": "PARTIAL",
@@ -150,7 +150,7 @@
     },
     "A2-36": {
       "coding": "PARTIAL",
-      "scope": "Consolidated scope/declined experiments, source checkpoint ledger, verified 1927 Android tests at 60177e86, 638 Python tests, 172 Rust tests and 4-ABI proof. Latest terminal cleanup and timeline source verification running. No release or U/V/A1 physical promotion; remaining manual audit and conditional physical disposition pending."
+      "scope": "Consolidated six review receipts and actual runtime activation; 1955 executed Android host tests, 643 Python, 176 Rust/Clippy, 4-ABI proof; final latest source with bounded live negotiation and 3 Android JNI instrumentation additions underway. No release/U/V/A1 physical promotion. Actual phone/TV campaign and remaining manual audit pending."
     }
   },
   "unlistedItems": "NOT_STARTED",

@@ -75,3 +75,26 @@ in the current cloud environment. Do not mark a physical gate as passed or
 enable conditional renderer/scheduler authority merely to advance the coding
 counter. A qualification artifact must be distinguished from production
 promotion; no new distribution or CI run was triggered here.
+
+## Connected native candidate tranche
+
+A2-17 scalar pre-effect selection/seek/control and A2-18 validated metadata
+lookup/FIFO group lanes are now implemented as actual runtime-selectable
+candidate paths. They are not just shadow code; production owners consume
+agreed native results, with exact Kotlin fallback on divergence. They retain
+platform/authorization/deadline/byte ownership boundaries. Actual host JNI
+owner proofs pass, and the combined 0c8b2748 local suite executed 1,955 cases
+with no failures or skips. Three packaged Android JNI instrumentation cases
+are added for qualification. Full provider authority, physical parity and
+promotion remain evidence dependent.
+
+A2-33 was evaluated and explicitly declined for current Slint Android version
+due the source-confirmed correctness/accessibility/media-host blockers in
+the specialist UI receipt. Its code disposition is complete, not a claim of
+physical comparison success. The isolated package is not shipped.
+
+Remaining full checkpoint acceptance: A2-00 remaining manual read debt,
+A2-28/29 conditional graphics experiments, A2-35 physical campaign, A2-36
+physical release disposition. The source ledger now counts 32/37 installed
+or explicitly completed code dispositions, without representing the remaining
+physical/A2-00 obligations as passed.
