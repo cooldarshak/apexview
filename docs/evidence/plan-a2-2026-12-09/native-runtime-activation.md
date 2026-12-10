@@ -66,3 +66,26 @@ and accepted thresholds remain in the A2 plan and sealed receipt tools.
   retention proof.
 - **Slint** is isolated, not shipped. Pinned Android implementation has
   demonstrated integration blockers; the existing platform UI remains.
+
+## Qualification build input preflight
+
+The real successful Build 1174 (run 48487756770) has distinct source identities:
+original production app f8399bd0347de370d91f711028a837a3f558171b
+(Build 1170), harness/workflow e8207c5a673bdccf8219de292fc0f505802e784f.
+Its independent reuse proof binds both staged APK digests. Local preflight
+checked the exact downloaded APK digest against the release seal, the actual
+Swappy manifest source against the original app source, all eight packaged
+Swappy/shared runtime library fingerprints/ELF identities, and unchanged
+fixture/native Swappy recipes. The sole Gradle exception is the exact
+reviewed Robolectric API 33/34/36 test-runtime filter edit; arbitrary Gradle
+changes still reject input reuse. The encrypted fixture stage is CI-owned.
+Build 1170 itself failed its full workflow, so it is *not* used as the
+successful regression baseline; Build 1174 is.
+
+A focused signed phone candidate must compile the current APK and current
+four native ABI roots from exact source, verify its signer and run all
+selected JVM tests plus 28 named Android instrumentation cases. The current
+SDK package is Android API 37.0 (allow exact stable 37 alternative).
+No production APK reuse or official release promotion. The focused runner's
+20-minute limit excludes prerequisite jobs and queue time; do not promise
+total delivery under 20 minutes without observed CI timing.
