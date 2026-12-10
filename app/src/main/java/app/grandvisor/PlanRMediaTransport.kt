@@ -36,10 +36,13 @@ internal object PlanRMediaTransport {
     @Volatile private var context:Context?=null
     fun configure(value:Context?){if(value!=null){context=value.applicationContext;DefaultNetworkEpoch.configure(value)}}
     fun context()=context
-    private class Marker(val connections:PlanSConnectionEvents?=null, val sample:PlanVTransportAttempt.Request?=null){
+    private class Marker(val connections:PlanSConnectionEvents?=null, val sample:PlanVTransportAttempt.Request?=null, val recoveryRequestId:Long?=null){
         @Volatile var protocol="unknown"
         @Volatile var fallback=false
         @Volatile var callCancelled=false
+        @Volatile var callFailed=false
+        @Volatile var requestHeadersSent=false
+        @Volatile var okHttpEventsObserved=false
         @Volatile var connectionEventsObserved=false
         @Volatile var responseHeadersSeen=false
         @Volatile var h3Advertised=false
@@ -122,17 +125,19 @@ internal object PlanRMediaTransport {
             val marker = call.request().tag(Marker::class.java)
             val events = marker?.connections
             if(events!=null)marker?.connectionEventsObserved=true
-            if(events==null)okhttp3.EventListener.NONE else object:okhttp3.EventListener(){
-                override fun callFailed(call: Call, ioe: java.io.IOException) { marker?.callCancelled = call.isCanceled() }
-                override fun dnsStart(call:Call,domainName:String){ events.dnsStarted(); marker?.sample?.dnsStartNs=SystemClock.elapsedRealtimeNanos() }
+            if(marker==null || (events==null && marker.recoveryRequestId==null))okhttp3.EventListener.NONE else object:okhttp3.EventListener(){
+                init { marker.okHttpEventsObserved=true }
+                override fun requestHeadersEnd(call:Call,request:okhttp3.Request){marker.requestHeadersSent=true}
+                override fun callFailed(call: Call, ioe: java.io.IOException) { marker.callCancelled = call.isCanceled();marker.callFailed=true }
+                override fun dnsStart(call:Call,domainName:String){ events?.dnsStarted(); marker?.sample?.dnsStartNs=SystemClock.elapsedRealtimeNanos() }
                 override fun dnsEnd(call:Call,domainName:String,inetAddressList:List<java.net.InetAddress>){marker?.sample?.dnsEndNs=SystemClock.elapsedRealtimeNanos()}
                 override fun secureConnectStart(call:Call){marker?.sample?.tlsStartNs=SystemClock.elapsedRealtimeNanos()}
-                override fun responseHeadersEnd(call:Call,response:okhttp3.Response){marker?.sample?.headersNs=SystemClock.elapsedRealtimeNanos()}
-                override fun connectStart(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy){events.connectStarted();marker?.sample?.connectStartNs=SystemClock.elapsedRealtimeNanos()}
-                override fun connectEnd(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy,protocol:Protocol?){events.connectCompleted();marker?.sample?.connectEndNs=SystemClock.elapsedRealtimeNanos()}
-                override fun secureConnectEnd(call:Call,handshake:okhttp3.Handshake?){if(handshake!=null){events.tlsCompleted();marker?.sample?.tlsEndNs=SystemClock.elapsedRealtimeNanos()}}
+                override fun responseHeadersEnd(call:Call,response:okhttp3.Response){marker.responseHeadersSeen=true;marker.sample?.headersNs=SystemClock.elapsedRealtimeNanos()}
+                override fun connectStart(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy){events?.connectStarted();marker?.sample?.connectStartNs=SystemClock.elapsedRealtimeNanos()}
+                override fun connectEnd(call:Call,inetSocketAddress:java.net.InetSocketAddress,proxy:java.net.Proxy,protocol:Protocol?){events?.connectCompleted();marker?.sample?.connectEndNs=SystemClock.elapsedRealtimeNanos()}
+                override fun secureConnectEnd(call:Call,handshake:okhttp3.Handshake?){if(handshake!=null){events?.tlsCompleted();marker?.sample?.tlsEndNs=SystemClock.elapsedRealtimeNanos()}}
                 override fun connectionAcquired(call:Call,connection:okhttp3.Connection){
-                    events.acquired()
+                    events?.acquired()
                     marker?.sample?.let { it.acquiredConnectionWithoutConnect = it.connectStartNs == 0L }
                 }
             }
@@ -147,7 +152,7 @@ internal object PlanRMediaTransport {
             response
         }.build()
 
-    private class Provider(val engine:CronetEngine,val callbacks:ExecutorService,val trial:PlanRProduction.Trial?){
+    private class Provider(val engine:CronetEngine,val callbacks:ExecutorService,val trial:PlanRProduction.Trial?,val lease:MediaProviderRetirementSlots.Lease){
         var readers=0
         var retiring=false
     }
@@ -155,6 +160,10 @@ internal object PlanRMediaTransport {
     // Keep one bounded process-owned executor instead of retiring it with each engine.
     private val cronetCallbacks by lazy {
         Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}}
+    }
+    private val providerSlots=MediaProviderRetirementSlots()
+    private val retirementExecutor by lazy {
+        Executors.newSingleThreadExecutor{r->Thread(r,"PitwallPlanRQuicRetire").apply{isDaemon=true}}
     }
     private val lock=Any()
     private var provider:Provider?=null
@@ -167,6 +176,10 @@ internal object PlanRMediaTransport {
         if(trial?.transportProfile?.cronet!=true)return false
         synchronized(lock){if(provider?.trial===trial && provider!=null)return true}
         retireHttp3()
+        val lease=providerSlots.reserve()?:run{
+            android.util.Log.w("PitwallPlanR","CRONET_ADMISSION_FULL owners=${providerSlots.activeOwners()}")
+            return false
+        }
         fun engine(): CronetEngine? {
             val selected = trial?.transportProfile ?: return null
             // Matched native provider for the H2 control and H3 candidate. The Java fallback is ineligible.
@@ -181,8 +194,8 @@ internal object PlanRMediaTransport {
                 Tasks.await(CronetProviderInstaller.installProvider(value.applicationContext),20,TimeUnit.SECONDS)
                 engine()
             }
-        }.getOrNull()?:return false
-        val created=Provider(built,cronetCallbacks,trial)
+        }.getOrNull()?:run{providerSlots.retired(lease);return false}
+        val created=Provider(built,cronetCallbacks,trial,lease)
         // Optional provider metrics; no URLs, headers or identifiers retained.
         runCatching {
             built.addRequestFinishedListener(object:RequestFinishedInfo.Listener(created.callbacks){
@@ -206,11 +219,20 @@ internal object PlanRMediaTransport {
         return synchronized(lock){provider?.trial===trial && provider!=null}
     }
     private fun dispose(value:Provider){
-        Thread({
-            runCatching{value.engine.shutdown()}.onFailure {
-                android.util.Log.w("PitwallPlanR","CRONET_RETIRE_FAILED type=${it.javaClass.simpleName}")
+        // At most one shutdown worker and at most three admitted provider
+        // owners. A failed shutdown retains its slot, never admits an
+        // unbounded herd of retiring engines or misreports release.
+        try {
+            retirementExecutor.execute {
+                runCatching{value.engine.shutdown()}.onSuccess {
+                    providerSlots.retired(value.lease)
+                }.onFailure {
+                    android.util.Log.w("PitwallPlanR","CRONET_RETIRE_FAILED type=${it.javaClass.simpleName} owners=${providerSlots.activeOwners()}")
+                }
             }
-        },"PitwallPlanRQuicRetire").apply{isDaemon=true;start()}
+        }catch(error:Exception){
+            android.util.Log.w("PitwallPlanR","CRONET_RETIRE_UNCONFIRMED type=${error.javaClass.simpleName}")
+        }
     }
     @Synchronized fun retireNative(){NativePlanRMediaSource.retire()}
     @Synchronized fun prepareNative(profile:PlanRProductionProfile):Boolean{
@@ -281,7 +303,12 @@ internal object PlanRMediaTransport {
                     is java.util.concurrent.CancellationException -> "CANCELLED_TASK"
                     else -> null
                 }
-            }.firstOrNull() ?: "OTHER"
+            }.firstOrNull() ?: when(NetworkRetryBudget.classify(error)){
+                NetworkRetryBudget.Failure.DNS->"DNS"
+                NetworkRetryBudget.Failure.CONNECT->"CONNECT"
+                NetworkRetryBudget.Failure.NATIVE_ADMISSION->"NATIVE_ADMISSION"
+                else->"OTHER"
+            }
         }
         private var responseRecorded=false
         override fun addTransferListener(listener:TransferListener){
@@ -295,7 +322,7 @@ internal object PlanRMediaTransport {
             val request=comparison?.issueIfCurrent(session.epoch,SystemClock.elapsedRealtimeNanos(),dataSpec.uri.toString(), dataSpec.uri.lastPathSegment,
                 dataSpec.httpMethodString, dataSpec.position, dataSpec.length, MediaRequestRole.current(), MediaRequestRole.receipt())
             if(comparison!=null && request==null)trial=null
-            marker=Marker(if(trial!=null)PlanSConnectionEvents() else null,request);started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;failureKind="UNCLASSIFIED";responseRecorded=false
+            marker=Marker(if(trial!=null)PlanSConnectionEvents() else null,request,MediaRequestRole.requestId());started=SystemClock.elapsedRealtime();first=-1;expected=-1;bytes=0;eof=false;failed=false;failureKind="UNCLASSIFIED";responseRecorded=false
             val profile=trial?.transportProfile?:PlanRProductionProfile.STANDARD
             marker.requestedH3 = profile == PlanRProductionProfile.RUST_HTTP3 || profile == PlanRProductionProfile.HTTP3
             val eligible=dataSpec.uri.scheme=="https"&&dataSpec.httpBody==null&&
@@ -397,7 +424,7 @@ internal object PlanRMediaTransport {
             }catch(error:Exception){
                 recordFailure(error)
                 val errorHeaders=source?.responseHeaders.orEmpty()
-                marker.responseHeadersSeen = errorHeaders.isNotEmpty() ||
+                marker.responseHeadersSeen = marker.responseHeadersSeen || errorHeaders.isNotEmpty() ||
                     error is HttpDataSource.InvalidResponseCodeException
                 marker.h3Advertised=errorHeaders.entries.filter { header -> header.key.equals("Alt-Svc",true) }
                     .flatMap { header -> header.value }.any { value ->
@@ -460,6 +487,10 @@ internal object PlanRMediaTransport {
                     }
                     observed?.record(marker.protocol,bytes,duration,first,complete,failed,marker.fallback,reason)
                 if(marker.connectionEventsObserved)marker.connections?.snapshot()?.let { observed?.recordConnectionEvents(it) }
+                marker.recoveryRequestId?.let { id ->
+                    if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlayback",
+                        "A2_PROVIDER_REQUEST id=$id protocol=${PlanVTransportSchedule.actual(marker.protocol.lowercase())} requestHeadersSent=${if(marker.okHttpEventsObserved)marker.requestHeadersSent else "UNKNOWN"} responseHeaders=${marker.responseHeadersSeen} callFailed=${if(marker.okHttpEventsObserved)marker.callFailed else "UNKNOWN"} cancelled=${marker.callCancelled}")
+                }
                 if (DiagnosticLogs.recording && (failed || bytes > 0L)) {
                     val sequence=diagnosticSequence.incrementAndGet()
                     if (failed || sequence <= 16L || sequence % 16L == 0L) {

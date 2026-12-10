@@ -28,4 +28,16 @@ class MediaRequestRoleTest {
         assertNull(MediaRequestRole.receipt())
     }
 
+    @Test fun opaqueRequestIdentityNeverEscapesItsNestedOpen() {
+        assertNull(MediaRequestRole.requestId())
+        MediaRequestRole.withRole(PlanVRequestRole.MANDATORY,requestId=42L){
+            assertEquals(42L,MediaRequestRole.requestId()!!)
+            MediaRequestRole.withRole(PlanVRequestRole.SPECULATIVE,requestId=43L){
+                assertEquals(43L,MediaRequestRole.requestId()!!)
+            }
+            assertEquals(42L,MediaRequestRole.requestId()!!)
+        }
+        assertNull(MediaRequestRole.requestId())
+    }
+
 }

@@ -142,7 +142,7 @@ internal class OriginRecoveryDataSource(
             upstreamClosed=false
             if(trace)upstreamAt=now()
             val length = MediaRequestRole.withRole(if (speculative) PlanVRequestRole.SPECULATIVE else PlanVRequestRole.MANDATORY,
-                if (speculative) optionalReceipt else null) {
+                if (speculative) optionalReceipt else null, requestId.takeIf{trace}) {
                 upstream.open(dataSpec)
             }
             if(trace)headersAt=now()

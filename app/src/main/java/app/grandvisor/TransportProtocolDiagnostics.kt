@@ -4,7 +4,10 @@ package app.grandvisor
 internal object TransportProtocolDiagnostics {
     enum class Outcome {
         H3_NEGOTIATED,
+        H2_NEGOTIATED,
         H2_FALLBACK,
+        H1_NEGOTIATED,
+        H1_FALLBACK,
         NO_ADVERTISEMENT,
         NO_RESPONSE_HEADERS,
         PROVIDER_DECLINED,
@@ -21,7 +24,8 @@ internal object TransportProtocolDiagnostics {
         val rawProtocol = actualProtocol.orEmpty().lowercase()
         val protocol = PlanVTransportSchedule.actual(rawProtocol)
         if (protocol == "h3") return Outcome.H3_NEGOTIATED
-        if (protocol == "h2" || protocol == "http/2") return Outcome.H2_FALLBACK
+        if (protocol == "h2" || protocol == "http/2") return if(requestedH3)Outcome.H2_FALLBACK else Outcome.H2_NEGOTIATED
+        if(protocol=="http/1.1"||protocol=="http/1.0")return if(requestedH3)Outcome.H1_FALLBACK else Outcome.H1_NEGOTIATED
         if (requestedH3 && failureKind == "H3_PROVIDER_DECLINED")
             return Outcome.PROVIDER_DECLINED
         if (!responseHeadersSeen) return Outcome.NO_RESPONSE_HEADERS

@@ -23,6 +23,10 @@
     "A2-04": {
       "coding": "PARTIAL",
       "scope": "deadline-prioritized notification wait, network epoch wake, cancellation and existing close ownership implemented; independent retry timer unification and physical fault tests pending"
+    },
+    "A2-05": {
+      "coding": "PARTIAL",
+      "scope": "bounded Cronet provider construction/retirement ownership, OkHttp per-request wire event correlation and negotiated protocol classification; unified ordinary/composed selected lane reservation and actual provider close evidence pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
