@@ -87,17 +87,30 @@ def review(sealed, receipts, root):
     require(len(receipts)<=len(expected["schedule"]),"too many receipts")
     keys=[(r["cell"],r["pair"],r["arm"]) for r in expected["schedule"]]
     ordinals={key:i for i,key in enumerate(keys)}
+    cells={cell["id"]:cell for cell in expected["inventory"]}
     observed={}
+    device_tags={}
+    capture_intervals={}
     artifact_hashes=set()
     for row in receipts:
         key=(row["cell"],row["pair"],row["arm"])
-        require(key in keys and key not in observed,"unknown or duplicate receipt")
+        require(key in ordinals and key not in observed,"unknown or duplicate receipt")
         require(row["outcome"] in OUTCOMES,"invalid outcome")
         require(type(row.get("captureOrdinal")) is int and row["captureOrdinal"]==ordinals[key],"receipt order differs from sealed schedule")
         require(isinstance(row.get("physicalDeviceTag"),str) and 0<len(row["physicalDeviceTag"])<=128 and
                 isinstance(row.get("bootEpochTag"),str) and 0<len(row["bootEpochTag"])<=128,"missing device/boot identity")
         start,end=row.get("startMonotonicNs"),row.get("endMonotonicNs")
         require(type(start) is int and type(end) is int and 0<=start<end,"missing capture monotonic interval")
+        cell=cells[row["cell"]]
+        # Same physical device must be used for every cell in its assigned
+        # matrix. Boot/monotonic domains may change between cells, but not
+        # within a pair. A tag cannot stand for both phone and TV.
+        tag=row["physicalDeviceTag"]
+        assigned=device_tags.setdefault(cell["device"],tag)
+        require(assigned==tag and sum(t==tag for t in device_tags.values())==1,
+                "physical device assignment changed or reused across classes")
+        capture_intervals.setdefault((tag,row["bootEpochTag"]),[]).append(
+            (row["captureOrdinal"],start,end))
         identity=expected[row["arm"].lower()]
         require(row.get("apkSha256")==identity["apkSha256"] and row.get("appSourceSha")==identity["appSourceSha"],
                 "wrong APK/source identity")
@@ -114,6 +127,13 @@ def review(sealed, receipts, root):
                 "reused capture artifact")
         artifact_hashes.update(artifacts.values())
         observed[key]=row
+    # No overlapping or reversed monotonic windows anywhere on an identical
+    # physical device/boot. Comparing only within pairs lets reused capture
+    # periods across different cells masquerade as independent observations.
+    for captures in capture_intervals.values():
+        captures.sort()
+        require(all(a[2]<=b[1] for a,b in zip(captures,captures[1:])),
+                "overlapping or reversed capture windows within device boot")
     results=[]
     for cell in expected["inventory"]:
         for pair in range(expected["pairs"]):
@@ -124,6 +144,9 @@ def review(sealed, receipts, root):
                 status="UNMATCHED_SCOPE"
             elif sorted((a,b),key=lambda row:row["captureOrdinal"])[0]["endMonotonicNs"]>sorted((a,b),key=lambda row:row["captureOrdinal"])[1]["startMonotonicNs"]:
                 status="OUT_OF_ORDER_OR_OVERLAP"
+            elif any(row["endMonotonicNs"]-row["startMonotonicNs"] <
+                    cell.get("minimumMs",0)*1_000_000 for row in (a,b)):
+                status="INSUFFICIENT_CAPTURE_DURATION"
             else: status="RAW_CAPTURE_PAIR_READY_FOR_INDEPENDENT_REVIEW"
             results.append(dict(cell=cell["id"],pair=pair,status=status))
     return dict(requiredReceipts=len(keys),submittedReceipts=len(observed),pairs=results,
