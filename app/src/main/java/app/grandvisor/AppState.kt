@@ -4584,6 +4584,7 @@ class AppState(
             fun currentSelection() = selectionTransitions.isPending(transition) &&
                 snapshot == tiles.map { it.id to it.feed } &&
                 single == (settings.decoderMode == DecoderMode.SINGLE)
+            if(!currentSelection())return@taskWithJob
             val failures = mutableListOf<String>()
             val offers = linkedMapOf<Channel,PlayInfo>()
             for (channel in adds) {
@@ -6896,9 +6897,11 @@ class AppState(
         val dropped = requested.size - picks.size
         val selection=tiles.map{Triple(it.id,it.feed,it.channel)}
         val requestedMode=settings.decoderMode
-        task("Starting feeds", playbackOffer = true) {
-            fun currentAddition()=selection==tiles.map{Triple(it.id,it.feed,it.channel)}&&
-                requestedMode==settings.decoderMode
+        val transition=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),picks))
+        val addJob=task("Starting feeds", playbackOffer = true) {
+            fun currentAddition()=selectionTransitions.isPending(transition)&&
+                selection==tiles.map{Triple(it.id,it.feed,it.channel)}&&requestedMode==settings.decoderMode
+            if(!currentAddition())return@task
             val failures = mutableListOf<String>()
             // The catalog already tells us whether this is live or a replay. Start timing
             // immediately instead of waiting for every CONTENT/PLAY request and video prepare.
@@ -7103,6 +7106,8 @@ class AppState(
                 }
                 applyVideoBudget()
             }
+            // Logical selection is accepted independently of the installed picture.
+            selectionTransitions.accept(transition)
             // Normal Android TV live multiview also uses the composed representation. This is
             // not limited to the two-feed diagnostic tile-test workflow.
             if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2) startArchiveSingleDecoderComposition(contentId, actionTrace = actionTrace)
@@ -7115,6 +7120,7 @@ class AppState(
                 }
             }
         }
+        addJob.invokeOnCompletion { selectionTransitions.cancel(transition) }
     }
 
     private fun newFeed(
@@ -8012,17 +8018,22 @@ class AppState(
     private fun switchFeed(tile: Tile, channel: Channel, directCandidate: DirectPickerPreload?,
                            actionTrace:SelectionPresentationTrace? = null) {
         tileMenu = null
-        if (channel == tile.channel) { directCandidate?.close(); return }
+        if (tile !in tiles || channel == tile.channel) { directCandidate?.close(); return }
         val restartComposition = settings.decoderMode == DecoderMode.SINGLE || isTv && playbackWork.captureJob != null
         // The feed up top in laptop mode switched from its own menu: offer the way back too.
         if (laptopActive && tile.id == bigTileId) rememberBroadcast()
         val requestedOwner = tile.feed
         val requestedChannel = tile.channel
+        val requestedMode=settings.decoderMode
+        val transition=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(listOf(tile.id),listOf(channel)))
         val switchJob = taskWithJob("Switching to ${channel.title}", playbackOffer = true) {
+            fun currentSwitch()=selectionTransitions.isPending(transition)&&tile in tiles&&
+                tile.feed===requestedOwner&&tile.channel==requestedChannel&&settings.decoderMode==requestedMode
+            if(!currentSwitch())return@taskWithJob
             val failures = mutableListOf<String>()
             val stream = streamFor(tile.contentId, channel, failures, standalone = isTclG09() && tiles.size == 1, actionTrace = actionTrace)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (tile !in tiles || tile.feed !== requestedOwner || tile.channel != requestedChannel) return@taskWithJob
+            if(!currentSwitch())return@taskWithJob
             val old = requestedOwner
             // Start where the tile was (switching the leader from the start once pulled every
             // other feed back with it), allowing for the time a feed takes to start while playing,
@@ -8080,7 +8091,7 @@ class AppState(
                     val previousHostFeed=previousHost?.feed
                     val previousProgramme=leaderTile()?.feed
                     val quality=settings.videoQualityForFeed(stream.profileLabel)
-                    fun currentReplacement()=tile in tiles&&tile.feed===old&&
+                    fun currentReplacement()=currentSwitch()&&tile in tiles&&tile.feed===old&&
                         tile.channel==requestedChannel&&tiles.map{it.id to it.feed}==previousSelection&&
                         protectedCompositionHost===previousHost&&previousHost?.feed===previousHostFeed&&
                         leaderTile()?.feed===previousProgramme&&settings.decoderMode==DecoderMode.SINGLE&&
@@ -8104,7 +8115,7 @@ class AppState(
                 if (restartComposition&&!keepFiniteHost) restoreCompositionForSelection(
                     keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE,
                     restoreOnly=tiles.filter{it!==tile}.toSet(),
-                    ownsSelection={ tile in tiles && tile.feed === old && tile.channel == requestedChannel })
+                    ownsSelection=::currentSwitch)
                 // Never grant replacement video ownership before old release.
                 old.release()
                 tile.feed = feed
@@ -8112,6 +8123,7 @@ class AppState(
                 feed.setAudible(!keepFiniteHost&&tile.audible && !mutedAll && !castingActive)
                 feed.playerOrNull?.playWhenReady = playing&&!keepFiniteHost&&!castPlaybackHandedOff
                 if (failures.isNotEmpty()) message = failures.joinToString("\n")
+                selectionTransitions.accept(transition)
                 if (restartComposition && decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
                     startArchiveSingleDecoderComposition(tile.contentId, actionTrace = actionTrace)
                 else { tiles.forEach { it.feed.clearProtectedCompositionVideoRole() }; applyVideoBudget() }
@@ -8121,6 +8133,7 @@ class AppState(
                 }
             }
         }
+        switchJob.invokeOnCompletion { selectionTransitions.cancel(transition) }
         // A cancelled queued offer may never enter its coroutine. The
         // explicit source owner must still retire on the player app looper.
         if (directCandidate != null) {
@@ -10507,88 +10520,92 @@ class AppState(
 
     private fun removeCommitted(tile:Tile,preparedSurvivor:Pair<Tile,FeedPlayer>?=null,cancelOffer:Boolean=true){
         if(tile !in tiles)return
-        endArrange()
-        if(cancelOffer)playbackWork.cancelOffer()
-        // Even a failed/finished preflight with no active job can have a terminal
-        // diagnostic. Removing a feed changes ownership unconditionally.
-        invalidateCompositionDiagnostic()
-        playbackWork.cancelRetry()
-        // A preflight also owns the selected set, before a composed host exists. Cancel it
-        // when a feed is removed so it cannot hand off a released player afterwards.
-        val keepFiniteHost=canRetainFiniteHost(tile.contentId,
-            tiles.filter{it!==tile}.map{it.feed.sourceStream},tile)
-        if(keepFiniteHost){
-            playbackWork.cancelCapture()
-            nativeArchiveTiles=nativeArchiveTiles.filter{it!==tile}
-        }else if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null)
-            stopProtectedCompositionPresentation(keepSourceVideoDisabled = settings.decoderMode == DecoderMode.SINGLE,
-                restoreOnly=tiles.filter{it!==tile&&it!==preparedSurvivor?.first}.toSet())
-        if (audioHint === tile) audioHint = null
-        if (targetTile === tile) targetTile = null
-        tileMenu = null
-        tile.layoutMotion?.cancel()
-        tile.feed.release()
-        tiles.remove(tile)
-        // Only after the old video owner is retired may a prepared ordinary
-        // programme replace its parked source and receive the video role.
-        preparedSurvivor?.let{(survivor,prepared)->
-            check(survivor in tiles)
-            survivor.feed.release()
-            survivor.feed=prepared
-        }
-        if (tiles.isEmpty()) {
-            stopAll()
-            return
-        }
-        if (tiles.size == 1 || focusTileId == tile.id) focusTileId = null
-        if (tile.audible||preparedSurvivor!=null) setAudio(tiles.first())
-        if (bigTileId == tile.id) bigTileId = null
-        leaderTile()?.contentId?.takeIf { it != timingContentId }?.let(::loadTiming)
-        // The rest close up to fill the space.
-        handPlaced = false
-        requestFeedSelectionLayout(removedFeeds = true)
-        if (settings.decoderMode == DecoderMode.SINGLE && tiles.all { it.contentId == tile.contentId }) decoderMode = DecoderMode.SINGLE
-        if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2) startArchiveSingleDecoderComposition(tile.contentId)
-        else {
-            singleDecoderFailure = null
-            tiles.forEach {
-                it.feed.clearProtectedCompositionVideoRole()
-                it.feed.playerOrNull?.playWhenReady = playing&&!castPlaybackHandedOff
+        val transition=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(listOf(tile.id),emptyList()))
+        try {
+            endArrange()
+            if(cancelOffer)playbackWork.cancelOffer()
+            // Even a failed/finished preflight with no active job can have a terminal
+            // diagnostic. Removing a feed changes ownership unconditionally.
+            invalidateCompositionDiagnostic()
+            playbackWork.cancelRetry()
+            // A preflight also owns the selected set, before a composed host exists. Cancel it
+            // when a feed is removed so it cannot hand off a released player afterwards.
+            val keepFiniteHost=canRetainFiniteHost(tile.contentId,
+                tiles.filter{it!==tile}.map{it.feed.sourceStream},tile)
+            if(keepFiniteHost){
+                playbackWork.cancelCapture()
+                nativeArchiveTiles=nativeArchiveTiles.filter{it!==tile}
+            }else if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null)
+                stopProtectedCompositionPresentation(keepSourceVideoDisabled = settings.decoderMode == DecoderMode.SINGLE,
+                    restoreOnly=tiles.filter{it!==tile&&it!==preparedSurvivor?.first}.toSet())
+            if (audioHint === tile) audioHint = null
+            if (targetTile === tile) targetTile = null
+            tileMenu = null
+            tile.layoutMotion?.cancel()
+            tile.feed.release()
+            tiles.remove(tile)
+            // Only after the old video owner is retired may a prepared ordinary
+            // programme replace its parked source and receive the video role.
+            preparedSurvivor?.let{(survivor,prepared)->
+                check(survivor in tiles)
+                survivor.feed.release()
+                survivor.feed=prepared
             }
-            applyVideoBudget()
-            val remaining = tiles.singleOrNull()
-            if (isTclG09() && remaining != null && remaining.feed.sourceStream.playerType == "player_tm" &&
-                !castingActive&&!castBusy&&!castPlaybackHandedOff) {
-                val previous = remaining.feed
-                val channel=remaining.channel
-                val ticket = playOfferEpoch.ticket()
-                val owner = api
-                scope.launch {
-                    try {
-                        playOfferMutex.withLock {
-                            fun stillSingle() = tiles.singleOrNull() === remaining && remaining.feed === previous &&
-                                remaining.channel==channel&&!castingActive&&!castBusy&&!castPlaybackHandedOff
-                            if (!stillSingle() || !playOfferEpoch.owns(ticket) || api !== owner ||
-                                auth != AuthState.SIGNED_IN) return@withLock
-                            val network = DefaultNetworkEpoch.snapshot()
-                            val stream = owner.contentPlay(remaining.contentId, channel.channelId)
-                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                            if (stillSingle() && playOfferEpoch.owns(ticket) && api === owner &&
-                                auth == AuthState.SIGNED_IN &&
-                                !PlayOfferEpoch.networkSuperseded(network, DefaultNetworkEpoch.snapshot())) {
-                                sessions.remove(remaining.contentId)
-                                replaceTvFeed(remaining, stream)
-                                applyVideoBudget()
+            selectionTransitions.accept(transition)
+            if (tiles.isEmpty()) {
+                stopAll()
+                return
+            }
+            if (tiles.size == 1 || focusTileId == tile.id) focusTileId = null
+            if (tile.audible||preparedSurvivor!=null) setAudio(tiles.first())
+            if (bigTileId == tile.id) bigTileId = null
+            leaderTile()?.contentId?.takeIf { it != timingContentId }?.let(::loadTiming)
+            // The rest close up to fill the space.
+            handPlaced = false
+            requestFeedSelectionLayout(removedFeeds = true)
+            if (settings.decoderMode == DecoderMode.SINGLE && tiles.all { it.contentId == tile.contentId }) decoderMode = DecoderMode.SINGLE
+            if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2) startArchiveSingleDecoderComposition(tile.contentId)
+            else {
+                singleDecoderFailure = null
+                tiles.forEach {
+                    it.feed.clearProtectedCompositionVideoRole()
+                    it.feed.playerOrNull?.playWhenReady = playing&&!castPlaybackHandedOff
+                }
+                applyVideoBudget()
+                val remaining = tiles.singleOrNull()
+                if (isTclG09() && remaining != null && remaining.feed.sourceStream.playerType == "player_tm" &&
+                    !castingActive&&!castBusy&&!castPlaybackHandedOff) {
+                    val previous = remaining.feed
+                    val channel=remaining.channel
+                    val ticket = playOfferEpoch.ticket()
+                    val owner = api
+                    scope.launch {
+                        try {
+                            playOfferMutex.withLock {
+                                fun stillSingle() = tiles.singleOrNull() === remaining && remaining.feed === previous &&
+                                    remaining.channel==channel&&!castingActive&&!castBusy&&!castPlaybackHandedOff
+                                if (!stillSingle() || !playOfferEpoch.owns(ticket) || api !== owner ||
+                                    auth != AuthState.SIGNED_IN) return@withLock
+                                val network = DefaultNetworkEpoch.snapshot()
+                                val stream = owner.contentPlay(remaining.contentId, channel.channelId)
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                if (stillSingle() && playOfferEpoch.owns(ticket) && api === owner &&
+                                    auth == AuthState.SIGNED_IN &&
+                                    !PlayOfferEpoch.networkSuperseded(network, DefaultNetworkEpoch.snapshot())) {
+                                    sessions.remove(remaining.contentId)
+                                    replaceTvFeed(remaining, stream)
+                                    applyVideoBudget()
+                                }
                             }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            android.util.Log.w("PitwallVideo", "Single-channel offer unavailable after removing a feed: ${error.javaClass.simpleName}")
                         }
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        android.util.Log.w("PitwallVideo", "Single-channel offer unavailable after removing a feed: ${error.javaClass.simpleName}")
                     }
                 }
             }
-        }
+        } finally { selectionTransitions.cancel(transition) }
     }
 
     private val finiteArchiveMetadataReuse = app.grandvisor.tiled.FiniteArchiveMetadataReuse()
@@ -10602,6 +10619,7 @@ class AppState(
         cancelPickerWarmup()
         finiteArchiveMetadataReuse.clear()
         if (cancelOffer) playbackWork.cancelOffer()
+        selectionTransitions.cancelPending()
         invalidatePlayOffers()
         cancelControlSeek()
         stopExternalDisplay()
@@ -11734,9 +11752,8 @@ class AppState(
     private var runningTasks = 0
     private var taskMessageOwner: Any? = null
 
-    private fun task(what: String, playbackOffer: Boolean = false, block: suspend () -> Unit) {
+    private fun task(what: String, playbackOffer: Boolean = false, block: suspend () -> Unit):Job =
         taskWithJob(what,playbackOffer,block)
-    }
 
     private fun taskWithJob(what: String, playbackOffer: Boolean = false, block: suspend () -> Unit): Job {
         val run: suspend CoroutineScope.() -> Unit = {

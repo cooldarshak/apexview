@@ -14,6 +14,20 @@ class SelectionTransitionCoordinatorTest {
         assertEquals("new picture", coordinator.installed)
     }
 
+    @Test fun explicitStopCancelsPendingIntentButNotInstalledUntilPublication() {
+        val coordinator=SelectionTransitionCoordinator<String,String>()
+        val first=coordinator.begin("incumbent","add")
+        coordinator.cancelPending()
+        assertFalse(coordinator.accept(first))
+        assertEquals("incumbent",coordinator.installed)
+        val next=coordinator.begin("incumbent","replace")
+        coordinator.cancel(first)
+        assertTrue(coordinator.isPending(next))
+        coordinator.publishInstalled(null)
+        assertTrue(coordinator.isPending(next))
+        assertNull(coordinator.installed)
+    }
+
     @Test fun staleCompletionCannotAcceptOrCancelNewerIntent() {
         val coordinator = SelectionTransitionCoordinator<String, String>()
         val old = coordinator.begin("old", "first")

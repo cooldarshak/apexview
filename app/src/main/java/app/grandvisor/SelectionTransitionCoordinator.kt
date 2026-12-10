@@ -32,8 +32,9 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
         private set
 
     @Synchronized fun begin(actual: Installed?, request: Request): Long {
+        val next = Math.incrementExact(epoch)
+        epoch = next
         installed = actual
-        val next = ++epoch
         pending = Pending(next, request)
         observe(1,0L,1)
         return next
@@ -57,6 +58,10 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
             pending = null
             observe(3,token,3)
         }else observe(3,token,5)
+    }
+
+    @Synchronized fun cancelPending() {
+        pending?.epoch?.let(::cancel)
     }
 
     @Synchronized fun publishInstalled(actual: Installed?) {
