@@ -54,3 +54,24 @@ raw pairs for independent review only. It does not authenticate operator
 metadata, infer physical scanout, or automatically accept a release. Use the
 existing Plan I/J, A1 and Plan R/V measurement tools for actual data, and keep
 all original inherited evidence obligations intact.
+
+## Exact remaining prerequisites after resumed implementation
+The seven remaining evidence-dependent checkpoint dispositions are A2-17,18,
+28,29,33,35,36; A2-00 also remains an independent manual-review obligation.
+The production controller remains authoritative. Archive model transcripts
+can now be replayed independently with
+`scripts/plan_a2_session_shadow_host_probe.sh --models <single-process-log>`.
+The exact host adapter transcripts (successful group, metadata and TTL/LRU
+index scenarios; truncated and altered negative cases) passed. This provides
+a means to qualify a future recorded device stream, not actual device parity.
+Matched Slint/Compose startup/PSS screen is now gated on confirmed process
+exit and complete balanced attempts; hardware video and accessibility remain
+separate physical qualifications. Physical comparison checks full device/boot
+interval non-overlap and requested minimum observation duration as well.
+
+A full candidate physical campaign necessarily needs a fresh candidate APK
+and actual S22 Ultra / TCL test-device access. No ADB devices are connected
+in the current cloud environment. Do not mark a physical gate as passed or
+enable conditional renderer/scheduler authority merely to advance the coding
+counter. A qualification artifact must be distinguished from production
+promotion; no new distribution or CI run was triggered here.
