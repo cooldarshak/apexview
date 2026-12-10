@@ -30,7 +30,7 @@
     },
     "A2-06": {
       "coding": "PARTIAL",
-      "scope": "offer and login generation fencing, queued and completed request ownership, known network supersession distinct from service refusal, cached established offers retain same authorized route; physical timing and full Android checks pending"
+      "scope": "Offer/login/network generation fences and serialized exact offer ownership; reentrant cancellation cannot overwrite newer offer, ticket no copy; existing authorized cached offers unchanged; latest local fault test pending and physical timing qualification separate"
     },
     "A2-07": {
       "coding": "IMPLEMENTED",
@@ -126,7 +126,7 @@
     },
     "A2-30": {
       "coding": "PARTIAL",
-      "scope": "catalogue generation invalidation detaches old tickets before synchronous cancellation callbacks; stale and replacement flights remain exact; remaining timing/telemetry work and measured overtake/caption attribution pending"
+      "scope": "Catalogue and timing generation ownership: detach old before synchronous cancellation, reentrant newer timing/speed start cannot be overwritten; existing compact indices audited, OvertakeLiveHistory already incremental dirty-row publication; further measured timing/telemetry work and overtake/caption attribution pending"
     },
     "A2-31": {
       "coding": "PARTIAL",

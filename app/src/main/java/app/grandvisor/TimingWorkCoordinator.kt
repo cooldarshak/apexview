@@ -22,8 +22,15 @@ internal class TimingWorkCoordinator {
     var speedJob: Job? = null
     fun owns(owner: Session) = current === owner
     fun begin(contentId: Long): Session {
-        close()
-        return Session(contentId).also { current = it }
+        val owner=Session(contentId)
+        val oldTiming=timingJob
+        val oldSpeed=speedJob
+        current=owner
+        timingJob=null;speedJob=null;speedRequest=null;archiveSpeeds=emptyMap()
+        // Cancellation completion may synchronously re-open timing. Publish
+        // the replacement before cancel so the newest owner always wins.
+        oldTiming?.cancel();oldSpeed?.cancel()
+        return owner
     }
     data class Target(val reference: SessionRef?, val token: String?, val knownLive: Boolean?)
 
@@ -39,6 +46,7 @@ internal class TimingWorkCoordinator {
         replay: suspend (Session, SessionRef, String, Int) -> Unit,
     ) {
         val owner = begin(contentId)
+        if(!owns(owner))return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var attempt = 0
             while (owns(owner)) {
@@ -97,6 +105,7 @@ internal class TimingWorkCoordinator {
         reportFailure: (Exception) -> Unit,
     ) {
         val request = beginSpeed(radioBase) ?: return
+        if(speedRequest!==request||!owns(request.session))return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 var lastFailure: Exception? = null

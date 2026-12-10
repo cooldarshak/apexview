@@ -103,7 +103,7 @@ internal class PlaybackWorkCoordinator(
     }
 
     fun launchOffer(scope: CoroutineScope, work: suspend CoroutineScope.() -> Unit): Job {
-        cancelOffer()
+        val old=offerJob
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 // Cancellation is a request, not proof that the previous offer's IO has drained.
@@ -113,8 +113,11 @@ internal class PlaybackWorkCoordinator(
                 }
             } finally { if (offerJob === coroutineContext[Job]) offerJob = null }
         }
+        // Install the new identity before cancellation can run a reentrant
+        // completion callback. A still newer request may cancel this lazy job.
         offerJob = job
-        job.start()
+        old?.cancel()
+        if(offerJob===job)job.start() else job.cancel()
         return job
     }
 

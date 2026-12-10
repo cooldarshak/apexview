@@ -45,6 +45,28 @@ class PlaybackTimingWorkCoordinatorTest {
         assertNull(work.sessionOwner)
         assertNull(work.speedsFor)
     }
+    @Test fun cancellationReentryCannotReplaceNewerTimingOwner() {
+        val work=TimingWorkCoordinator()
+        work.begin(1)
+        val old=Job()
+        work.timingJob=old
+        old.invokeOnCompletion { work.begin(3) }
+        val superseded=work.begin(2)
+        assertEquals(3L,work.contentId)
+        assertFalse(work.owns(superseded))
+    }
+    @Test fun offerCancellationReentryCannotOverwriteLatestOwner() = runBlocking {
+        val scope=kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined+Job())
+        try {
+            val work=PlaybackWorkCoordinator(scope)
+            val latest=CompletableDeferred<Unit>()
+            val old=work.launchOffer(scope){awaitCancellation()}
+            old.invokeOnCompletion { work.launchOffer(scope){latest.complete(Unit)} }
+            val superseded=work.launchOffer(scope){error("superseded offer ran")}
+            withTimeout(1000){latest.await()}
+            assertTrue(superseded.isCancelled)
+        }finally{scope.coroutineContext[Job]?.cancel()}
+    }
     @Test fun failedSpeedLoadCanRetryButDuplicateCannot() {
         val work = TimingWorkCoordinator()
         work.begin(7)

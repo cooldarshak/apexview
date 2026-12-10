@@ -4,7 +4,7 @@ package app.grandvisor
  * new PLAY. An established session is not invalidated by a network handoff,
  * but an in-flight result from a known superseded network is not installed. */
 internal class PlayOfferEpoch {
-    data class Ticket internal constructor(val generation: Long)
+    class Ticket internal constructor(val generation: Long)
     private var generation = 0L
     fun ticket() = Ticket(generation)
     fun invalidate() { generation = Math.incrementExact(generation) }
