@@ -9,6 +9,21 @@ import org.junit.Test
 import java.util.concurrent.CancellationException
 
 class CatalogueGenerationOwnerTest {
+    @Test fun synchronousCancellationHandlerMayBeginNewGenerationWithoutLosingFlight() {
+        val owner = CatalogueGenerationOwner<String, String>(maxFlights = 2)
+        val old = owner.begin("home") as CatalogueGenerationOwner.Admission.Leader<String,String>
+        val oldOther = owner.begin("weekend") as CatalogueGenerationOwner.Admission.Leader<String,String>
+        var newHome: CatalogueGenerationOwner.Admission<String,String>? = null
+        old.ticket.result.invokeOnCompletion { newHome = owner.begin("home") }
+        owner.invalidate()
+        val next = newHome as CatalogueGenerationOwner.Admission.Leader<String,String>
+        assertTrue(old.ticket.result.isCancelled)
+        assertTrue(oldOther.ticket.result.isCancelled)
+        assertTrue(owner.isCurrent(next.ticket))
+        assertEquals(1,owner.pendingCount())
+        assertTrue(owner.complete(next,"new"))
+    }
+
     @Test fun delayedOldAccountCompletionCannotReplaceNewOwnerResult() = runBlocking {
         val owner = CatalogueGenerationOwner<String, String>()
         val old = owner.begin("home") as CatalogueGenerationOwner.Admission.Leader<String, String>

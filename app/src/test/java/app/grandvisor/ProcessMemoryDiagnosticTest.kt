@@ -5,6 +5,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProcessMemoryDiagnosticTest {
+    @Test fun fragmentWipeAndPressurePinnedCapacityAreSeparate(){
+        val v=LongArray(32).apply{
+            this[0]=100;this[1]=80;this[2]=70;this[3]=2;this[20]=100
+            this[28]=4;this[29]=200;this[30]=1;this[31]=40
+        }
+        val result=ProcessMemoryDiagnostic.fragmentFields(v)
+        assertTrue(result.contains("nativeFragmentWipedBytes=200"))
+        assertTrue(result.contains("nativeFragmentPressureRetiredPinnedBytes=40"))
+        v[31]=81
+        assertEquals("nativeFragmentArena=UNAVAILABLE",ProcessMemoryDiagnostic.fragmentFields(v))
+        v[31]=0
+        assertEquals("nativeFragmentArena=UNAVAILABLE",ProcessMemoryDiagnostic.fragmentFields(v))
+    }
     @Test fun packedTelemetryIsNotDoubleCountedWithCoordinatesOrTimestamps() {
         val valid = longArrayOf(1, 264, 64, 1, 264, 64, 2, 104, 128)
         assertTrue(ProcessMemoryDiagnostic.compactTimingFields(valid).contains("nativeCompactTelemetryBytes=104"))

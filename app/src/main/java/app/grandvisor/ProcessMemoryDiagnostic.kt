@@ -120,7 +120,7 @@ internal object ProcessMemoryDiagnostic {
     // A null snapshot means the library was not loaded or the query failed;
     // zero is reserved for a successfully measured empty native arena.
     fun fragmentFields(values: LongArray?): String {
-        if (values == null || (values.size !in setOf(5,9,15,21,27,28)) || values.any { it < 0L } ||
+        if (values == null || (values.size !in setOf(5,9,15,21,27,28,32)) || values.any { it < 0L } ||
             values[2] > values[1] || values[1] > values[0] ||
             (values.size >= 15 && (values[10] > values[9] || values[10] > values[0] - values[1])) ||
             (values.size >= 21 && (values[15] < values[6] || values[20] < values[0])) ||
@@ -129,7 +129,10 @@ internal object ProcessMemoryDiagnostic {
             (values.size >= 27 && (values[23] > values[21] || values[24] > values[23] ||
                 values[25] > values[23] - values[24] ||
                 values[26] != values[23] - values[24] - values[25])) ||
-            (values.size == 28 && values[27] > values[21] - values[23]))
+            (values.size >= 28 && values[27] > values[21] - values[23]) ||
+            (values.size == 32 && (values[19] > values[28] || values[28] > values[29] ||
+                values[30] > values[3] || values[31] > values[1] ||
+                (values[30] == 0L) != (values[31] == 0L))))
             return "nativeFragmentArena=UNAVAILABLE"
         return "nativeFragmentCapacityBytes=${values[0]} nativeFragmentLiveCapacityBytes=${values[1]} " +
             "nativeFragmentLivePayloadBytes=${values[2]} nativeFragmentFreeCapacityBytes=${values[0] - values[1]} " +
@@ -145,6 +148,8 @@ internal object ProcessMemoryDiagnostic {
             (if (values.size >= 27) " nativeAtlasFitTooSmall=${values[21]} nativeAtlasFitTooLarge=${values[22]}" +
                 " nativeAtlasResizeAttempts=${values[23]} nativeAtlasResizeSameAddress=${values[24]}" +
                 " nativeAtlasResizeMoved=${values[25]} nativeAtlasResizeFailed=${values[26]}" else "") +
-            (if (values.size == 28) " nativeAtlasResizeBypassed=${values[27]}" else "")
+            (if (values.size >= 28) " nativeAtlasResizeBypassed=${values[27]}" else "") +
+            (if (values.size == 32) " nativeFragmentReleaseCount=${values[28]} nativeFragmentWipedBytes=${values[29]}" +
+                " nativeFragmentPressureRetiredPinnedCount=${values[30]} nativeFragmentPressureRetiredPinnedBytes=${values[31]}" else "")
     }
 }

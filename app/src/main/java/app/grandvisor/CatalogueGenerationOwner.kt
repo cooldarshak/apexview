@@ -63,11 +63,18 @@ internal class CatalogueGenerationOwner<K, V>(private val maxFlights: Int = 4) {
     }
 
     /** Session/account replacement retires all work from the old generation. */
-    fun invalidate(cause: CancellationException = CancellationException("Catalogue owner changed")): Long = synchronized(lock) {
-        generation++
-        flights.values.forEach { it.promise.cancel(cause) }
-        flights.clear()
-        generation
+    fun invalidate(cause: CancellationException = CancellationException("Catalogue owner changed")): Long {
+        // Deferred completion handlers can execute synchronously and reenter
+        // begin(). Detach the exact old generation before invoking any of them;
+        // a handler must neither join an obsolete ticket nor lose a new flight.
+        val (retired, next) = synchronized(lock) {
+            generation = Math.incrementExact(generation)
+            val old = flights.values.toList()
+            flights.clear()
+            old to generation
+        }
+        retired.forEach { it.promise.cancel(cause) }
+        return next
     }
 
     internal fun pendingCount(): Int = synchronized(lock) { flights.size }

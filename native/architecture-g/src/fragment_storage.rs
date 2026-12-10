@@ -92,6 +92,8 @@ struct Arena {
     owned_miss_disabled: u64,
     adopt_rejected: u64,
     stale_releases: u64,
+    release_count: u64,
+    release_wiped_bytes: u64,
     peak_charged: usize,
     charged: usize,
     allocations: u64,
@@ -305,6 +307,8 @@ impl Arena {
             let _wipe=crate::engine::NativeTrace::begin(c"PitwallNativeFragmentWipe");
             bytes.fill(0);
             bytes.resize(bytes.capacity(),0);
+            self.release_count=self.release_count.saturating_add(1);
+            self.release_wiped_bytes=self.release_wiped_bytes.saturating_add(bytes.capacity() as u64);
         }
         // A lease active at an explicit pressure trim must not recreate
         // the idle backing that trim just reclaimed. New leases may still
@@ -363,6 +367,11 @@ impl Arena {
          self.live.iter().map(|(id,b)|self.ranges.get(id).map_or(b.len(),|r|r.len())).sum::<usize>() as u64,
          self.live.len() as u64, self.allocations]
     }
+    // Pressure-retired but still reader-owned backing remains charged.
+    fn retired_pinned(&self) -> (u64,u64) {
+        self.live.range(..=self.discard_through).fold((0,0),|(count,bytes),(_,v)|
+            (count+1,bytes+v.capacity() as u64))
+    }
     fn set_atlas_idle_limit(&mut self,limit:usize) {
         self.atlas_idle_limit=limit.min(crate::bmff::MAX_ATLAS_BYTES);
         if self.atlas_idle_limit==0 {
@@ -413,15 +422,16 @@ pub fn release(id: i64) -> bool {
 #[cfg(target_os = "android")]
 pub fn trim() { if let Ok(mut a) = arena().lock() { a.trim_pressure(); } }
 #[cfg(target_os = "android")]
-pub fn snapshot() -> Option<[u64; 28]> {
+pub fn snapshot() -> Option<[u64; 32]> {
     let a=arena().lock().ok()?;
     let [capacity,live,payload,count,allocations]=a.snapshot();
+    let (retired_count,retired_bytes)=a.retired_pinned();
     Some([capacity,live,payload,count,allocations,a.owned_allocations,a.owned_reuses,a.adopted,a.adopted_bytes,
           a.atlas_idle_limit as u64,a.atlas_idle.as_ref().map_or(0,|b|b.capacity()) as u64,
           a.owned_miss_empty,a.owned_miss_fit,a.owned_miss_ceiling,a.owned_alloc_failures,
           a.owned_eligible,a.owned_miss_pinned,a.owned_miss_disabled,a.adopt_rejected,
           a.stale_releases,a.peak_charged as u64,a.atlas_fit_small,a.atlas_fit_large,
-          a.resize_attempts,a.resize_same_address,a.resize_moved,a.resize_failed,a.resize_bypassed])
+          a.resize_attempts,a.resize_same_address,a.resize_moved,a.resize_failed,a.resize_bypassed,a.release_count,a.release_wiped_bytes,retired_count,retired_bytes])
 }
 #[cfg(target_os = "android")]
 pub(crate) fn adopt(capacity:usize,packet_len:usize,offset:usize,size:usize,
@@ -465,6 +475,26 @@ pub fn view(id: i64) -> Option<(*mut u8, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn precise_retired_pinning_and_wipe_accounting() {
+        let mut a=Arena::default();
+        let old=a.allocate(4096).unwrap();
+        let bytes=a.live[&old].capacity() as u64;
+        a.trim_pressure();
+        assert_eq!(a.retired_pinned(),(1,bytes));
+        let fresh=a.allocate(1024).unwrap();
+        let fresh_bytes=a.live[&fresh].capacity() as u64;
+        assert_eq!(a.retired_pinned(),(1,bytes));
+        assert!(a.release(old));
+        assert!(!a.release(old));
+        assert_eq!(a.retired_pinned(),(0,0));
+        assert_eq!(a.release_count,1);
+        assert_eq!(a.release_wiped_bytes,bytes);
+        assert!(a.release(fresh));
+        assert_eq!(a.release_count,2);
+        assert_eq!(a.release_wiped_bytes,bytes+fresh_bytes);
+        assert_eq!(a.charged,0);
+    }
     #[test]
     fn incremental_headroom_charges_existing_backing_once() {
         let mut a=Arena::default();
