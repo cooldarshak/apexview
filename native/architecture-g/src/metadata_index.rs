@@ -1,7 +1,7 @@
-//! Diagnostic index parity and guarded metadata lookup decision candidate.
-//! No URL, token, media body, cache entry ownership or authorization crosses
-//! this model. Kotlin still owns every byte and every freshness/no-store/
-//! crypto gate. A candidate decision must agree with the Kotlin owner.
+//! Bounded native metadata membership index. In its explicitly selected
+//! candidate route, Rust owns hit/miss and LRU membership decisions; Kotlin
+//! still owns payload bytes and every freshness/no-store/authorization gate.
+//! No URL, token, media body or authorization crosses this model.
 use std::sync::Mutex;
 const MAX:usize=32;
 #[derive(Clone, Copy)]

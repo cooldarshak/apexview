@@ -39,9 +39,13 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
 
     private fun retireFailed(owner:NativeSelectionShadowObserver) {
         if(shadow===owner){shadow=null;candidate=false;candidateReport=null}
+        // Even a malformed native receipt retires this exact handle. close()
+        // is idempotent and defers retirement if the native registry is busy.
+        owner.close()
     }
 
     private fun mismatch(owner:NativeSelectionShadowObserver,reason:String) {
+        PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
         runCatching{candidateReport?.invoke("A3_SESSION verdict=UNQUALIFIED reason=$reason")}
         retireFailed(owner)
     }
@@ -49,6 +53,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
     private fun candidateActive():Boolean {
         if(!candidate)return false
         if(nativeCandidateEligible())return true
+        PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
         runCatching{candidateReport?.invoke("A3_SESSION verdict=ROUTE_FALLBACK reason=INELIGIBLE_PLATFORM_ROUTE")}
         disableNativeShadow()
         return false
@@ -62,7 +67,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
     }
 
     @Synchronized fun decideSeek(op:Int,arg:Long,expected:NativeSeekResult):NativeSeekResult? {
-        if(!candidate)return null
+        if(!candidateActive())return null
         val owner=shadow?:return null
         val result=owner.decideSeek(op,arg,expected)
         if(result==null)retireFailed(owner)
@@ -94,7 +99,9 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val owner=shadow
         val native=if(usedCandidate)owner?.reduce(1,0L,actual,nextRequest) else null
         val next=native?.takeIf{it.effect==1&&it.epoch>epoch&&it.pendingEpoch==it.epoch}?.epoch
-        if(usedCandidate&&next==null&&owner!=null)mismatch(owner,"BEGIN_RECEIPT")
+        if(usedCandidate&&next==null&&owner!=null){
+            if(native==null)retireFailed(owner) else mismatch(owner,"BEGIN_RECEIPT")
+        }
         val fallbackEpoch=if(next==null)Math.incrementExact(epoch) else next
         epoch = fallbackEpoch
         installed = actual
@@ -114,7 +121,9 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val valid=native?.takeIf{it.epoch==epoch&&
             ((it.effect==2&&it.pendingEpoch==null)||(it.effect==5&&it.pendingEpoch==pending?.epoch))}
         val agreement=valid?.let{(it.effect==2)==expected}==true
-        if(active&&!agreement&&owner!=null)mismatch(owner,if(valid==null)"ACCEPT_RECEIPT" else "ACCEPT_OWNER")
+        if(active&&!agreement&&owner!=null){
+            if(valid==null)retireFailed(owner) else mismatch(owner,"ACCEPT_OWNER")
+        }
         val accepted=if(active&&agreement)expected&&valid?.effect==2 else expected
         if(accepted)pending = null
         if(!active)observe(2,token,if(accepted)2 else 5)
@@ -129,7 +138,9 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val valid=native?.takeIf{it.epoch==epoch&&
             ((it.effect==3&&it.pendingEpoch==null)||(it.effect==5&&it.pendingEpoch==pending?.epoch))}
         val agreement=valid?.let{(it.effect==3)==expected}==true
-        if(active&&!agreement&&owner!=null)mismatch(owner,if(valid==null)"CANCEL_RECEIPT" else "CANCEL_OWNER")
+        if(active&&!agreement&&owner!=null){
+            if(valid==null)retireFailed(owner) else mismatch(owner,"CANCEL_OWNER")
+        }
         val cancelled=if(active&&agreement)expected&&valid?.effect==3 else expected
         if(cancelled)pending=null
         if(!active)observe(3,token,if(cancelled)3 else 5)
@@ -143,8 +154,9 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val active=candidateActive()
         val owner=if(active)shadow else null
         val native=if(active)owner?.reduce(4,0L,actual) else null
-        if(active&&(native?.epoch!=epoch||native.pendingEpoch!=pending?.epoch)&&owner!=null)
-            mismatch(owner,"PUBLISH_RECEIPT")
+        if(active&&(native?.epoch!=epoch||native.pendingEpoch!=pending?.epoch)&&owner!=null){
+            if(native==null)retireFailed(owner) else mismatch(owner,"PUBLISH_RECEIPT")
+        }
         installed = actual
         if(!active||native?.epoch!=epoch)observe(4,0L,4)
     }

@@ -9,8 +9,9 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class MetadataIndexCandidateTest {
-    /** Independent injected result at the same JNI boundary. The actual Rust
-     * model and JNI are tested by the host probe; these are owner-level tests. */
+    /** Independent injected result at the JNI boundary. The native index now
+     * owns hit/miss; Kotlin still supplies only its exact membership keys and
+     * payload owner. */
     private class Backend:MetadataIndexShadow.Backend {
         data class Entry(val kind:Int,val scope:Long,val expiry:Long)
         val entries=mutableMapOf<Long,Entry>()
@@ -73,11 +74,11 @@ class MetadataIndexCandidateTest {
         assertNull(f.scope.initialization(f.key))
         assertEquals(3,f.backend.candidateLookups)
     }
-    @Test fun disagreementAndLinkageFailureRetireCandidateAndPreserveOriginalOwner() {
+    @Test fun unqualifiedIndexAndLinkageFailureRetireCandidateAndPreserveOriginalOwner() {
         for(fail in listOf(false,true)){
             val f=Fixture()
             assertTrue(f.scope.rememberInit(f.key,byteArrayOf(7,8,9),100))
-            f.backend.lookupOverride=3 // false miss cannot discard an existing valid entry
+            f.backend.lookupOverride=1 // invalid native answer declines before payload lookup
             f.backend.failLookup=fail
             assertArrayEquals(byteArrayOf(7,8,9),f.scope.initialization(f.key))
             assertEquals(1,f.backend.closes)

@@ -73,9 +73,13 @@ internal class NativeSelectionShadowObserver private constructor(
         return try {
             val id=installedIdentity(actual)
             val arg=if(op==1||op==4)id else (argument-baseEpoch).coerceAtLeast(0L)
-            if(op==1&&request<=0L)return null
-            if(op!=1&&request!=0L)return null
+            if(op==1&&request<=0L||op!=1&&request!=0L){
+                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
+                safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED reason=INVALID_REQUEST")
+                return null
+            }
             if(NativeSessionShadow.nativeCommand(NativeSessionShadow.VERSION,handle,op,arg,request,words)!=1){
+                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
                 safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED reason=NATIVE_CALL")
                 null
             }else{
@@ -91,14 +95,16 @@ internal class NativeSelectionShadowObserver private constructor(
                 }
                 val accepted=valid&&op!=4
                 PlanA2ActivationEvidence.mark(if(accepted)PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH else if(!valid)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else PlanA2ActivationEvidence.Event.SELECTION_SHADOW_MATCH)
-                safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=${if(valid)"AUTHORITATIVE" else "UNQUALIFIED"} evidence=${if(accepted)"SELECTION_CANDIDATE_MATCH" else "NONE"} epoch=${words[1]} pending=${words[3]}")
+                safeReport("A3_SESSION trace=$trace seq=$event op=$op arg=$arg request=$request state=${words.joinToString(",")} verdict=${if(valid)"AUTHORITATIVE" else "UNQUALIFIED"} evidence=${if(accepted)"SELECTION_CANDIDATE_MATCH" else "NONE"}")
                 if(valid)NativeSelectionResult(effect,Math.addExact(baseEpoch,words[1]),
                     words[3].takeIf{it!=0L}?.let{Math.addExact(baseEpoch,it)}) else null
             }
         }catch(error:Exception){
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
             safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
             null
         }catch(error:LinkageError){
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
             safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
             null
         }

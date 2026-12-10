@@ -178,27 +178,42 @@ internal class FiniteArchiveMetadataReuse(
             owner.rememberFragment(epoch,key,bytes,ttl,budget,ticket)
         fun trimFragments()=owner.trimFragments(epoch)
     }
-    /** Native may choose hit/miss only for an exactly matched, already
-     * validated Kotlin entry. On any mismatch/unavailability the original
-     * Kotlin decision is used. This cannot authorize new bytes, alter TTL,
-     * consume a warm receipt twice, or revive an obsolete generation. */
+    /** The native index decides candidate membership before Kotlin looks up a
+     * payload. The Kotlin map remains byte/metadata storage and applies exact
+     * network, freshness and authorization checks after a native hit. Any
+     * unavailable index falls back to the original Kotlin lookup. */
     private fun <T:Any> selectIndexed(kind:Int,key:Any,networkScope:Any?,required:Boolean,
-                                    speculative:Boolean,validated:T?,prunedAt:Long):T? {
+                                    speculative:Boolean,prunedAt:Long,lookup:()->T?):T? {
         val mode=indexMode()
-        val decision=indexObserver(mode)?.lookup(kind,key,networkScope,required,speculative,
-            validated!=null,playlists.keys,inits.keys,mode==IndexMode.CANDIDATE,prunedAt)
-        if(mode!=IndexMode.CANDIDATE)return validated
-        // The adapter already compares both answers; keep the safety
-        // boundary here too, where actual bytes/metadata are selected.
-        if(decision==null||decision!=(validated!=null)){
-            count(Lookup.INDEX_CANDIDATE_FALLBACK)
-            return validated
+        if(mode==IndexMode.OFF)return lookup()
+        val index=indexObserver(mode)
+        if(mode==IndexMode.CANDIDATE){
+            if(index==null){
+                count(Lookup.INDEX_CANDIDATE_FALLBACK)
+                return lookup()
+            }
+            val decision=index.lookup(kind,key,networkScope,required,speculative,false,
+                playlists.keys,inits.keys,candidate=true,prunedAt=prunedAt)
+            if(decision==null){
+                count(Lookup.INDEX_CANDIDATE_FALLBACK)
+                return lookup()
+            }
+            if(!decision){count(Lookup.INDEX_CANDIDATE_MISS);return null}
+            val entry=lookup()
+            if(entry==null){
+                // The index admitted a hit without a matching Kotlin payload;
+                // retire this generation and fail closed for this request.
+                index.close();if(indexShadow===index)indexShadow=null
+                count(Lookup.INDEX_CANDIDATE_FALLBACK)
+                return null
+            }
+            count(Lookup.INDEX_CANDIDATE_HIT)
+            return entry
         }
-        return if(decision){
-            count(Lookup.INDEX_CANDIDATE_HIT);validated
-        }else{
-            count(Lookup.INDEX_CANDIDATE_MISS);null
-        }
+        val validated=lookup()
+        index?.lookup(kind,key,networkScope,required,speculative,
+            validated!=null,playlists.keys,inits.keys,candidate=false,prunedAt=prunedAt)
+        return validated
     }
     private fun playlist(epoch:Long,key:PlaylistKey,speculative:Boolean):HlsPlaylist?=
         playlistHit(epoch,key,speculative,null,false,null)?.let { hit -> hit.raw?.fill(0); hit.value }
@@ -209,9 +224,9 @@ internal class FiniteArchiveMetadataReuse(
             return null
         }
         val prunedAt=prune()
-        val candidate = playlists[key]
-        val validated = candidate?.takeIf { !requireNetworkScope || (networkScope != null && it.rawScope == networkScope) }
-        val entry=selectIndexed(1,key,networkScope,requireNetworkScope,speculative,validated,prunedAt)
+        val entry=selectIndexed(1,key,networkScope,requireNetworkScope,speculative,prunedAt){
+            playlists[key]?.takeIf { !requireNetworkScope || (networkScope != null && it.rawScope == networkScope) }
+        }
         count(if (entry == null) Lookup.PLAYLIST_MISS else Lookup.PLAYLIST_HIT)
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_PLAYLIST_USED)
@@ -233,7 +248,7 @@ internal class FiniteArchiveMetadataReuse(
             return null
         }
         val prunedAt=prune()
-        val entry=selectIndexed(2,key,null,false,speculative,inits[key],prunedAt)
+        val entry=selectIndexed(2,key,null,false,speculative,prunedAt){inits[key]}
         count(if (entry == null) Lookup.INIT_MISS else Lookup.INIT_HIT)
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_INIT_USED)

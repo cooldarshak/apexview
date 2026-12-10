@@ -11,7 +11,7 @@ private fun replay(lines:Sequence<String>):Int {
     try {
         for(line in lines) {
             if("A2_SHADOW_TRACE" in line && "UNQUALIFIED" in line)error("truncated trace")
-            val kind=listOf("A2_SELECTION_SHADOW","A2_SEEK_SHADOW","A2_CONTROL_SHADOW").firstOrNull{it in line}?:continue
+            val kind=listOf("A2_SELECTION_SHADOW","A3_SESSION","A2_SEEK_SHADOW","A2_CONTROL_SHADOW").firstOrNull{it in line}?:continue
             val fields=line.substringAfter(kind).trim().split(' ').mapNotNull{
                 val p=it.split('=',limit=2);if(p.size==2)p[0] to p[1] else null
             }.toMap()
@@ -37,11 +37,11 @@ private fun replay(lines:Sequence<String>):Int {
                 Trace(NativeSessionShadow.nativeOpen(version).also{check(it>0)})
             }
             check(!trace.closed&&fields.getValue("seq").toInt()==++trace.seq)
-            val expected=fields.getValue("expected").split(',').map(String::toLong).toLongArray()
-            check(fields["verdict"]=="MATCH")
+            val expected=fields.getValue(if(kind=="A3_SESSION")"state" else "expected").split(',').map(String::toLong).toLongArray()
+            check(fields["verdict"]==if(kind=="A3_SESSION")"AUTHORITATIVE" else "MATCH")
             val out=LongArray(expected.size)
             val op=fields.getValue("op").toInt();val arg=fields.getValue("arg").toLong()
-            val result=if(kind=="A2_SELECTION_SHADOW")
+            val result=if(kind=="A2_SELECTION_SHADOW"||kind=="A3_SESSION")
                 NativeSessionShadow.nativeCommand(version,trace.handle,op,arg,fields.getValue("request").toLong(),out)
             else NativeSessionShadow.nativeSeekCommand(version,trace.handle,op,arg,out)
             check(result==1&&out.contentEquals(expected)){"native replay differs at trace=$id seq=${trace.seq}"}
@@ -76,7 +76,8 @@ private fun replayModels(lines:Sequence<String>):Int {
                 check(seq==1&&id>0&&id !in models&&models.size<64)
                 val h=when(kind){
                     "GROUP"->NativeSessionShadow.nativeSchedulerOpen(version,n("epoch"))
-                    "METADATA"->NativeSessionShadow.nativeSchedulerOpenMetadata(version,n("epoch"))
+                    "METADATA"->NativeSessionShadow.nativeSchedulerOpenMetadata(version,n("epoch"),
+                        fields["workers"]?.toInt()?:4)
                     "INDEX"->NativeSessionShadow.nativeMetadataIndexOpen(version)
                     else->error("unknown model type")
                 }
@@ -112,7 +113,9 @@ private fun replayModels(lines:Sequence<String>):Int {
                     check(kind=="INDEX")
                     val keys=fields.getValue("keys").let{if(it=="-")LongArray(0) else it.split(',').map(String::toLong).toLongArray()}
                     check(keys.size<=32&&keys.all{it>0}&&keys.toSet().size==keys.size)
-                    check(NativeSessionShadow.nativeMetadataIndexCommand(version,h,int("op"),int("kind"),n("key"),n("scope"),n("at"),n("weight"),int("flags"),keys)==int("expected"))
+                    val result=NativeSessionShadow.nativeMetadataIndexCommand(version,h,int("op"),int("kind"),n("key"),n("scope"),n("at"),n("weight"),int("flags"),keys)
+                    if(fields["expected"]=="NATIVE")check(result==int("actual")&&result in 2..3)
+                    else check(result==int("expected"))
                 }
                 "CLOSE"->{
                     check(model.outstanding.isEmpty())
@@ -142,8 +145,8 @@ private fun replayLanes(lines:Sequence<String>):Int {
     val version=NativeSessionShadow.VERSION
     try {
         for(line in lines) {
-            if("A2_NATIVE_ARCHIVE_LANE" !in line)continue
-            val pairs=line.substringAfter("A2_NATIVE_ARCHIVE_LANE").trim().split(' ').map {
+            if("A3_NATIVE_ARCHIVE_LANE" !in line)continue
+            val pairs=line.substringAfter("A3_NATIVE_ARCHIVE_LANE").trim().split(' ').map {
                 val p=it.split('=',limit=2);check(p.size==2);p[0] to p[1]
             }
             val fields=pairs.toMap();check(fields.size==pairs.size)
@@ -160,23 +163,23 @@ private fun replayLanes(lines:Sequence<String>):Int {
             val lane=lanes.getValue(id);check(!lane.retired)
             if(fields.containsKey("close")){
                 check(fields.keys==setOf("trace","events","close","scope"))
-                check(fields["close"]=="CONFIRMED"&&fields["scope"]=="SCALAR_MODEL_ONLY")
+                check(fields["close"]=="CONFIRMED"&&fields["scope"]=="ADMISSION_AUTHORITY")
                 check(int("events")==lane.seq&&lane.closing&&lane.active==null&&lane.queued.isEmpty())
                 check(NativeSessionShadow.nativeLaneRetire(version,lane.handle)==1)
                 lane.retired=true;continue
             }
-            check(fields.keys==setOf("trace","seq","op","ticket","expected","actual","verdict"))
-            check(fields["verdict"]=="APPLIED"&&int("seq")==++lane.seq&&lane.seq<=4096)
-            val op=int("op");val ticket=n("ticket");val expected=int("expected")
-            check(expected in 1..7&&int("actual")==expected)
-            check(NativeSessionShadow.nativeLaneEvent(version,lane.handle,op,ticket)==expected)
+            check(fields.keys==setOf("trace","seq","op","ticket","actual","verdict","authority"))
+            check(fields["verdict"]=="APPLIED"&&fields["authority"]=="RUST"&&int("seq")==++lane.seq&&lane.seq<=4096)
+            val op=int("op");val ticket=n("ticket");val actual=int("actual")
+            check(actual in 1..7)
+            check(NativeSessionShadow.nativeLaneEvent(version,lane.handle,op,ticket)==actual)
             when(op){
-                1->when(expected){1->{check(lane.active==null);lane.active=ticket};2->check(lane.queued.add(ticket));3,4->Unit;else->error("bad enter")}
-                2->check(ticket in lane.queued&&expected in setOf(4,5,6))
-                3->{check(expected==1&&lane.active==null&&lane.queued.remove(ticket));lane.active=ticket}
-                4->check(expected==7&&lane.queued.remove(ticket))
-                5->{check(expected==7&&lane.active==ticket);lane.active=null}
-                6->{check(expected==7&&ticket==0L&&!lane.closing);lane.closing=true}
+                1->when(actual){1->{check(lane.active==null);lane.active=ticket};2->check(lane.queued.add(ticket));3,4->Unit;else->error("bad enter")}
+                2->check(ticket in lane.queued&&actual in setOf(4,5,6))
+                3->{check(actual==1&&lane.active==null&&lane.queued.remove(ticket));lane.active=ticket}
+                4->check(actual==7&&lane.queued.remove(ticket))
+                5->{check(actual==7&&lane.active==ticket);lane.active=null}
+                6->{check(actual==7&&ticket==0L&&!lane.closing);lane.closing=true}
                 else->error("unknown lane operation")
             }
         }
@@ -237,7 +240,7 @@ private fun probeArchiveLaneOwner() {
                 check(first.get(5,seconds)==7)
             } finally { release.countDown() }
         }
-        val normalLogs=android.util.Log.events.drop(logsStart).filter{"A2_NATIVE_ARCHIVE_LANE" in it}
+        val normalLogs=android.util.Log.events.drop(logsStart).filter{"A3_NATIVE_ARCHIVE_LANE" in it}
         check(normalLogs.any{"op=3 " in it && "verdict=APPLIED" in it})
         check(normalLogs.any{"op=4 " in it && "verdict=APPLIED" in it})
         check(normalLogs.count{"close=CONFIRMED" in it}==2)
@@ -346,6 +349,7 @@ fun main(args:Array<String>) {
     candidateSeek.setCandidate(null)
     candidateSelection.disableNativeShadow()
     check(candidateLines.any{"authority=CANDIDATE" in it})
+    check(candidateLines.any{"A3_SESSION" in it&&"verdict=AUTHORITATIVE" in it&&"state=" in it})
     check(replay(candidateLines.asSequence())>=10)
     // Exhaust the bounded transcript while operating a candidate. Its exact
     // owner retires and ordinary selection intent still commits once.
@@ -368,7 +372,7 @@ fun main(args:Array<String>) {
     event(2,queued,0);event(2,warm,1);event(1,newer,4);event(2,demand,1);event(2,newer,1);event(3,0,0)
     check(NativeSessionShadow.nativeSchedulerEvent(v,owner,1,warm,5)==0)
     println("A2_SCHEDULER_HOST_JNI_PASS scope=GROUP_FORECAST_NO_WIRE_EFFECTS")
-    val meta=NativeSessionShadow.nativeSchedulerOpenMetadata(v,1)
+    val meta=NativeSessionShadow.nativeSchedulerOpenMetadata(v,1,4)
     check(meta>0)
     val manifest=NativeSessionShadow.nativeSchedulerAdmitMetadata(v,meta,1,1,8,false,10,2048)
     val init=NativeSessionShadow.nativeSchedulerAdmitMetadata(v,meta,1,2,8,false,10,2048)
@@ -379,6 +383,17 @@ fun main(args:Array<String>) {
     check(NativeSessionShadow.nativeSchedulerEvent(v,meta,2,manifest,1)==1)
     check(NativeSessionShadow.nativeSchedulerEvent(v,meta,2,init,1)==1)
     check(NativeSessionShadow.nativeSchedulerEvent(v,meta,3,0,0)==1)
+    val wideMeta=NativeSessionShadow.nativeSchedulerOpenMetadata(v,2,8)
+    check(wideMeta>0)
+    val wide=(1L..8L).map{source->NativeSessionShadow.nativeSchedulerAdmitMetadata(v,wideMeta,2,1,source,false,10,2048).also{check(it>0)}}
+    wide.forEach{check(NativeSessionShadow.nativeSchedulerEvent(v,wideMeta,1,it,10)==1)}
+    val ninth=NativeSessionShadow.nativeSchedulerAdmitMetadata(v,wideMeta,2,1,9,false,10,2048)
+    check(ninth>0L&&NativeSessionShadow.nativeSchedulerEvent(v,wideMeta,1,ninth,10)==0)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,wideMeta,2,wide.first(),1)==1)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,wideMeta,1,ninth,10)==1)
+    wide.drop(1).forEach{check(NativeSessionShadow.nativeSchedulerEvent(v,wideMeta,2,it,1)==1)}
+    check(NativeSessionShadow.nativeSchedulerEvent(v,wideMeta,2,ninth,1)==1)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,wideMeta,3,0,0)==1)
     println("A2_METADATA_SCHEDULER_HOST_JNI_PASS scope=CALLABLE_LANE_ONLY")
     app.grandvisor.tiled.ArchiveSchedulerShadow.enabled=true
     val traceStart=android.util.Log.events.size
@@ -463,8 +478,8 @@ fun main(args:Array<String>) {
         divergent.prune(1,none,none)
         divergent.put(1,"manifest","wifi",100,10,false,retained,none)
         divergent.prune(50,retained,none)
-        check(divergent.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=true,prunedAt=50)==null)
-        check(divergent.lookup(1,"manifest","wifi",true,false,true,retained,none,candidate=true,prunedAt=50)==null)
+        check(divergent.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=true,prunedAt=50)==true)
+        check(divergent.lookup(1,"missing","wifi",true,false,true,retained,none,candidate=true,prunedAt=50)==false)
     }
     println("A2_METADATA_INDEX_CANDIDATE_HOST_PASS scope=VALIDATED_LOOKUP_TRACE_AND_FALLBACK")
 

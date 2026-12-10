@@ -412,11 +412,12 @@ internal class BoundedArchiveFragmentCache(
  */
 internal class ArchiveWorkAdmission(
     private val maxWaiters: Int,
-    private val nativeLane:ArchiveLaneCandidate?=if(ArchiveLaneCandidate.enabled)ArchiveLaneCandidate(maxWaiters)else null,
+    nativeLane:ArchiveLaneCandidate?=if(ArchiveLaneCandidate.enabled)ArchiveLaneCandidate(maxWaiters)else null,
 ) : AutoCloseable {
     init { require(maxWaiters >= 0) }
     private val lock = java.util.concurrent.locks.ReentrantLock(true)
     private val changed = lock.newCondition()
+    private var nativeLane:ArchiveLaneCandidate?=nativeLane
     private var busy = false
     // A fair mutex alone does not order condition waiters against arrivals
     // after signalAll. Explicit tickets prevent a new foreground group from
@@ -429,6 +430,43 @@ internal class ArchiveWorkAdmission(
         try { return waiting.size } finally { lock.unlock() }
     }
 
+    /** Used only after Rust is unavailable or its receipt violates the local
+     * platform lock invariant. The normal candidate path does not compute this
+     * parallel admission answer. */
+    private fun kotlinAdmission():Int = if(busy||waiting.isNotEmpty()){
+        if(waiting.size>=maxWaiters)ArchiveLaneCandidate.FULL else ArchiveLaneCandidate.QUEUED
+    }else ArchiveLaneCandidate.ACTIVE
+
+    private fun enterAdmission(ticket:Long):Int {
+        val native=nativeLane?.candidateDecision(ArchiveLaneCandidate.ENTER,ticket)
+            ?:return kotlinAdmission()
+        val consistent=when(native){
+            ArchiveLaneCandidate.ACTIVE -> !busy&&waiting.isEmpty()
+            ArchiveLaneCandidate.QUEUED -> (busy||waiting.isNotEmpty())&&waiting.size<maxWaiters
+            ArchiveLaneCandidate.FULL -> (busy||waiting.isNotEmpty())&&waiting.size>=maxWaiters
+            ArchiveLaneCandidate.CLOSED -> false
+            else -> false
+        }
+        if(consistent)return native
+        nativeLane?.fallback(ArchiveLaneCandidate.ENTER,ticket,"LOCK_STATE")
+        return kotlinAdmission()
+    }
+
+    private fun pollAdmission(ticket:Long,localTicket:Any):Int {
+        val locallyReady=!busy&&waiting.peekFirst()===localTicket
+        val native=nativeLane?.candidateDecision(ArchiveLaneCandidate.POLL,ticket)
+            ?:return if(closed)ArchiveLaneCandidate.CLOSED else if(locallyReady)ArchiveLaneCandidate.READY else ArchiveLaneCandidate.WAIT
+        val consistent=when(native){
+            ArchiveLaneCandidate.READY -> locallyReady
+            ArchiveLaneCandidate.WAIT -> !locallyReady
+            ArchiveLaneCandidate.CLOSED -> closed
+            else -> false
+        }
+        if(consistent)return native
+        nativeLane?.fallback(ArchiveLaneCandidate.POLL,ticket,"LOCK_STATE")
+        return if(closed)ArchiveLaneCandidate.CLOSED else if(locallyReady)ArchiveLaneCandidate.READY else ArchiveLaneCandidate.WAIT
+    }
+
     fun <T> run(timeoutNs: Long, work: () -> T): T {
         require(timeoutNs >= 0)
         var nativeTicket=0L
@@ -436,13 +474,16 @@ internal class ArchiveWorkAdmission(
         try {
             if (closed) throw IOException("Archive work admission closed")
             if(timeoutNs==0L)throw ArchiveVodMediaException("Archive work admission timed out",retryable=true)
-            val expected=if(busy||waiting.isNotEmpty()){
-                if(waiting.size>=maxWaiters)ArchiveLaneCandidate.FULL else ArchiveLaneCandidate.QUEUED
-            }else ArchiveLaneCandidate.ACTIVE
+            // Attach only before the first callable in an empty lane. Enabling
+            // the diagnostic while a producer is active cannot create a
+            // second model that misses that incumbent owner.
+            if(nativeLane==null&&ArchiveLaneCandidate.enabled&&!busy&&waiting.isEmpty())
+                nativeLane=ArchiveLaneCandidate(maxWaiters)
             nativeTicket=nativeLane?.ticket()?:0L
-            val admission=nativeLane?.decide(ArchiveLaneCandidate.ENTER,nativeTicket,expected)?:expected
+            val admission=enterAdmission(nativeTicket)
             if(admission==ArchiveLaneCandidate.FULL)throw ArchiveVodMediaException(
                 "Archive work admission queue full",retryable=true)
+            if(admission==ArchiveLaneCandidate.CLOSED)throw IOException("Archive work admission closed")
             if(admission==ArchiveLaneCandidate.QUEUED){
                 val ticket = Any()
                 waiting.addLast(ticket)
@@ -450,24 +491,24 @@ internal class ArchiveWorkAdmission(
                 try {
                     var remaining = timeoutNs
                     while(true){
-                        val eligible=when{
-                            closed->ArchiveLaneCandidate.CLOSED
-                            busy||waiting.peekFirst()!==ticket->ArchiveLaneCandidate.WAIT
-                            else->ArchiveLaneCandidate.READY
-                        }
-                        val actual=nativeLane?.decide(ArchiveLaneCandidate.POLL,nativeTicket,eligible)?:eligible
+                        val actual=pollAdmission(nativeTicket,ticket)
                         if(actual==ArchiveLaneCandidate.CLOSED)throw IOException("Archive work admission closed")
                         if(remaining<=0L)throw ArchiveVodMediaException(
                             "Archive work admission timed out",retryable=true)
                         if(actual==ArchiveLaneCandidate.READY)break
                         remaining=changed.awaitNanos(remaining)
                     }
-                    val granted=nativeLane?.decide(ArchiveLaneCandidate.CLAIM,nativeTicket,ArchiveLaneCandidate.ACTIVE)
-                        ?:ArchiveLaneCandidate.ACTIVE
+                    val claim=nativeLane?.candidateDecision(ArchiveLaneCandidate.CLAIM,nativeTicket)
+                    val granted=if(claim==ArchiveLaneCandidate.ACTIVE&&!busy&&waiting.peekFirst()===ticket)
+                        ArchiveLaneCandidate.ACTIVE else {
+                            nativeLane?.fallback(ArchiveLaneCandidate.CLAIM,nativeTicket,"LOCK_STATE")
+                            if(!busy&&waiting.peekFirst()===ticket)ArchiveLaneCandidate.ACTIVE
+                            else ArchiveLaneCandidate.WAIT
+                        }
                     check(granted==ArchiveLaneCandidate.ACTIVE)
                     claimed=true
                 } finally {
-                    if(!claimed)nativeLane?.decide(ArchiveLaneCandidate.CANCEL,nativeTicket,ArchiveLaneCandidate.OK)
+                    if(!claimed)nativeLane?.candidateDecision(ArchiveLaneCandidate.CANCEL,nativeTicket)
                     check(waiting.remove(ticket))
                     changed.signalAll()
                     if(closed&&!busy&&waiting.isEmpty())nativeLane?.retire()
@@ -478,7 +519,7 @@ internal class ArchiveWorkAdmission(
         try { return work() } finally {
             lock.lock()
             try {
-                nativeLane?.decide(ArchiveLaneCandidate.RELEASE,nativeTicket,ArchiveLaneCandidate.OK)
+                nativeLane?.candidateDecision(ArchiveLaneCandidate.RELEASE,nativeTicket)
                 busy = false
                 changed.signalAll()
                 if(closed&&waiting.isEmpty())nativeLane?.retire()
@@ -489,7 +530,7 @@ internal class ArchiveWorkAdmission(
     override fun close() {
         lock.lock()
         try {
-            if(!closed)nativeLane?.decide(ArchiveLaneCandidate.CLOSE,0,ArchiveLaneCandidate.OK)
+            if(!closed)nativeLane?.candidateDecision(ArchiveLaneCandidate.CLOSE,0)
             closed = true
             changed.signalAll()
             if(!busy&&waiting.isEmpty())nativeLane?.retire()

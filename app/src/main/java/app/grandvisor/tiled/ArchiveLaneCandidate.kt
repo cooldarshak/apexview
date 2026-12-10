@@ -4,10 +4,11 @@ import app.grandvisor.DiagnosticLogs
 import app.grandvisor.PlanA2ActivationEvidence
 import app.grandvisor.NativeSessionShadow
 
-/** Native FIFO state only, scoped to an actual ArchiveWorkAdmission lane.
- * The existing lock/condition and exact callable continue to own resources,
- * deadlines and cancellation. A mismatched model is retired, then Kotlin
- * applies the original decision once. No provider/network operations here. */
+/** Native FIFO state for an actual ArchiveWorkAdmission lane. The native
+ * result owns candidate admission/poll/claim decisions; the Kotlin lock and
+ * condition remain the platform synchronization adapter. On an invalid
+ * result, the adapter retires this model and falls back to its mirrored lane.
+ * No provider/network operations cross this boundary. */
 internal class ArchiveLaneCandidate(
     maxWaiters:Int,
     private val isEnabled:()->Boolean = { enabled && DiagnosticLogs.recording },
@@ -29,27 +30,39 @@ internal class ArchiveLaneCandidate(
     private var handle=if(requested) attempt(0L){open(maxWaiters)}else 0L
     private var serial=0L
     private var events=0
-    init{if(requested&&handle<=0)PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.LANE_FALLBACK);safeReport("A2_NATIVE_ARCHIVE_LANE trace=$trace op=OPEN cap=$maxWaiters verdict=${if(handle>0)"ACTIVE" else "UNAVAILABLE"}")}
+    init{if(requested&&handle<=0)PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.LANE_FALLBACK);safeReport("A3_NATIVE_ARCHIVE_LANE trace=$trace op=OPEN cap=$maxWaiters verdict=${if(handle>0)"ACTIVE" else "UNAVAILABLE"}")}
     fun ticket():Long = if(handle>0)++serial else 0L
-    fun decide(op:Int,ticket:Long,expected:Int):Int {
-        if(handle<=0)return expected
+    fun candidateDecision(op:Int,ticket:Long):Int? {
+        if(handle<=0)return null
         if(!isEnabled()||events>=4096){
             retire()
-            return expected
+            return null
         }
         val actual=attempt(0){event(handle,op,ticket)}
-        val matched=actual==expected
-        safeReport("A2_NATIVE_ARCHIVE_LANE trace=$trace seq=${++events} op=$op ticket=$ticket expected=$expected actual=$actual verdict=${if(matched)"APPLIED" else "FALLBACK"}")
-        PlanA2ActivationEvidence.mark(if(matched)PlanA2ActivationEvidence.Event.LANE_APPLIED else PlanA2ActivationEvidence.Event.LANE_FALLBACK)
-        if(!matched){retire();return expected}
+        val valid=when(op){
+            ENTER->actual in ACTIVE..CLOSED
+            POLL->actual==READY||actual==WAIT||actual==CLOSED
+            CLAIM->actual==ACTIVE
+            CANCEL,RELEASE,CLOSE->actual==OK
+            else->false
+        }
+        safeReport("A3_NATIVE_ARCHIVE_LANE trace=$trace seq=${++events} op=$op ticket=$ticket actual=$actual verdict=${if(valid)"APPLIED" else "FALLBACK"} authority=RUST")
+        PlanA2ActivationEvidence.mark(if(valid)PlanA2ActivationEvidence.Event.LANE_APPLIED else PlanA2ActivationEvidence.Event.LANE_FALLBACK)
+        if(!valid){retire();return null}
         return actual
+    }
+    fun fallback(op:Int,ticket:Long,reason:String) {
+        if(handle<=0)return
+        PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.LANE_FALLBACK)
+        safeReport("A3_NATIVE_ARCHIVE_LANE trace=$trace seq=$events op=$op ticket=$ticket actual=0 verdict=FALLBACK authority=KOTLIN reason=$reason")
+        retire()
     }
     fun retire() {
         val old=handle
         handle=0
         if(old<=0)return
         val retired=attempt(0){release(old)}==1
-        safeReport("A2_NATIVE_ARCHIVE_LANE trace=$trace events=$events close=${if(retired)"CONFIRMED" else "UNCONFIRMED"} scope=SCALAR_MODEL_ONLY")
+        safeReport("A3_NATIVE_ARCHIVE_LANE trace=$trace events=$events close=${if(retired)"CONFIRMED" else "UNCONFIRMED"} scope=ADMISSION_AUTHORITY")
     }
     private fun safeReport(text:String){runCatching{report(text)}}
     private fun <T> attempt(fallback:T,work:()->T):T =
