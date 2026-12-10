@@ -80,8 +80,8 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
         PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_KOTLIN_PLACEMENT_RECORDS, frame.sprites.size.toLong())
         val draws = NativeHotPath.hudGlDraw(owner, frame.width, frame.height, packet, frame.sprites.size)
         if(draws<0){
-            android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=UNRESOLVED_ASSET_BEFORE_CLEAR=true sprites=${frame.sprites.size}")
-            error("Native GLES draw validation failed before frame clear")
+            android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=DRAW_REJECTED_UNSWAPPED sprites=${frame.sprites.size}")
+            error("Native GLES draw rejected; frame was not swapped")
         }
         frames++
         lastDrawCalls = draws
