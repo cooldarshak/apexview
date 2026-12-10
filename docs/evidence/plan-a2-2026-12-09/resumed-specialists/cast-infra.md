@@ -57,3 +57,79 @@ Commit `cb2ba805`: static production wiring test updated to assert named Plan J 
 
 ### Final qualification inventory receipt
 Commit `a11b5859`: MetadataIndexCandidateTest added; ProgressiveReuseGateTest was already selected/required and now explicitly asserted. Verified the 12 changed/new JVM files between `a87c3551` and `0c8b2748` each map to an exact required class, with no AndroidTest changes in that range. Final V gate 79 selectors / 77 required classes / four explicit methods and 25 exact emulator cases. All 10 focused-gate tests passed after final change. No build/dispatch/push. Current coding proof is local script/test correctness only; CI, real phone and release remain separate. The root workflow and official release workflow of 4bad843 are fully read; broader assigned files not listed above remain unread by this agent and must not inflate A2-00 completion.
+
+### Additional full Cast Android production review (8c7c37c)
+All production Cast paths below unchanged from 4bad843 to 8c7c37c; read listed ranges in full. One additional defensive lifecycle finding: ExternalDisplayController's same-output early return (76) precedes current source protected-output capability check (81–85); presentation secure flag fixed at creation (116). Revalidate protected-output capability and mode when source protection changes, even for same display, and safely retire incompatible presentation. Platform DRM may independently fail closed; no bypass or observed regression asserted. Parent notified; no source edits.
+
+- `app/src/main/java/app/grandvisor/cast/BakedAudioRecovery.kt` 1–56
+- `app/src/main/java/app/grandvisor/cast/BakedCaptureDemand.kt` 1–8
+- `app/src/main/java/app/grandvisor/cast/BakedProducerPressure.kt` 1–25
+- `app/src/main/java/app/grandvisor/cast/CastDashPublication.kt` 1–32
+- `app/src/main/java/app/grandvisor/cast/CastMapCoverage.kt` 1–21
+- `app/src/main/java/app/grandvisor/cast/CastOptionsProvider.kt` 1–17
+- `app/src/main/java/app/grandvisor/cast/CastOverlayDeliveryPolicy.kt` 1–31
+- `app/src/main/java/app/grandvisor/cast/CastRetirementInventory.kt` 1–21
+- `app/src/main/java/app/grandvisor/cast/CastSceneTransitionPolicy.kt` 1–42
+- `app/src/main/java/app/grandvisor/cast/CastSessionCoordinator.kt` 1–33
+- `app/src/main/java/app/grandvisor/cast/CastOvertakeWire.kt` 1–79
+- `app/src/main/java/app/grandvisor/cast/CastRecoveryPolicy.kt` 1–77
+- `app/src/main/java/app/grandvisor/cast/CastSceneProtocol.kt` 1–59
+- `app/src/main/java/app/grandvisor/cast/CastSidecarMetadata.kt` 1–131
+- `app/src/main/java/app/grandvisor/cast/CastTimingEpochPolicy.kt` 1–23
+- `app/src/main/java/app/grandvisor/cast/CastTimingHealthPolicy.kt` 1–83
+- `app/src/main/java/app/grandvisor/cast/CastTimingReceiver.kt` 1–304
+- `app/src/main/java/app/grandvisor/cast/CastTimingProtocol.kt` 1–363
+- `app/src/main/java/app/grandvisor/cast/NativeComposedCastSession.kt` 1–265
+- `app/src/main/java/app/grandvisor/cast/BakedCastArchiveAudio.kt` 1–236
+- `app/src/main/java/app/grandvisor/cast/BakedCastTransportStream.kt` 1–195
+- `app/src/main/java/app/grandvisor/cast/CmafCastAudio.kt` 1–247
+- `app/src/main/java/app/grandvisor/cast/CmafCastText.kt` 1–146
+- `app/src/main/java/app/grandvisor/cast/HlsCastText.kt` 1–161
+- `app/src/main/java/app/grandvisor/cast/ClearCaptionPlaylist.kt` 1–85
+- `app/src/main/java/app/grandvisor/cast/RollingWebVtt.kt` 1–86
+- `app/src/main/java/app/grandvisor/cast/WebVttCmaf.kt` 1–87
+- `app/src/main/java/app/grandvisor/cast/GoogleCastPlayerButton.kt` 1–57
+- `app/src/main/java/app/grandvisor/cast/GoogleReceiverStatsGate.kt` 1–30
+- `app/src/main/java/app/grandvisor/cast/GoogleTimingDrawGate.kt` 1–40
+- `app/src/main/java/app/grandvisor/cast/GoogleTimingNegotiation.kt` 1–47
+- `app/src/main/java/app/grandvisor/cast/NativeCastPrediction.kt` 1–31
+- `app/src/main/java/app/grandvisor/cast/PreparedCastClock.kt` 1–11
+- `app/src/main/java/app/grandvisor/cast/ReceiverMotionSampler.kt` 1–54
+- `app/src/main/java/app/grandvisor/cast/ReceiverOvertakes.kt` 1–60
+- `app/src/main/java/app/grandvisor/cast/RelayHttpRange.kt` 1–19
+- `app/src/main/java/app/grandvisor/cast/RelayMediaBudget.kt` 1–58
+- `app/src/main/java/app/grandvisor/cast/RelayResourceRetirement.kt` 1–28
+- `app/src/main/java/app/grandvisor/cast/PitwallCastSheet.kt` 1–113
+- `app/src/main/java/app/grandvisor/cast/local/BakedCastPresentationOwner.kt` 1–205
+- `app/src/main/java/app/grandvisor/cast/local/BakedHlsExtractorFactory.kt` 1–204
+- `app/src/main/java/app/grandvisor/cast/local/BakedLiveWindowRecovery.kt` 1–28
+- `app/src/main/java/app/grandvisor/cast/local/CaptionControlProtocol.kt` 1–76
+- `app/src/main/java/app/grandvisor/cast/local/CastTimingClockProbe.kt` 1–134
+- `app/src/main/java/app/grandvisor/cast/local/DirectQualityProtocol.kt` 1–47
+- `app/src/main/java/app/grandvisor/cast/local/FcastProtocol.kt` 1–69
+- `app/src/main/java/app/grandvisor/cast/local/ExternalDisplayController.kt` 1–178
+- `app/src/main/java/app/grandvisor/cast/local/Miracast.kt` 1–15
+- `app/src/main/java/app/grandvisor/cast/local/NativeAudioControl.kt` 1–24
+- `app/src/main/java/app/grandvisor/cast/local/PitwallDiscovery.kt` 1–92
+- `app/src/main/java/app/grandvisor/cast/local/PitwallPairingCode.kt` 1–40
+- `app/src/main/java/app/grandvisor/cast/local/PitwallRememberedPeers.kt` 1–58
+- `app/src/main/java/app/grandvisor/cast/local/ReceiverTimeline.kt` 1–27
+- `app/src/main/java/app/grandvisor/cast/local/ReceiverMediaPolicy.kt` 1–37
+- `app/src/main/java/app/grandvisor/cast/local/ReceiverCodecSelector.kt` 1–12
+- `app/src/main/java/app/grandvisor/cast/local/ReceiverWidevine.kt` 1–85
+- `app/src/main/java/app/grandvisor/cast/local/RemotePlaybackClock.kt` 1–77
+- `app/src/main/java/app/grandvisor/cast/local/TimingMessageChunks.kt` 1–61
+- `app/src/main/java/app/grandvisor/cast/local/PitwallTls.kt` 1–222
+
+Total actual manual Cast Android coverage 72/73 production files; only CastTimingLayer.kt intentionally excluded, assigned to HUD reviewer.
+
+### Remaining web/asset receiver and critical infrastructure reads (8c7c37c)
+- `web/cast/index.html` 1–20, `overtake-receiver.mjs` 1–72, `receiver-model.mjs` 1–75.
+- `app/src/main/assets/cast/pair.html` 1–5, `receiver.html` 1–6, `receiver.mjs` 1–97. Its `receiver-model.mjs` 1–75 is byte-identical to fully read web counterpart (SHA-256 4737c08af11eb6149c3c50340cdea3d84ae4019e9796fd4ab05e749b752c9bef).
+- Prior read of web receiver/controller/timing completes all 10 current web + bundled Cast asset files. No changes between snapshots; no new critical defect in these reads.
+- `scripts/architecture_g0_stage.py` 1–158, `plan_j_playback_coverage.py` 1–48, `plan_i_functional.py` 1–96, `run_g0_emulator_worker.py` 1–205, `ci_workers.py` 1–297, `emulator_shards.py` 1–311 all actually read. Exact source/ABI/APK and bounded worker scope reviewed; no additional current release blocker. Current A2 test counts 6+2 match manifest/workers (parent had already updated from original 4+1).
+- `app/src/androidTest/java/app/grandvisor/PlanJPlaybackMatrixAndroidTest.kt` 1–78 targeted; not a full file read.
+- Additional unrelated tools, remaining workflows, macrobenchmark and many general scripts/tests remain unreviewed by this agent. A2-00 entire repository completion not inferred from completed Cast production and root workflow coverage.
+
+### Fail-closed external-display fix (parent authorization)
+Commit `647834b8`: snapshotFlow now observes requested protection mode; current presentation reused only when exact display and current protected/clear mode match and existing secure/protected capability checks succeed. Withdraw/retire old exact owner before validating/installing replacement; obsolete or retired presentation content will not bind video, unverified retirement refuses new attachment. No protection/media access widening. Expanded existing CastHandoffTest capability/mode cases and selected exact method in focused V; static ordering test verifies before-new-owner and stale-mode checks. 13 focused gate Python tests passed, diff checks passed. No local Android SDK/Kotlin toolchain visible, so the Android JVM method not executed locally; real candidate must run it. No push/dispatch.

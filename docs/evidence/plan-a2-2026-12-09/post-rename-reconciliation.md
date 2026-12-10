@@ -69,3 +69,23 @@ unread ranges. These are substantial additional manual reads, not a claim
 of complete 1,460-path line-by-line coverage. The current runtime wiring
 and explicit nonshipping Slint decision are documented in
 [native-runtime-activation.md](native-runtime-activation.md).
+
+### Final extended module reads (2026-12-10)
+Playback reviewer completed the complete 12,385-line AppState snapshot plus
+all current changed hunks, and complete FeedPlayer with current deltas.
+Media and native reviewers together accounted for all 112 tiled Kotlin
+files (97 + 15, with prior immutable full reads reconciled by exact diffs).
+HUD reviewer completed the remaining scene/HUD/timing and transport diagnostic
+ranges; UI reviewer completed the additional 19 root playback owner files.
+See the exact ranges in the six updated specialist receipts. These close
+the named A2 module review scopes, not every generated, third-party, test,
+or unassigned general-tree line. The independent full-tree claim stays open.
+
+Confirmed final corrections: independent archive capture retirement, exact
+account/catalogue lifetime, staged descriptor diagnostic guard, display
+capability revalidation and explicit ordinary-vs-transient shared PLAY
+classification. Candidate selection failures must not automatically cause a
+second playback offer. The exact tests are included in focused qualification.
+Further conditional protected-resource retirement, warm-index compaction,
+HUD and benchmark recovery findings remain recorded with their evidence limits;
+these are not physical performance or production-promotion claims.

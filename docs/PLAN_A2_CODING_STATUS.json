@@ -6,7 +6,7 @@
   "items": {
     "A2-00": {
       "coding": "OPEN",
-      "scope": "Post-rename tree reconciled; six resumed specialist audits with exact source/range receipts in docs/evidence/.../resumed-specialists. Assigned UI/Android/timing fresh manual review complete, remaining unread ranges in other module receipts remain OPEN."
+      "scope": "Post-rename tree reconciled; six resumed specialist receipts record complete current AppState/FeedPlayer, 112 tiled Kotlin files (97 media + 15 native specialist), handwritten native modules, assigned UI/Android/timing/HUD/scene, Cast/web/workflow and root playback ownership/transport reads. Audit receipts independently distinguish partial ranges, generated/vendor/test scope and remaining general-tree files. Full tracked-tree literal coverage not asserted."
     },
     "A2-01": {
       "coding": "IMPLEMENTED",
