@@ -234,6 +234,25 @@ def fixture_hash(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def sealed_app_source(proof, base):
+    """A successful regression can independently reuse exact production APK
+    bytes while rebuilding its harness. Preserve both provenance identities."""
+    require(proof.get("sourceSha")==base and proof.get("testSourceSha",base)==base,
+            "Regression harness source mismatch")
+    app=proof.get("appSourceSha",base)
+    require(re.fullmatch(r"[0-9a-f]{40}",app or "") is not None,
+            "Invalid sealed app source")
+    if app!=base:
+        reuse=proof.get("independentApkReuse",{})
+        staged=reuse.get("stagedApks",{})
+        require(reuse.get("originalSource")==app and reuse.get("testSource")==base and
+                reuse.get("originalBuild")==proof.get("originalAppBuild") and
+                staged.get("app/build/outputs/apk/debug/app-debug.apk")==proof.get("apkSha256") and
+                staged.get("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")==proof.get("testApkSha256"),
+                "Unproven independently reused baseline APK")
+    return app
+
+
 def prepare(root, run_id):
     head = checkout()
     staging_secret=os.environ.pop("STAGING_KEY_MATERIAL","")
@@ -259,9 +278,15 @@ def prepare(root, run_id):
     require(proof["sourceSha"] == base and proof["apkSha256"] == digest(prior)
             and proof["qualification"] == "CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE",
             "Baseline app and test APKs must match the successful full regression")
+    # The successful full regression may have tested independently reused
+    # production APK bytes. Bind Swappy to the actual app source, not the
+    # newer test-only workflow source; still require unchanged recipe.
+    app_source=sealed_app_source(proof,base)
+    subprocess.run(["git","merge-base","--is-ancestor",app_source,base],check=True)
+    unchanged_swappy_inputs(app_source,head)
     # Exact canonical Swappy source/ABI proof, not inherited application Rust.
     manifest = ci.read(unique(root / "footprint", "swappy-staged-jni.json"))
-    require(manifest["sourceSha"] == base and set(manifest["native"]) == HUD,
+    require(manifest["sourceSha"] == app_source and set(manifest["native"]) == HUD,
             "Missing exact Swappy provenance")
     swappy_inventory(prior)
     shared_runtime_inventory(prior)
@@ -309,7 +334,7 @@ def prepare(root, run_id):
     ci.dump(root / "candidate.json", dict(sourceSha=head, fixtureSourceSha=base, fixtureSourceRun=run_id,
              priorApkSha256=digest(prior), priorTestApkSha256=prior_test_sha,
              fixtureSha256={video.name: digest(video), elementary.name: digest(elementary)},
-             swappySourceSha=base, swappyBytes=manifest["native"], reusedArtifacts=evidence,
+             swappySourceSha=app_source, swappyBytes=manifest["native"], reusedArtifacts=evidence,
              qualification="UNBUILT_PHYSICAL_CANDIDATE", fullReleaseMatrix="NOT_RUN", physicalAcceptance="PENDING"))
     require(not (root / "jni").exists(), "Unexpected prior application Rust staging")
 
@@ -389,7 +414,7 @@ def retry(root, kind, value):
         unchanged_swappy_inputs(base, head)
         unchanged(base, head, FIXTURE_INPUTS)
         proof = ci.read(root/"candidate.json")
-        require(proof["sourceSha"] == sha and proof["fixtureSourceSha"] == proof["swappySourceSha"] == base
+        require(proof["sourceSha"] == sha and proof["fixtureSourceSha"] == base
                 and proof["fixtureSourceRun"] == baseline and proof["qualification"] == "UNBUILT_PHYSICAL_CANDIDATE",
                 "Fixture producer did not verify this release baseline")
         manifest = ci.artifact_catalog(ci.list_all(repo, baseline, "artifacts"))
@@ -408,6 +433,10 @@ def retry(root, kind, value):
                 and seal["testApkSha256"] == proof["priorTestApkSha256"]
                 and seal["qualification"] == "CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE",
                 "Reused inputs differ from sealed release")
+        app_source=sealed_app_source(seal,base)
+        require(proof["swappySourceSha"]==app_source,"Swappy original app source changed")
+        subprocess.run(["git","merge-base","--is-ancestor",app_source,base],check=True)
+        unchanged_swappy_inputs(app_source,head)
         swappy_notices(apk)
         hashes = proof["fixtureSha256"]
         require(digest(root/"phone-test-assets"/"hevc_tizen_cmaf_grid.mp4") == hashes["hevc_tizen_cmaf_grid.mp4"]

@@ -111,6 +111,19 @@ class PlanVPhoneApkTest(unittest.TestCase):
         with patch.object(v.ci,"git",return_value="app/src/main/cpp/hud/CMakeLists.txt"):
             with self.assertRaises(ValueError):v.unchanged_swappy_inputs("a","b")
 
+    def test_independent_baseline_app_source_is_bound_to_both_apk_hashes(self):
+        base="a"*40
+        app="b"*40
+        self.assertEqual(base,v.sealed_app_source({"sourceSha":base},base))
+        proof={"sourceSha":base,"testSourceSha":base,"appSourceSha":app,
+               "originalAppBuild":1170,"apkSha256":"c"*64,"testApkSha256":"d"*64,
+               "independentApkReuse":{"originalSource":app,"testSource":base,"originalBuild":1170,
+                 "stagedApks":{"app/build/outputs/apk/debug/app-debug.apk":"c"*64,
+                               "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk":"d"*64}}}
+        self.assertEqual(app,v.sealed_app_source(proof,base))
+        proof["independentApkReuse"]["stagedApks"]["app/build/outputs/apk/debug/app-debug.apk"]="f"*64
+        with self.assertRaisesRegex(ValueError,"Unproven"):v.sealed_app_source(proof,base)
+
     def test_retry_requires_exact_explicit_pair_and_unchanged_native_recipe(self):
         self.assertEqual(("12", "34"), v.split_runs("12:34"))
         self.assertEqual(("12", ""), v.split_runs("12"))
