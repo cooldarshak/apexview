@@ -131,6 +131,14 @@
     "A2-34": {
       "coding": "PARTIAL",
       "scope": "installed matching Rust 1.91.1/NDK r28.2/cargo-ndk 4.1.2 and four target stdlibs; local four ABI baseline build running; locked compiler dependency cache reuse with root package always rebuilt in both jobs, exact key tests passed; LTO/PGO controlled experiment and fresh ABI proof pending"
+    },
+    "A2-35": {
+      "coding": "PARTIAL",
+      "scope": "sealed balanced A/B physical inventory and raw artifact receipt checker, retains failures/unavailable/missing; 96 resource,112 directed,48 preparation and additional action/endurance/route cells; real authorized device capture/independent review not yet present"
+    },
+    "A2-36": {
+      "coding": "PARTIAL",
+      "scope": "consolidated scope/declined experiments and source checkpoint ledger, no release or U/V/A1 physical promotion; final local/CI/physical evidence and remaining implementation disposition pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
