@@ -127,6 +127,24 @@ class ArchiveDashSegmentSelectorTest {
         }
     }
 
+    @Test fun extremeSignedTimestampsNeverAppearWithinOrdinaryTolerance() {
+        val window=listOf(listOf(candidate(1,Long.MIN_VALUE)),listOf(candidate(2,Long.MAX_VALUE)))
+        assertNull(ArchiveDashSegmentSelector.selectAligned(window,Long.MIN_VALUE,null,1_000))
+        val indexed=window.map{ArchiveDashSegmentSelector.IndexedWindow(it.map{c->c.absoluteStartUs}.toLongArray())}
+        assertNull(ArchiveDashSegmentSelector.selectIndexed(indexed,Long.MIN_VALUE,null,1_000))
+        assertNull(ArchiveDashSegmentSelector.selectAligned(window,Long.MAX_VALUE,0,1_000))
+        assertNull(ArchiveDashSegmentSelector.selectIndexed(indexed,Long.MAX_VALUE,0,1_000))
+    }
+
+    @Test fun malformedAdjustedStartCannotFallBackAsUnorderedTimeline() {
+        val overflow=ArchiveDashSegmentSelector.IndexedWindow(longArrayOf(Long.MAX_VALUE,0),1)
+        val peer=ArchiveDashSegmentSelector.IndexedWindow(longArrayOf(Long.MIN_VALUE))
+        assertNull(ArchiveDashSegmentSelector.selectIndexed(listOf(overflow,peer),Long.MIN_VALUE,null,0))
+        val underflow=ArchiveDashSegmentSelector.IndexedWindow(longArrayOf(Long.MIN_VALUE),-1)
+        val last=ArchiveDashSegmentSelector.IndexedWindow(longArrayOf(Long.MAX_VALUE))
+        assertNull(ArchiveDashSegmentSelector.selectIndexed(listOf(underflow,last),Long.MAX_VALUE,null,0))
+    }
+
     private fun candidate(number: Long, absoluteStartUs: Long) =
         ArchiveDashSegmentSelector.Candidate(number, absoluteStartUs)
 }
