@@ -44,6 +44,10 @@
       "coding": "PARTIAL",
       "scope": "exact direct SurfaceHolder generation/period/seek first-frame receipt, callback and render timestamp distinct, no false pixel or motion qualification; actual physical marked frame and full end-to-end stage measurement pending"
     },
+    "A2-11": {
+      "coding": "PARTIAL",
+      "scope": "exact validated init consumption receipt tied to current authorization, cache entry, expiry and network epoch, separate from playlist lookup and global warm counters; actual end-to-end warm/cold fixture and physical preparation still pending"
+    },
     "A2-12": {
       "coding": "PARTIAL",
       "scope": "exact startup ahead group receipt promoted before mandatory join; new per-request role honors promotion; optional-only join no longer misclassified mandatory; bounded cancellation/drain and delayed 8-feed physical fixture still pending"

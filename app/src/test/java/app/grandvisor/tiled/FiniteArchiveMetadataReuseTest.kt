@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FiniteArchiveMetadataReuseTest{
+    @Test fun warmInitializationReceiptRequiresActualValidationAndExactNetworkAndGeneration() {
+        val cache=FiniteArchiveMetadataReuse{100L}
+        val scope=cache.scope("ua","token","entitlement")
+        val (warm,receipt)=scope.withWarmReceipt()
+        val key=FiniteArchiveMetadataReuse.InitKey("fixture",0,3)
+        assertTrue(warm.rememberInit(key,byteArrayOf(1,2,3),1000,true,"wifi"))
+        val expected=scope.expectingReceipt(receipt)
+        expected.initializationHit(key,networkScope="mobile")!!.confirmValidated("mobile")
+        expected.initializationHit(key,speculative=true,networkScope="wifi")!!.confirmValidated("wifi")
+        val candidate=expected.initializationHit(key,networkScope="wifi")!!
+        assertEquals(0,receipt.consumedInitializations())
+        candidate.confirmValidated("mobile")
+        assertEquals(0,receipt.consumedInitializations())
+        candidate.confirmValidated("wifi")
+        candidate.confirmValidated("wifi")
+        assertEquals(1,receipt.consumedInitializations())
+        val second=key.copy(offset=4)
+        assertTrue(warm.rememberInit(second,byteArrayOf(4,5,6),1000,true,"wifi"))
+        val stale=expected.initializationHit(second,networkScope="wifi")!!
+        cache.clear()
+        stale.confirmValidated("wifi")
+        assertEquals(1,receipt.consumedInitializations())
+    }
+
     @Test fun explicitPickerInvalidationRetainsConsumedOrdinaryAndFragmentEpoch(){
         val cache=FiniteArchiveMetadataReuse{200L}
         val scope=cache.scope("ua","token","entitlement")

@@ -4189,7 +4189,11 @@ class AppState(
             (settings.videoQualityForFeed(existing.label).targetHeight.takeIf { it > 0 }
                 ?: ComposedAutoQualityPolicy.finiteReplayBaseline(pickedCount(sheet))) == existing.height &&
             kotlin.math.abs(castFramePositionMs-existing.positionMs)<=2_500L &&
-            existing.outcome.get() in setOf(PickerWarmOutcome.PENDING, PickerWarmOutcome.STORED)) return
+            existing.outcome.get() in setOf(PickerWarmOutcome.PENDING, PickerWarmOutcome.STORED)) {
+            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT",
+                "PICKER_WARM epoch=${existing.epoch} result=EXACT_EXISTING_ATTEMPT")
+            return
+        }
         cancelPickerWarmup()
         val profile = trial?.profile ?: PlanRProductionProfile.STANDARD
         val epoch = pickerWarmupEpoch.get()
@@ -5133,7 +5137,8 @@ class AppState(
                         } finally {
                             if (warmConsumption != null && DiagnosticLogs.recording)
                                 android.util.Log.i("PitwallPlanT", "PICKER_WARM epoch=${warmConsumption.epoch} " +
-                                    "result=FOREGROUND_LOOKUP consumption=${warmConsumption.receipt.consumedPlaylists()}")
+                                    "result=FOREGROUND_LOOKUP consumption=${warmConsumption.receipt.consumedPlaylists()} " +
+                                    "initConsumption=${warmConsumption.receipt.consumedInitializations()}")
                             if (playbackWork.capture === capture)
                                 recordQualityOffers(selected, capture.offeredSourceDimensions)
                         }

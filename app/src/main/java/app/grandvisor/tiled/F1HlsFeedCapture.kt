@@ -51,7 +51,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                                 private val programmeStoreFactory: (() -> PreparedArchivePlaylistStore)? = null) {
     private data class Offer(val feed: F1DashFeedCapture.Feed, val uri: Uri, val format: Format?, val master: HlsMultivariantPlaylist?, val audioGroupId: String? = null, val subtitleGroupId: String? = null)
     private class Init(val uri: Uri, val offset: Long, val length: Long, val bytes: ByteArray, val report: CmafBoxInspector.Report,
-                       val reuseExpiresMs:Long=0L){
+                       val reuseExpiresMs:Long=0L,val reuseNetworkScope:Any?=null){
         // Local to this exact init object; never persisted across authorization
         // or an EXT-X-MAP replacement. A new media fragment must re-prove it.
         var verifiedInband:CmafBoxInspector.Report?=null
@@ -87,7 +87,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         initializations.values.forEach{init->
             if(init.report.tracks.isNotEmpty() && init.report.tracks.none{it.encrypted} &&
                 reuse.rememberInit(FiniteArchiveMetadataReuse.InitKey(init.uri.toString(),init.offset,init.length),
-                    init.bytes,init.reuseExpiresMs-now,warmup)) stored = true
+                    init.bytes,init.reuseExpiresMs-now,warmup,init.reuseNetworkScope)) stored = true
         }
         return stored
     }
@@ -1296,7 +1296,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val uri = UriUtil.resolveToUri(playlist.baseUri, map.url)
         initializations[offer.feed.label]?.let { if (it.uri == uri && it.offset == map.byteRangeOffset && it.length == map.byteRangeLength) return it }
         val key=FiniteArchiveMetadataReuse.InitKey(uri.toString(),map.byteRangeOffset,map.byteRangeLength)
-        val reused=if(playlist.hasEndTag)finiteReuse?.initialization(key,speculativeMetadata)else null
+        val acquisitionScope=metadataScope()
+        val hit=if(playlist.hasEndTag)finiteReuse?.initializationHit(key,speculativeMetadata,acquisitionScope)else null
+        val reused=hit?.bytes
         val response=if(reused==null)reader.read(uri,if(speculativeMetadata)64*1024 else MAX_INIT_BYTES,map.byteRangeOffset,map.byteRangeLength,
             speculative = speculativeMetadata, cacheMetadata=finiteReuse!=null&&playlist.hasEndTag)else null
         val expiresAt = response?.takeIf { it.uri == uri && it.metadataTtlMs > 0 }
@@ -1305,8 +1307,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         try {
             val report = CmafBoxInspector.inspect(bytes)
             if (report.errors.isNotEmpty() || !report.initializationSegmentPresent) throw PermanentCaptureException("${offer.feed.label}: invalid HLS CMAF initialization")
+            hit?.confirmValidated(metadataScope())
             initializations.put(offer.feed.label, Init(uri, map.byteRangeOffset, map.byteRangeLength, bytes, report,
-                expiresAt))?.bytes?.fill(0)
+                expiresAt,acquisitionScope.takeIf{it!=null && it==metadataScope()}))?.bytes?.fill(0)
             return initializations.getValue(offer.feed.label)
         } catch (error: Throwable) { bytes.fill(0); throw error }
     }

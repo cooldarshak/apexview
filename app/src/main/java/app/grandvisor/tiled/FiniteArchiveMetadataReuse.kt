@@ -20,12 +20,20 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     /** Opaque single-warm owner, independent of job completion. */
     class WarmReceipt internal constructor(internal val owner: FiniteArchiveMetadataReuse, internal val epoch: Long) {
         private val consumed = java.util.concurrent.atomic.AtomicInteger()
+        private val consumedInit = java.util.concurrent.atomic.AtomicInteger()
         internal fun consumedPlaylist() { consumed.incrementAndGet() }
+        internal fun consumedInitialization() { consumedInit.incrementAndGet() }
         fun consumedPlaylists(): Int = consumed.get()
+        fun consumedInitializations():Int = consumedInit.get()
     }
     data class DirectInitProof(val report:CmafBoxInspector.Report,val digest:String)
     private data class InitEntry(val bytes:ByteArray,val expires:Long,var unusedWarmup:Boolean=false,
-                                 var directProof:DirectInitProof?=null)
+                                 var directProof:DirectInitProof?=null,
+                                 val receipt:WarmReceipt?=null,val networkScope:Any?=null,
+                                 var receiptReported:Boolean=false)
+    class InitHit internal constructor(val bytes:ByteArray,private val confirm:((Any?)->Unit)?) {
+        fun confirmValidated(currentNetworkScope:Any?) { confirm?.invoke(currentNetworkScope) }
+    }
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
     private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
@@ -116,9 +124,12 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             owner.rememberPlaylist(epoch,key,playlist,ttl,warmup,raw,rawScope,null,warmReceipt)
         fun rememberPlaylistUntil(key:PlaylistKey,playlist:HlsPlaylist,expiresAtMs:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?)=
             owner.rememberPlaylist(epoch,key,playlist,0,warmup,raw,rawScope,expiresAtMs,warmReceipt)
-        fun initialization(key:InitKey,speculative:Boolean=false):ByteArray?=owner.initialization(epoch,key,speculative)
-        fun rememberInit(key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean=false)=
-            owner.rememberInit(epoch,key,bytes,ttl,warmup)
+        fun initialization(key:InitKey,speculative:Boolean=false):ByteArray?=
+            owner.initialization(epoch,key,speculative)
+        fun initializationHit(key:InitKey,speculative:Boolean=false,networkScope:Any?=null):InitHit?=
+            owner.initializationHit(epoch,key,speculative,networkScope,expectedReceipt)
+        fun rememberInit(key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean=false,networkScope:Any?=null)=
+            owner.rememberInit(epoch,key,bytes,ttl,warmup,receipt=warmReceipt,networkScope=networkScope)
         fun directInitProof(key:InitKey, inspect:(ByteArray)->DirectInitProof?): DirectInitProof? =
             owner.directInitProof(epoch,key,inspect)
         fun rememberDirectInit(key:InitKey,bytes:ByteArray,ttl:Long,proof:DirectInitProof): Boolean =
@@ -151,7 +162,11 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         }
         return entry?.let { PlaylistHit(it.value,it.raw?.copyOf(),it.expires,it.rawScope) }
     }
-    @Synchronized private fun initialization(epoch:Long,key:InitKey,speculative:Boolean):ByteArray?{
+    @Synchronized private fun initialization(epoch:Long,key:InitKey,speculative:Boolean):ByteArray?=
+        initLookup(epoch,key,speculative)?.bytes?.copyOf()
+
+    /** Must be called with cache ownership held. */
+    private fun initLookup(epoch:Long,key:InitKey,speculative:Boolean):InitEntry? {
         if (epoch != generation) {
             count(Lookup.STALE_SCOPE)
             return null
@@ -162,7 +177,28 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_INIT_USED)
         }
-        return entry?.bytes?.copyOf()
+        return entry
+    }
+    @Synchronized private fun initializationHit(epoch:Long,key:InitKey,speculative:Boolean,
+            networkScope:Any?,expectedReceipt:WarmReceipt?):InitHit?{
+        val entry=initLookup(epoch,key,speculative)?:return null
+        val copy=entry.bytes.copyOf()
+        if(speculative || expectedReceipt==null || entry.receipt!==expectedReceipt ||
+            networkScope==null || entry.networkScope!=networkScope || entry.receiptReported)
+            return InitHit(copy,null)
+        return InitHit(copy) { currentNetwork ->
+            // A lookup is not actual preparation. Count only after the
+            // caller validates the bytes from this exact cached entry.
+            synchronized(this) {
+                if(!speculative && expectedReceipt!=null && entry.receipt===expectedReceipt &&
+                    epoch==generation && inits[key]===entry && entry.expires>nowMs() &&
+                    !entry.receiptReported && networkScope!=null && networkScope==currentNetwork &&
+                    entry.networkScope==networkScope) {
+                    entry.receiptReported=true
+                    expectedReceipt.consumedInitialization()
+                }
+            }
+        }
     }
     /** Only the immutable parse of the current, unexpired entry may be reused. */
     private fun directInitProof(epoch:Long,key:InitKey,inspect:(ByteArray)->DirectInitProof?): DirectInitProof? {
@@ -283,13 +319,15 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         if (warmup) count(Lookup.WARMED_PLAYLIST_STORED)
         return true
     }
-    @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean,proof:DirectInitProof?=null): Boolean {
+    @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean,proof:DirectInitProof?=null,
+            receipt:WarmReceipt?=null,networkScope:Any?=null): Boolean {
         if(epoch!=generation||ttl<=0||bytes.size !in 1..64*1024)return false
         // Fail closed even if protection metadata was outside the parsed track.
         if((0..bytes.size-4).any{i->bytes[i]==112.toByte()&&bytes[i+1]==115.toByte()&&
             bytes[i+2]==115.toByte()&&bytes[i+3]==104.toByte()})return false
         prune()
-        inits.put(key,InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL),warmup,proof))?.let{
+        inits.put(key,InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL),warmup,proof,
+            receipt.takeIf{warmup},networkScope))?.let{
             if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
             it.bytes.fill(0)
         }
