@@ -13,6 +13,27 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Exact main-looper attachment, independent of process playback lifetime.
+ * Install the successor before any predecessor cleanup can reenter; the
+ * caller must check ownership again after invoking the detached callback. */
+internal class ControllerAttachment {
+    private data class Entry(val token: Any, val retire: () -> Unit)
+    private var current: Entry? = null
+    val attached get() = current != null
+    fun owns(token: Any): Boolean = current?.token === token
+    fun replace(token: Any, retire: () -> Unit): (() -> Unit)? {
+        val previous = current
+        current = Entry(token, retire)
+        return previous?.takeUnless { it.token === token }?.retire
+    }
+    fun detach(token: Any): Boolean {
+        if (!owns(token)) return false
+        current = null
+        return true
+    }
+    fun clear(): (() -> Unit)? = current?.retire.also { current = null }
+}
+
 /** Main-looper process owner, retained only for an explicitly active Cast.
  * The service and private presentation have no Activity or Activity scope.
  * Controller callbacks are cleared on detach. Non-Cast playback still retires
@@ -20,17 +41,21 @@ import kotlinx.coroutines.launch
 internal object PlaybackLifetime {
     private var current: Owner? = null
     fun attach(context: Context, token: Any, browserIdentity: () -> Pair<String, String>,
-        login: () -> Unit, secure: () -> Boolean): Owner {
+        login: () -> Unit, secure: () -> Boolean, retireController: () -> Unit = {}): Owner {
         val existing = current
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val owner = existing ?: browserIdentity().let { (userAgent, chromeMajor) ->
             Owner(context.applicationContext, userAgent, chromeMajor).also { current = it }
         }
-        try { owner.attach(token, login, secure) }
+        try { owner.attach(token, login, secure, retireController) }
         catch (failure: Throwable) {
-            if(existing==null) {
-                try { retire(owner) }
-                catch (cleanup: Throwable) { if(cleanup!==failure)failure.addSuppressed(cleanup) }
+            // A failed attach must never retire a controller that reentered
+            // attach while its predecessor's local cleanup was running.
+            try {
+                if (owner.ownsController(token)) detach(owner, token)
+                else if (existing == null && !owner.attached) retire(owner)
+            } catch (cleanup: Throwable) {
+                if (cleanup !== failure) failure.addSuppressed(cleanup)
             }
             throw failure
         }
@@ -40,7 +65,7 @@ internal object PlaybackLifetime {
     }
     fun detach(owner: Owner, token: Any) {
         if (current !== owner || !owner.detach(token)) return
-        if (!owner.app.retainForCast()) retire(owner)
+        if (!owner.attached && !owner.app.retainForCast()) retire(owner)
     }
     fun stopFromService(): Boolean {
         val owner = current ?: return false
@@ -62,12 +87,13 @@ internal object PlaybackLifetime {
 
     internal class Owner(context: Context, userAgent: String, chromeMajor: String) : AutoCloseable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        private var controller: Any? = null
+        private val controller = ControllerAttachment()
         private var controllerVisible = false
         private var login: (() -> Unit)? = null
         private var started = false
         private var castWatchdog: Job? = null
-        val attached get() = controller != null
+        val attached get() = controller.attached
+        fun ownsController(token: Any): Boolean = controller.owns(token)
         val app = AppState(context, scope, userAgent, chromeMajor) { login?.invoke() }
         private val castContext = runCatching { CastContext.getSharedInstance(context) }.getOrNull()
     private val castSessionListener = object : SessionManagerListener<CastSession> {
@@ -93,11 +119,16 @@ internal object PlaybackLifetime {
         override fun onSessionSuspended(session: CastSession, reason: Int) = Unit
     }
 
-        fun attach(token: Any, login: () -> Unit, secure: () -> Boolean) {
-            controller = token
+        fun attach(token: Any, login: () -> Unit, secure: () -> Boolean, retireController: () -> Unit) {
+            val retirePrevious = controller.replace(token, retireController)
             controllerVisible = false
             this.login = login
             app.attachControllerSecurity(secure)
+            // Retire the detached controller's presentation/media session
+            // before the new Activity creates its own local route resources.
+            // The old callback never owns the shared player after replace().
+            retirePrevious?.invoke()
+            if (!ownsController(token)) return
             if (!started) {
                 started = true
                 app.updateGoogleCastAvailability(castContext != null)
@@ -108,7 +139,7 @@ internal object PlaybackLifetime {
             reconcileCastWatchdog()
         }
         fun setControllerVisible(token: Any, visible: Boolean) {
-            if (controller === token) {
+            if (ownsController(token)) {
                 controllerVisible = visible
                 reconcileCastWatchdog()
             }
@@ -132,23 +163,23 @@ internal object PlaybackLifetime {
             }
         }
         fun detach(token: Any): Boolean {
-            if (controller !== token) return false
-            app.detachControllerSecurity()
-            controller = null
+            if (!controller.detach(token)) return false
             controllerVisible = false
-            reconcileCastWatchdog()
             login = null
+            app.detachControllerSecurity()
+            reconcileCastWatchdog()
             return true
         }
         fun refreshCastSession() {
             castContext?.sessionManager?.currentCastSession?.let(app::onGoogleCastSessionAvailable)
         }
         override fun close() {
-            controller = null
+            val retireController = controller.clear()
             controllerVisible = false
             castWatchdog?.cancel(); castWatchdog = null
             login = null
             val cleanup=ArchiveRetirementSteps()
+            cleanup.run { retireController?.invoke() }
             cleanup.run { app.detachControllerSecurity() }
             cleanup.run { castContext?.sessionManager?.removeSessionManagerListener(castSessionListener, CastSession::class.java) }
             cleanup.run { app.stopAll() }

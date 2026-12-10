@@ -1,6 +1,7 @@
 package app.grandvisor
 
 import app.grandvisor.tiled.NativeFragmentLease
+import app.grandvisor.tiled.ArchiveRetirementSteps
 import app.grandvisor.cast.PitwallCastSheet
 import app.grandvisor.cast.PitwallPairingDialog
 import app.grandvisor.cast.PitwallAwaitingTvApprovalDialog
@@ -51,6 +52,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -60,19 +64,31 @@ class MainActivity : FragmentActivity() {
     private var externalDisplay: ExternalDisplayController? = null
     private var frameDiagnostics: WindowFrameDiagnostics? = null
     private var controllerStarted = false
-    private var controllerCompositionRetired = false
+    private var controllerCompositionRetired = true
+    private var pipReceiverRegistered = false
+    private val controllerJobs = mutableListOf<Job>()
     @Volatile private var optionalTrimGeneration = 0L
     private var mediaControls: ForegroundMediaControls? = null
     private var screenInteractive = true
     private fun displayInteractive(): Boolean = screenInteractive &&
         (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
 
-    private fun canHandleLocalMedia(): Boolean = ForegroundMediaPolicy.eligible(
+    private fun ownsController(): Boolean = ::playbackOwner.isInitialized &&
+        playbackOwner.ownsController(this)
+
+    private fun canHandleLocalMedia(): Boolean = ownsController() && ForegroundMediaPolicy.eligible(
         controllerStarted, displayInteractive(), app.tiles.isNotEmpty(), app.retainForCast() ||
             app.externalDisplayActive || app.externalDisplayRequested)
 
+    /** Activity-local collectors must not outlive their controller token. */
+    private fun launchControllerJob(block: suspend CoroutineScope.() -> Unit) {
+        val job = lifecycleScope.launch(start = CoroutineStart.LAZY, block = block)
+        if (!ownsController()) job.cancel()
+        else { controllerJobs += job; job.start() }
+    }
+
     private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        app.onLoginFinished()
+        if (ownsController()) app.onLoginFinished()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,13 +102,15 @@ class MainActivity : FragmentActivity() {
             userAgent to chromeMajor
         },
             login = { login.launch(Intent(this, LoginActivity::class.java)) },
-            secure = { window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 })
+            secure = { window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 },
+            retireController = { retireLocalController(removeComposition = true) })
         app = playbackOwner.app
+        if (!ownsController()) return
         screenInteractive = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
         mediaControls = ForegroundMediaControls(this, ::canHandleLocalMedia, { app.playing }) { desired ->
-            if (app.playing != desired) app.togglePlay()
+            if (ownsController() && app.playing != desired) app.togglePlay()
         }
-        lifecycleScope.launch {
+        launchControllerJob {
             androidx.compose.runtime.snapshotFlow {
                 Triple(app.playing, app.tiles.isNotEmpty(), app.retainForCast() ||
                     app.externalDisplayActive || app.externalDisplayRequested)
@@ -102,13 +120,13 @@ class MainActivity : FragmentActivity() {
         mountController()
         // The process owner, not the hidden Activity window, owns active Cast.
         // Also observe a Cast route which finishes preparing after onStop.
-        lifecycleScope.launch {
+        launchControllerJob {
             androidx.compose.runtime.snapshotFlow { app.castControllerOnly }.collect { controllerOnly ->
-                if (controllerOnly && !controllerStarted) retireControllerComposition()
+                if (ownsController() && controllerOnly && !controllerStarted) retireControllerComposition()
             }
         }
         // The fold's posture: half-open with the hinge running across the screen is laptop mode.
-        lifecycleScope.launch {
+        launchControllerJob {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 androidx.window.layout.WindowInfoTracker.getOrCreate(this@MainActivity)
                     .windowLayoutInfo(this@MainActivity)
@@ -117,27 +135,27 @@ class MainActivity : FragmentActivity() {
                             it.state == androidx.window.layout.FoldingFeature.State.HALF_OPENED &&
                                 it.orientation == androidx.window.layout.FoldingFeature.Orientation.HORIZONTAL
                         }
-                        app.updatePosture(fold?.bounds?.let { it.top.toFloat() to it.bottom.toFloat() })
+                        if (ownsController()) app.updatePosture(fold?.bounds?.let { it.top.toFloat() to it.bottom.toFloat() })
                     }
             }
         }
         // Coming back to the app checks at once, then about once a minute while it's on screen.
-        lifecycleScope.launch {
+        launchControllerJob {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-                while (true) {
+                while (ownsController()) {
                     app.refreshLive()
                     kotlinx.coroutines.delay(LIVE_CHECK_MS)
                 }
             }
         }
-        lifecycleScope.launch {
+        launchControllerJob {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 DiagnosticLogs.recordingState.collectLatest { active ->
-                    if (!active) return@collectLatest
+                    if (!active || !ownsController()) return@collectLatest
                     val diagnostics = WindowFrameDiagnostics(window)
                     frameDiagnostics = diagnostics
                     try {
-                        while (true) {
+                        while (ownsController()) {
                             app.logPlaybackSample()
                             kotlinx.coroutines.delay(2_000)
                         }
@@ -150,13 +168,15 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
-        addOnPictureInPictureModeChangedListener { app.setPip(it.isInPictureInPictureMode) }
+        if (!ownsController()) return
+        addOnPictureInPictureModeChangedListener { if (ownsController()) app.setPip(it.isInPictureInPictureMode) }
         ContextCompat.registerReceiver(
             this, pipControls,
             IntentFilter().apply { listOf(PIP_BACK, PIP_PLAY, PIP_FORWARD, CastConnectionService.STOP_CONNECTION,
                 Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON).forEach(::addAction) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        pipReceiverRegistered = true
     }
 
     /** Here rather than on a composable: with nothing focused, Compose would never see the key. */
@@ -164,6 +184,7 @@ class MainActivity : FragmentActivity() {
     // and media keys; AndroidX's superclass override is lint-marked library-only.
     @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (!ownsController()) return super.dispatchKeyEvent(event)
         if (mediaControls?.handleKey(event) == true) return true
         if (!displayInteractive() && ForegroundMediaPolicy.command(event.keyCode) != null &&
             app.tiles.isNotEmpty() && !app.retainForCast()) return true
@@ -173,6 +194,7 @@ class MainActivity : FragmentActivity() {
     /** The pop-out window's buttons, which arrive as broadcasts from the system's window. */
     private val pipControls = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (!ownsController()) return
             when (intent.action) {
                 PIP_BACK -> app.skip(-10_000)
                 PIP_PLAY -> if (displayInteractive() && controllerStarted) app.togglePlay()
@@ -197,24 +219,26 @@ class MainActivity : FragmentActivity() {
      * to 0.26 read as "still showing" and kept playing. Now any stop pauses (and saves the spot).
      */
     private fun mountController() {
+        if (!ownsController()) return
         controllerCompositionRetired = false
         setContent { AppTheme { Root(app) } }
     }
 
-    private fun retireControllerComposition() {
-        if (controllerCompositionRetired || !app.castControllerOnly || app.inPip) return
+    private fun retireControllerComposition(force: Boolean = false) {
+        if (controllerCompositionRetired || (!force && (!ownsController() || !app.castControllerOnly || app.inPip))) return
         controllerCompositionRetired = true
         val content = findViewById<android.view.ViewGroup>(android.R.id.content)
-        (content.getChildAt(0) as? androidx.compose.ui.platform.ComposeView)?.disposeComposition()
+        (content?.getChildAt(0) as? androidx.compose.ui.platform.ComposeView)?.disposeComposition()
         // Detach the controller's window tree and remembered artwork/overlays.
         // Never touch the private baked presentation, player or Cast service.
         setContentView(android.widget.FrameLayout(this))
-        android.util.Log.i("PitwallGraphics", "CAST_CONTROLLER_UI_RETIRED")
+        android.util.Log.i("PitwallGraphics", if (force) "CONTROLLER_UI_SUPERSEDED" else "CAST_CONTROLLER_UI_RETIRED")
     }
 
     override fun onStart() {
         super.onStart()
         optionalTrimGeneration++ // Invalidate any deferred stop trim before a new owner can attach.
+        if (!ownsController()) return
         controllerStarted = true
         screenInteractive = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
         mediaControls?.refresh()
@@ -225,9 +249,11 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         controllerStarted = false
+        frameDiagnostics?.close(); frameDiagnostics = null
+        if (!ownsController()) return
         mediaControls?.refresh()
         playbackOwner.setControllerVisible(this, false)
-        frameDiagnostics?.close(); frameDiagnostics = null
+        if (!ownsController()) return
         app.pauseForBackground()
         retireControllerComposition()
         trimOptionalPlaybackMemory()
@@ -236,6 +262,7 @@ class MainActivity : FragmentActivity() {
     private fun trimOptionalPlaybackMemory() {
         // A hidden Activity is not a stopped Cast session. Keep its measured
         // producer horizon and warm native backing available to the process owner.
+        if (!ownsController()) return
         if (!::app.isInitialized || app.retainForCast()) return
         val generation = ++optionalTrimGeneration
         val idle = app.tiles.isEmpty()
@@ -255,22 +282,43 @@ class MainActivity : FragmentActivity() {
     /** Back in front: anything that lay over the app (the vote sheet) has gone. */
     override fun onResume() {
         super.onResume()
+        if (!ownsController()) return
         app.onResumed()
+        if (!ownsController()) return
         if (!displayInteractive()) app.pauseForBackground()
         mediaControls?.refresh()
         externalDisplay?.update()
-        playbackOwner.refreshCastSession()
+        if (ownsController()) playbackOwner.refreshCastSession()
+    }
+
+    /** Close each Activity-local resource exactly once. A replacement calls
+     * this before creating a new ExternalDisplayController, whose close()
+     * clears the AppState presentation callback. Stale onDestroy therefore
+     * cannot clear the successor's route or media session. */
+    private fun retireLocalController(removeComposition: Boolean) {
+        controllerStarted = false
+        optionalTrimGeneration++
+        val jobs = controllerJobs.toList(); controllerJobs.clear()
+        val diagnostics = frameDiagnostics; frameDiagnostics = null
+        val display = externalDisplay; externalDisplay = null
+        val controls = mediaControls; mediaControls = null
+        val receiverRegistered = pipReceiverRegistered; pipReceiverRegistered = false
+        val cleanup = ArchiveRetirementSteps()
+        cleanup.run { jobs.forEach { it.cancel() } }
+        cleanup.run { diagnostics?.close() }
+        cleanup.run { display?.close() }
+        cleanup.run { if (receiverRegistered) unregisterReceiver(pipControls) }
+        cleanup.run { controls?.close() }
+        cleanup.run { if (removeComposition) retireControllerComposition(force = true) }
+        cleanup.finish()
     }
 
     override fun onDestroy() {
-        frameDiagnostics?.close()
-        frameDiagnostics = null
-        externalDisplay?.close(); externalDisplay = null
-        unregisterReceiver(pipControls)
-        mediaControls?.close()
-        mediaControls = null
-        PlaybackLifetime.detach(playbackOwner, this)
-        super.onDestroy()
+        val cleanup = ArchiveRetirementSteps()
+        cleanup.run { retireLocalController(removeComposition = false) }
+        cleanup.run { if (::playbackOwner.isInitialized) PlaybackLifetime.detach(playbackOwner, this) }
+        cleanup.run { super.onDestroy() }
+        cleanup.finish()
     }
 }
 
