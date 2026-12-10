@@ -7355,3 +7355,21 @@ render/transport experiments too. Exports internal-only max absolute CPU
 percentage-point cost, not a physical noise band; all pairs retained.
 100 production wiring tests passed; actual new collector unit/Android
 physical execution still pending.
+
+### A2-15/16/17 next checkpoint — live control and latest-target shadow
+
+Extended the existing opt-in native observer beyond selection: exact
+quality/audio/speed/decoder pre-effect decisions use a versioned scalar
+wire (including exact IEEE float bits); actual ControlSeekBatch offers,
+replacements, take and clear feed a bounded per-session Rust latest-target
+reducer with a primitive three-word snapshot. The Android timer, authorized
+route owner check and actual effects remain Kotlin/Media3/CAF. Attach only
+while both selection and seek are quiescent; mismatch disables the
+observer without changing the authoritative decision. Native immediate
+close remains nonblocking; contended exact monotonic handle is retired
+by a bounded background drain worker that exits when idle, not lost or
+falsely reported closed. Added generated 10,000 seek event sequences,
+wire invalid/NaN tests, exact stale-handle retirement, and real Android
+JNI parity gate (three methods total in existing mandatory class).
+Physical recorded device and full Cast mixed-route effect parity remain
+pending; no native authority switch.

@@ -66,15 +66,15 @@
     },
     "A2-15": {
       "coding": "PARTIAL",
-      "scope": "shared Kotlin/Rust control pre-effect decisions with actual stale tile audio, duplicate quality/speed/mode gating; remote resend and genuine retry retained; complete mixed route/seek/cast effects, live native integration and physical proof pending"
+      "scope": "shared Kotlin/Rust live control pre-effect parity for audio/quality/speed/decoder and exact latest seek target shadow; actual Kotlin remains authority, mixed Cast/route effects and physical proof pending"
     },
     "A2-16": {
       "coding": "PARTIAL",
-      "scope": "pure Rust selection reducer, shared parity against actual Kotlin, generated stale events and opt-in live selection-only JNI observer; actual recorded device events, complete seek/audio/quality/cast effects still pending"
+      "scope": "Rust selection reducer, Kotlin shared/generated parity and opt-in actual selection, latest-seek and control pre-effect JNI observer; broader Cast route effects and actual recorded device event parity still pending"
     },
     "A2-17": {
       "coding": "PARTIAL",
-      "scope": "versioned bounded native registry, monotonic opaque handles, fixed primitive snapshot JNI, nonblocking admission, explicit close/mismatch, optional live shadow and Android test sources; Android ABI execution and any native authority candidate remain pending"
+      "scope": "versioned bounded native registry + primitive selection/seek/control snapshots, nonblocking admission, exact background close-on-contention and mismatch fallback; native authority candidate conditional on actual recorded parity"
     },
     "A2-18": {
       "coding": "PARTIAL",

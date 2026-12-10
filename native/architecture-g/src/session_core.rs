@@ -45,9 +45,26 @@ pub enum Error {
 #[derive(Default)]
 pub struct SessionCore {
     state: Snapshot,
+    seek_target:Option<i64>,
 }
 
 impl SessionCore {
+    /// Mirrors the fixed-window latest-target reducer. Actual timer and
+    /// platform route owner checks are deliberately not native effects.
+    pub fn apply_seek(&mut self,op:i32,target:i64)->Option<[i64;3]>{
+        let (effect,returned)=match op {
+            1=>{
+                let first=self.seek_target.is_none();
+                self.seek_target=Some(target.max(0));
+                (if first{1}else{2},None)
+            },
+            2 if target==0=>(3,self.seek_target.take()),
+            3 if target==0=>{self.seek_target=None;(4,None)},
+            _=>return None,
+        };
+        Some([effect,returned.unwrap_or(-1),self.seek_target.unwrap_or(-1)])
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.state
     }
@@ -187,6 +204,7 @@ mod tests {
                 installed: 3,
                 pending: None,
             },
+            seek_target:None,
         };
         let before = core.snapshot();
         assert_eq!(
@@ -205,4 +223,24 @@ mod tests {
         );
         assert_eq!(core.snapshot(), before);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn generated_latest_seek_events_keep_exact_pending_target(){
+    let mut core=SessionCore::default();
+    let mut expected=None;
+    let mut rng=71u64;
+    for _ in 0..10_000{
+        rng=rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let op=1+((rng>>32)%3) as i32;
+        let target=if op==1{(rng as i64)%1_000_000}else{0};
+        let (effect,ret)=match op{
+            1=>{let first=expected.is_none();expected=Some(target.max(0));(if first{1}else{2},None)},
+            2=>(3,expected.take()),
+            _=>{expected=None;(4,None)},
+        };
+        assert_eq!(core.apply_seek(op,target),Some([effect,ret.unwrap_or(-1),expected.unwrap_or(-1)]));
+    }
+    assert_eq!(core.apply_seek(4,0),None);
 }

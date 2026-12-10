@@ -8,6 +8,23 @@ import org.junit.runner.RunWith
 /** The actual JNI ABI, not a Kotlin simulation. No real playback effects. */
 @RunWith(AndroidJUnit4::class)
 class PlanA2NativeSessionShadowAndroidTest {
+    @Test fun nativeControlPreEffectsMatchKotlinAndRejectUnknownWire() {
+        val version=NativeSessionShadow.VERSION
+        fun check(op:Int,a:Int,b:Int,flags:Int,d:PlaybackControlEffectPolicy.Decision){
+            assertEquals(d.ordinal+1,NativeSessionShadow.nativeControlDecision(version,op,a,b,flags))
+        }
+        for(a in 0..3)for(b in 0..3)for(failed in listOf(false,true))
+            check(1,a,b,if(failed)1 else 0,PlaybackControlEffectPolicy.quality(a,b,failed))
+        for(owned in listOf(false,true))check(2,0,0,if(owned)1 else 0,PlaybackControlEffectPolicy.audio(owned))
+        for(a in listOf(1f,1.5f))for(b in listOf(1f,1.5f,0f,Float.NaN))
+            for(flags in 0..3)check(3,a.toRawBits(),b.toRawBits(),flags,
+                PlaybackControlEffectPolicy.speed(a,b,flags and 1!=0,flags and 2!=0))
+        for(flags in 0..15)check(4,0,0,flags,PlaybackControlEffectPolicy.decoder(
+            flags and 1!=0,flags and 2!=0,flags and 4!=0,flags and 8!=0))
+        assertEquals(0,NativeSessionShadow.nativeControlDecision(version+1,1,0,0,0))
+        assertEquals(0,NativeSessionShadow.nativeControlDecision(version,4,0,0,16))
+    }
+
     @Test fun batchedNativeMapPoseMatchesActualKotlinDrawOwner() {
         val native=NativeMapPoseCandidate(floatArrayOf(0f,1f,2f,10f,20f,-5f,30f),listOf("1","2"))
         val reference=MapDotMotion()
@@ -56,10 +73,29 @@ class PlanA2NativeSessionShadowAndroidTest {
             command(2,2,0,longArrayOf(2,2,100,0,0))
             assertEquals(0,NativeSessionShadow.nativeCommand(version,owner,4,200,0,LongArray(4)))
             command(4,200,0,longArrayOf(4,2,200,0,0))
+            val seek=ControlSeekBatch()
+            val seekOut=LongArray(3)
+            var compared=0
+            seek.setObserver{op,arg,returned,pending,effect->
+                assertEquals(1,NativeSessionShadow.nativeSeekCommand(version,owner,op,arg,seekOut))
+                assertArrayEquals(longArrayOf(effect.toLong(),returned,pending),seekOut)
+                compared++
+            }
+            assertTrue(seek.offer(-50))
+            assertFalse(seek.offer(3_000))
+            assertEquals(3_000L,seek.take())
+            seek.offer(10_000)
+            seek.clear()
+            assertNull(seek.take())
+            assertEquals(6,compared)
+            assertEquals(0,NativeSessionShadow.nativeSeekCommand(version,owner,1,123,LongArray(2)))
+
         } finally {
             assertEquals(1,NativeSessionShadow.nativeClose(version,owner))
         }
         assertEquals(0,NativeSessionShadow.nativeCommand(version,owner,4,100,0,out))
         assertEquals(0,NativeSessionShadow.nativeClose(version,owner))
+        assertEquals(1,NativeSessionShadow.nativeRetireAfterDrain(version,owner))
+        assertEquals(0,NativeSessionShadow.nativeRetireAfterDrain(version,Long.MAX_VALUE))
     }
 }

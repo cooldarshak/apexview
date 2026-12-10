@@ -777,7 +777,7 @@ fun SettingsScreen(app: AppState) {
                         SwitchRow("Descriptor-only clear sources (experimental)",s.descriptorOnlyClearTrial,s::updateDescriptorOnlyClearTrial)
                         SettingsHint("Experimental retained clear-atlas preparation. Fallback qualification is incomplete; resets when the app restarts.")
                         SwitchRow("Rust selection shadow (A2)",app.rustSelectionShadowEnabled,app::updateRustSelectionShadow)
-                        SettingsHint("Compares selection events with Rust while Kotlin continues to control playback. Diagnostic logs only; no change to decoder, transport or playback mode.")
+                        SettingsHint("Compares selection, latest seek and playback-control decisions with Rust while Kotlin remains authoritative. Diagnostic logs only; no change to decoder, transport or playback mode.")
                         SwitchRow("Rust Track map pose (A2 experimental)",app.rustMapPoseEnabled,app::updateRustMapPose)
                         SettingsHint("Local Track map only: batched native projection and dot damping; labels and rendering remain existing. Detailed HUD quality tracing uses the Kotlin control. Resets on restart; not yet performance-qualified.")
                         SettingsSubheading("Plan R real playback benchmarks")

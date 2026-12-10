@@ -140,18 +140,48 @@ class AppState(
         private set
     fun updateRustSelectionShadow(value:Boolean) {
         if(!value) {
+            playbackWork.pendingSeek.setObserver(null)
             selectionTransitions.disableNativeShadow()
             rustSelectionShadowEnabled=false
         } else if(DiagnosticLogs.recording) {
+            if(rustSelectionShadowEnabled)return
+            if(playbackWork.pendingSeek.targetMs!=null){
+                message="Wait for the current seek before enabling Rust shadow."
+                return
+            }
             rustSelectionShadowEnabled=selectionTransitions.enableNativeShadow {
                 if(DiagnosticLogs.recording) android.util.Log.i("PitwallPlanA2",it)
-                if("verdict=UNQUALIFIED" in it || "verdict=UNAVAILABLE" in it)
+                if("verdict=UNQUALIFIED" in it || "verdict=UNAVAILABLE" in it){
                     rustSelectionShadowEnabled=false
+                    playbackWork.pendingSeek.setObserver(null)
+                }
             }
-            if(!rustSelectionShadowEnabled)message="Rust shadow unavailable or selection in progress; retry when idle."
+            if(rustSelectionShadowEnabled)playbackWork.pendingSeek.setObserver{op,arg,returned,pending,effect->
+                if(!selectionTransitions.observeSeek(op,arg,returned,pending,effect))updateRustSelectionShadow(false)
+            }
+            else message="Rust shadow unavailable or selection in progress; retry when idle."
         }
     }
 
+
+    private fun shadowControlDecision(op:Int,a:Int=0,b:Int=0,flags:Int,
+        decision:PlaybackControlEffectPolicy.Decision):PlaybackControlEffectPolicy.Decision {
+        if(rustSelectionShadowEnabled){
+            val expected=when(decision){
+                PlaybackControlEffectPolicy.Decision.APPLY->1
+                PlaybackControlEffectPolicy.Decision.NO_CHANGE->2
+                PlaybackControlEffectPolicy.Decision.STALE->3
+                PlaybackControlEffectPolicy.Decision.INVALID->4
+            }
+            val result=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
+                catch(_:Exception){0}catch(_:LinkageError){0}
+            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
+                "A2_CONTROL_SHADOW op=$op verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY")
+            if(result!=expected)updateRustSelectionShadow(false)
+        }
+        // Native observation never controls Media3, Cast or preferences.
+        return decision
+    }
 
     private fun bindInstalledClearScene(host: FeedPlayer, selected: List<Tile>) {
         val atlas = checkNotNull(host.installedArchiveAtlas)
@@ -2629,7 +2659,11 @@ class AppState(
                 (singleDecoderScenePlayer?.installedArchiveAtlas?.let(::selectionMatchesInstalledAtlas)==true) ||
                 (protectedRollingSceneActive&&protectedRollingScene?.descriptor?.let(::selectionMatchesInstalledAtlas)==true)
         }
-        if(PlaybackControlEffectPolicy.decoder(mode==decoderMode,exact,force,singleDecoderFailure!=null)==
+        val sameMode=mode==decoderMode
+        val failed=singleDecoderFailure!=null
+        if(shadowControlDecision(4,flags=(if(sameMode)1 else 0) or (if(exact)2 else 0) or
+                (if(force)4 else 0) or (if(failed)8 else 0),
+                decision=PlaybackControlEffectPolicy.decoder(sameMode,exact,force,failed))==
             PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
         if (mode == DecoderMode.MULTIPLE) {
             stopProtectedCompositionPresentation()
@@ -10192,7 +10226,9 @@ class AppState(
     fun setAudio(tile: Tile, byUser: Boolean = false) {
         // A retired tile-menu callback cannot mute every surviving feed or
         // cancel the current commentary preparation.
-        if(PlaybackControlEffectPolicy.audio(tile in tiles)==PlaybackControlEffectPolicy.Decision.STALE)return
+        val stillOwned=tile in tiles
+        if(shadowControlDecision(2,flags=if(stillOwned)1 else 0,
+                decision=PlaybackControlEffectPolicy.audio(stillOwned))==PlaybackControlEffectPolicy.Decision.STALE)return
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
         if (byUser) mutedAll = false
@@ -11249,8 +11285,10 @@ class AppState(
     private fun applyFeedQualityChange(tile:Tile,label:String,previousQuality:VideoQuality){
         // Changing inheritance without changing the effective request must not
         // tear down an otherwise healthy composition or its decoder surfaces.
-        if (PlaybackControlEffectPolicy.quality(previousQuality.ordinal,
-                settings.videoQualityForFeed(label).ordinal,singleDecoderFailure!=null)==
+        val target=settings.videoQualityForFeed(label).ordinal
+        val failed=singleDecoderFailure!=null
+        if (shadowControlDecision(1,previousQuality.ordinal,target,if(failed)1 else 0,
+                PlaybackControlEffectPolicy.quality(previousQuality.ordinal,target,failed))==
             PlaybackControlEffectPolicy.Decision.NO_CHANGE) {
             showChrome()
             return
@@ -11283,7 +11321,9 @@ class AppState(
     }
 
     fun chooseSpeed(value: Float) {
-        when(PlaybackControlEffectPolicy.speed(playbackSpeed,value,castingActive,speedHeld)){
+        when(shadowControlDecision(3,playbackSpeed.toRawBits(),value.toRawBits(),
+            (if(castingActive)1 else 0) or (if(speedHeld)2 else 0),
+            PlaybackControlEffectPolicy.speed(playbackSpeed,value,castingActive,speedHeld))){
             PlaybackControlEffectPolicy.Decision.INVALID->return
             PlaybackControlEffectPolicy.Decision.NO_CHANGE->{showChrome();return}
             else->Unit

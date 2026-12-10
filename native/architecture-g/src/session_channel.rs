@@ -82,6 +82,24 @@ impl SessionChannel {
         ])
     }
 
+    pub fn seek_command(&self,version:i32,handle:i64,op:i32,target:i64)->Result<[i64;3],Error>{
+        if version!=VERSION||handle<=0{return Err(Error::Invalid);}
+        let mut state=self.0.try_lock().map_err(|_|Error::Busy)?;
+        state.sessions.get_mut(&handle).ok_or(Error::Missing)?.apply_seek(op,target).ok_or(Error::Invalid)
+    }
+
+    /// Called only by the bounded background retirement worker after the
+    /// immediate nonblocking close could not acquire the registry. No work
+    /// or platform callback executes while this mutex is held.
+    pub fn retire_after_drain(&self,version:i32,handle:i64)->Result<(),Error>{
+        if version!=VERSION||handle<=0{return Err(Error::Invalid);}
+        let mut state=self.0.lock().map_err(|_|Error::Busy)?;
+        if handle>state.next{return Err(Error::Missing);}
+        state.sessions.remove(&handle);
+        // Already removed exact monotonic handle is also safely retired.
+        Ok(())
+    }
+
     pub fn close(&self, version: i32, handle: i64) -> Result<(), Error> {
         if version != VERSION || handle <= 0 {
             return Err(Error::Invalid);
@@ -98,6 +116,19 @@ impl SessionChannel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_retire_is_exact_and_never_retires_replacement(){
+        let channel=SessionChannel::default();
+        let old=channel.open(VERSION).unwrap();
+        channel.close(VERSION,old).unwrap();
+        let current=channel.open(VERSION).unwrap();
+        assert_eq!(channel.retire_after_drain(VERSION,old),Ok(()));
+        assert!(channel.command(VERSION,current,4,1,0).is_ok());
+        assert_eq!(channel.retire_after_drain(VERSION,i64::MAX),Err(Error::Missing));
+        assert_eq!(channel.retire_after_drain(VERSION,current),Ok(()));
+        assert_eq!(channel.command(VERSION,current,4,1,0),Err(Error::Missing));
+    }
 
     #[test]
     fn capacity_and_stale_handles_never_alias() {

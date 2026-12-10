@@ -66,3 +66,28 @@ mod tests {
         }
     }
 }
+
+/// Versioned scalar shadow wire. Flags are explicitly validated per opcode;
+/// floats are exact IEEE-754 bits, never integer-cast approximate values.
+pub fn wire_decision(version:i32,op:i32,a:i32,b:i32,flags:i32)->Option<i32>{
+    if version!=1{return None;}
+    let flag=|bit:i32|flags&bit!=0;
+    let decision=match op {
+        1 if flags&!1==0=>quality(a,b,flag(1)),
+        2 if a==0&&b==0&&flags&!1==0=>audio(flag(1)),
+        3 if flags&!3==0=>speed(f32::from_bits(a as u32),f32::from_bits(b as u32),flag(1),flag(2)),
+        4 if a==0&&b==0&&flags&!15==0=>decoder(flag(1),flag(2),flag(4),flag(8)),
+        _=>return None,
+    };
+    Some(match decision{Decision::Apply=>1,Decision::NoChange=>2,Decision::Stale=>3,Decision::Invalid=>4})
+}
+
+#[cfg(test)]
+#[test]
+fn scalar_wire_rejects_unknown_version_flags_and_keeps_ieee_bits(){
+    assert_eq!(wire_decision(2,1,0,0,0),None);
+    assert_eq!(wire_decision(1,4,0,0,16),None);
+    assert_eq!(wire_decision(1,2,1,0,1),None);
+    assert_eq!(wire_decision(1,3,1.0f32.to_bits() as i32,f32::NAN.to_bits() as i32,0),Some(4));
+    assert_eq!(wire_decision(1,3,1.0f32.to_bits() as i32,1.0f32.to_bits() as i32,0),Some(2));
+}

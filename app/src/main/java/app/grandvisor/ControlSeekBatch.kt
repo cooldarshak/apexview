@@ -18,12 +18,21 @@ internal class ControlSeekBatch {
     companion object { const val WINDOW_MS = 80L }
     var targetMs: Long? = null
         private set
+    private var observer:((Int,Long,Long,Long,Int)->Unit)?=null
+    fun setObserver(value:((Int,Long,Long,Long,Int)->Unit)?) {
+        check(value==null||targetMs==null)
+        observer=value
+    }
+    private fun observe(op:Int,arg:Long,returned:Long?,effect:Int) {
+        observer?.let{runCatching{it(op,arg,returned?:-1L,targetMs?:-1L,effect)}}
+    }
     /** True only for the first request; later requests replace it without extending the timer. */
     fun offer(target: Long): Boolean {
         val start = targetMs == null
         targetMs = target.coerceAtLeast(0L)
+        observe(1,target,null,if(start)1 else 2)
         return start
     }
-    fun take(): Long? = targetMs.also { targetMs = null }
-    fun clear() { targetMs = null }
+    fun take(): Long? = targetMs.also { targetMs = null;observe(2,0L,it,3) }
+    fun clear() { targetMs = null;observe(3,0L,null,4) }
 }

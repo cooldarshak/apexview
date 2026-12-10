@@ -22,6 +22,13 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
         previous?.close()
     }
 
+    @Synchronized fun observeSeek(op:Int,arg:Long,returned:Long,pending:Long,effect:Int):Boolean {
+        val owner=shadow?:return false
+        val ok=owner.observeSeek(op,arg,returned,pending,effect)
+        if(!ok)shadow=null
+        return ok
+    }
+
     private fun observe(op:Int,argument:Long,effect:Int) {
         val owner=shadow?:return
         if(!owner.observe(op,argument,installed,epoch,pending?.epoch,effect))shadow=null

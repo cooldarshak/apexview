@@ -2127,3 +2127,28 @@ pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeClose(
         i32::from(a2_session_channel().close(version, handle).is_ok())
     })).unwrap_or(0)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeControlDecision(
+    _env:JNIEnv<'_>,_class:JClass<'_>,version:jint,op:jint,a:jint,b:jint,flags:jint,
+)->jint{
+    catch_unwind(AssertUnwindSafe(||crate::control_policy::wire_decision(version,op,a,b,flags).unwrap_or(0))).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeRetireAfterDrain(
+    _env:JNIEnv<'_>,_class:JClass<'_>,version:jint,handle:jlong,
+)->jint{
+    catch_unwind(AssertUnwindSafe(||i32::from(a2_session_channel().retire_after_drain(version,handle).is_ok()))).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeSeekCommand(
+    env:JNIEnv<'_>,_class:JClass<'_>,version:jint,handle:jlong,op:jint,target:jlong,out:JLongArray<'_>,
+)->jint{
+    catch_unwind(AssertUnwindSafe(||{
+        if out.is_null()||env.get_array_length(&out).ok()!=Some(3){return 0;}
+        let Ok(snapshot)=a2_session_channel().seek_command(version,handle,op,target)else{return 0;};
+        i32::from(env.set_long_array_region(&out,0,&snapshot).is_ok())
+    })).unwrap_or(0)
+}

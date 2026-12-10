@@ -9,6 +9,7 @@ internal class NativeSelectionShadowObserver private constructor(
     private val report:(String)->Unit,
 ) {
     private val words=LongArray(NativeSessionShadow.SNAPSHOT_WORDS)
+    private val seekWords=LongArray(3)
     private var installedOwner:Any?=null
     private var installedId=0L
     private var ownerSerial=0L
@@ -45,6 +46,16 @@ internal class NativeSelectionShadowObserver private constructor(
         }
     }
 
+    fun observeSeek(op:Int,arg:Long,returned:Long,pending:Long,effect:Int):Boolean{
+        if(closed)return false
+        val ok=try{NativeSessionShadow.nativeSeekCommand(NativeSessionShadow.VERSION,handle,op,arg,seekWords)==1&&
+            seekWords[0]==effect.toLong()&&seekWords[1]==returned&&seekWords[2]==pending}
+            catch(_:Exception){false}catch(_:LinkageError){false}
+        safeReport("A2_SEEK_SHADOW op=$op verdict=${if(ok)"MATCH" else "UNQUALIFIED"} scope=LATEST_TARGET_ONLY")
+        if(!ok)close()
+        return ok
+    }
+
     fun close() {
         if(closed)return
         closed=true
@@ -52,10 +63,29 @@ internal class NativeSelectionShadowObserver private constructor(
         val released=try { NativeSessionShadow.nativeClose(NativeSessionShadow.VERSION,handle)==1 }
         catch(_:Exception){false}
         catch(_:LinkageError){false}
-        safeReport("A2_SELECTION_SHADOW close=${if(released)"CONFIRMED" else "UNCONFIRMED"}")
+        if(released)safeReport("A2_SELECTION_SHADOW close=CONFIRMED")
+        else {
+            // A short contended native registry must not leak capacity or
+            // block a playback control on the main looper. Hold only this
+            // exact scalar handle until the background close completes.
+            try{
+                safeReport("A2_SELECTION_SHADOW close=DEFERRED")
+                retirements.execute {
+                    val done=try{NativeSessionShadow.nativeRetireAfterDrain(NativeSessionShadow.VERSION,handle)==1}
+                        catch(_:Exception){false}catch(_:LinkageError){false}
+                    safeReport("A2_SELECTION_SHADOW close=${if(done)"CONFIRMED" else "UNCONFIRMED"} reason=DEFERRED_DRAIN")
+                }
+            }catch(_:java.util.concurrent.RejectedExecutionException){
+                safeReport("A2_SELECTION_SHADOW close=UNCONFIRMED reason=RETIREMENT_CAPACITY")
+            }
+        }
     }
 
     companion object {
+        private val retirements=java.util.concurrent.ThreadPoolExecutor(1,1,30L,
+            java.util.concurrent.TimeUnit.SECONDS,java.util.concurrent.ArrayBlockingQueue(8),
+            {task->Thread(task,"A2ShadowRetire").apply{isDaemon=true}}).apply{allowCoreThreadTimeOut(true)}
+
         fun open(epoch:Long,installed:Any?,report:(String)->Unit):NativeSelectionShadowObserver? {
             val handle=try { NativeSessionShadow.nativeOpen(NativeSessionShadow.VERSION) }
             catch(_:Exception){0L}
