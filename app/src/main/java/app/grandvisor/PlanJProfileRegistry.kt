@@ -32,6 +32,7 @@ internal object PlanJProfileRegistry {
         val retainCircuit: Boolean = true,
         val retainMapEvents: Boolean = true,
         val motionAdmission: Boolean = false,
+        val nativeRetainedHudCandidate: Boolean = false,
     ) {
         val mapHosted get()=panel==PanelStrategy.MAP_ONLY || panel==PanelStrategy.SEPARATE || panel==PanelStrategy.COMBINED
         fun rawFor(role:String)=raw && if(role=="map")map==MapBackend.GLES else tower==TowerBackend.GLES
@@ -59,6 +60,8 @@ internal object PlanJProfileRegistry {
             if (panel in setOf(PanelStrategy.TOWER_ONLY,PanelStrategy.SEPARATE,PanelStrategy.COMBINED) && tower != TowerBackend.HWUI) add("TOWER_HOST_REQUIRES_HWUI")
             val hasGles = map == MapBackend.GLES || tower == TowerBackend.GLES
             if (motionAdmission && (!hasGles || raw || damage)) add("MOTION_ADMISSION_REQUIRES_GLES_WITHOUT_RAW_OR_DAMAGE")
+            if (nativeRetainedHudCandidate && map != MapBackend.GLES) add("RUST_HUD_REQUIRES_GLES_MAP")
+            if (nativeRetainedHudCandidate && (raw || atlas || instancing || damage || swappy)) add("RUST_HUD_REQUIRES_BASELINE_GLES2")
             if ((atlas || instancing || damage || swappy || adpf) && !hasGles) add("GL_FLAGS_REQUIRE_GLES")
             if (fullTowerRedraw && tower !in setOf(TowerBackend.COMPOSE,TowerBackend.HWUI)) add("FULL_TOWER_REDRAW_REQUIRES_COMPOSE_ROWS")
             if (fineTower && tower==TowerBackend.COMPOSE) add("FINE_SPRITE_TOWER_REQUIRES_SPRITE_BACKEND")
@@ -80,6 +83,7 @@ internal object PlanJProfileRegistry {
     private val atlasPlain = Vector(map=MapBackend.GLES,tower=TowerBackend.NATIVE,atlas=true,plainTower=true)
     private val atlasNative = atlasPlain.copy(instancing=true,plainTower=false)
     private val nativeHwui = independentGlesHwui.copy(map=MapBackend.NATIVE)
+    private val rustHud = glesHwui.copy(nativeRetainedHudCandidate=true)
 
     val mobile = listOf(
         Entry("J-MOB-00","Current / Original / Standard","legacy",Kind.LEGACY),
@@ -91,6 +95,7 @@ internal object PlanJProfileRegistry {
         Entry("J-MOB-05","Compose + HWUI","compose-hwui",Kind.FIXED,composeHwui,"plan_pair_compose_hwui"),
         Entry("J-MOB-06","GLES + Atlas + Plain Native","atlas-plain-native",Kind.FIXED,atlasPlain,"plan_pair_atlas_plain"),
         Entry("J-MOB-07","Custom Configuration","custom",Kind.CUSTOM),
+        Entry("J-MOB-08","Rust retained GLES2 map candidate","rust-gles2-map",Kind.FIXED,rustHud),
     )
     val tv = listOf(
         Entry("J-TV-00","Current / Original / Standard","legacy",Kind.LEGACY),
@@ -100,9 +105,10 @@ internal object PlanJProfileRegistry {
         Entry("J-TV-04","Optimized Game Engine + HWUI","engine-hwui",Kind.FIXED,engineHwui,"plan_pair_engine_hwui"),
         Entry("J-TV-05","Native + HWUI","native-hwui",Kind.FIXED,nativeHwui,"plan_pair_native_hwui"),
         Entry("J-TV-07","Custom Configuration","custom",Kind.CUSTOM),
+        Entry("J-TV-08","Rust retained GLES2 map candidate","rust-gles2-map",Kind.FIXED,rustHud),
     )
-    // A2 intentionally changes one renderer feature at a time. Keep this
-    // experiment separate from the existing automatic named-profile inventory.
+    // A2 intentionally changes one renderer feature at a time. Keep these
+    // experiments separate from the existing automatic named-profile inventory.
     val atlasQualification:List<Pair<String,Vector>> = listOf(
         "a2-gles-reference" to glesHwui,
         "a2-gles-atlas-only" to glesHwui.copy(atlas=true),
@@ -115,7 +121,9 @@ internal object PlanJProfileRegistry {
     val rendererQualification = atlasQualification + listOf(
         "a2-hwui-no-row-offscreen" to glesHwui.copy(rowOffscreen=false),
         "a2-gles-tower-whole-row" to towerGles,
-        "a2-gles-tower-fine-regions" to towerGles.copy(fineTower=true)
+        "a2-gles-tower-fine-regions" to towerGles.copy(fineTower=true),
+        "a3-gles2-marker-reference" to glesHwui,
+        "a3-rust-retained-marker-layer" to rustHud
     )
     /** Finite representative dependency/feature coverage, not an infinite Custom Cartesian product. */
     val representativeCustom:List<Pair<String,Vector>> = listOf(

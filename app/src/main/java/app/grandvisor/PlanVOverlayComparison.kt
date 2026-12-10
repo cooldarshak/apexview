@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
-internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2), ROW_OFFSCREEN(0,3), FINE_TOWER(4,5);
+internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2), ROW_OFFSCREEN(0,3), FINE_TOWER(4,5), RUST_RETAINED_HUD(6,7);
     val needsTower get()=this==ROW_OFFSCREEN||this==FINE_TOWER
 }
 internal data class PlanVOverlayConfig(val enduranceFeeds:Int?=null,val detailed:Boolean=false,
@@ -231,7 +231,8 @@ internal object PlanVOverlayComparison {
         fun gl(role:String,fine:Boolean):Boolean {
             val receipt=roles.singleOrNull{it.startsWith("$role GLES:swap_observed ")}?:return false
             return receipt.contains(" atlas=${vector.atlas} instancing=${vector.instancing} ")&&
-                receipt.contains(" fineSprites=$fine ")&&receipt.endsWith("texture_acquired=true")
+                receipt.contains(" fineSprites=$fine ")&&
+                receipt.contains(" nativeHud=${vector.nativeRetainedHudCandidate} ")&&receipt.endsWith("texture_acquired=true")
         }
         if(!gl("map",false))return false
         return when(arm){
@@ -244,6 +245,13 @@ internal object PlanVOverlayComparison {
                 exact || arm!=3 && !needsTower && roles.none{it.startsWith("tower ")}
             }
             4,5->gl("tower",vector.fineTower)
+            6,7->{
+                val tower=roles.singleOrNull{it.startsWith("tower HWUI:embedded_hwui_frame_commit ")}?:return false
+                val composition=if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)
+                    "shared_window_layers" else "embedded_panel"
+                tower.contains(" composition=$composition ")&&
+                    tower.contains(" rowOffscreen=${vector.rowOffscreen} fineTower=OFF")
+            }
             else->true
         }
     }
@@ -272,7 +280,17 @@ internal object PlanVOverlayComparison {
                 facts.optInt("instancedFrames",-1)==(if(vector.instancing)frames else 0) &&
                 facts.optInt("fineFrames",-1)==(if(fine)frames else 0)
         }
-        return role("map",true,false)&&role("tower",vector.tower==PlanJProfileRegistry.TowerBackend.GLES,vector.fineTower)
+        fun hudRole(name:String,hasFrames:Boolean,rustEnabled:Boolean):Boolean {
+            val facts=evidence.optJSONObject(name)?:return false
+            if(!facts.has("overflow")||facts.optBoolean("overflow")||
+                !facts.has("ownerChanged")||facts.optBoolean("ownerChanged")||facts.optInt("staleFrames",-1)!=0)return false
+            val frames=facts.optInt("frames",-1)
+            if(if(hasFrames)frames<=0 else frames!=0)return false
+            return facts.optInt("nativeRustFrames",-1)==(if(rustEnabled)frames else 0)
+        }
+        return role("map",true,false)&&role("tower",vector.tower==PlanJProfileRegistry.TowerBackend.GLES,vector.fineTower)&&
+            hudRole("map",true,vector.nativeRetainedHudCandidate)&&hudRole("tower",
+                vector.tower==PlanJProfileRegistry.TowerBackend.GLES,false)
     }
     fun rendererEffects(rows:JSONArray,entries:List<Entry>,config:PlanVOverlayConfig,networkStable:Boolean,identityVerified:Boolean):JSONObject {
         val pair=checkNotNull(config.rendererPair)

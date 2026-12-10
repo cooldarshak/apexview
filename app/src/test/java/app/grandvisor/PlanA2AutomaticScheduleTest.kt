@@ -8,9 +8,9 @@ import org.junit.Test
 class PlanA2AutomaticScheduleTest {
     @Test fun firstPassContainsEveryFactorBeforeExtraCountsAndUniquePairs() {
         val pairs=PlanA2AutomaticSchedule.pairs(4,123L)
-        assertEquals(PlanA2AutomaticSchedule.Factor.entries.toSet(),
-            pairs.take(PlanA2AutomaticSchedule.Factor.entries.size).map{it.factor}.toSet())
-        assertTrue(pairs.take(PlanA2AutomaticSchedule.Factor.entries.size).all{it.count==4})
+        val a2Factors=PlanA2AutomaticSchedule.Factor.entries.filterNot{it.a3Only}
+        assertEquals(a2Factors.toSet(),pairs.take(a2Factors.size).map{it.factor}.toSet())
+        assertTrue(pairs.take(a2Factors.size).all{it.count==4})
         assertEquals(pairs.size,pairs.map{it.id}.distinct().size)
         assertEquals(pairs,PlanA2AutomaticSchedule.pairs(4,123L))
         for(pair in pairs){
@@ -23,14 +23,25 @@ class PlanA2AutomaticScheduleTest {
                 pairs.filter{it.factor==factor}.map{it.count}.toSet())
         }
         val one=PlanA2AutomaticSchedule.pairs(1,123L)
-        assertEquals(pairs.map{it.factor}.toSet(),one.map{it.factor}.toSet())
+        assertEquals(a2Factors.toSet(),one.map{it.factor}.toSet())
         assertEquals(one.size,one.map{it.id}.distinct().size)
-        assertTrue(one.take(PlanA2AutomaticSchedule.Factor.entries.size).filter{it.factor.multiOnly}.all{it.count==4})
+        assertTrue(one.take(a2Factors.size).filter{it.factor.multiOnly}.all{it.count==4})
         assertEquals(1,PlanA2AutomaticSchedule.preferred(3))
         assertEquals(4,PlanA2AutomaticSchedule.preferred(8))
         assertTrue(PlanA2AutomaticSchedule.excluded.containsKey("SLINT"))
         assertEquals(1_800_000L,PlanA2AutomaticSchedule.TOTAL_MS)
         assertTrue(PlanA2AutomaticSchedule.RESTORE_RESERVE_MS>=60_000L)
+    }
+
+    @Test fun focusedA3ScreenIncludesOnlyCurrentlyRunnableCandidates(){
+        val pairs=PlanA2AutomaticSchedule.focusedA3Pairs(4,12L)
+        assertEquals(listOf(PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,
+            PlanA2AutomaticSchedule.Factor.METADATA_INDEX,PlanA2AutomaticSchedule.Factor.NATIVE_LANE,
+            PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD),pairs.map{it.factor})
+        assertTrue(pairs.all{it.count==4&&it.arms().toSet()==setOf(false,true)})
+        assertEquals(A2RendererPair.RUST_RETAINED_HUD,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD.rendererPair)
+        assertFalse(PlanA2AutomaticSchedule.pairs(4,123L).any{it.factor.a3Only})
+        assertEquals(pairs,PlanA2AutomaticSchedule.focusedA3Pairs(4,12L))
     }
 
     @Test fun shortWindowObservationStillRequiresRendering() {

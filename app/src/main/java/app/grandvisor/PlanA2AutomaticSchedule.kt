@@ -11,16 +11,18 @@ internal object PlanA2AutomaticSchedule {
     enum class Factor {
         SELECTION_SHADOW, SELECTION_CANDIDATE, SCHEDULER_SHADOW,
         METADATA_INDEX, NATIVE_LANE, DESCRIPTOR_ONLY, MAP_POSE,
-        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER;
+        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER, A3_RUST_RETAINED_HUD;
         val multiOnly get()=this in setOf(SCHEDULER_SHADOW,METADATA_INDEX,NATIVE_LANE,DESCRIPTOR_ONLY)
         val rendererPair get()=when(this){
             ATLAS->A2RendererPair.ATLAS
             INSTANCING->A2RendererPair.INSTANCING
             ROW_OFFSCREEN->A2RendererPair.ROW_OFFSCREEN
             FINE_TOWER->A2RendererPair.FINE_TOWER
+            A3_RUST_RETAINED_HUD->A2RendererPair.RUST_RETAINED_HUD
             else->null
         }
         val overlayOnly get()=this==OBSERVER_DETAIL||rendererPair!=null
+        val a3Only get()=this==A3_RUST_RETAINED_HUD
     }
     data class Pairing(val factor:Factor,val count:Int,val comparisonFirst:Boolean){
         val id get()="${factor.name}_${count}"
@@ -32,11 +34,11 @@ internal object PlanA2AutomaticSchedule {
     fun pairs(preferred:Int,seed:Long):List<Pairing>{
         require(preferred in PlanRScenarioSchedule.counts)
         val rng=java.util.Random(seed)
-        val primary=Factor.entries.map{factor->
+        val primary=Factor.entries.filterNot{it.a3Only}.map{factor->
             Pairing(factor,if(factor.multiOnly&&preferred==1)4 else preferred,rng.nextBoolean())
         }
         return primary + PlanRScenarioSchedule.counts.filter{it!=preferred}.flatMap{count->
-            Factor.entries.filter{!it.overlayOnly&&(!it.multiOnly||count>1)}.mapNotNull{factor->
+            Factor.entries.filter{!it.a3Only&&!it.overlayOnly&&(!it.multiOnly||count>1)}.mapNotNull{factor->
                 if(primary.any{it.factor==factor&&it.count==count})null else Pairing(factor,count,rng.nextBoolean())
             }
         }
@@ -44,6 +46,13 @@ internal object PlanA2AutomaticSchedule {
     fun preferred(available:Int):Int=when{
         available>=4->4
         else->1
+    }
+    fun focusedA3Pairs(count:Int,seed:Long):List<Pairing> {
+        require(count in PlanRScenarioSchedule.counts)
+        val rng=java.util.Random(seed)
+        return listOf(Factor.SELECTION_CANDIDATE,Factor.METADATA_INDEX,Factor.NATIVE_LANE,
+            Factor.A3_RUST_RETAINED_HUD).mapIndexed{index,factor->Pairing(factor,
+                if(factor==Factor.SELECTION_CANDIDATE&&count==1)4 else count,rng.nextBoolean())}
     }
     val excluded=mapOf(
         "SLINT" to "NO_ELIGIBLE_ANDROID_PRODUCTION_OWNER",
