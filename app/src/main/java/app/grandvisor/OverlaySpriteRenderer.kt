@@ -1079,6 +1079,11 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     }
 }
 
+/** A GLES surface may stay available after a native draw fallback. Such a
+ * surface must not qualify the requested native owner as active. */
+internal fun rustHudActivationMatches(requested:Boolean,flags:Int):Boolean =
+    !requested || flags and OverlayRendererProofWindows.RUST_HUD != 0
+
 @Composable
 internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false,
@@ -1156,7 +1161,12 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                         (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
                     if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
                     else if(flags and required!=required)scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED flags=$flags required=$required")
-                    else scene.activate(panel,if(vector.nativeRetainedHudCandidate)"RUST_GLES2_MARKER_LAYER" else "GLES",
+                    else if(!rustHudActivationMatches(vector.nativeRetainedHudCandidate,flags))
+                        scene.unavailable(panel,"RUST_HUD_FALLBACK")
+                    // PlanJScene owns the platform backend category (GLES).
+                    // The exact Rust owner is separately proved by the RUST_HUD
+                    // flag and per-swap receipt; it is not a new backend category.
+                    else scene.activate(panel,"GLES",
                         "swap_observed atlas=${flags and 1!=0} instancing=${flags and 2!=0} damage=${flags and 4!=0} swappy=${flags and 8!=0} adpf=${flags and 16!=0} motionAdmission=${vector.motionAdmission} fineSprites=${flags and 32!=0} nativeHud=${flags and OverlayRendererProofWindows.RUST_HUD!=0} texture_acquired=true")
                 }
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,

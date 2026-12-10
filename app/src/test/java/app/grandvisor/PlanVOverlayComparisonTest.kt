@@ -90,6 +90,18 @@ class PlanVOverlayComparisonTest {
             assertEquals("RENDERER_NOT_VERIFIED",result().getJSONObject(0).optString("status"))
         }
     }
+    @Test fun rustHudActivationRequiresActualNativeDrawAndGlesBackend() {
+        val rust = OverlayRendererProofWindows.RUST_HUD
+        assertTrue(rustHudActivationMatches(false, 0))
+        assertTrue(rustHudActivationMatches(true, rust))
+        assertFalse(rustHudActivationMatches(true, 0))
+        val map = "map GLES:swap_observed atlas=false instancing=false damage=false fineSprites=false nativeHud=true texture_acquired=true"
+        val tower = "tower HWUI:embedded_hwui_frame_commit composition=embedded_panel rowOffscreen=true fineTower=OFF"
+        val status = "ACTIVATED · $map, $tower"
+        assertTrue(PlanVOverlayComparison.rendererQualified(status, 7))
+        assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("nativeHud=true", "nativeHud=false"), 7))
+        assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("map GLES:", "map RUST_GLES2_MARKER_LAYER:"), 7))
+    }
     @Test fun retainedHudRendererProofRequiresRustOnEveryMapSwap(){
         val window=OverlayRendererProofWindows.Window(capacity=4)
         window.record(OverlayRendererProofWindows.Role.MAP,7,1,1,OverlayRendererProofWindows.RUST_HUD,timeNs=100)
