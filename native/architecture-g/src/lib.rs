@@ -35,6 +35,7 @@ pub mod replay_positions;
 pub mod audio_metadata;
 pub mod ts_mux;
 pub mod overlay_geometry;
+pub mod session_core;
 pub use annex_b::{convert_length_prefixed, convert_fixed_batch};
 use std::sync::atomic::{AtomicUsize, Ordering};
 static NEXT_ARENA_ID: AtomicUsize = AtomicUsize::new(1);

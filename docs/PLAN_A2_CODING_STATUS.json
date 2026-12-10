@@ -39,6 +39,10 @@
     "A2-08": {
       "coding": "PARTIAL",
       "scope": "async silent fresh candidate restoration for selection add/remove/batch/replace with exact owner, common timeline, cancellation and timeout before commit; other synchronous mode/seek/Cast/failure paths still require async transaction integration, no trial promotion"
+    },
+    "A2-16": {
+      "coding": "PARTIAL",
+      "scope": "pure constant-size Rust session_core selection reducer, shared vectors against actual Kotlin authoritative coordinator, generated stale/duplicate events; real shadow bridge, seek/audio/quality/cast effects and recorded route event parity still pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
