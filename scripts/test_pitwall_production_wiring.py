@@ -1273,7 +1273,9 @@ class ProductionWiringTests(unittest.TestCase):
         prefix="app/src/main/java/app/grandvisor/"
         state=contents(prefix+"AppState.kt")
         rolling=state.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
-        self.assertIn("if(!rollingReleaseStarted&&!replacedHost)",rolling)
+        rollback=rolling.split("fun restore(replacedHost: Boolean)",1)[1].split("fun restoreRollingAttempt(",1)[0]
+        self.assertIn("if((!rollingReleaseStarted&&!replacedHost) || ownsFiniteFallback())",rollback)
+        self.assertLess(rollback.index("retainRollingFallback()"),rollback.index("stopProtectedCompositionPresentation("))
         self.assertIn("restoreSources = ::restoreRollingAttempt",rolling)
         self.assertIn("rollingRollbackGeneration=compositionDiagnosticOwner.recoverAfterRollback",rolling)
         self.assertIn("resumeLocalSingleFallback(selectedTiles,audioMaster)",rolling)
