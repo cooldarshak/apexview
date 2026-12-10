@@ -1002,9 +1002,11 @@ class ProductionWiringTests(unittest.TestCase):
     def test_a2_source_install_rollback_is_platform_rebind_not_labels_only(self):
         feed=contents("app/src/main/java/app/grandvisor/FeedPlayer.kt")
         rollback=feed.split("private fun rollbackMediaSource(",1)[1].split("internal var installedArchiveAtlas",1)[0]
-        self.assertIn("player.setMediaSource(prior.composed,prior.positionMs)",rollback)
-        self.assertIn("player.prepare()",rollback)
-        self.assertIn("try{player.stop()}finally{player.clearMediaItems()}",rollback)
+        self.assertIn("Media3SourceRollback.restore(player,prior,boundary,failure",rollback)
+        platform=contents("app/src/main/java/app/grandvisor/Media3SourceRollback.kt")
+        self.assertIn("player.setMediaSource(prior.composed,prior.positionMs)",platform)
+        self.assertIn("player.prepare()",platform)
+        self.assertIn("try{player.stop()}finally{player.clearMediaItems()}",platform)
         self.assertIn("installedArchiveAtlas=null",rollback)
         archive=feed.split("internal fun startArchiveVodPlayback(",1)[1].split("private fun applyArchiveAudioTrack(",1)[0]
         self.assertIn("sourceBoundary.install { player.setMediaSource(mediaSource",archive)

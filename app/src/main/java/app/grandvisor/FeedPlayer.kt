@@ -320,26 +320,12 @@ class FeedPlayer(
         restoredArchiveOwner===session && archiveVodSession===session &&
             installedComposedSource!=null && installedArchiveAtlas===atlas &&
             sceneCodecCorrelation.atlasFence.installedDescriptor()===atlas
-    private data class PriorMediaSource(
-        val composed:androidx.media3.exoplayer.source.MediaSource?,
-        val item:MediaItem?,val positionMs:Long,val playWhenReady:Boolean,
-    )
-    private fun priorMediaSource()=PriorMediaSource(installedComposedSource,
+    private fun priorMediaSource()=Media3SourceRollback.Prior(installedComposedSource,
         player.currentMediaItem,player.currentPosition.coerceAtLeast(0L),player.playWhenReady)
 
-    private fun rollbackMediaSource(boundary:MediaSourceInstallBoundary,prior:PriorMediaSource,
+    private fun rollbackMediaSource(boundary:MediaSourceInstallBoundary,prior:Media3SourceRollback.Prior,
                                     failure:Throwable):Boolean {
-        val restored=boundary.rollback(failure,restore={
-            player.playWhenReady=false
-            if(prior.composed!=null)player.setMediaSource(prior.composed,prior.positionMs)
-            else if(prior.item!=null)player.setMediaItem(prior.item,prior.positionMs)
-            else player.clearMediaItems()
-            if(prior.composed!=null)player.prepare() else if(prior.item!=null)prepareOrdinarySource()
-            player.playWhenReady=prior.playWhenReady&&!remotePlaybackSuspended
-        },stopUncertain={
-            player.playWhenReady=false
-            try{player.stop()}finally{player.clearMediaItems()}
-        })
+        val restored=Media3SourceRollback.restore(player,prior,boundary,failure,remotePlaybackSuspended,::prepareOrdinarySource)
         installedComposedSource=prior.composed.takeIf{restored}
         if(!restored) {
             firstFrameRendered=false
