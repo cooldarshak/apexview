@@ -556,7 +556,10 @@ impl ShadowChannel {
         self.0.try_lock().ok().and_then(|mut registry|{
             let session=registry.sessions.get_mut(&handle)?;
             Some(if started{session.scheduler.close_confirmed(ticket as u64)}else{
-                session.retired_queued.remove(&(ticket as u64))||session.scheduler.cancel(ticket as u64)
+                session.retired_queued.remove(&(ticket as u64)) ||
+                    (session.scheduler.slots.iter().flatten().any(|work|
+                        work.ticket==ticket as u64 && work.state==State::Queued) &&
+                        session.scheduler.cancel(ticket as u64))
             })
         }).unwrap_or(false)
     }
@@ -603,6 +606,16 @@ mod shadow_tests {
         assert!(channel.admit_metadata(h,1,1,7,true,11,2048).is_none());
         assert!(channel.admit_metadata(h,1,3,9,true,11,2048).is_none());
         for ticket in [a,b,c,d]{assert!(channel.finish(h,ticket,true));}
+        assert!(channel.close(h));
+    }
+    #[test]
+    fn queued_cancel_cannot_confirm_a_running_producer() {
+        let channel=ShadowChannel::default();
+        let h=channel.open(1).unwrap();
+        let running=channel.admit(h,1,1,false,5,100,8).unwrap();
+        assert!(channel.start(h,running,6));
+        assert!(!channel.finish(h,running,false));
+        assert!(channel.finish(h,running,true));
         assert!(channel.close(h));
     }
     #[test]
