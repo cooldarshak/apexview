@@ -1239,6 +1239,32 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeRowOrder(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedTowerOrder(
+    mut env:JNIEnv<'_>,_class:JClass<'_>,slots:JIntArray<'_>,positions:JIntArray<'_>,count:jint,state:JIntArray<'_>,order:JIntArray<'_>,
+)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jint>{
+        let n=usize::try_from(count).ok()?;
+        if n>MAX_DRIVERS || (env.get_array_length(&slots).ok()? as usize)<n ||
+            (env.get_array_length(&positions).ok()? as usize)<n ||
+            env.get_array_length(&state).ok()? as usize!=hot_path::ROW_ORDER_STATE_WORDS ||
+            (env.get_array_length(&order).ok()? as usize)<n {return None;}
+        if env.is_same_object(&state,&order).ok()? || env.is_same_object(&state,&slots).ok()? ||
+            env.is_same_object(&state,&positions).ok()? || env.is_same_object(&order,&slots).ok()? ||
+            env.is_same_object(&order,&positions).ok()? {return None;}
+        let mut ids=[0i32;MAX_DRIVERS];let mut ranks=[0i32;MAX_DRIVERS];
+        let mut cache=[0i32;hot_path::ROW_ORDER_STATE_WORDS];let mut out=[0i32;MAX_DRIVERS];
+        env.get_int_array_region(&slots,0,&mut ids[..n]).ok()?;
+        env.get_int_array_region(&positions,0,&mut ranks[..n]).ok()?;
+        env.get_int_array_region(&state,0,&mut cache).ok()?;
+        let changed=hot_path::retained_row_order(&ids[..n],&ranks[..n],&mut cache,&mut out[..n])?;
+        env.set_int_array_region(&order,0,&out[..n]).ok()?;
+        if changed {env.set_int_array_region(&state,0,&cache).ok()?;}
+        Some(if changed {2} else {1})
+    }));
+    match result{Ok(Some(v))=>v,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeAvcAnnexB(
     env:JNIEnv<'_>,_class:JClass<'_>,input:JByteBuffer<'_>,offset:jint,len:jint,
     output:JByteArray<'_>,prefix_len:jint,

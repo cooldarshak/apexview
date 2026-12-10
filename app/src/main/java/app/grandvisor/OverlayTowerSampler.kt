@@ -12,6 +12,7 @@ internal class OverlayTowerSampler(
     private var timing: SessionTiming,
     private val probe: OverlayPerformanceProbe? = null,
     nativeRequested: Boolean = false,
+    private val nativeTowerOrderCandidate: Boolean = false,
 ) {
     private data class LapSnapshot(val source: DriverLaps, val index: Int, val row: Pair<String, CardState>)
     private val rowCache = HashMap<String, LapSnapshot>()
@@ -24,6 +25,7 @@ internal class OverlayTowerSampler(
     private val nativeLookup = if (nativeRequested) NativeTowerLookup(lapEntries.map { it.value },
         tyreEntries.map { it.value }, timing.weather) else null
     private val scratchRows = ArrayList<Pair<String, CardState>>(lapEntries.size)
+    private val scratchSlots = IntArray(lapEntries.size)
     private val scratchTyres = HashMap<String, Tyre?>(tyreEntries.size)
     private val scratchSpeeds = HashMap<String, Pair<Int?, Int?>>()
     private val orderedRows = ArrayList<Pair<String, CardState>>(lapEntries.size)
@@ -73,21 +75,40 @@ internal class OverlayTowerSampler(
                 val value = timedLaps.state(number,source,index,raw,timing.isRace)
                 (number to value).also { rowCache[number] = LapSnapshot(source, index, it) }
             }
+            scratchSlots[scratchRows.size] = slot
             scratchRows += row
         }
         // The permutation depends on source order (stable ties) and rank only.
         // Changes to sectors, laps and speeds can reuse it.
-        val orderChanged = priorCount != scratchRows.size || scratchRows.indices.any { i ->
-            priorNumbers[i] != scratchRows[i].first || priorPositions[i] != (scratchRows[i].second.position ?: 99)
+        // Candidate route delegates the entire rank/identity dirty decision and
+        // stable permutation to Rust in one batch. Kotlin's retained rank
+        // arrays and comparison execute only on fallback/reference paths.
+        val nativeOrder = nativeTowerOrderCandidate && nativeIndices &&
+            nativeLookup!!.retainedOrder(scratchRows, scratchSlots)
+        if (nativeTowerOrderCandidate) {
+            if (nativeOrder) {
+                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.TOWER_ORDER_APPLIED)
+                for (i in scratchRows.indices) permutation[i] = nativeLookup!!.orderedIndex(i)
+                // Any later fallback must rebuild its own reference cache.
+                priorNativeOrder = true
+                priorCount = -1
+            } else {
+                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.TOWER_ORDER_FALLBACK)
+            }
         }
-        if (orderChanged) {
-            priorCount = scratchRows.size
-            priorNativeOrder = nativeIndices && nativeLookup!!.order(scratchRows)
-            val fallback = if (priorNativeOrder) null else scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
-            for (i in scratchRows.indices) {
-                priorNumbers[i] = scratchRows[i].first
-                priorPositions[i] = scratchRows[i].second.position ?: 99
-                permutation[i] = fallback?.get(i) ?: nativeLookup!!.orderedIndex(i)
+        if (!nativeOrder) {
+            val orderChanged = priorCount != scratchRows.size || scratchRows.indices.any { i ->
+                priorNumbers[i] != scratchRows[i].first || priorPositions[i] != (scratchRows[i].second.position ?: 99)
+            }
+            if (orderChanged) {
+                priorCount = scratchRows.size
+                priorNativeOrder = nativeIndices && nativeLookup!!.order(scratchRows)
+                val fallback = if (priorNativeOrder) null else scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
+                for (i in scratchRows.indices) {
+                    priorNumbers[i] = scratchRows[i].first
+                    priorPositions[i] = scratchRows[i].second.position ?: 99
+                    permutation[i] = fallback?.get(i) ?: nativeLookup!!.orderedIndex(i)
+                }
             }
         }
         orderedRows.clear()
@@ -187,6 +208,8 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     private var indices = IntArray(baseOwners.size) { -1 }
     private val positions = IntArray(lapCount)
     private val order = IntArray(lapCount)
+    private val retainedOrderState = IntArray(193).also { it[0] = -1 }
+    private var retainedOrderFailed = false
     private var speedSource: Map<String, SpeedLog>? = null
     var speedEntries: List<Map.Entry<String, SpeedLog>> = emptyList()
         private set
@@ -265,6 +288,13 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
             return false
         }
         return true
+    }
+    fun retainedOrder(rows: List<Pair<String, CardState>>, slots: IntArray): Boolean {
+        if (failed || retainedOrderFailed || rows.size > 64) return false
+        for (i in rows.indices) positions[i] = rows[i].second.position ?: 99
+        val result = NativeHotPath.retainedTowerOrder(slots, positions, rows.size, retainedOrderState, order)
+        if (result == 0) retainedOrderFailed = true
+        return result != 0
     }
     fun orderedIndex(i: Int) = order[i]
     fun report(actualNative: Boolean) {

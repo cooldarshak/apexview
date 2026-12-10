@@ -645,6 +645,16 @@ public final class NativeHotPath {
                                                     long[] handles,long[] positionHandles,long now,long[] state,float[] xy,int[] active);
     private static native int nativeFloorIndices(long[][] times,int[] counts,long[] handles,long now,int[] indices);
     private static native int nativeRowOrder(int[] positions,int count,int[] order);
+    /** Returns 2 on recompute, 1 on exact retained reuse, 0 on fallback. */
+    public static int retainedTowerOrder(int[] slots,int[] positions,int count,int[] state,int[] order) {
+        if (!available() || slots == null || positions == null || state == null || order == null ||
+                count < 0 || count > 64 || slots.length < count || positions.length < count ||
+                state.length != 193 || order.length < count || state == order || state == slots ||
+                state == positions || order == slots || order == positions) return 0;
+        try { int result=nativeRetainedTowerOrder(slots,positions,count,state,order); return result==1||result==2 ? result : 0; }
+        catch (LinkageError | RuntimeException failed) { return 0; }
+    }
+    private static native int nativeRetainedTowerOrder(int[] slots,int[] positions,int count,int[] state,int[] order);
     private static native int nativeAdts(ByteBuffer input,int size,int rate,int channels,byte[] output);
     private static native int nativeScaleUs(long us,long timescale,long[] result);
     /** Only for an opt-in clear overlay EGL owner. 0=unsupported, -1=call failed, 1=success.

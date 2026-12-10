@@ -240,6 +240,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     // Session-scoped worker owns the immutable display snapshots. Keep heavy
     // sampling off main, and do not publish unchanged frames to Compose.
     val nativeRequested = app.settings.nativeRustStitching
+    val nativeTowerOrderCandidate = LocalPlanJScene.current?.vector?.nativeRetainedTowerCandidate == true
     // LiveTimingFeed publishes a NEW SessionTiming wrapper every two seconds.
     // A data revision is not a new viewer session. Keep the current rows and
     // LazyColumn mounted until the worker has a replacement from the same owner.
@@ -266,9 +267,9 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     }
     val currentTiming by rememberUpdatedState(timing)
     val sharedHudClock=LocalHudMediaClock.current
-    LaunchedEffect(app, sessionOwner, nativeRequested,sharedHudClock,app.settings.speedUnit,timing.isRace) {
+    LaunchedEffect(app, sessionOwner, nativeRequested,nativeTowerOrderCandidate,sharedHudClock,app.settings.speedUnit,timing.isRace) {
         val probe = OverlayPerformanceProbe("phone-tv-tower-sample")
-        var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested)
+        var sampler = OverlayTowerSampler(currentTiming, probe, nativeRequested, nativeTowerOrderCandidate)
         val tvText=TowerVisibleTextCache(showPitInLast=currentTiming.isRace)
         val unit=app.settings.speedUnit
         var previousRaw:TowerSample?=null
@@ -286,7 +287,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
                 android.os.Trace.beginSection("PitwallTowerSampleBuild")
                 try {
                     val refreshed = !sampler.updateSource(source)
-                    if (refreshed) sampler = OverlayTowerSampler(source, probe, nativeRequested)
+                    if (refreshed) sampler = OverlayTowerSampler(source, probe, nativeRequested, nativeTowerOrderCandidate)
                     val raw=sampler.sample(now, speeds)
                     if(raw===previousRaw && source.drivers===previousDrivers) checkNotNull(previousPrepared) else {
                         tvText.beginFrame()

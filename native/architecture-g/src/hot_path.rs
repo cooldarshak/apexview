@@ -193,6 +193,33 @@ pub fn row_order(positions: &[i32], out: &mut [i32]) -> Option<()> {
     Some(())
 }
 
+/// Exact retained classification order. `state` is a private per-sampler
+/// synchronous buffer, not a process-global registry. Stable source slots
+/// distinguish equal ranks and removed/reinserted rows without hashes.
+pub const ROW_ORDER_STATE_WORDS: usize = 1 + 3 * MAX_DRIVERS;
+pub fn retained_row_order(slots: &[i32], positions: &[i32], state: &mut [i32], out: &mut [i32]) -> Option<bool> {
+    let n = slots.len();
+    if n > MAX_DRIVERS || positions.len() != n || out.len() != n || state.len() != ROW_ORDER_STATE_WORDS { return None; }
+    for i in 0..n {
+        if slots[i] < 0 || slots[i] as usize >= MAX_DRIVERS || slots[..i].contains(&slots[i]) { return None; }
+    }
+    let unchanged = state[0] == n as i32 && (0..n).all(|i| state[1+i] == slots[i] && state[1+MAX_DRIVERS+i] == positions[i]);
+    if unchanged {
+        for i in 0..n {
+            let v=state[1+2*MAX_DRIVERS+i];
+            if v < 0 || v as usize >= n || out[..i].contains(&v) { return None; }
+            out[i]=v;
+        }
+        return Some(false);
+    }
+    row_order(positions, out)?;
+    state[0]=n as i32;
+    state[1..1+n].copy_from_slice(slots);
+    state[1+MAX_DRIVERS..1+MAX_DRIVERS+n].copy_from_slice(positions);
+    state[1+2*MAX_DRIVERS..1+2*MAX_DRIVERS+n].copy_from_slice(out);
+    Some(true)
+}
+
 /// Monotone cubic interpolation through measured Cast endpoints. Never
 /// extrapolate or overshoot the two surrounding samples.
 pub fn interpolate_motion(points:&[f32],steps:f32)->Option<(f32,f32)>{
@@ -322,6 +349,27 @@ pub fn scale_us(us: i64, timescale: i64) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retained_tower_order_uses_exact_stable_ids_and_ties_across_seek() {
+        let mut state=[0;super::ROW_ORDER_STATE_WORDS]; state[0]=-1;
+        let mut out=[0;4];
+        assert_eq!(super::retained_row_order(&[4,1,7,2], &[2,1,1,99], &mut state, &mut out),Some(true));
+        assert_eq!(out,[1,2,0,3]);
+        assert_eq!(super::retained_row_order(&[4,1,7,2], &[2,1,1,99], &mut state, &mut out),Some(false));
+        assert_eq!(out,[1,2,0,3]);
+        // Removing a row and seeking backward to an earlier order invalidates
+        // exact identities; equal ranks remain in timing source order.
+        assert_eq!(super::retained_row_order(&[7,4,2], &[1,2,99], &mut state, &mut out[..3]),Some(true));
+        assert_eq!(&out[..3],&[0,1,2]);
+        assert_eq!(super::retained_row_order(&[4,1,7,2], &[1,1,2,99], &mut state, &mut out),Some(true));
+        assert_eq!(out,[0,1,2,3]);
+        let saved=state;
+        assert_eq!(super::retained_row_order(&[4,4], &[1,2], &mut state, &mut out[..2]),None);
+        assert_eq!(state,saved);
+        assert_eq!(super::retained_row_order(&[64], &[1], &mut state, &mut out[..1]),None);
+        assert_eq!(state,saved);
+    }
+
     use super::*;
     #[test]
     fn retirement_needs_chronological_progress_and_respects_assertions() {
