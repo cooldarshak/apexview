@@ -53,8 +53,8 @@
       "scope": "Exact source-window warm lifecycle and validated playlist/init consumption receipt; actual 2-feed and 3-to-4 selection preparation fixtures observe exact warm receipt and no repeat source metadata requests; local tests passed unskipped; paired physical warm/cold qualification pending"
     },
     "A2-12": {
-      "coding": "PARTIAL",
-      "scope": "exact ahead receipt promotion and mandatory role, bounded actual callable-exit vs cancelled Future receipt on archive failure, independent cleanup, no wait beyond original deadline; provider close and delayed 8-feed Android/physical proof pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Exact ahead group promotion and mandatory role, original deadline and bounded actual callable-exit vs cancelled Future receipt, no duplicate 8-source delayed warm group; actual 53 HLS tests passed unskipped including delayed 8-source case; physical recovery pending"
     },
     "A2-13": {
       "coding": "IMPLEMENTED",
@@ -66,11 +66,11 @@
     },
     "A2-15": {
       "coding": "PARTIAL",
-      "scope": "shared Kotlin/Rust live control pre-effect parity for audio/quality/speed/decoder and exact latest seek target shadow; actual Kotlin remains authority, mixed Cast/route effects and physical proof pending"
+      "scope": "Shared live Kotlin/Rust pre-effect audio/quality/speed/decoder/Cast prepare and exact latest seek; deduplicate exact pending programme intent, fence changed tile/route and preserve later user mute; native vectors passed, latest Android tests and physical continuity pending"
     },
     "A2-16": {
       "coding": "PARTIAL",
-      "scope": "Rust selection reducer, Kotlin shared/generated parity and opt-in actual selection, latest-seek and control pre-effect JNI observer; broader Cast route effects and actual recorded device event parity still pending"
+      "scope": "Native selection reducer plus actual selection/seek/control JNI shadow including pending audio and Cast prepare pre-effect; generated parity, actual Android recording/complete mixed route effects pending"
     },
     "A2-17": {
       "coding": "PARTIAL",

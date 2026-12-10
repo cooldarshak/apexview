@@ -16,3 +16,9 @@ decoder,true,false,false,false,APPLY
 decoder,true,true,true,false,APPLY
 decoder,true,true,false,true,APPLY
 decoder,false,true,false,false,APPLY
+audio,true,true,false,false,NO_CHANGE
+audio,false,true,false,false,STALE
+cast,true,false,false,false,NO_CHANGE
+cast,true,true,false,false,APPLY
+cast,false,false,true,false,NO_CHANGE
+cast,false,false,false,false,APPLY

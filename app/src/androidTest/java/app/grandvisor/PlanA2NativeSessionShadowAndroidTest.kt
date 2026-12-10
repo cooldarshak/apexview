@@ -33,7 +33,8 @@ class PlanA2NativeSessionShadowAndroidTest {
         }
         for(a in 0..3)for(b in 0..3)for(failed in listOf(false,true))
             check(1,a,b,if(failed)1 else 0,PlaybackControlEffectPolicy.quality(a,b,failed))
-        for(owned in listOf(false,true))check(2,0,0,if(owned)1 else 0,PlaybackControlEffectPolicy.audio(owned))
+        for(flags in 0..3)check(2,0,0,flags,PlaybackControlEffectPolicy.audio(flags and 1!=0,flags and 2!=0))
+        for(flags in 0..7)check(5,0,0,flags,PlaybackControlEffectPolicy.castPrepare(flags and 1!=0,flags and 2!=0,flags and 4!=0))
         for(a in listOf(1f,1.5f))for(b in listOf(1f,1.5f,0f,Float.NaN))
             for(flags in 0..3)check(3,a.toRawBits(),b.toRawBits(),flags,
                 PlaybackControlEffectPolicy.speed(a,b,flags and 1!=0,flags and 2!=0))

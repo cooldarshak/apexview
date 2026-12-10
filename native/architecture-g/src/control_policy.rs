@@ -15,12 +15,11 @@ pub fn quality(previous: i32, target: i32, failed: bool) -> Decision {
         Decision::Apply
     }
 }
-pub fn audio(still_owned: bool) -> Decision {
-    if still_owned {
-        Decision::Apply
-    } else {
-        Decision::Stale
-    }
+pub fn audio(still_owned: bool,exact_pending:bool) -> Decision {
+    if !still_owned {Decision::Stale} else if exact_pending {Decision::NoChange} else {Decision::Apply}
+}
+pub fn cast_prepare(active:bool,replace:bool,busy:bool)->Decision{
+    if active&&!replace||busy{Decision::NoChange}else{Decision::Apply}
 }
 pub fn speed(previous: f32, target: f32, remote: bool, strain_held: bool) -> Decision {
     if !target.is_finite() || target <= 0.0 {
@@ -50,7 +49,8 @@ mod tests {
             let b = |i: usize| v[i] == "true";
             let actual = match v[0] {
                 "quality" => quality(v[1].parse().unwrap(), v[2].parse().unwrap(), b(3)),
-                "audio" => audio(b(1)),
+                "audio" => audio(b(1),b(2)),
+                "cast" => cast_prepare(b(1),b(2),b(3)),
                 "speed" => speed(v[1].parse().unwrap(), v[2].parse().unwrap(), b(3), b(4)),
                 "decoder" => decoder(b(1), b(2), b(3), b(4)),
                 _ => panic!("unknown vector {line}"),
@@ -74,9 +74,10 @@ pub fn wire_decision(version:i32,op:i32,a:i32,b:i32,flags:i32)->Option<i32>{
     let flag=|bit:i32|flags&bit!=0;
     let decision=match op {
         1 if flags&!1==0=>quality(a,b,flag(1)),
-        2 if a==0&&b==0&&flags&!1==0=>audio(flag(1)),
+        2 if a==0&&b==0&&flags&!3==0=>audio(flag(1),flag(2)),
         3 if flags&!3==0=>speed(f32::from_bits(a as u32),f32::from_bits(b as u32),flag(1),flag(2)),
         4 if a==0&&b==0&&flags&!15==0=>decoder(flag(1),flag(2),flag(4),flag(8)),
+        5 if a==0&&b==0&&flags&!7==0=>cast_prepare(flag(1),flag(2),flag(4)),
         _=>return None,
     };
     Some(match decision{Decision::Apply=>1,Decision::NoChange=>2,Decision::Stale=>3,Decision::Invalid=>4})

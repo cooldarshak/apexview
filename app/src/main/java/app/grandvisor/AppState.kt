@@ -74,6 +74,7 @@ class AppState(
     private var api = F1TvApi(userAgent, chromeMajor)
     private val playbackWork = PlaybackWorkCoordinator()
     private var archiveAudioSelectionJob: Job? = null
+    private var pendingArchiveAudioIntent:PendingArchiveAudioIntent?=null
     private val timingWork = TimingWorkCoordinator()
     var singleDecoderDiagnostic by mutableStateOf<String?>(null)
         private set
@@ -1326,7 +1327,8 @@ class AppState(
         prepareFullSceneCast(castingActive)
     }
     private fun prepareFullSceneCast(replace: Boolean, qualityReplacement: Boolean = false) {
-        if ((castingActive && !replace) || castBusy) return
+        if(shadowControlDecision(5,flags=(if(castingActive)1 else 0) or (if(replace)2 else 0) or (if(castBusy)4 else 0),
+            decision=PlaybackControlEffectPolicy.castPrepare(castingActive,replace,castBusy))==PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
         if (castResources.hasRetiredMedia) {
             castStatus = "Wait for the current TV transition or stop and reconnect."
             message = castStatus
@@ -7047,6 +7049,7 @@ class AppState(
         }
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
+        pendingArchiveAudioIntent=null
         cancelQualityRestart()
         // Revoke the publisher BEFORE cancelling; a late catch/finally must never
         // expose a historical CANCELLED result after native playback resumes.
@@ -10368,10 +10371,15 @@ class AppState(
         // A retired tile-menu callback cannot mute every surviving feed or
         // cancel the current commentary preparation.
         val stillOwned=tile in tiles
-        if(shadowControlDecision(2,flags=if(stillOwned)1 else 0,
-                decision=PlaybackControlEffectPolicy.audio(stillOwned))==PlaybackControlEffectPolicy.Decision.STALE)return
+        val owner=singleDecoderScenePlayer
+        val exactPending=stillOwned&&owner!=null&&archiveAudioSelectionJob?.isActive==true&&(!byUser||!mutedAll)&&
+            pendingArchiveAudioIntent?.matches(owner,owner.archiveSceneSession,tile,tile.feed.sourceStream.profileLabel,byUser,
+                bakedCastSession,castRelay,nativeComposedCast)==true
+        if(shadowControlDecision(2,flags=(if(stillOwned)1 else 0) or (if(exactPending)2 else 0),
+                decision=PlaybackControlEffectPolicy.audio(stillOwned,exactPending))!=PlaybackControlEffectPolicy.Decision.APPLY)return
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
+        pendingArchiveAudioIntent=null
         if (byUser) mutedAll = false
         nativeComposedCast?.let { session ->
             tiles.forEach { it.audible = it === tile }
@@ -10465,25 +10473,34 @@ class AppState(
         val baked = bakedCastSession
         val relay = castRelay
         val nativeCast = nativeComposedCast
+        if(archiveAudioSelectionJob?.isActive==true&&pendingArchiveAudioIntent?.matches(owner,archive,tile,label,byUser,baked,relay,nativeCast)==true)return true
+        archiveAudioSelectionJob?.cancel()
+        val intent=PendingArchiveAudioIntent(owner,archive,tile,label,byUser,baked,relay,nativeCast)
         val notice = "Preparing selected commentary…"
         message = notice
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 archive.awaitProgramme(label)
                 ensureActive()
-                if (tile in tiles && singleDecoderScenePlayer === owner && owner.archiveSceneSession === archive &&
+                if (archiveAudioSelectionJob===coroutineContext[Job]&&pendingArchiveAudioIntent===intent&&
+                    tile in tiles && tile.feed.sourceStream.profileLabel==label && singleDecoderScenePlayer === owner && owner.archiveSceneSession === archive &&
                     !castPlaybackHandedOff && bakedCastSession === baked && castRelay === relay && nativeComposedCast === nativeCast) {
                     archiveAudioSelectionJob = null
+                    pendingArchiveAudioIntent=null
                     if (message == notice) message = null
-                    setAudio(tile, byUser)
+                    // The user tap already applied unmute. A later explicit
+                    // mute while validation was pending must remain in force.
+                    setAudio(tile, byUser=false)
                 }
             } finally {
                 if (archiveAudioSelectionJob === coroutineContext[Job]) {
                     archiveAudioSelectionJob = null
+                    pendingArchiveAudioIntent=null
                     if (message == notice) message = null
                 }
             }
         }
+        pendingArchiveAudioIntent=intent
         archiveAudioSelectionJob = job
         job.start()
         return true
