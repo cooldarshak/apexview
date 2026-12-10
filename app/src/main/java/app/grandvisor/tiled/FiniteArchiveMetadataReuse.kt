@@ -198,6 +198,11 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         indexObserver()?.lookup(2,key,null,false,speculative,entry!=null,playlists.keys,inits.keys)
         return entry
     }
+    // Validation completion is not another cache lookup. Access-order
+    // LinkedHashMap.get would silently refresh stale receipts or slow proof
+    // jobs and diverge from the independent Rust index's observed LRU.
+    private fun currentInitEntry(key:InitKey):InitEntry? =
+        inits.entries.firstOrNull { it.key==key }?.value
     @Synchronized private fun initializationHit(epoch:Long,key:InitKey,speculative:Boolean,
             networkScope:Any?,expectedReceipt:WarmReceipt?):InitHit?{
         val entry=initLookup(epoch,key,speculative)?:return null
@@ -210,7 +215,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             // caller validates the bytes from this exact cached entry.
             synchronized(this) {
                 if(!speculative && expectedReceipt!=null && entry.receipt===expectedReceipt &&
-                    epoch==generation && inits[key]===entry && entry.expires>nowMs() &&
+                    epoch==generation && currentInitEntry(key)===entry && entry.expires>nowMs() &&
                     !entry.receiptReported && networkScope!=null && networkScope==currentNetwork &&
                     entry.networkScope==networkScope) {
                     entry.receiptReported=true
@@ -231,7 +236,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         }
         val parsed=try { inspect(copy) } finally { copy.fill(0) }
         return synchronized(this) {
-            if(parsed==null || epoch!=generation || inits[key]!==entry || entry.expires<=nowMs())null
+            if(parsed==null || epoch!=generation || currentInitEntry(key)!==entry || entry.expires<=nowMs())null
             else {entry.directProof=parsed;parsed}
         }
     }

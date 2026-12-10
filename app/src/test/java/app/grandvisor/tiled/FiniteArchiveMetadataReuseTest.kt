@@ -75,6 +75,36 @@ class FiniteArchiveMetadataReuseTest{
         })
         assertEquals("4",scope.directInitProof(key,::inspect)?.digest)
     }
+    @Test fun delayedValidationDoesNotRefreshInitEvictionOrder() {
+        val cache=FiniteArchiveMetadataReuse{100L}
+        val scope=cache.scope("ua","token","entitlement")
+        val (warm,receipt)=scope.withWarmReceipt()
+        val keys=(0..8).map { FiniteArchiveMetadataReuse.InitKey("fixture",it.toLong(),1) }
+        keys.take(8).forEach { warm.rememberInit(it,byteArrayOf(1),1000,true,"wifi") }
+        val hit=scope.expectingReceipt(receipt).initializationHit(keys.first(),networkScope="wifi")!!
+        keys.subList(1,8).forEach { assertNotNull(scope.initialization(it)) }
+        hit.confirmValidated("wifi")
+        assertEquals(1,receipt.consumedInitializations())
+        scope.rememberInit(keys.last(),byteArrayOf(2),1000)
+        assertNull(scope.initialization(keys.first()))
+        assertNotNull(scope.initialization(keys[1]))
+    }
+
+    @Test fun delayedDirectProofDoesNotRefreshInitEvictionOrder() {
+        val cache=FiniteArchiveMetadataReuse{100L}
+        val scope=cache.scope("ua","token","entitlement")
+        val keys=(0..8).map { FiniteArchiveMetadataReuse.InitKey("fixture",it.toLong(),1) }
+        keys.take(8).forEach { scope.rememberInit(it,byteArrayOf(1),1000) }
+        val report=CmafBoxInspector.Report(null,emptyList(),emptyList(),emptyList(),emptyList(),false,emptyList())
+        assertNotNull(scope.directInitProof(keys.first()) {
+            keys.subList(1,8).forEach { assertNotNull(scope.initialization(it)) }
+            FiniteArchiveMetadataReuse.DirectInitProof(report,"proof")
+        })
+        scope.rememberInit(keys.last(),byteArrayOf(2),1000)
+        assertNull(scope.initialization(keys.first()))
+        assertNotNull(scope.initialization(keys[1]))
+    }
+
     @Test fun exactAuthenticationGenerationAndExpiry(){
         var now=1000L
         val cache=FiniteArchiveMetadataReuse{now}
