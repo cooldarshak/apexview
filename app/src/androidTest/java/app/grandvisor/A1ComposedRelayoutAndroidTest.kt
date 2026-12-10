@@ -62,7 +62,14 @@ class A1ComposedRelayoutAndroidTest {
                 incumbent=state.installOfflinePlanJArchiveProof(fixture.archive,
                     offlineHudTiming(sessionName="Race"),width,height,
                     directFixtureSources=fixture.directFixtureSources())
+                // The generic offline HUD fixture starts in CUSTOM with snap off.
+                // A free/unsaved layout can already give camera 0 the full width
+                // with the four onboards below it. Reproduce the real reported
+                // reserved timing-column layout through ordinary viewer controls.
+                state.chooseLayout(LayoutMode.FEATURED)
                 state.setOfflinePlanJArchiveScope(true,true)
+                state.chooseSnap(true)
+                state.layoutIfRequested(width,height)
                 survivor=state.tiles.first()
                 survivor.audible=true // the fixture has no audio stream
                 oldWidth=survivor.w
@@ -95,9 +102,22 @@ class A1ComposedRelayoutAndroidTest {
                 owner.hasRenderedFirstFrame && owner.player.isPlaying &&
                     owner.player.currentPosition>250 && state.observedActiveVideoDecoders==1
             }
+            var expectedWidth=0f
+            var expectedLeft=0f
+            var expectedTop=0f
+            var towerLeft=0f
             inst.runOnMainSync {
                 assertEquals(5,state.tiles.size)
+                assertTrue(state.towerOpen && state.mapMode == MapMode.TRACK)
+                assertTrue("Timing column must reserve real video space",state.towerColumnActive)
+                towerLeft=state.towerSpot.x
+                assertTrue("Tower must occupy a separate right column",towerLeft>0f && towerLeft<width)
+                expectedWidth=minOf(towerLeft,height*16f/9f)
+                expectedLeft=(towerLeft-expectedWidth)/2f
+                expectedTop=(height-expectedWidth*9f/16f)/2f
                 oldWidth=survivor.w
+                assertTrue("Five-feed precondition: onboards must reserve space beside broadcast (old=$oldWidth target=$expectedWidth)",
+                    oldWidth < expectedWidth-1f)
                 state.applyPickedFeedBatch(survivor.contentId,state.tiles.filter { it!==survivor },
                     emptyList(),false)
             }
@@ -110,7 +130,12 @@ class A1ComposedRelayoutAndroidTest {
                 assertTrue(state.towerOpen)
                 assertEquals(MapMode.TRACK,state.mapMode)
                 assertTrue(survivor.hasLayoutSlot)
-                assertTrue("Main video must expand without a tower toggle",survivor.w>oldWidth)
+                assertTrue("Main video must expand without a tower toggle (old=$oldWidth actual=${survivor.w} target=$expectedWidth)",
+                    survivor.w>oldWidth)
+                assertEquals("Tower reservation must remain fixed",towerLeft,state.towerSpot.x,1f)
+                assertEquals("Broadcast must fill the reserved video region",expectedWidth,survivor.w,1f)
+                assertEquals(expectedLeft,survivor.x,1f)
+                assertEquals(expectedTop,survivor.y,1f)
                 assertEquals(survivor.w*9f/16f,survivor.h,.1f)
                 assertEquals("camera-0",survivor.feed.sourceStream.profileLabel)
                 assertNotSame(incumbent,survivor.feed)

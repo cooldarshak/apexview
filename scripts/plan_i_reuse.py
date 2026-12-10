@@ -124,6 +124,8 @@ PLAN_J_ISOLATED_ONLY={
     "app/src/main/java/app/grandvisor/scene/ProtectedDecoderSceneView.kt",
     "app/src/androidTest/java/app/grandvisor/PlanJPlaybackMatrixAndroidTest.kt",
     "app/src/androidTest/java/app/grandvisor/A1ComposedRelayoutAndroidTest.kt",
+    # Device-only surface frame accounting, not any isolated host fixture input.
+    "app/src/androidTest/java/app/grandvisor/tiled/HevcComposedPlaybackInstrumentationTest.kt",
     "app/src/androidTest/java/app/grandvisor/R4RouteOwnershipSoakAndroidTest.kt",
     "scripts/test_emulator_shards.py",
     "scripts/test_build1001_runtime_contract.py",

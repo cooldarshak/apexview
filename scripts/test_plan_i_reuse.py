@@ -25,6 +25,18 @@ class PlanIReuseTests(unittest.TestCase):
             self.assertFalse(r.changed_ok(kind,["native/architecture-g/src/lib.rs"]))
         self.assertFalse(r.compatible("host","a"*40,"b"*40))
 
+    def test_device_gate_repair_reuses_only_independent_host_proofs(self):
+        paths = [
+            "app/src/androidTest/java/app/grandvisor/A1ComposedRelayoutAndroidTest.kt",
+            "app/src/androidTest/java/app/grandvisor/tiled/HevcComposedPlaybackInstrumentationTest.kt",
+            "scripts/plan_i_reuse.py", "scripts/test_plan_i_reuse.py",
+            "docs/PITWALL_PERFORMANCE_AUDIT_PLAN.md",
+        ]
+        for kind in ("native", "browser", "m66", "m75"):
+            self.assertTrue(r.changed_ok(kind, paths), kind)
+        for kind in ("apk", "host"):
+            self.assertFalse(r.changed_ok(kind, paths), kind)
+
     def test_exact_command_contract(self):
         for kind,job in r.JOBS.items():
             original=r.step_contract(WF,kind)

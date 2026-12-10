@@ -106,6 +106,17 @@ class HevcComposedPlaybackInstrumentationTest {
             val videoSize = AtomicReference<VideoSize?>(null)
             val playbackFailure = AtomicReference<String?>(null)
             val playbackEnded = CountDownLatch(1)
+            // This test proves every composed sample reaches one output surface,
+            // not real-time throughput. A two-core virtual software decoder can
+            // drop a late frame during scheduling pressure. Pace only the explicit
+            // eligible clear-emulator route; physical hardware still runs at 1x.
+            val hevcDecoders = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+                .filter { !it.isEncoder && it.supportedTypes.any { mime ->
+                    mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
+                } }
+            val emulatorPaced = hevcDecoders.none { it.isHardwareAccelerated } &&
+                hevcDecoders.any { ClearEmulatorCodecProof.permitted(it) }
+            val proofSpeed = if (emulatorPaced) 0.5f else 1f
 
             instrumentation.runOnMainSync {
                 playback = HevcComposedPlayback(
@@ -151,6 +162,7 @@ class HevcComposedPlaybackInstrumentationTest {
                 assertTrue("Composed output Surface is invalid", reader.surface.isValid)
                 playback!!.setVideoSurface(reader.surface)
                 outputSurfaceAssignments.incrementAndGet()
+                player.setPlaybackSpeed(proofSpeed)
                 playback!!.prepare(playWhenReady = true)
             }
 
@@ -178,7 +190,18 @@ class HevcComposedPlaybackInstrumentationTest {
             assertEquals("Media3 must initialize one video decoder", 1, decoderInitializations.get())
             assertEquals("The composed player must never have parallel video decoders", 1, maxActiveDecoders.get())
             assertEquals("The composed player must be assigned one output Surface", 1, outputSurfaceAssignments.get())
-            assertEquals("Every CMAF video sample should render", extractedSamples, renderedFrames.get())
+            val droppedFrames = AtomicInteger(0)
+            val decoderRenderedFrames = AtomicInteger(0)
+            instrumentation.runOnMainSync {
+                playback?.player?.videoDecoderCounters?.let { counters ->
+                    counters.ensureUpdated()
+                    droppedFrames.set(counters.droppedBufferCount)
+                    decoderRenderedFrames.set(counters.renderedOutputBufferCount)
+                }
+            }
+            assertEquals("Every CMAF video sample should render (speed=$proofSpeed decoderRendered=${decoderRenderedFrames.get()} dropped=${droppedFrames.get()})",
+                extractedSamples, renderedFrames.get())
+            assertEquals("No composed sample may be dropped", 0, droppedFrames.get())
 
             val actualSize = videoSize.get()
             assertNotNull("Media3 did not report the composed video dimensions", actualSize)
@@ -198,10 +221,6 @@ class HevcComposedPlaybackInstrumentationTest {
                 "Not enough surface timestamps to measure frame cadence",
                 timestamps.size == extractedSamples && averageFrameIntervalMs > 0.0
             )
-            val droppedFrames = AtomicInteger(0)
-            instrumentation.runOnMainSync {
-                droppedFrames.set(playback?.player?.videoDecoderCounters?.droppedBufferCount ?: 0)
-            }
             Log.i(
                 LOG_TAG,
                 (if(checkNotNull(codecInfo).isHardwareAccelerated) "MEDIA3_COMPOSED_CMAF_PASS" else "MEDIA3_COMPOSED_CMAF_EMULATOR_PASS") +
@@ -210,7 +229,7 @@ class HevcComposedPlaybackInstrumentationTest {
                     "maxActiveVideoDecoders=${maxActiveDecoders.get()} outputSurfaces=1 " +
                     "samples=$extractedSamples renderedFrames=${renderedFrames.get()} " +
                     "dimensions=${width}x$height averageFrameIntervalMs=$averageFrameIntervalMs " +
-                    "droppedFrames=${droppedFrames.get()} fragments=${mediaFragments.size}"
+                    "droppedFrames=${droppedFrames.get()} proofSpeed=$proofSpeed decoderRendered=${decoderRenderedFrames.get()} fragments=${mediaFragments.size}"
             )
         } finally {
             instrumentation.runOnMainSync { playback?.release() }
