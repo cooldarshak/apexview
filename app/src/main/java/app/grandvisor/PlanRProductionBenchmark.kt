@@ -1068,7 +1068,7 @@ internal object PlanRProductionBenchmark {
             .put("no native player, Slint, wgpu/Vulkan, HTTP transport, protected/live or Cast qualification"))
         if(a3)report.put("a3CrossCuttingGates",JSONArray()
             .put(JSONObject().put("gate","A3-38").put("status","PARTIAL").put("reason","Matched candidate owner receipt is recorded per arm; final responsibility manifest remains a source-review gate"))
-            .put(JSONObject().put("gate","A3-39").put("status","NOT_MET").put("reason","HUD still traverses Kotlin placements and fills a per-frame packet; texture-presence JNI is batched once per frame, but JNI byte/call/wait/copy cost is not profiled"))
+            .put(JSONObject().put("gate","A3-39").put("status","NOT_MET").put("reason","HUD still traverses Kotlin placements and fills a per-frame packet. Per-arm attempted HUD wrapper calls and payload bytes are counted; actual JNI dispatch, wait and complete allocation/copy cost remain unprofiled."))
             .put(JSONObject().put("gate","A3-40").put("status","NOT_MET").put("reason","Kotlin map placement/raster preparation remains; this screen verifies Rust marker-layer swaps, not zero duplicate reference work"))
             .put(JSONObject().put("gate","A3-41").put("status","PARTIAL").put("reason","Rust HUD texture counters exist; complete cross-owner native/Java/decoder/GPU allocation and retirement ledger is not included"))
             .put(JSONObject().put("gate","A3-42").put("status","PARTIAL").put("reason","No new graphics framework dependency is introduced here; packaged size and full transitive footprint are not measured by this screen"))
