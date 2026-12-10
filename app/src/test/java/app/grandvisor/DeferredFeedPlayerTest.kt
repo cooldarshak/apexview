@@ -47,6 +47,44 @@ class DeferredFeedPlayerTest {
         assertNull(feed.playerOrNull)
     }
 
+    @Test fun planJDescriptorEvidenceKeepsSourceAndGeometryButNoFabricatedPlayer() {
+        val feed=descriptor()
+        try {
+            val tile=Tile(7,123L,Channel("Onboard",42),feed).apply{
+                x=100f;y=20f;w=320f;h=180f
+                protectedCompositionHidden=true
+            }
+            val row=PlanJPlaybackEvidence.feedRow(3,tile,VideoQuality.P720,1280 to 720)
+            assertTrue(row.getBoolean("descriptorOnly"))
+            assertEquals(3,row.getInt("index"))
+            assertEquals(123L,row.getLong("contentId"))
+            assertEquals(42,row.getInt("channelId"))
+            assertEquals(System.identityHashCode(feed),row.getInt("feedOwner"))
+            assertEquals(VideoQuality.P720.name,row.getString("requested"))
+            assertEquals(1280,row.getInt("actualWidth"))
+            assertEquals(720,row.getInt("actualHeight"))
+            assertTrue(row.getBoolean("hidden"))
+            assertEquals(320.0,row.getJSONArray("geometry").getDouble(2),0.0)
+            assertEquals(0,row.getInt("activeDecoders"))
+            for(key in listOf("playerOwner","counterOwner","codedWidth","codedHeight","codedFps",
+                "codedBitrate","playing","state","bufferedDurationMs","rendered","skipped","dropped")) {
+                assertTrue("Missing null evidence for $key",row.has(key)&&row.isNull(key))
+            }
+            assertNull(feed.playerOrNull)
+            // The same row helper must also retain real Media3 owner/state
+            // evidence after demand, without confusing it with the descriptor.
+            feed.materializeDeferredSource(500L,false,false)
+            val player=requireNotNull(feed.playerOrNull)
+            val materialized=PlanJPlaybackEvidence.feedRow(3,tile,VideoQuality.P720,null)
+            assertFalse(materialized.getBoolean("descriptorOnly"))
+            assertEquals(System.identityHashCode(player),materialized.getInt("playerOwner"))
+            assertEquals(player.isPlaying,materialized.getBoolean("playing"))
+            assertEquals(player.playbackState,materialized.getInt("state"))
+            assertEquals(player.totalBufferedDuration,materialized.getLong("bufferedDurationMs"))
+            assertTrue(materialized.isNull("actualWidth"))
+        }finally{feed.release()}
+    }
+
     private fun assertUnmaterializedDiagnostics(feed: FeedPlayer, scope: String) {
         feed.refresh()
         assertNull(feed.wallClockMs())

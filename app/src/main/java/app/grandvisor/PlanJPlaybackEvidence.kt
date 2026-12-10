@@ -2,7 +2,6 @@ package app.grandvisor
 
 import android.os.SystemClock
 import android.os.Build
-import android.util.Log
 import android.view.View
 import org.json.JSONObject
 import org.json.JSONArray
@@ -42,42 +41,51 @@ internal object PlanJPlaybackEvidence {
             .put("physicalPresentation","UNKNOWN")
         val feeds=JSONArray()
         for((index,tile) in app.tiles.withIndex()){
-            val feed=tile.feed;val player=feed.player
-            val label=feed.sourceStream.profileLabel
-            val actual=app.actualSourceRendition(label)
-            val format=player.videoFormat
-            val counters=player.videoDecoderCounters
-            counters?.ensureUpdated()
-            feeds.put(JSONObject().put("index",index).put("contentId",tile.contentId)
-                .put("feedOwner",System.identityHashCode(feed))
-                .put("playerOwner",System.identityHashCode(player)).put("counterOwner",counters?.let{System.identityHashCode(it)}?:JSONObject.NULL)
-                .put("channelId",tile.channel.channelId)
-                .put("requested",app.settings.videoQualityForFeed(label).name)
-                .put("actualWidth",actual?.first?:JSONObject.NULL)
-                .put("actualHeight",actual?.second?:JSONObject.NULL)
-                .put("codedWidth",format?.width?:JSONObject.NULL)
-                .put("codedHeight",format?.height?:JSONObject.NULL)
-                .put("codedFps",format?.frameRate?.takeIf{it>0f}?.toDouble()?:JSONObject.NULL)
-                .put("codedBitrate",format?.bitrate?.takeIf{it>0}?:JSONObject.NULL)
-                .put("decoder",feed.activeVideoDecoderName?:JSONObject.NULL)
-                .put("activeDecoders",feed.activeVideoDecoderCount)
-                .put("softwareDrm",feed.usesSoftwareDrm)
-                .put("drmSecurityLevel",feed.planJDrmLevel?:JSONObject.NULL)
-                .put("drmKeysLoaded",feed.hasLoadedDrmKeys)
-                .put("decoderHardware",feed.activeVideoDecoderHardware)
-                .put("showingVideo",feed.showingVideo)
-                .put("playing",player.isPlaying).put("state",player.playbackState)
-                .put("bufferedDurationMs",player.totalBufferedDuration)
-                .put("firstFrame",feed.hasRenderedFirstFrame)
-                .put("rendered",counters?.renderedOutputBufferCount?:JSONObject.NULL)
-                .put("skipped",counters?.skippedOutputBufferCount?:JSONObject.NULL)
-                .put("dropped",counters?.droppedBufferCount?:JSONObject.NULL)
-                .put("hidden",tile.protectedCompositionHidden)
-                .put("coolingOff",tile.coolingOff).put("heldForSpeed",tile.heldForSpeed)
-                .put("heldForDecoder",tile.heldForDecoder).put("audible",tile.audible)
-                .put("geometry",JSONArray(listOf(tile.x,tile.y,tile.w,tile.h))))
+            val label=tile.feed.sourceStream.profileLabel
+            feeds.put(feedRow(index,tile,app.settings.videoQualityForFeed(label),app.actualSourceRendition(label)))
         }
         row.put("feeds",feeds)
         if(DiagnosticLogs.activePlanJWindowId==captureId)DiagnosticLogs.append(view.context,"PLAN_J_PLAYBACK $row")
+    }
+    /** A logical tile can still participate in a composed picture without owning
+     * a Media3 player. Keep that tile's source/geometry evidence; never
+     * materialize a decoder or synthesize zero counters to make a diagnostic. */
+    internal fun feedRow(index:Int,tile:Tile,requested:VideoQuality,actual:Pair<Int,Int>?):JSONObject {
+        val feed=tile.feed
+        val player=feed.playerOrNull
+        val format=player?.videoFormat
+        val counters=player?.videoDecoderCounters
+        counters?.ensureUpdated()
+        return JSONObject().put("index",index).put("contentId",tile.contentId)
+            .put("feedOwner",System.identityHashCode(feed))
+            .put("playerOwner",player?.let{System.identityHashCode(it)}?:JSONObject.NULL)
+            .put("counterOwner",counters?.let{System.identityHashCode(it)}?:JSONObject.NULL)
+            .put("descriptorOnly",feed.isDescriptorOnly)
+            .put("channelId",tile.channel.channelId?:JSONObject.NULL)
+            .put("requested",requested.name)
+            .put("actualWidth",actual?.first?:JSONObject.NULL)
+            .put("actualHeight",actual?.second?:JSONObject.NULL)
+            .put("codedWidth",format?.width?:JSONObject.NULL)
+            .put("codedHeight",format?.height?:JSONObject.NULL)
+            .put("codedFps",format?.frameRate?.takeIf{it>0f}?.toDouble()?:JSONObject.NULL)
+            .put("codedBitrate",format?.bitrate?.takeIf{it>0}?:JSONObject.NULL)
+            .put("decoder",feed.activeVideoDecoderName?:JSONObject.NULL)
+            // Callback-owned active decoder count remains valid for descriptors.
+            .put("activeDecoders",feed.activeVideoDecoderCount)
+            .put("softwareDrm",feed.usesSoftwareDrm)
+            .put("drmSecurityLevel",feed.planJDrmLevel?:JSONObject.NULL)
+            .put("drmKeysLoaded",feed.hasLoadedDrmKeys)
+            .put("decoderHardware",feed.activeVideoDecoderHardware)
+            .put("showingVideo",feed.showingVideo)
+            .put("playing",player?.isPlaying?:JSONObject.NULL).put("state",player?.playbackState?:JSONObject.NULL)
+            .put("bufferedDurationMs",player?.totalBufferedDuration?:JSONObject.NULL)
+            .put("firstFrame",feed.hasRenderedFirstFrame)
+            .put("rendered",counters?.renderedOutputBufferCount?:JSONObject.NULL)
+            .put("skipped",counters?.skippedOutputBufferCount?:JSONObject.NULL)
+            .put("dropped",counters?.droppedBufferCount?:JSONObject.NULL)
+            .put("hidden",tile.protectedCompositionHidden)
+            .put("coolingOff",tile.coolingOff).put("heldForSpeed",tile.heldForSpeed)
+            .put("heldForDecoder",tile.heldForDecoder).put("audible",tile.audible)
+            .put("geometry",JSONArray(listOf(tile.x,tile.y,tile.w,tile.h)))
     }
 }
