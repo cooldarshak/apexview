@@ -2475,6 +2475,10 @@ class AppState(
         if(needsDeferredModeRestore()) {
             // Repeated renderer callbacks must not start multiple cold players.
             if(deferredSceneFailureToken?.let(selectionTransitions::isPending)==true)return
+            if(selectionTransitions.pending!=null){
+                android.util.Log.i("PitwallPlayback","DEFERRED_SCENE_FAILURE_RESTORE_DEFERRED pendingSelection=true")
+                return
+            }
             val token=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),emptyList()))
             deferredSceneFailureToken=token
             val selected=tiles.toSet()
@@ -2677,7 +2681,8 @@ class AppState(
     }
 
     fun retrySingleDecoder() {
-        if (settings.decoderMode != DecoderMode.SINGLE || archiveCompositionStarting) return
+        if (settings.decoderMode != DecoderMode.SINGLE || archiveCompositionStarting ||
+            deferredSceneFailureToken?.let(selectionTransitions::isPending)==true) return
         val leader = leaderTile() ?: return
         playbackWork.cancelRetry()
         android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_VOD_RETRY requested=USER")
@@ -5242,6 +5247,14 @@ class AppState(
                     "ARCHIVE_ROLLBACK_PREVIOUS_SOURCE_DISPATCHED pictureProof=UNVERIFIED")
                 return
             }
+            if(needsDeferredModeRestore()) {
+                // The capture's synchronous rollback cannot wait for cold
+                // descriptor timelines. Transfer recovery to the owner-scoped
+                // asynchronous fallback, and do not race an automatic retry.
+                retryableFailure=false
+                failSingleDecoderScene(failure ?: "Composed playback restoration required.")
+                return
+            }
             if(nativeArchiveTiles.isNotEmpty() || retainingRollingForClear)
                 stopProtectedCompositionPresentation(keepSourceVideoDisabled=settings.decoderMode==DecoderMode.SINGLE,
                     restorePositionOverride=preparedHandoffPosition.takeIf { retainingRollingForClear })
@@ -5773,7 +5786,8 @@ class AppState(
                 // An unsupported rolling feed count must not first destroy
                 // a working finite host; the rolling admission reports it.
                 startRollingArchiveSingleDecoderComposition(contentId, attempt)
-            }else if (retryableFailure && compositionDiagnosticOwner.isOwner(startupRollbackGeneration?:diagnosticGeneration) &&
+            }else if (retryableFailure && deferredSceneFailureToken?.let(selectionTransitions::isPending)!=true &&
+                compositionDiagnosticOwner.isOwner(startupRollbackGeneration?:diagnosticGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
                 val recoveryGeneration=startupRollbackGeneration?:diagnosticGeneration
                 val originalIds=selected.map{it.id to it.feed}
