@@ -35,5 +35,5 @@ javac -d "$work/classes" "$work/NativeHotPath.java" "$work/NativeStitchingEngine
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--cfg reqwest_unstable"
 cargo +1.91.1 build --locked --lib --manifest-path "$work/Cargo.toml"
-kotlinc -cp "$work/classes" "$root/app/src/main/java/app/grandvisor/NativeMapPoseCandidate.kt" "$root/app/src/main/java/app/grandvisor/MapDotMotion.kt" "$root/experiments/plan-a2-map-pose/Probe.kt" -include-runtime -d "$work/probe.jar"
+kotlinc -cp "$work/classes" "$root/app/src/main/java/app/grandvisor/PlanA2ActivationEvidence.kt" "$root/app/src/main/java/app/grandvisor/NativeMapPoseCandidate.kt" "$root/app/src/main/java/app/grandvisor/MapDotMotion.kt" "$root/experiments/plan-a2-map-pose/Probe.kt" -include-runtime -d "$work/probe.jar"
 java -Djava.library.path="$CARGO_TARGET_DIR/debug" -cp "$work/classes:$work/probe.jar" app.grandvisor.ProbeKt

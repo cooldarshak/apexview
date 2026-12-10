@@ -2,7 +2,6 @@ package app.grandvisor
 
 import java.util.concurrent.atomic.AtomicLongArray
 import java.util.concurrent.atomic.AtomicReference
-import org.json.JSONObject
 
 /** Bounded observer for actual experimental effects, enabled only during an
  * automatic A2 arm. Process-scoped counts are not attribution to a particular
@@ -22,9 +21,5 @@ internal object PlanA2ActivationEvidence {
     private val active=AtomicReference<Session?>()
     fun begin():Session=Session(System.nanoTime()).also { check(active.compareAndSet(null,it)) }
     fun mark(event:Event) { active.get()?.counts?.incrementAndGet(event.ordinal) }
-    fun snapshot(session:Session):JSONObject=JSONObject()
-        .put("scope","PROCESS_EVENTS_NOT_OWNER_OR_SCANOUT_PROOF")
-        .put("startMonoNs",session.startMonoNs).put("sampleMonoNs",System.nanoTime())
-        .put("counts",JSONObject().also { json -> Event.entries.forEach { json.put(it.name,session.counts.get(it.ordinal)) } })
     fun end(session:Session) { active.compareAndSet(session,null) }
 }
