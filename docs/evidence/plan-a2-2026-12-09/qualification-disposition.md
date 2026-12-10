@@ -95,6 +95,6 @@ physical comparison success. The isolated package is not shipped.
 
 Remaining full checkpoint acceptance: A2-00 remaining manual read debt,
 A2-28/29 conditional graphics experiments, A2-35 physical campaign, A2-36
-physical release disposition. The source ledger now counts 32/37 installed
+physical release disposition. The source ledger now counts 32/37 implemented
 or explicitly completed code dispositions, without representing the remaining
 physical/A2-00 obligations as passed.
