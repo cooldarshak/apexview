@@ -13,8 +13,8 @@
       "scope": "exact green 1174 regression control frozen; historical 1166 explicitly distinct; physical pairing pending"
     },
     "A2-02": {
-      "coding": "PARTIAL",
-      "scope": "Balanced fail-closed A/A/AB model and actual same-APK observer/renderer pairs, raw exact monotonic/CPU window and terminal summary binding to independently reviewed video, physical witness manifest and observer noise review helper; latest Kotlin compile pending, real physical A/A variance/full candidate approval pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Actual balanced A/A observer and single-feature AB windows, normalized CPU and exact raw monotonic/summary/source/APK correlation to external video review; 68 targeted Android tests and instrumentation compilation, 632 Python tests pass; actual physical A/A variance/picture/noise and full candidate approval pending"
     },
     "A2-03": {
       "coding": "IMPLEMENTED",
@@ -30,7 +30,7 @@
     },
     "A2-06": {
       "coding": "IMPLEMENTED",
-      "scope": "Authorized offer/login/network generation and exact serialized request ownership, cached established sessions retained; reentrant cancellation and generation tests passed; physical timing qualification pending"
+      "scope": "Authorized offer/login/network generation and serialized request ownership, cached established sessions retained; reentrant offer/timing and generation tests passed; additional capture-ticket and retry/cast reentrant fence in current verification"
     },
     "A2-07": {
       "coding": "IMPLEMENTED",
@@ -78,7 +78,7 @@
     },
     "A2-18": {
       "coding": "PARTIAL",
-      "scope": "Actual bounded group and metadata callable lane shadow, exact opaque manifest/init kind and local authorized scope, duplicate producer/optional reserve mismatch and actual Kotlin cache consumption receipts; native group+metadata JNI and actual metadata Kotlin adapter host probes pass; actual network deadlines/close and cache ownership/promotion still conditional"
+      "scope": "Actual group and metadata callable lane shadow with opaque exact manifest/init scope, duplicate/optional reserve and actual Kotlin cache consumption receipts; 168 native tests+clippy, actual Kotlin/JNI host adapter and 68 Android targeted tests pass, 4 ABIs/91 exports; actual provider deadline/closure, native cache ownership and production migration conditional"
     },
     "A2-19": {
       "coding": "IMPLEMENTED",

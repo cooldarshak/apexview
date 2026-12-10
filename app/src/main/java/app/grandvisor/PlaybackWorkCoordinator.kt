@@ -18,12 +18,14 @@ internal class PlaybackWorkCoordinator(
     private val cleanupScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val seekClockNs: () -> Long = System::nanoTime,
 ) {
+    internal class CaptureTicket internal constructor()
     private class Capture(
         val source: CmafCaptureLifecycle,
         val previousCleanup: CompletableDeferred<Boolean>?,
         val afterDrain: () -> Unit,
     ) {
         val cleanup = CompletableDeferred<Boolean>()
+        val ticket=CaptureTicket()
         var job: Job? = null
     }
 
@@ -44,16 +46,21 @@ internal class PlaybackWorkCoordinator(
         private set
     val pendingSeek = ControlSeekBatch()
 
-    fun prepareCapture(source: CmafCaptureLifecycle, afterDrain: () -> Unit = {}) {
-        cancelCapture()
-        currentCapture = Capture(source, latestCleanup, afterDrain).also {
-            latestCleanup = it.cleanup
-        }
+    fun prepareCapture(source: CmafCaptureLifecycle, afterDrain: () -> Unit = {}):CaptureTicket {
+        val old=currentCapture
+        val owner=Capture(source,latestCleanup,afterDrain)
+        // A cancellation completion may synchronously start an even newer
+        // capture. Install the exact successor and its drain chain first.
+        currentCapture=owner
+        latestCleanup=owner.cleanup
+        old?.let(::retireCapture)
+        return owner.ticket
     }
+    fun ownsCapture(ticket:CaptureTicket)=currentCapture?.ticket===ticket
 
-    fun launchCapture(scope: CoroutineScope, onRetirementFailure: () -> Unit = {},
-                      work: suspend CoroutineScope.() -> Unit) {
-        val owner = checkNotNull(currentCapture)
+    fun launchCapture(scope: CoroutineScope,ticket:CaptureTicket,onRetirementFailure: () -> Unit = {},
+                      work: suspend CoroutineScope.() -> Unit):Boolean {
+        val owner=currentCapture?.takeIf{it.ticket===ticket}?:return false
         check(owner.job == null)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -67,7 +74,11 @@ internal class PlaybackWorkCoordinator(
         }
         owner.job = job
         job.invokeOnCompletion { drain(owner) }
-        job.start()
+        if(!job.start()){
+            if(currentCapture===owner)currentCapture=null
+            return false
+        }
+        return true
     }
 
     /** Append an already-revoked exact-owner retirement to the same drain
@@ -86,6 +97,9 @@ internal class PlaybackWorkCoordinator(
     fun cancelCapture() {
         val old = currentCapture ?: return
         currentCapture = null
+        retireCapture(old)
+    }
+    private fun retireCapture(old:Capture) {
         val job = old.job
         if (job == null) drain(old) else job.cancel()
     }
@@ -128,12 +142,17 @@ internal class PlaybackWorkCoordinator(
     }
 
     fun scheduleRetry(scope: CoroutineScope, delayMs: Long, retry: () -> Unit) {
-        cancelRetry()
-        retryJob = scope.launch {
+        val old=retryJob
+        val job=scope.launch(start=CoroutineStart.LAZY) {
             delay(delayMs)
-            retryJob = null
-            retry()
+            if(retryJob===coroutineContext[Job]){
+                retryJob=null
+                retry()
+            }
         }
+        retryJob=job
+        old?.cancel()
+        if(retryJob===job)job.start() else job.cancel()
     }
 
     fun cancelRetry() {
@@ -200,12 +219,17 @@ internal class PlaybackWorkCoordinator(
     }
 
     fun scheduleCastRestart(scope: CoroutineScope, restart: () -> Unit) {
-        cancelCastRestart()
-        castRestartJob = scope.launch {
+        val old=castRestartJob
+        val job=scope.launch(start=CoroutineStart.LAZY) {
             delay(1_000)
-            castRestartJob = null
-            restart()
+            if(castRestartJob===coroutineContext[Job]){
+                castRestartJob=null
+                restart()
+            }
         }
+        castRestartJob=job
+        old?.cancel()
+        if(castRestartJob===job)job.start() else job.cancel()
     }
 
     fun cancelCastRestart() {

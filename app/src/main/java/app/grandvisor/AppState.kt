@@ -5183,7 +5183,8 @@ class AppState(
                             finiteMetadataReuse = finiteArchiveMetadataReuse, actionTrace = actionTrace)
         val diagnosticGeneration = compositionDiagnosticOwner.begin()
         singleDecoderDiagnostic = null
-        playbackWork.prepareCapture(capture)
+        val captureTicket=playbackWork.prepareCapture(capture)
+        if(!playbackWork.ownsCapture(captureTicket))return
         compactTrialPreparationOwner = capture.takeIf { compactTrialBaseline != null }
         val startup = ArchiveCompositionStartup(stage = { stage, elapsed ->
             android.util.Log.i("GrandVisorSingleDecoder", "F1_STARTUP_STAGE path=CLEAR content=$contentId generation=$diagnosticGeneration stage=$stage elapsedMs=$elapsed")
@@ -5346,7 +5347,7 @@ class AppState(
         } else if (!retainingPreviousScene) resumeNativeFallback() else applyVideoBudget()
         archiveCompositionStarting = true
         diagnostic()
-        playbackWork.launchCapture(scope, onRetirementFailure = {
+        playbackWork.launchCapture(scope,captureTicket, onRetirementFailure = {
             if (compactTrialPreparationOwner === capture) compactTrialPreparationOwner = null
             archiveCompositionStarting = false
             singleDecoderFailure = "Previous composition resources could not be retired safely. Restart Pitwall before retrying single decoder."
@@ -5997,9 +5998,10 @@ class AppState(
         val evidence = "content=$contentId attempt=${attempt + 1} feeds=${feeds.size}"
         android.util.Log.i("GrandVisorSingleDecoder", "F1_COMPOSITION_START $evidence path=rolling maxSourceHeight=$maxHeight tclG09=${isTclG09()} " +
             "speed=$playbackSpeed requestedStartupLeadUs=${ArchiveBufferPolicy.protectedLeadUs(playbackSpeed)}")
-        playbackWork.prepareCapture(capture) {
+        val captureTicket=playbackWork.prepareCapture(capture) {
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
+        if(!playbackWork.ownsCapture(captureTicket))return
         val startup = ArchiveCompositionStartup(stage = { stage, elapsed ->
             android.util.Log.i("GrandVisorSingleDecoder", "F1_STARTUP_STAGE path=ROLLING content=$contentId generation=$diagnosticGeneration stage=$stage elapsedMs=$elapsed")
         })
@@ -6137,7 +6139,7 @@ class AppState(
             "ROLLING_PREFLIGHT_RENDERED_FALLBACK retained=true activeVideoDecoders=1")
         archiveCompositionStarting = true
         diagnostics()
-        playbackWork.launchCapture(scope, onRetirementFailure = {
+        playbackWork.launchCapture(scope,captureTicket, onRetirementFailure = {
             archiveCompositionStarting = false
             singleDecoderFailure = "Previous composition resources could not be retired safely. Restart Pitwall before retrying single decoder."
             message = singleDecoderFailure
@@ -6686,9 +6688,10 @@ class AppState(
             autoBandwidthBps = compositionBandwidthBudget(labels.mapNotNull { byLabel[it] }.map(::qualityFor)),
         )
         val group = "live-content-$contentId-${java.util.UUID.randomUUID()}"
-        playbackWork.prepareCapture(capture) {
+        val captureTicket=playbackWork.prepareCapture(capture) {
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
+        if(!playbackWork.ownsCapture(captureTicket))return
         val host = retainedHost?:selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
         val audioTile = retainedAudio?:selectedTiles.firstOrNull { it !== host && it.audible }
         if (audioTile != null && host.audible) setAudio(audioTile)
@@ -6715,7 +6718,7 @@ class AppState(
         if(ordinaryFallback!=null){singleDecoderFallbackTileId=ordinaryFallback.id;applyVideoBudget()}
         archiveCompositionStarting=true
 
-        playbackWork.launchCapture(scope, onRetirementFailure = {
+        playbackWork.launchCapture(scope,captureTicket, onRetirementFailure = {
             archiveCompositionStarting = false
             singleDecoderFailure = "Previous composition resources could not be retired safely. Restart Pitwall before retrying single decoder."
             message = singleDecoderFailure

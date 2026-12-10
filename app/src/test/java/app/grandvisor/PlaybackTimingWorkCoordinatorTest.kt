@@ -183,6 +183,31 @@ class PlaybackTimingWorkCoordinatorTest {
         withTimeout(1500) { replacement.await() }
     }
 
+    @Test fun reentrantCaptureRetirementCannotReplaceOrLaunchTheNewestOwner() = runBlocking {
+        val work=PlaybackWorkCoordinator(this)
+        val resets=mutableListOf<String>()
+        fun source(label:String)=object:app.grandvisor.tiled.CmafCaptureLifecycle {
+            override fun reset(){resets+=label}
+        }
+        val first=source("first");val second=source("second");val third=source("third")
+        val unconfined=kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined+kotlinx.coroutines.SupervisorJob())
+        val firstTicket=work.prepareCapture(first)
+        check(work.launchCapture(unconfined,firstTicket){awaitCancellation()})
+        var thirdTicket:PlaybackWorkCoordinator.CaptureTicket?=null
+        requireNotNull(work.captureJob).invokeOnCompletion{thirdTicket=work.prepareCapture(third)}
+        val secondTicket=work.prepareCapture(second)
+        val newest=requireNotNull(thirdTicket)
+        assertSame(third,work.capture)
+        assertFalse(work.ownsCapture(secondTicket))
+        assertFalse(work.launchCapture(this,secondTicket){error("stale work launched")})
+        val ran=CompletableDeferred<Unit>()
+        assertTrue(work.launchCapture(this,newest){ran.complete(Unit)})
+        withTimeout(1500){ran.await()}
+        assertEquals(listOf("first","second"),resets.take(2))
+        work.cancelCapture()
+        unconfined.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
     @Test fun failedRetirementBlocksReplacementButRunsIndependentCleanup() = runBlocking {
         val work = PlaybackWorkCoordinator(this)
         val extra = CompletableDeferred<Unit>()
@@ -195,8 +220,8 @@ class PlaybackTimingWorkCoordinatorTest {
             override fun reset() { nextReset.complete(Unit) }
         }
         work.prepareCapture(first) { extra.complete(Unit) }
-        work.prepareCapture(second)
-        work.launchCapture(this, onRetirementFailure = { blocked.complete(Unit) }) {
+        val ticket=work.prepareCapture(second)
+        work.launchCapture(this,ticket, onRetirementFailure = { blocked.complete(Unit) }) {
             error("replacement ran before verified retirement")
         }
         withTimeout(1500) { blocked.await(); extra.await(); nextReset.await() }
@@ -215,16 +240,16 @@ class PlaybackTimingWorkCoordinatorTest {
         val second = object : app.grandvisor.tiled.CmafCaptureLifecycle {
             override fun reset() = Unit
         }
-        work.prepareCapture(first)
-        work.launchCapture(this) {
+        val firstTicket=work.prepareCapture(first)
+        work.launchCapture(this,firstTicket) {
             firstStarted.complete(Unit)
             try { awaitCancellation() } finally {
                 withContext(NonCancellable) { allowDrain.await(); firstFinished.complete(Unit) }
             }
         }
         firstStarted.await()
-        work.prepareCapture(second)
-        work.launchCapture(this) { replacementStarted.complete(Unit) }
+        val secondTicket=work.prepareCapture(second)
+        work.launchCapture(this,secondTicket) { replacementStarted.complete(Unit) }
         yield()
         assertSame(second, work.capture)
         assertFalse(firstErased.isCompleted)
