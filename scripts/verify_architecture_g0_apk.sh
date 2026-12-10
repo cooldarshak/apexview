@@ -68,10 +68,12 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
     python3 scripts/verify_native_hot_path_symbols.py \
         app/src/main/java/app/grandvisor/tiled/NativeHotPath.java \
         "$report/$abi-symbols.txt" "$report/$abi-packaged-symbols.txt"
-    for symbol in nativeRetainedTowerOrder nativeOpen nativeCommand nativeClose nativeLaneOpen nativeLaneEvent nativeLaneRetire nativeSchedulerOpenMetadata nativeSchedulerAdmitMetadata nativeSchedulerEvent; do
+    for symbol in nativeOpen nativeCommand nativeClose nativeLaneOpen nativeLaneEvent nativeLaneRetire nativeSchedulerOpenMetadata nativeSchedulerAdmitMetadata nativeSchedulerEvent; do
         grep -Eq "[[:space:]]Java_app_grandvisor_NativeSessionShadow_$symbol$" "$report/$abi-symbols.txt"
         grep -Eq "[[:space:]]Java_app_grandvisor_NativeSessionShadow_$symbol$" "$report/$abi-packaged-symbols.txt"
     done
+    grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedTowerOrder$" "$report/$abi-symbols.txt"
+    grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedTowerOrder$" "$report/$abi-packaged-symbols.txt"
     address="$(awk '$3=="Java_app_grandvisor_tiled_ArchitectureG0Probe_nativeConvert"{print $1}' "$report/$abi-symbols.txt")"
     if [[ ! "$address" =~ ^[0-9a-fA-F]+$ ]]; then
         echo "G0 $abi: missing or ambiguous nativeConvert symbol" >&2
