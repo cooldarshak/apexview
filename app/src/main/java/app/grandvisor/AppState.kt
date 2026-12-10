@@ -142,6 +142,7 @@ class AppState(
         val enabled=value&&DiagnosticLogs.recording
         rustArchiveSchedulerShadowEnabled=enabled
         app.grandvisor.tiled.ArchiveSchedulerShadow.enabled=enabled
+        if(!enabled)finiteArchiveMetadataReuse.retireIndexObservation()
     }
 
     /** One independently selectable A2 observer, never a playback mode. */

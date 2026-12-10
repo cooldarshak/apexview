@@ -37,7 +37,12 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
     private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
-    private var indexShadow:MetadataIndexShadow?=null
+    @Volatile private var indexShadow:MetadataIndexShadow?=null
+    fun retireIndexObservation(){
+        // Normal/default path has no observer and never takes this lock.
+        if(indexShadow==null)return
+        synchronized(this){indexShadow?.close();indexShadow=null}
+    }
     // Attach only to a real empty cache; an existing live index would
     // otherwise produce a misleading comparison on enable.
     private fun indexObserver():MetadataIndexShadow? {
