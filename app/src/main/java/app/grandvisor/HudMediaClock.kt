@@ -10,6 +10,20 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import androidx.media3.common.Player
+
+/** Main-looper-only conflated demand. A paused renderer may still draw
+ * independent effects but must not repeatedly read the player clock. */
+internal class PausedHudSampleDemand {
+    private var pending=true
+    fun request(){pending=true}
+    fun consume():Boolean {
+        if(!pending)return false
+        pending=false
+        return true
+    }
+}
 
 /** One player sample per scheduled HUD tick. Epoch discontinuities publish
  * motion and metadata together even at an identical UTC; no second player
@@ -80,20 +94,43 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
         HudMediaClock(now,mutableLongStateOf(now),mutableLongStateOf(app.hudClockEpoch))
     }
     val probe=remember(owner){OverlayPerformanceProbe("shared-hud-media-clock")}
-    LaunchedEffect(owner,app.playing,app.playbackSpeed,app.mapOffsetMs,motionRequired,app.hudClockEpoch) {
+    val player=app.hudLocalClockPlayer
+    // Remote/uncertain clocks retain the existing bounded fallback. Only a
+    // paused local player with exact event callbacks can become event-driven.
+    val localPaused=!app.playing&&player!=null&&runCatching{!player.playWhenReady}.getOrDefault(false)&&
+        !app.castingActive&&!app.castPlaybackHandedOff
+    LaunchedEffect(owner,app.playing,app.playbackSpeed,app.mapOffsetMs,motionRequired,app.hudClockEpoch,
+        player,localPaused,timing.takeIf{localPaused}) {
         clock.setPlaybackPaused(!app.playing)
         clock.signalDemand()
         var previous=Long.MIN_VALUE
         var metaFrame=Long.MIN_VALUE
         var stationary=0
-        val sample: (Long) -> Long = { frame ->
+        var eventDriven=localPaused
+        val pausedDemand=PausedHudSampleDemand()
+        val wake=Channel<Unit>(Channel.CONFLATED)
+        val listener=if(localPaused)object:Player.Listener {
+            override fun onEvents(player:Player,events:Player.Events) {
+                if(events.contains(Player.EVENT_TIMELINE_CHANGED)||
+                    events.contains(Player.EVENT_POSITION_DISCONTINUITY)||
+                    events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)||
+                    events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)||
+                    events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
+                    pausedDemand.request()
+                    wake.trySend(Unit)
+                }
+            }
+        }else null
+        val sample: (Long) -> Long = sample@{ frame ->
+            if(eventDriven&&(app.hudLocalClockPlayer!==player||!pausedDemand.consume()))return@sample 0L
             val currentEpoch=app.hudClockEpoch
             val changedEpoch=currentEpoch!=clock.epoch.longValue
             // A tower/driver metadata consumer does not need an
             // animation-rate player read. Keep seek epoch checks bounded
             // and immediately re-arm at motion cadence when a map mounts.
-            if(hudMediaSampleDue(frame,previous,motionRequired,changedEpoch)){
-                val started=System.nanoTime()
+            if(eventDriven||hudMediaSampleDue(frame,previous,motionRequired,changedEpoch)){
+                val sampled=probe.wantsSample()
+                val started=if(sampled)System.nanoTime()else 0L
                 val now=app.mapTimeMs()?:0L
                 val old=clock.current
                 val changed=now!=old||changedEpoch
@@ -116,7 +153,7 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
                 if (metadataDue) metaFrame = frame
                 stationary=if(changed)0 else (stationary+1).coerceAtMost(4)
                 previous=frame
-                probe.record(System.nanoTime()-started,1,if(changed)1 else 0)
+                if(sampled)probe.record(System.nanoTime()-started,1,if(changed)1 else 0)
                 if(!motionRequired)32L
                 else if(stationary>=4)48L else overlayDrawRearmDelayMs(frame,System.nanoTime())
             }else if(!motionRequired) {
@@ -126,6 +163,13 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
         }
         clock.tick = sample
         try {
+            if(listener!=null&&runCatching{player?.addListener(listener)}.isFailure)eventDriven=false
+            if(eventDriven) {
+                while(true) {
+                    withFrameNanos{frame->sample(frame)}
+                    wake.receive()
+                }
+            }
             while (true) {
                 val rearm = withFrameNanos { frame ->
                     // A visible renderer fetches the clock immediately before building
@@ -136,6 +180,8 @@ internal fun rememberHudMediaClock(app:AppState, coordinated:Boolean=OverlayAtla
                 if (rearm > 0L) delay(rearm)
             }
         } finally {
+            if(listener!=null)runCatching{player?.removeListener(listener)}
+            wake.close()
             if (clock.tick === sample) {
                 clock.tick = null
                 clock.producerFrame = Long.MIN_VALUE

@@ -7858,6 +7858,8 @@ class AppState(
         return !feed.buffering && !composedArchiveFillingBuffer && feed.player.playbackState == Player.STATE_READY
     }
 
+    internal val hudLocalClockPlayer get()=leaderTile()?.feed?.playerOrNull
+
     fun mapTimeMs(): Long? {
         if(BuildConfig.DEBUG)offlineHudProofClock?.let { return if(offlinePlanJArchiveProof)it+castFramePositionMs else it }
         val tile=leaderTile() ?: return null

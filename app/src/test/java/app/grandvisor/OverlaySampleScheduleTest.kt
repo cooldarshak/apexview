@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OverlaySampleScheduleTest {
+    @Test fun pausedClockDemandOnlySamplesOncePerExplicitEvent() {
+        val demand=PausedHudSampleDemand()
+        assertTrue(demand.consume())
+        repeat(100){assertFalse(demand.consume())}
+        demand.request();demand.request()
+        assertTrue(demand.consume())
+        assertFalse(demand.consume())
+    }
+
     @Test fun avoidsRedrawingTextAtEveryDisplayRefresh() {
         assertTrue(isOverlaySampleDue(1_000, Long.MIN_VALUE))
         assertFalse(isOverlaySampleDue(1_008, 1_000))

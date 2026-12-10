@@ -88,6 +88,10 @@
       "coding": "IMPLEMENTED",
       "scope": "actual accepted mailbox submission gates dedup and media clock; deferrable leased pose pressure avoids fallback allocation; worker drain wakes with bounded fallback; structural epochs/revisions bypass; Android pixel cadence/CPU qualification pending"
     },
+    "A2-25": {
+      "coding": "PARTIAL",
+      "scope": "paused local exact leader clock event-demand sampling, conflated timeline/seek/ready wake, no repeated player read from independent motion; remote/uncertain fallback preserved; actual paused/seek/map/tower route proof pending"
+    },
     "A2-26": {
       "coding": "PARTIAL",
       "scope": "existing retained immutable rows/floor-index/region path plus no unchanged Input allocation, bounded weather/clock formatting cache and observer-only changed-row scan; full Android compile and independent row/fine-renderer physical comparison pending"
