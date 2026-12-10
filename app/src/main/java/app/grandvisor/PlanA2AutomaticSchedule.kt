@@ -11,7 +11,7 @@ internal object PlanA2AutomaticSchedule {
     enum class Factor {
         SELECTION_SHADOW, SELECTION_CANDIDATE, SCHEDULER_SHADOW,
         METADATA_INDEX, NATIVE_LANE, DESCRIPTOR_ONLY, MAP_POSE,
-        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER, A3_RUST_RETAINED_HUD;
+        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER, A3_RUST_RETAINED_HUD, A3_RUST_RETAINED_TOWER;
         val multiOnly get()=this in setOf(SCHEDULER_SHADOW,METADATA_INDEX,NATIVE_LANE,DESCRIPTOR_ONLY)
         val rendererPair get()=when(this){
             ATLAS->A2RendererPair.ATLAS
@@ -19,10 +19,11 @@ internal object PlanA2AutomaticSchedule {
             ROW_OFFSCREEN->A2RendererPair.ROW_OFFSCREEN
             FINE_TOWER->A2RendererPair.FINE_TOWER
             A3_RUST_RETAINED_HUD->A2RendererPair.RUST_RETAINED_HUD
+            A3_RUST_RETAINED_TOWER->A2RendererPair.RUST_RETAINED_TOWER
             else->null
         }
         val overlayOnly get()=this==OBSERVER_DETAIL||rendererPair!=null
-        val a3Only get()=this==A3_RUST_RETAINED_HUD
+        val a3Only get()=this==A3_RUST_RETAINED_HUD||this==A3_RUST_RETAINED_TOWER
     }
     data class Pairing(val factor:Factor,val count:Int,val comparisonFirst:Boolean){
         val id get()="${factor.name}_${count}"
@@ -51,7 +52,7 @@ internal object PlanA2AutomaticSchedule {
         require(count in PlanRScenarioSchedule.counts)
         val rng=java.util.Random(seed)
         return listOf(Factor.SELECTION_CANDIDATE,Factor.METADATA_INDEX,Factor.NATIVE_LANE,
-            Factor.A3_RUST_RETAINED_HUD).mapIndexed{index,factor->Pairing(factor,
+            Factor.A3_RUST_RETAINED_HUD,Factor.A3_RUST_RETAINED_TOWER).mapIndexed{index,factor->Pairing(factor,
                 if(factor==Factor.SELECTION_CANDIDATE&&count==1)4 else count,rng.nextBoolean())}
     }
     val excluded=mapOf(

@@ -37,9 +37,11 @@ class PlanA2AutomaticScheduleTest {
         val pairs=PlanA2AutomaticSchedule.focusedA3Pairs(4,12L)
         assertEquals(listOf(PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,
             PlanA2AutomaticSchedule.Factor.METADATA_INDEX,PlanA2AutomaticSchedule.Factor.NATIVE_LANE,
-            PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD),pairs.map{it.factor})
+            PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER),pairs.map{it.factor})
         assertTrue(pairs.all{it.count==4&&it.arms().toSet()==setOf(false,true)})
         assertEquals(A2RendererPair.RUST_RETAINED_HUD,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD.rendererPair)
+        assertEquals(A2RendererPair.RUST_RETAINED_TOWER,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER.rendererPair)
+        assertTrue(A2RendererPair.RUST_RETAINED_TOWER.needsTower)
         assertFalse(PlanA2AutomaticSchedule.pairs(4,123L).any{it.factor.a3Only})
         assertEquals(pairs,PlanA2AutomaticSchedule.focusedA3Pairs(4,12L))
     }
