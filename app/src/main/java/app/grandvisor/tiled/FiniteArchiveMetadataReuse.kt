@@ -8,7 +8,17 @@ import java.security.MessageDigest
 /** Short-lived, authorization-scoped finite replay metadata and bounded clear
  * fragment copies, owned by the current AppState playback lifetime. No disk,
  * keys, licenses or protected payloads. Every reuse still requires full proof. */
-internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os.SystemClock.elapsedRealtime()}){
+internal class FiniteArchiveMetadataReuse(
+    private val indexMode:()->IndexMode={
+        if(!MetadataIndexShadow.candidateEnabled&&!ArchiveSchedulerShadow.enabled)IndexMode.OFF
+        else if(!app.grandvisor.DiagnosticLogs.recording)IndexMode.OFF
+        else if(MetadataIndexShadow.candidateEnabled)IndexMode.CANDIDATE
+        else if(ArchiveSchedulerShadow.enabled)IndexMode.SHADOW else IndexMode.OFF
+    },
+    private val indexFactory:()->MetadataIndexShadow={MetadataIndexShadow()},
+    private val nowMs:()->Long={android.os.SystemClock.elapsedRealtime()}
+){
+    internal enum class IndexMode { OFF, SHADOW, CANDIDATE }
     data class PlaylistKey(val uri:String,val master:HlsMultivariantPlaylist?)
     data class InitKey(val uri:String,val offset:Long,val length:Long)
     data class FragmentKey(val uri:String,val offset:Long,val length:Long,
@@ -45,17 +55,18 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     }
     // Attach only to a real empty cache; an existing live index would
     // otherwise produce a misleading comparison on enable.
-    private fun indexObserver():MetadataIndexShadow? {
-        if(!ArchiveSchedulerShadow.enabled||!app.grandvisor.DiagnosticLogs.recording){
+    private fun indexObserver(mode:IndexMode=indexMode()):MetadataIndexShadow? {
+        if(mode==IndexMode.OFF){
             indexShadow?.close();indexShadow=null;return null
         }
-        if(indexShadow==null&&playlists.isEmpty()&&inits.isEmpty())indexShadow=MetadataIndexShadow()
+        if(indexShadow==null&&playlists.isEmpty()&&inits.isEmpty())indexShadow=indexFactory()
         return indexShadow
     }
     private enum class Lookup {
         PLAYLIST_HIT, PLAYLIST_MISS, INIT_HIT, INIT_MISS,
         FRAGMENT_HIT, FRAGMENT_MISS, FRAGMENT_PRESSURE_DENIED, STALE_SCOPE,
-        WARMED_PLAYLIST_STORED, WARMED_INIT_STORED, WARMED_PLAYLIST_USED, WARMED_INIT_USED, WARMED_PLAYLIST_DISCARDED, WARMED_INIT_DISCARDED
+        WARMED_PLAYLIST_STORED, WARMED_INIT_STORED, WARMED_PLAYLIST_USED, WARMED_INIT_USED, WARMED_PLAYLIST_DISCARDED, WARMED_INIT_DISCARDED,
+        INDEX_CANDIDATE_HIT, INDEX_CANDIDATE_MISS, INDEX_CANDIDATE_FALLBACK
     }
 
     private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
@@ -157,6 +168,28 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             owner.rememberFragment(epoch,key,bytes,ttl,budget,ticket)
         fun trimFragments()=owner.trimFragments(epoch)
     }
+    /** Native may choose hit/miss only for an exactly matched, already
+     * validated Kotlin entry. On any mismatch/unavailability the original
+     * Kotlin decision is used. This cannot authorize new bytes, alter TTL,
+     * consume a warm receipt twice, or revive an obsolete generation. */
+    private fun <T:Any> selectIndexed(kind:Int,key:Any,networkScope:Any?,required:Boolean,
+                                    speculative:Boolean,validated:T?,prunedAt:Long):T? {
+        val mode=indexMode()
+        val decision=indexObserver(mode)?.lookup(kind,key,networkScope,required,speculative,
+            validated!=null,playlists.keys,inits.keys,mode==IndexMode.CANDIDATE,prunedAt)
+        if(mode!=IndexMode.CANDIDATE)return validated
+        // The adapter already compares both answers; keep the safety
+        // boundary here too, where actual bytes/metadata are selected.
+        if(decision==null||decision!=(validated!=null)){
+            count(Lookup.INDEX_CANDIDATE_FALLBACK)
+            return validated
+        }
+        return if(decision){
+            count(Lookup.INDEX_CANDIDATE_HIT);validated
+        }else{
+            count(Lookup.INDEX_CANDIDATE_MISS);null
+        }
+    }
     private fun playlist(epoch:Long,key:PlaylistKey,speculative:Boolean):HlsPlaylist?=
         playlistHit(epoch,key,speculative,null,false,null)?.let { hit -> hit.raw?.fill(0); hit.value }
     @Synchronized private fun playlistHit(epoch:Long,key:PlaylistKey,speculative:Boolean,networkScope:Any?,requireNetworkScope:Boolean,
@@ -165,9 +198,10 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             count(Lookup.STALE_SCOPE)
             return null
         }
-        prune()
+        val prunedAt=prune()
         val candidate = playlists[key]
-        val entry = candidate?.takeIf { !requireNetworkScope || (networkScope != null && it.rawScope == networkScope) }
+        val validated = candidate?.takeIf { !requireNetworkScope || (networkScope != null && it.rawScope == networkScope) }
+        val entry=selectIndexed(1,key,networkScope,requireNetworkScope,speculative,validated,prunedAt)
         count(if (entry == null) Lookup.PLAYLIST_MISS else Lookup.PLAYLIST_HIT)
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_PLAYLIST_USED)
@@ -177,7 +211,6 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             entry.receiptReported = true
             expectedReceipt.consumedPlaylist()
         }
-        indexObserver()?.lookup(1,key,networkScope,requireNetworkScope,speculative,entry!=null,playlists.keys,inits.keys)
         return entry?.let { PlaylistHit(it.value,it.raw?.copyOf(),it.expires,it.rawScope) }
     }
     @Synchronized private fun initialization(epoch:Long,key:InitKey,speculative:Boolean):ByteArray?=
@@ -189,13 +222,12 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             count(Lookup.STALE_SCOPE)
             return null
         }
-        prune()
-        val entry = inits[key]
+        val prunedAt=prune()
+        val entry=selectIndexed(2,key,null,false,speculative,inits[key],prunedAt)
         count(if (entry == null) Lookup.INIT_MISS else Lookup.INIT_HIT)
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_INIT_USED)
         }
-        indexObserver()?.lookup(2,key,null,false,speculative,entry!=null,playlists.keys,inits.keys)
         return entry
     }
     // Validation completion is not another cache lookup. Access-order
@@ -283,7 +315,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         fragmentBytes+=bytes.size
         accountFragments()
     }
-    private fun prune(){
+    private fun prune():Long{
         val now=nowMs()
         val expired=fragments.entries.iterator()
         var changed=false
@@ -308,6 +340,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             }
         }
         indexObserver()?.prune(now,playlists.keys,inits.keys)
+        return now
     }
     @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?,expiresAtMs:Long?,receipt:WarmReceipt?): Boolean {
         val now=nowMs()
