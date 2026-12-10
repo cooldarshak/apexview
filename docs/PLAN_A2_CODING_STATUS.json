@@ -93,8 +93,8 @@
       "scope": "Existing zero-copy adoption retained; bounded fixed slots track actual unique backing ages and pressure-retired age, successful engine-to-arena fallback bytes/count, exact wipes and retired capacity; 167 native tests and clippy pass; Kotlin receipt test and physical role/lock/copy attribution pending before ownership changes"
     },
     "A2-22": {
-      "coding": "PARTIAL",
-      "scope": "Matched app schedstat role endpoints and gated observers plus host Perfetto exact unique process/UTID scheduler CPU by same role allowlist and separate SurfaceFlinger, missing evidence stays unknown; real trace/stack/simpleperf and physical role attribution pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Matched per-thread scheduled CPU+Perfetto process/UTID attribution and offline real NDK simpleperf CPU-clock leaf/inclusive samples with exact DSO build ID, distinct scheduler/sample/system scope, tests 6+4 and NDK loader pass; actual device trace/stack/observer noise and picture witness pending"
     },
     "A2-23": {
       "coding": "IMPLEMENTED",
@@ -105,8 +105,8 @@
       "scope": "actual accepted mailbox submission gates dedup and media clock; deferrable leased pose pressure avoids fallback allocation; worker drain wakes with bounded fallback; structural epochs/revisions bypass; Android pixel cadence/CPU qualification pending"
     },
     "A2-25": {
-      "coding": "PARTIAL",
-      "scope": "Paused exact local player event-demand sampling, shared immutable motion/metadata clock, no repeated clock read by independent motion; small paused seek always publishes metadata despite interval gating, hidden/no map motion demand preserved; latest regression execution pending; physical route qualification separate"
+      "coding": "IMPLEMENTED",
+      "scope": "Shared event-demand motion/metadata clock, paused small seek forces metadata, exact hidden/no-map demand; all six schedule and 13 sampler regression tests passed unskipped in 1840-test integrated host suite; physical device cadence pending"
     },
     "A2-26": {
       "coding": "PARTIAL",
@@ -129,8 +129,8 @@
       "scope": "Catalogue and timing generation ownership: detach old before synchronous cancellation, reentrant newer timing/speed start cannot be overwritten; existing compact indices audited, OvertakeLiveHistory already incremental dirty-row publication; further measured timing/telemetry work and overtake/caption attribution pending"
     },
     "A2-31": {
-      "coding": "PARTIAL",
-      "scope": "Retained relay/scene ownership audit, local/CAF retained geometry and event-driven RAF, exact mux/publication/disk-write phase timing (not double counted); real HLS phase and browser fixture rerun pending; physical TV/relay/resource proof separate"
+      "coding": "IMPLEMENTED",
+      "scope": "Retained route/relay ownership and CAF event-driven RAF + bounded fallback, separate actual nested mux/publication/disk clocks; 10 BakedCastHlsSession tests passed unskipped, real TS decode and Node receiver geometry/protocol/event tests pass; headless browser unavailable in cloud (timeout), physical receiver/TV and resource proof pending"
     },
     "A2-32": {
       "coding": "IMPLEMENTED",

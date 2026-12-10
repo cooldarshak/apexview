@@ -1,0 +1,17 @@
+{
+  "sourceCommit": "0eee6221",
+  "suite": ":app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileDebugAndroidTestJavaWithJavac :app:lintDebug",
+  "duration": "8m43s",
+  "classes": 358,
+  "tests": 1840,
+  "skipped": 0,
+  "failures": 0,
+  "errors": 0,
+  "actualFixtureFamilies": [
+    "HEVC source",
+    "HEVC tile",
+    "HEVC output parameter",
+    "baked AVC/AAC TS"
+  ],
+  "scope": "immutable source host unit/fixture, Android instrumentation compilation and lint; no physical APK execution"
+}
