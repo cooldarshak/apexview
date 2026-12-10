@@ -218,11 +218,11 @@ android {
             // documented mirror of Maven Central for these runtime-only test SDK jars.
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             it.systemProperty("robolectric.dependency.repo.id", "googleMavenCentralMirror")
-            // Robolectric 4.16.1 supports Android 16 / API 36 on JDK 21. Some
-            // tests inherit an older maximum SDK from Compose test libraries.
-            // Run the application test runtime on API 36 explicitly instead
-            // of downgrading the shipping targetSdk or skipping tests.
-            it.systemProperty("robolectric.enabledSdks", "36")
+            // Default is API 36 (robolectric.properties). Explicit API
+            // 33/34 device coverage must also execute: filtering to 36
+            // alone produces misleading zero-duration class placeholders
+            // rather than actually running those annotated tests.
+            it.systemProperty("robolectric.enabledSdks", "33,34,36")
         }
     }
 
