@@ -29,6 +29,27 @@ class ProgressiveReuseGateTest {
             progressiveReservationDisposition(false,0L,true))
     }
 
+    @Test fun completedResultRetiresEveryOwnerAndDoesNotRepeatThrowingDisposer() {
+        val init=byteArrayOf(1,2)
+        val sourceInit=byteArrayOf(3,4)
+        val sourceBuffer=byteArrayOf(5,6)
+        val failure=AssertionError("fixture forecast close")
+        var closeCalls=0
+        val result=ProgressiveNetworkCapture.Result(1,2,3,30 to 1,
+            NativeClearArchiveJob.Geometry(1920,1080,emptyList(),emptyList(),emptyList()),
+            app.grandvisor.PlanRProduction.Trial(1,app.grandvisor.PlanRProductionProfile.PROGRESSIVE_NATIVE),
+            0,0,init,null,AutoCloseable{closeCalls++;throw failure},
+            listOf(sourceInit),listOf(sourceBuffer))
+        assertTrue(result.matchesSources(listOf(sourceInit.copyOf()),listOf(listOf(sourceBuffer))))
+        assertSame(failure,assertThrows(AssertionError::class.java){result.close()})
+        assertArrayEquals(byteArrayOf(0,0),init)
+        assertArrayEquals(byteArrayOf(0,0),sourceInit)
+        assertArrayEquals(byteArrayOf(5,6),sourceBuffer) // fetch owner alone wipes this
+        assertFalse(result.matchesSources(listOf(sourceInit),listOf(listOf(sourceBuffer))))
+        result.close()
+        assertEquals(1,closeCalls)
+    }
+
     @Test fun coldOwnerChangesFailuresAndPeriodicRechecks() {
         val gate = ProgressiveReuseGate(2)
         val owner = Any()

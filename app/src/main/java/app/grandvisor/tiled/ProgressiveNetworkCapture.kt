@@ -227,13 +227,21 @@ internal class ProgressiveNetworkCapture(
                     ?: (output.media.size==1 && own.matches(output.media.single()))
             }==true
         override fun close(){
-            try{
-                initialization?.fill(0);initialization=null;media?.close();media=null
-                sourceInits.forEach{it.fill(0)}
-                sourceInits=emptyList()
-                // The fetch owner alone wipes source media; release only our references.
-                sourceBuffers=emptyList()
-            }finally{reservation?.close();reservation=null}
+            // Result owns a completed native output and private init copies,
+            // not an in-flight source producer. Detach every terminal owner
+            // before a disposer can throw, and retire all independently.
+            val outputInit=initialization;initialization=null
+            val outputMedia=media;media=null
+            val sourceInitOwners=sourceInits;sourceInits=emptyList()
+            // The fetch owner alone wipes source media; release only our references.
+            sourceBuffers=emptyList()
+            val forecast=reservation;reservation=null
+            val retirement=ArchiveRetirementSteps()
+            retirement.run { outputInit?.fill(0) }
+            retirement.run { outputMedia?.close() }
+            sourceInitOwners.forEach { bytes -> retirement.run { bytes.fill(0) } }
+            retirement.run { forecast?.close() }
+            retirement.finish()
         }
     }
     internal inner class Feed(private val index:Int):ProgressiveReadObserver {
