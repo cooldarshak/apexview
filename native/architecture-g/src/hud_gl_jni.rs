@@ -801,8 +801,8 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTrim(
     _class: JClass<'_>,
     id: jlong,
 ) -> jint {
-    catch_unwind(AssertUnwindSafe(|| {
-        owners().lock().ok()?.get_mut(&id)?.trim()
+    catch_unwind(AssertUnwindSafe(|| -> Option<bool> {
+        Some(owners().lock().ok()?.get_mut(&id)?.trim())
     }))
     .ok()
     .flatten()
