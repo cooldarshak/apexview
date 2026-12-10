@@ -100,6 +100,22 @@ class PlanA2AutomaticScheduleTest {
             row("OBSERVED","SELECTION_CANDIDATE_MATCH" to 1,"SELECTION_FALLBACK" to 1),factor,true))
     }
 
+    @Test fun towerRendererOnlyPermitsTowerOrderEventInItsCandidateArm() {
+        val factor=PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER
+        fun row(vararg events:Pair<String,Long>)=JSONObject().put("rendererVerified",true)
+            .put("nativeActivation",JSONObject().put("counts",JSONObject().also{json->
+                events.forEach{(name,value)->json.put(name,value)}
+            }))
+        assertEquals("RENDERER_WINDOW_VERIFIED",PlanA2AutomaticRunner.activation(
+            row("TOWER_ORDER_APPLIED" to 1),factor,true))
+        assertEquals("UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM",PlanA2AutomaticRunner.activation(
+            row("TOWER_ORDER_APPLIED" to 1),factor,false))
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(
+            row("TOWER_ORDER_APPLIED" to 1,"TOWER_ORDER_FALLBACK" to 1),factor,true))
+        assertEquals("UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM",PlanA2AutomaticRunner.activation(
+            row("TOWER_ORDER_APPLIED" to 1,"MAP_NATIVE_DRAW" to 1),factor,true))
+    }
+
     @Test fun nativeIndexMissAloneDoesNotQualifyWarmCacheReuse() {
         val factor=PlanA2AutomaticSchedule.Factor.METADATA_INDEX
         fun row(vararg counts:Pair<String,Long>)=JSONObject().put("nativeActivation",JSONObject().put("counts",

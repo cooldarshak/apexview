@@ -212,8 +212,14 @@ internal object PlanA2AutomaticRunner {
         // contamination, not a clean control. Zero counters alone do not
         // prove all native work retired; these are process event receipts.
         val expectNoNative = !candidate || factor.overlayOnly
-        if(expectNoNative && counts.keys().asSequence().any{counts.optLong(it)>0})
-            return "UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM"
+        // Tower order is a distinct native part of the tower candidate. It
+        // is allowed only in that candidate arm, and fallback invalidates the
+        // screen; unrelated events still mean cross-arm contamination.
+        val towerCandidate=candidate&&factor==PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER
+        if(towerCandidate&&counts.optLong("TOWER_ORDER_FALLBACK")>0)return "NATIVE_FALLBACK_OBSERVED"
+        if(expectNoNative && counts.keys().asSequence().any{key->
+                counts.optLong(key)>0 && !(towerCandidate&&key=="TOWER_ORDER_APPLIED")
+            })return "UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM"
         if(factor.rendererPair!=null)return if(row.optBoolean("rendererVerified"))"RENDERER_WINDOW_VERIFIED" else "UNVERIFIED_RENDERER"
         if(factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL)return if(row.has("overlayWork"))"OBSERVER_WINDOW_RECORDED" else "UNVERIFIED_OBSERVER"
         if(!candidate)return "CONTROL_REQUEST_ONLY"
