@@ -129,6 +129,24 @@ class FiniteArchiveMetadataReuseTest{
         assertNull(crossingScope.initialization(key))
     }
 
+    @Test fun metadataExpiryBoundTracksReplacementAndEarlierInsertion(){
+        var now=100L
+        val cache=FiniteArchiveMetadataReuse{now}
+        val scope=cache.scope("ua","token","entitlement")
+        val first=FiniteArchiveMetadataReuse.InitKey("fixture",0,1)
+        val second=first.copy(offset=1)
+        assertTrue(scope.rememberInitUntil(first,byteArrayOf(1),150))
+        assertTrue(scope.rememberInitUntil(first,byteArrayOf(2),250))
+        now=150
+        assertArrayEquals(byteArrayOf(2),scope.initialization(first))
+        assertTrue(scope.rememberInitUntil(second,byteArrayOf(3),175))
+        now=175
+        assertNull(scope.initialization(second))
+        assertArrayEquals(byteArrayOf(2),scope.initialization(first))
+        now=250
+        assertNull(scope.initialization(first))
+    }
+
     @Test fun exactAuthenticationGenerationAndExpiry(){
         var now=1000L
         val cache=FiniteArchiveMetadataReuse{now}

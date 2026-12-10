@@ -47,6 +47,10 @@ internal class FiniteArchiveMetadataReuse(
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
     private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
+    // A conservative lower bound: removal may leave an earlier stale value,
+    // causing one extra scan, but insertion must always lower it. This avoids
+    // walking both metadata maps on each lookup while no entry can expire.
+    private var nextMetadataExpiry=Long.MAX_VALUE
     @Volatile private var indexShadow:MetadataIndexShadow?=null
     fun retireIndexObservation(){
         // Normal/default path has no observer and never takes this lock.
@@ -125,6 +129,7 @@ internal class FiniteArchiveMetadataReuse(
             if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
             it.bytes.fill(0)
         };inits.clear()
+        nextMetadataExpiry=Long.MAX_VALUE
         clearFragmentsLocked()
     }
     @Synchronized fun clear(){clearLocked()}
@@ -352,22 +357,31 @@ internal class FiniteArchiveMetadataReuse(
         }
         if(changed)accountFragments()
         var metadataChanged=false
-        playlists.entries.removeAll {
-            val expired=it.value.expires<=now
-            if(expired)metadataChanged=true
-            if(expired) { it.value.raw?.fill(0); if(it.value.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
-            expired
-        }
-        val iterator=inits.entries.iterator()
-        while(iterator.hasNext()){
-            val entry=iterator.next()
-            if(entry.value.expires<=now){
-                metadataChanged=true
-                if(entry.value.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
-                entry.value.bytes.fill(0);iterator.remove()
+        if(now>=nextMetadataExpiry){
+            nextMetadataExpiry=Long.MAX_VALUE
+            val lists=playlists.entries.iterator()
+            while(lists.hasNext()){
+                val entry=lists.next().value
+                if(entry.expires<=now){
+                    metadataChanged=true
+                    entry.raw?.fill(0)
+                    if(entry.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED)
+                    lists.remove()
+                } else nextMetadataExpiry=minOf(nextMetadataExpiry,entry.expires)
+            }
+            val iterator=inits.entries.iterator()
+            while(iterator.hasNext()){
+                val entry=iterator.next().value
+                if(entry.expires<=now){
+                    metadataChanged=true
+                    if(entry.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
+                    entry.bytes.fill(0);iterator.remove()
+                } else nextMetadataExpiry=minOf(nextMetadataExpiry,entry.expires)
             }
         }
-        if(metadataChanged || indexMode()!=IndexMode.CANDIDATE)
+        // Create the observer while the cache is still empty, before the
+        // first insert. Candidate fast-path lookup otherwise never attaches.
+        if(metadataChanged || indexMode()!=IndexMode.CANDIDATE || indexShadow==null)
             indexObserver()?.prune(now,playlists.keys,inits.keys)
         return now
     }
@@ -393,6 +407,7 @@ internal class FiniteArchiveMetadataReuse(
         val safeRaw=raw?.takeIf { rawScope != null }?.takeIf { it.size in 1..512*1024 && playlists.values.sumOf { entry -> entry.raw?.size ?: 0 } + it.size <= 2*1024*1024 }?.copyOf()
         playlists.put(key,PlaylistEntry(value,expires,weight,safeRaw,rawScope,warmup,receipt.takeIf { warmup }))
             ?.let { it.raw?.fill(0); if(it.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
+        nextMetadataExpiry=minOf(nextMetadataExpiry,expires)
         while(playlists.size>24||playlists.values.sumOf{it.weight}>MAX_PLAYLIST_WEIGHT){
             val i=playlists.entries.iterator()
             val old=i.next().value
@@ -419,6 +434,7 @@ internal class FiniteArchiveMetadataReuse(
             if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
             it.bytes.fill(0)
         }
+        nextMetadataExpiry=minOf(nextMetadataExpiry,expires)
         while(inits.size>8){
             val i=inits.entries.iterator();val old=i.next().value
             if(old.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)

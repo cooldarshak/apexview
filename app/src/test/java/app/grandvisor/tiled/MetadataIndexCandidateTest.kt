@@ -118,6 +118,38 @@ class MetadataIndexCandidateTest {
         assertNull(expected.playlistHit(key,networkScope="wifi",requireNetworkScope=true))
         assertEquals(4,f.backend.candidateLookups)
     }
+    @Test fun staggeredPlaylistAndInitExpiryReconcilesBeforeSurvivingNativeHit() {
+        for (playlistFirst in listOf(true,false)) {
+            val f=Fixture()
+            val (warm,_)=f.scope.withWarmReceipt()
+            val uri=Uri.parse("https://fixture.test/playlist.m3u8")
+            val raw="#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\ns.m4s\n#EXT-X-ENDLIST\n".toByteArray()
+            val playlist=HlsPlaylistParser().parse(uri,raw.inputStream())
+            val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),null)
+            assertTrue(warm.rememberPlaylistUntil(key,playlist,if(playlistFirst)150 else 200,true,raw,"wifi"))
+            assertTrue(warm.rememberInitUntil(f.key,byteArrayOf(1,2,3),if(playlistFirst)200 else 150,true,"wifi"))
+            f.now=149
+            assertNotNull(f.scope.playlistHit(key,speculative=true,networkScope="wifi",requireNetworkScope=true))
+            assertNotNull(f.scope.initialization(f.key,speculative=true))
+            assertEquals(100L,f.backend.lastPrune)
+            f.now=150
+            if(playlistFirst) {
+                assertNull(f.scope.playlistHit(key,networkScope="wifi",requireNetworkScope=true))
+                assertArrayEquals(byteArrayOf(1,2,3),f.scope.initialization(f.key))
+                assertEquals(1L,f.cache.lookupTotals()["WARMED_PLAYLIST_DISCARDED"])
+            } else {
+                assertNull(f.scope.initialization(f.key))
+                assertArrayEquals(raw,f.scope.playlistHit(key,networkScope="wifi",requireNetworkScope=true)!!.raw)
+                assertEquals(1L,f.cache.lookupTotals()["WARMED_INIT_DISCARDED"])
+            }
+            assertEquals(150L,f.backend.lastPrune)
+            assertEquals(0L,f.cache.lookupTotals()["INDEX_CANDIDATE_FALLBACK"])
+            f.now=200
+            assertNull(f.scope.initialization(f.key))
+            assertNull(f.scope.playlistHit(key,networkScope="wifi",requireNetworkScope=true))
+            assertEquals(200L,f.backend.lastPrune)
+        }
+    }
     @Test fun defaultOffAndLateEnableDoNotInventIndexMembership() {
         val f=Fixture()
         f.mode=FiniteArchiveMetadataReuse.IndexMode.OFF
