@@ -206,6 +206,7 @@ class PlaybackTimingWorkCoordinatorTest {
         assertEquals(listOf("first","second"),resets.take(2))
         work.cancelCapture()
         unconfined.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        Unit
     }
 
     @Test fun failedRetirementBlocksReplacementButRunsIndependentCleanup() = runBlocking {

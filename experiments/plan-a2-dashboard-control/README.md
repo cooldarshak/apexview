@@ -22,3 +22,19 @@ not a single debug APK size or host timing. NativeActivity packaging alone
 does not prove either focus or TV compatibility. Real hardware video-surface
 integration is a separate acceptance step. Do not redistribute without
 checking licensing. No production renderer promotion or playback claim.
+
+Both test packages use the same synthetic launcher icon/banner and declare a
+leanback launcher without mandatory touchscreen. They remain distinct from
+the production application. Actual TV launcher appearance, D-pad, TalkBack,
+IME and display/rotation parity are not inferred from the manifest.
+
+After installing both exact isolated APKs on an explicitly chosen test device,
+the bounded startup/PSS screen can be run using:
+
+    python scripts/plan_a2_isolated_ui_qualification.py --serial DEVICE_SERIAL --receipt docs/evidence/plan-a2-2026-12-09/isolated-dashboard-packages.json
+
+The script takes only already installed, hash-matched synthetic apps, starts
+and stops only those test packages, checks actual PID/foreground, records three
+balanced pairs, and retains unavailable scope. It does not install a package,
+launch GrandVisor production, play video, or qualify gestures, accessibility,
+CPU or hardware video. Run from the repository root.

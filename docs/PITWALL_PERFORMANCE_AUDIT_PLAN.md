@@ -7553,3 +7553,9 @@ Home/weekend had generation-scoped flights, but collection and archive pages wer
 ### A2-31 actual browser canvas proof recovered
 
 Previous `--dump-dom --virtual-time-budget` launch timed out after loading all offline modules. A real loopback CDP observer with isolated ephemeral profile, allowlisted fixture only, restricted CSP and disabled external name resolution can observe the exact one actual result element instead of waiting on virtual-time shutdown. The same unchanged pixel fixture passed twice in Chromium (`PITWALL_BROWSER_CANVAS_PASS`), including current map modes, fractional opacity, moving driver pixels, stale/seek/receiver ID rejection. Added optional `--local-cdp` runner; ordinary CI mode and its sandbox default remain unchanged. For this restricted cloud only, run `python tools/run_cast_browser_pixel_proof.py --local-cdp --ci-offline-no-sandbox` with Python websockets installed. Six gate/fixture tests pass; no user browser data, actual Cast device or GPU performance claim.
+
+### A2-33 isolated startup/PSS harness and test correction
+
+The two isolated diagnostic packages now share the same synthetic icon/banner and explicitly enable leanback launcher; the standalone A2 script verifies exact installed APK SHA, process/foreground and actual activity startup/PSS across three balanced pairs, without installing or launching any production package. Scope does not imply real Android/TV accessibility or hardware-video integration; physical remains pending. Host parser test passes. Local rebuild running.
+
+The integrated `6c888855` suite found a JUnit initialization error in the newly added reentrant capture test: the final nullable `cancel()` expression inferred Unit?, not a JVM void-return test. Added an explicit final Unit. No conclusion on that test's behavior until rerun; test class was not executed on that revision. Latest production compile/instrumentation compile passed; rerun exact source now.

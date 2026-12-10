@@ -138,7 +138,7 @@
     },
     "A2-33": {
       "coding": "PARTIAL",
-      "scope": "Independent locked Slint and matched Compose isolated synthetic dashboard debug APKs assembled locally; physical startup/PSS/focus/IME/accessibility/TV and hardware video surface feasibility pending; no production dependency"
+      "scope": "Isolated locked Slint + matched Compose packages, shared TV synthetic launcher/banner, exact two ABI configuration and read-only identity/process/PSS/startup test harness; physical phone/TV UI/focus/IME/accessibility/PSS and hardware video-surface feasibility conditional; no production dependency"
     },
     "A2-34": {
       "coding": "IMPLEMENTED",
