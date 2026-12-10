@@ -38,7 +38,7 @@
     },
     "A2-08": {
       "coding": "PARTIAL",
-      "scope": "async silent fresh restoration for selection add/remove/batch/replace and Multiple decoder preference/Tile test; exact owner and timeline/cancellation before preference/presentation transition, duplicate mode request coalesced; remaining seek/Cast/failure synchronous restoration paths, Android fault and physical proof pending"
+      "scope": "Async silent fresh restoration for selection add/remove/batch/replace, Multiple decoder preference/Tile test and renderer failure callback; exact owner and timeline/cancellation before transition, duplicate request coalesced; remaining deep composition rollback/Cast scope and Android fault/physical proof pending"
     },
     "A2-09": {
       "coding": "PARTIAL",

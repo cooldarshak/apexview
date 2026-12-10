@@ -7409,3 +7409,9 @@ require device evidence.
 ### A2-11 additional checkpoint — preserve exact selected-source warming
 
 A speculative warm was previously cancelled when any additional camera was selected even if the original camera, effective requested height, replay window and trial were unchanged. With the two-attempt picker budget this could discard useful work before Watch. Preserve one still-selected source only while the exact source window is compatible; promotion/consumption check the final rendition and unique label/URL and the existing receipt still validates authorization, freshness and network. Terminal before-capture/admission outcome is explicitly logged. Added a pure scope regression test and actual four-camera preparation fixture requiring nonzero exact playlist/init use and no repeat warm-source playlist/init request. Pure test and 100 wiring checks pass; actual encoder fixture execution still pending.
+
+### A2-08 additional checkpoint — renderer failure restoration
+
+The renderer error callback previously synchronously restored descriptors, which could throw before the error was reported. Its descriptor-only branch now runs the same silent, exact-owner and timeline-verified restoration transaction as the selection path, coalesces repeated renderer failure callbacks, and reports restoration failure without pretending the fallback was installed. Ordinary/rolling restoration behavior is unchanged. Wiring checks pass. Deep capture rollback and Cast route scope require further review and fault tests.
+
+The fresher native root link at `125fd512` has all 86 required JNI symbols and verified ELF ABI for all four targets; 64-bit LOAD alignment remains 16 KiB. The independent link receipt is `docs/evidence/plan-a2-2026-12-09/native-four-abi-125fd512.json`, not APK packaging evidence.

@@ -2469,8 +2469,45 @@ class AppState(
 
     private var sceneOutputSize by mutableStateOf(0 to 0)
     fun reportSceneOutputSize(width: Int, height: Int) { sceneOutputSize = width to height }
+    private var deferredSceneFailureToken:Long?=null
+
     fun failSingleDecoderScene(reason: String) {
+        if(needsDeferredModeRestore()) {
+            // Repeated renderer callbacks must not start multiple cold players.
+            if(deferredSceneFailureToken?.let(selectionTransitions::isPending)==true)return
+            val token=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),emptyList()))
+            deferredSceneFailureToken=token
+            val selected=tiles.toSet()
+            fun owns()=deferredSceneFailureToken==token&&selectionTransitions.isPending(token)&&tiles.toSet()==selected
+            val job=playbackWork.launchOffer(scope) {
+                try {
+                    restoreCompositionForSelection(true,selected,::owns)
+                    if(!owns())return@launchOffer
+                    selectionTransitions.accept(token)
+                    finishSingleDecoderSceneFailure(reason)
+                } catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+                catch(failure:Exception){
+                    if(owns()){
+                        singleDecoderFailure=reason
+                        message="Could not restore the ordinary feeds; retry."
+                    }
+                    android.util.Log.w("PitwallPlayback","DEFERRED_SCENE_FAILURE_RESTORE_FAILED type=${failure.javaClass.simpleName}")
+                } finally {
+                    if(deferredSceneFailureToken==token)deferredSceneFailureToken=null
+                    selectionTransitions.cancel(token)
+                }
+            }
+            job.invokeOnCompletion {
+                selectionTransitions.cancel(token)
+                scope.launch { if(deferredSceneFailureToken==token)deferredSceneFailureToken=null }
+            }
+            return
+        }
         stopProtectedCompositionPresentation()
+        finishSingleDecoderSceneFailure(reason)
+    }
+
+    private fun finishSingleDecoderSceneFailure(reason:String) {
         decoderMode = settings.decoderMode
         if (settings.decoderMode == DecoderMode.SINGLE) {
             singleDecoderFailure = reason
