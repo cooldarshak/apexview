@@ -60,6 +60,19 @@ class PlanA2AutomaticScheduleTest {
         assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(receipt(0,0),factor,true))
     }
 
+    @Test fun descriptorTrialSeparatesIneligibleRouteFromFailedActivation(){
+        val factor=PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY
+        fun receipt(vararg counts:Pair<String,Long>)=JSONObject().put("nativeActivation",JSONObject().put("counts",
+            JSONObject().also{json->counts.forEach{(key,value)->json.put(key,value)}}))
+        assertEquals("NOT_EXERCISED_NO_ELIGIBLE_ROUTE",PlanA2AutomaticRunner.activation(receipt(),factor,true))
+        assertEquals("NOT_EXERCISED_NO_ELIGIBLE_ROUTE",PlanA2AutomaticRunner.activation(
+            receipt("DESCRIPTOR_NOT_ELIGIBLE" to 1),factor,true))
+        assertEquals("ELIGIBLE_ROUTE_NOT_ACTIVATED",PlanA2AutomaticRunner.activation(
+            receipt("DESCRIPTOR_ELIGIBLE" to 1),factor,true))
+        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(
+            receipt("DESCRIPTOR_CREATED" to 1),factor,true))
+    }
+
     @Test fun missingOrUnmatchedRowsNeverYieldAnEffect() {
         val pair=PlanA2AutomaticSchedule.Pairing(PlanA2AutomaticSchedule.Factor.MAP_POSE,1,false)
         fun row(candidate:Boolean,display:Int=0,proof:String=if(candidate)"ACTUAL_PROCESS_EVENT_OBSERVED" else "CONTROL_REQUEST_ONLY"):JSONObject{
@@ -84,5 +97,12 @@ class PlanA2AutomaticScheduleTest {
         assertTrue(compare(row(false),row(true),identityVerified=false).isNull("cpuPercentagePointDelta"))
         assertEquals(-50.0,compare(row(false),row(true)).getDouble("cpuPercentagePointDelta"),0.001)
         assertEquals("UNVERIFIED",compare(row(false),row(true)).getString("physicalAcceptance"))
+        val stableControl=row(false)
+        val adaptedCandidate=row(true)
+        adaptedCandidate.getJSONObject("end").put("sourceRenditions",JSONObject().put("main",JSONArray().put(1280).put(720)))
+        adaptedCandidate.getJSONArray("samples").put(JSONObject().put("sourceRenditions",
+            JSONObject().put("main",JSONArray().put(1280).put(720))))
+        assertTrue("adaptive rendition changes must invalidate the pair",
+            compare(stableControl,adaptedCandidate).isNull("cpuPercentagePointDelta"))
     }
 }

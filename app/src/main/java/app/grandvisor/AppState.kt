@@ -7610,6 +7610,10 @@ class AppState(
     private fun makeFeed(stream: PlayInfo, startMs: Long, startWithVideo: Boolean, preferFastStart: Boolean = false,
                          directPreloadOnly: Boolean = false, deferClearOrdinaryPrepare: Boolean = false):FeedPlayer {
         val localFixture = BuildConfig.DEBUG && offlineDirectFixtureSources[stream.profileLabel] === stream
+        val descriptorTrial=settings.descriptorOnlyClearTrial
+        val descriptorOnly=descriptorTrial&&deferClearOrdinaryPrepare
+        if(descriptorTrial)PlanA2ActivationEvidence.mark(if(descriptorOnly)
+            PlanA2ActivationEvidence.Event.DESCRIPTOR_ELIGIBLE else PlanA2ActivationEvidence.Event.DESCRIPTOR_NOT_ELIGIBLE)
         val tap=if(settings.decoderMode==DecoderMode.SINGLE&&tiles.isEmpty()&&!castPlaybackHandedOff)
             app.grandvisor.tiled.DirectFiniteArchiveTap(context.applicationContext,
                 finiteArchiveMetadataReuse.scope(userAgent,api.ascendon.orEmpty(),api.entitlement.orEmpty()))
@@ -7636,7 +7640,7 @@ class AppState(
         directPreloadOnly=directPreloadOnly,
         onTerminalRelease = { owner -> deferredSourceScopes.remove(owner); playbackOwners.remove(owner) },
         deferClearOrdinaryPrepare = deferClearOrdinaryPrepare,
-        descriptorOnly = deferClearOrdinaryPrepare && settings.descriptorOnlyClearTrial,
+        descriptorOnly = descriptorOnly,
     ).also {
         playbackOwners.add(it)
         configureNewPlaybackOwner(it, { owner->owner.release() }) { owner ->

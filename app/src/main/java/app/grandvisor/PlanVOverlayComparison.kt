@@ -235,7 +235,7 @@ internal object PlanVOverlayComparison {
         }
         if(!gl("map",false))return false
         return when(arm){
-            0,1,2,3->roles.any{it.startsWith("tower HWUI:composition=")&&
+            0,1,2,3->roles.any{it.startsWith("tower HWUI:embedded_hwui_frame_commit composition=")&&
                 it.contains(" rowOffscreen=${vector.rowOffscreen} fineTower=OFF")} || arm!=3 && !needsTower && roles.none{it.startsWith("tower ")}
             4,5->gl("tower",vector.fineTower)
             else->true

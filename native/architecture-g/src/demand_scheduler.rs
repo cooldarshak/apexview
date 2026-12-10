@@ -609,6 +609,19 @@ mod shadow_tests {
         assert!(channel.close(h));
     }
     #[test]
+    fn metadata_lane_model_matches_measured_eight_worker_cap() {
+        let channel=ShadowChannel::default();
+        let h=channel.open_with_lanes(1,8).unwrap();
+        let tickets:Vec<i64>=(1..=8).map(|source|{
+            let ticket=channel.admit_metadata(h,1,1,source,false,10,2048).unwrap();
+            assert!(channel.start(h,ticket,10));
+            ticket
+        }).collect();
+        assert!(channel.admit_metadata(h,1,1,9,false,10,2048).is_some());
+        for ticket in tickets{assert!(channel.finish(h,ticket,true));}
+        assert!(channel.close(h));
+    }
+    #[test]
     fn queued_cancel_cannot_confirm_a_running_producer() {
         let channel=ShadowChannel::default();
         let h=channel.open(1).unwrap();

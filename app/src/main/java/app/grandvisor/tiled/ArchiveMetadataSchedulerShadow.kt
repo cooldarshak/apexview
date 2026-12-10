@@ -17,6 +17,13 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
     private var scope:Any?=null
     private var retired=false
     private var events=0
+    private var workerLimit=4
+    /** Match the measured, already-admitted Kotlin worker limit for this preparation. */
+    @Synchronized fun setWorkerLimit(workers:Int){
+        require(workers in 1..8)
+        if(handle!=0L&&workerLimit!=workers){trace.invalidate();close();return}
+        workerLimit=workers
+    }
     private fun report(stage:String,kind:Int,verdict:String){
         if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
             "A2_ARCHIVE_METADATA_SCHEDULER stage=$stage kind=$kind verdict=$verdict events=$events scope=CALLABLE_LANE_ONLY_DEADLINE_UNKNOWN")
@@ -29,7 +36,7 @@ internal class ArchiveMetadataSchedulerShadow : AutoCloseable {
         }
         scope=networkScope
         if(handle==0L){
-            handle=attempt{NativeSessionShadow.nativeSchedulerOpenMetadata(NativeSessionShadow.VERSION,1)}
+            handle=attempt{NativeSessionShadow.nativeSchedulerOpenMetadata(NativeSessionShadow.VERSION,1,workerLimit)}
             trace.record("OPEN","epoch=1",handle>0)
             if(handle<=0){report("OPEN",kind,"UNQUALIFIED");close();return 0}
         }

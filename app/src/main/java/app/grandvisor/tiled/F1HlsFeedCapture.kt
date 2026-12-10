@@ -184,6 +184,10 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             require(feeds.size in 1..app.grandvisor.AppState.MAX_SINGLE_DECODER_FEEDS && feeds.map { it.label }.distinct().size == feeds.size)
             val prepareStartedMs = android.os.SystemClock.elapsedRealtime()
             val startupWorkers=ArchiveNetworkParallelism.measured(productionContext,feeds.size)
+            // The Rust scheduler is diagnostic-only here; make its modeled
+            // admission capacity match the bounded Kotlin worker policy used
+            // by this exact preparation instead of its old fixed-four default.
+            metadataSchedulerShadow?.setWorkerLimit(startupWorkers)
             if (preferredHeights.values.any { it > maximumHeight })
                 throw PermanentCaptureException("Requested manual quality exceeds the supported capture limit of ${maximumHeight}p")
             val independent = preferredHeights.values.distinct().size > 1

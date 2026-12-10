@@ -180,6 +180,8 @@ internal object PlanA2AutomaticRunner {
             PlanA2AutomaticSchedule.Factor.MAP_POSE -> any("MAP_NATIVE_DRAW") to any("MAP_FALLBACK")
             else -> false to false
         }
+        if(factor==PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY&&!any("DESCRIPTOR_CREATED"))
+            return if(any("DESCRIPTOR_ELIGIBLE"))"ELIGIBLE_ROUTE_NOT_ACTIVATED" else "NOT_EXERCISED_NO_ELIGIBLE_ROUTE"
         return when{
             fallback->"NATIVE_FALLBACK_OBSERVED"
             match->"ACTUAL_PROCESS_EVENT_OBSERVED"
