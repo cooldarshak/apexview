@@ -68,22 +68,66 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
         val planRTrial=app.grandvisor.PlanRProduction.current
         if(validateClearFraming&&!speculative&&planRTrial!=null && !trackClearMemory)
             PlanRRangeReader.tryRead(factory,spec,limit,cacheMetadata,planRTrial)?.let{
-                progressive?.decline()
+                try{progressive?.decline()}catch(failure:Throwable){
+                    it.bytes.fill(0);it.closeCharge();throw failure
+                }
                 return it
             }
         val charge = if(trackClearMemory) ReadCharge() else null
-        var transferred = false
+        // Enroll every allocation before any callback, copy or parser can
+        // throw. The final result is transferred only after other owners retire.
+        val owned=java.util.Collections.newSetFromMap(java.util.IdentityHashMap<ByteArray,Boolean>())
+        var returned:ByteArray?=null
+        var progressiveBorrow:ByteArray?=null
+        var protectedBorrow:ByteArray?=null
+        var declineAttempted=false
         fun allocate(size:Int):ByteArray {
             charge?.add(size)
-            try { return ByteArray(size) } catch (failure:Throwable) { charge?.remove(size); throw failure }
+            try { return ByteArray(size).also { check(owned.add(it)) } }
+            catch (failure:Throwable) { charge?.remove(size); throw failure }
         }
-        fun release(bytes:ByteArray) { bytes.fill(0); charge?.remove(bytes.size) }
+        fun declare(bytes:ByteArray,exact:Boolean){
+            if(progressive!=null){
+                progressiveBorrow=bytes // Even a throwing callback may have retained it.
+                progressive.declaredBuffer(bytes,exact)
+            }
+        }
+        fun offerProtected(bytes:ByteArray,committed:Int){
+            if(protectedPrefix!=null){
+                protectedBorrow=bytes
+                protectedPrefix.invoke(bytes,committed)
+            }
+        }
+        fun declineProgressive(){
+            if(progressive==null||declineAttempted)return
+            declineAttempted=true
+            progressive.decline()
+            progressiveBorrow=null // Never clear on uncertain retirement.
+        }
+        fun free(bytes:ByteArray){
+            if(bytes===progressiveBorrow||bytes===protectedBorrow){
+                // The backing array itself is a weak accounting owner: its
+                // charge follows the actual borrower's lifetime, without
+                // prolonging it. No protected prefix retirement protocol
+                // exists here; do not wipe potentially borrowed ciphertext.
+                val kind=if(charge!=null||bytes===progressiveBorrow)
+                    app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE
+                    else app.grandvisor.MediaMemoryAccounting.Kind.PROTECTED_SOURCE
+                app.grandvisor.MediaMemoryAccounting.process.record(bytes,kind,bytes.size.toLong())
+                charge?.remove(bytes.size)
+            }else{
+                bytes.fill(0)
+                charge?.remove(bytes.size)
+            }
+        }
+        fun release(bytes:ByteArray){ check(owned.remove(bytes));free(bytes) }
         fun response(uri:Uri, bytes:ByteArray, copied:Long=0, ttl:Long=0, expiresAt:Long=0):Response {
-            transferred=true
-            return Response.tracked(uri,bytes,copied,ttl,charge,expiresAt)
+            check(owned.contains(bytes))
+            return Response.tracked(uri,bytes,copied,ttl,charge,expiresAt).also { returned=bytes }
         }
         val source = if (factory is app.grandvisor.MediaOriginRecovery.Factory) factory.create(speculative, optionalReceipt)
             else factory.createDataSource()
+        var primary:Throwable?=null
         try {
             // Protected CMAF may use the same top-level extent validator.
             // Range experiments and progressive native clear rewriting stay
@@ -125,8 +169,8 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             val expectedSize = if (size >= 0L) size else length
             if (expectedSize >= 0L) {
                 val exact = allocate(expectedSize.toInt())
-                try {
-                    progressive?.declaredBuffer(exact, size >= 0L || length != C.LENGTH_UNSET.toLong())
+                run {
+                    declare(exact, size >= 0L || length != C.LENGTH_UNSET.toLong())
                     var readAt = 0
                     while (readAt < exact.size) {
                         if (Thread.currentThread().isInterrupted) {
@@ -143,7 +187,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         observe(exact,readAt,count)
                         progressive?.read(exact,readAt,count,arrivedAt)
                         readAt += count
-                        protectedPrefix?.invoke(exact,readAt)
+                        offerProtected(exact,readAt)
                     }
                     finishFraming()
                     verifyDeferred(exact,exact.size)
@@ -160,14 +204,6 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         } finally { release(probe) }
                     }
                     return response(source.uri ?: uri, exact, ttl = remainingFreshness(), expiresAt = freshnessExpiry())
-                } catch (error: Exception) {
-                    // Zero partly received CBCS ciphertext on I/O cancellation,
-                    // transport failure, or invalid byte-range metadata.
-                    // Stop any native reader borrowing an already committed
-                    // prefix before the caller's array can be zeroed.
-                    progressive?.decline()
-                    release(exact)
-                    throw error
                 }
             }
             // Unknown-length source: collect bounded chunks, then copy each
@@ -176,18 +212,15 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             // Do not decline a clear prefix merely because the transport is
             // chunked. The bounded top-level extent may identify its owner.
             val chunks = ArrayDeque<ByteArray>()
-            var active: ByteArray? = null
             var total = 0
             var eof = false
             var provisionalCopyBytes = 0L
             var attemptedDeclaredExtent = false
-            var provisionalTransferred=false
-            try {
+            run {
                 while (!eof) {
                     // One-byte overflow probe even at an exact chunk/budget boundary.
                     val capacity = minOf(32 * 1024L, limit.toLong() - total + 1L).toInt()
                     val block = allocate(capacity)
-                    active = block
                     var used = 0
                     while (used < block.size) {
                         if (Thread.currentThread().isInterrupted) {
@@ -209,7 +242,6 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         total += count
                     }
                     if (used > 0) chunks.add(block) else release(block)
-                    active = null
                     // Chunked HTTP can still carry a fully declared terminal
                     // CMAF mdat. Its bounded extent is sufficient to allocate
                     // a provisional exact owner, not to accept the response.
@@ -220,7 +252,6 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         extent!=null&&extent.toLong() in (total.toLong()+1L)..limit.toLong()){
                         attemptedDeclaredExtent=true
                         val candidate=allocate(extent)
-                        active=candidate
                         var copied=0
                         while(chunks.isNotEmpty()){
                             val chunk=chunks.removeFirst()
@@ -232,9 +263,9 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                         check(copied==total)
                         provisionalCopyBytes+=copied.toLong()
                         val arrivedAt=System.nanoTime()
-                        progressive?.declaredBuffer(candidate,false)
+                        declare(candidate,false)
                         progressive?.read(candidate,0,total,arrivedAt)
-                        protectedPrefix?.invoke(candidate,total)
+                        offerProtected(candidate,total)
                         while(total<candidate.size){
                             if(Thread.currentThread().isInterrupted)
                                 throw java.io.InterruptedIOException("CMAF read cancelled")
@@ -246,7 +277,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                             observe(candidate,total,count)
                             progressive?.read(candidate,total,count,readAt)
                             total+=count
-                            protectedPrefix?.invoke(candidate,total)
+                            offerProtected(candidate,total)
                         }
                         val probe=allocate(1)
                         var transferredProbe=false
@@ -257,24 +288,20 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                             if(extra==C.RESULT_END_OF_INPUT){
                                 finishFraming()
                                 verifyDeferred(candidate,candidate.size)
-                                val response=response(source.uri?:uri,candidate,provisionalCopyBytes,remainingFreshness(),freshnessExpiry())
-                                active=null
-                                provisionalTransferred=true
-                                return response
+                                return response(source.uri?:uri,candidate,provisionalCopyBytes,remainingFreshness(),freshnessExpiry())
                             }
                             if(extra!=1||total==limit)
                                 throw PermanentCaptureException("CMAF response exceeds its capture limit or made no progress")
                             // Revoke the clear reader before the old owner can
                             // be wiped. No speculative result from a shorter
                             // candidate can reach the complete-input path.
-                            progressive?.decline()
+                            declineProgressive()
                             // A trailing box is legal for the complete path.
                             // Keep every received byte. The later independent
                             // proof sees a different array identity, discards
                             // prefix candidates, and uses complete validation.
                             observe(probe,0,1)
                             chunks.add(candidate)
-                            active=null
                             chunks.add(probe)
                             transferredProbe=true
                             total++
@@ -286,7 +313,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     throw PermanentCaptureException("HLS byte-range response was truncated")
                 }
                 // Transfer ownership directly if the only chunk is already exact.
-                // Removing it from the cleanup list prevents wiping the caller's data.
+                // The final retirement step excludes the exact returned owner.
                 if (chunks.size == 1 && chunks[0].size == total) {
                     verifyDeferred(chunks.single(),total)
                     return response(source.uri ?: uri, chunks.removeFirst(), provisionalCopyBytes, remainingFreshness(),freshnessExpiry())
@@ -298,18 +325,43 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     chunk.copyInto(complete, destinationOffset = copied, endIndex = amount)
                     copied += amount
                 }
-                try{
-                    verifyDeferred(complete,total)
-                    return response(source.uri ?: uri, complete, provisionalCopyBytes+copied.toLong(), remainingFreshness(),freshnessExpiry())
-                }catch(error:Exception){release(complete);throw error}
-            } finally {
-                // Stop native readers before clearing any borrowed owner.
-                // A provisional owner transfers only after exact actual EOF.
-                try{if(!provisionalTransferred)progressive?.decline()}finally{
-                    active?.let(::release)
-                    chunks.forEach(::release)
+                verifyDeferred(complete,total)
+                return response(source.uri ?: uri, complete, provisionalCopyBytes+copied.toLong(), remainingFreshness(),freshnessExpiry())
+            }
+        }catch(failure:Throwable){
+            primary=failure
+            throw failure
+        }finally {
+            var cleanupFailure:Throwable?=null
+            fun cleanup(step:()->Unit){
+                try{step()}catch(failure:Throwable){
+                    val first=primary?:cleanupFailure
+                    if(first==null)cleanupFailure=failure else if(first!==failure)first.addSuppressed(failure)
                 }
             }
-        } finally { runCatching { source.close() }; if(!transferred) charge?.close() }
+            // A response may continue to be borrowed by the successful
+            // progressive/protected consumer. Any failed/provisional clear
+            // borrow must be declined before wiping or replacing it.
+            val result=returned.takeIf{primary==null}
+            if(result==null||progressiveBorrow!==result)cleanup(::declineProgressive)
+            val iterator=owned.iterator()
+            while(iterator.hasNext()){
+                val bytes=iterator.next()
+                if(bytes===result)continue
+                iterator.remove()
+                cleanup{free(bytes)}
+            }
+            if(result!=null&&cleanupFailure!=null){
+                // A cleanup failure prevents the return; its response has
+                // not transferred either. Attempt its retirement independently.
+                cleanup(::declineProgressive)
+                cleanup{release(result)}
+            }
+            if(result==null||cleanupFailure!=null)cleanup{charge?.close()}
+            // The original DataSource close policy is best effort and must
+            // never prevent any media owner from being retired.
+            runCatching { source.close() }
+            if(primary==null)cleanupFailure?.let{throw it}
+        }
     }
 }

@@ -258,10 +258,13 @@ class CmafHttpReaderTest {
         assertArrayEquals(original,response.bytes)
         org.junit.Assert.assertNotNull(owner)
         org.junit.Assert.assertNotSame(owner,response.bytes)
-        assertArrayEquals(ByteArray(requireNotNull(owner).size),owner)
+        // Opaque protected callback has no decline acknowledgement. The
+        // original backing remains immutable until its borrower releases it.
+        assertArrayEquals(declaredMedia(),owner)
+        retireRetained(requireNotNull(owner),app.grandvisor.MediaMemoryAccounting.Kind.PROTECTED_SOURCE)
     }
 
-    @Test fun truncatedDeclaredExtentWipesProvisionalOwner(){
+    @Test fun truncatedDeclaredExtentKeepsUnconfirmedProtectedBorrow(){
         val original=declaredMedia()
         var owner:ByteArray?=null
         assertThrows(PermanentCaptureException::class.java){
@@ -269,7 +272,72 @@ class CmafHttpReaderTest {
                 validateContainerFraming=true,protectedPrefix={bytes,_->owner=bytes})
         }
         org.junit.Assert.assertNotNull(owner)
-        assertArrayEquals(ByteArray(requireNotNull(owner).size),owner)
+        assertArrayEquals(original.copyOf(48*1024),requireNotNull(owner).copyOf(48*1024))
+        retireRetained(requireNotNull(owner),app.grandvisor.MediaMemoryAccounting.Kind.PROTECTED_SOURCE)
+    }
+
+    private fun retireRetained(bytes:ByteArray,kind:app.grandvisor.MediaMemoryAccounting.Kind){
+        bytes.fill(0)
+        app.grandvisor.MediaMemoryAccounting.process.record(bytes,kind,0)
+    }
+
+    @Test fun callbackThrowableDeclinesAndWipesBothDeclaredAndProvisionalOwners(){
+        val original=declaredMedia()
+        val accounting=app.grandvisor.MediaMemoryAccounting.process
+        val kind=app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE
+        for(reported in listOf(original.size.toLong(),C.LENGTH_UNSET.toLong())){
+            val baseline=accounting.snapshot()[kind]?.owned?:0L
+            var owner:ByteArray?=null
+            var declined=0
+            val failure=AssertionError("fixture read callback")
+            val observer=object:ProgressiveReadObserver{
+                override fun buffer(bytes:ByteArray){owner=bytes}
+                override fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){throw failure}
+                override fun decline(){
+                    declined++
+                    org.junit.Assert.assertTrue(requireNotNull(owner).any{it!=0.toByte()})
+                }
+            }
+            val actual=assertThrows(AssertionError::class.java){
+                reader(original,reported).read(uri,original.size,validateClearFraming=true,
+                    progressive=observer,trackClearMemory=true)
+            }
+            org.junit.Assert.assertSame(failure,actual)
+            assertEquals(1,declined)
+            assertArrayEquals(ByteArray(requireNotNull(owner).size),owner)
+            assertEquals(baseline,accounting.snapshot()[kind]?.owned?:0L)
+        }
+    }
+
+    @Test fun failedDeclinePreservesPrimaryThrowableAndChargesOnlyUnconfirmedBorrow(){
+        val original=declaredMedia()
+        val accounting=app.grandvisor.MediaMemoryAccounting.process
+        val kind=app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE
+        for(reported in listOf(original.size.toLong(),C.LENGTH_UNSET.toLong())){
+            val baseline=accounting.snapshot()[kind]?.owned?:0L
+            var owner:ByteArray?=null
+            var declined=0
+            val failure=AssertionError("fixture read callback")
+            val declineFailure=LinkageError("unconfirmed borrow")
+            val observer=object:ProgressiveReadObserver{
+                override fun buffer(bytes:ByteArray){owner=bytes}
+                override fun read(bytes:ByteArray,offset:Int,count:Int,arrivedAt:Long){throw failure}
+                override fun decline(){declined++;throw declineFailure}
+            }
+            val actual=assertThrows(AssertionError::class.java){
+                reader(original,reported).read(uri,original.size,validateClearFraming=true,
+                    progressive=observer,trackClearMemory=true)
+            }
+            org.junit.Assert.assertSame(failure,actual)
+            org.junit.Assert.assertSame(declineFailure,actual.suppressed.single())
+            assertEquals(1,declined)
+            val retained=requireNotNull(owner)
+            try{
+                org.junit.Assert.assertTrue(retained.any{it!=0.toByte()})
+                assertEquals(baseline+retained.size,accounting.snapshot()[kind]?.owned?:0L)
+            }finally{retireRetained(retained,kind)}
+            assertEquals(baseline,accounting.snapshot()[kind]?.owned?:0L)
+        }
     }
 
     @Test fun sizeToEofRemainsOnCompletePath(){
