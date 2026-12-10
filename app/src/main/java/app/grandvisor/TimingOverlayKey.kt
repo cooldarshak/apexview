@@ -16,3 +16,10 @@ internal fun timingOverlayKey(
     owner: Any?, source: Any, radioBase: String, live: Boolean, startUtcMs: Long,
 ): TimingOverlayKey = TimingOverlayKey(owner ?: source, radioBase, live,
     if (live) null else startUtcMs)
+
+
+// Always evaluate a *current* published timing snapshot when fencing
+// worker completion; reusing the captured snapshot cannot detect a live
+// to replay handoff within the very same session owner.
+internal fun currentTimingOverlayKey(owner:Any?,source:SessionTiming?):TimingOverlayKey? =
+    source?.let { timingOverlayKey(owner,it,it.radioBase,it.live,it.startUtcMs) }

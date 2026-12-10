@@ -126,7 +126,7 @@
     },
     "A2-30": {
       "coding": "PARTIAL",
-      "scope": "Catalogue and timing generation ownership: detach old before synchronous cancellation, reentrant newer timing/speed start cannot be overwritten; existing compact indices audited, OvertakeLiveHistory already incremental dirty-row publication; further measured timing/telemetry work and overtake/caption attribution pending"
+      "scope": "Catalogue/timing generation fencing, exact existing compact Rust indices and shared pure projection, incremental dirty rows; same-session live/replay Cast current timing key and exact overtake worker-completion fence added, local tests pending; further captions/overtake cost changes require stack attribution"
     },
     "A2-31": {
       "coding": "IMPLEMENTED",

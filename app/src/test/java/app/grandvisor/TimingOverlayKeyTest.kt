@@ -26,6 +26,20 @@ class TimingOverlayKeyTest {
             timingOverlayKey(null, Any(), "", true, 1000L))
     }
 
+    @Test fun workerCompletionMustUseCurrentSnapshotWithinSameSessionOwner() {
+        fun snapshot(live:Boolean,start:Long)=SessionTiming(
+            type="Race",drivers=emptyMap(),tracks=emptyMap(),states=emptyMap(),
+            outline=FloatArray(0),hasStartFinish=false,corners=emptyList(),
+            startUtcMs=start,radioBase="session/R",live=live)
+        val owner=Any()
+        val captured=snapshot(true,1000)
+        val key=currentTimingOverlayKey(owner,captured)
+        assertEquals(key,currentTimingOverlayKey(owner,snapshot(true,2000)))
+        assertNotEquals(key,currentTimingOverlayKey(owner,snapshot(false,1000)))
+        assertNull(currentTimingOverlayKey(owner,null))
+        assertNotEquals(currentTimingOverlayKey(owner,snapshot(false,1000)),currentTimingOverlayKey(owner,snapshot(false,2000)))
+    }
+
     @Test fun loadingEvidenceThrottlesOnlyDiagnosticEmission() {
         val trace = ArchiveLoadEvidenceThrottle()
         assertTrue(trace.shouldReport(1000L, 0, -1L))

@@ -116,6 +116,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
             towerSampler = null
         }
         val timing = app.timing
+        val timingSnapshotKey=currentTimingOverlayKey(app.timingOverlayOwner,timing)
         val oldTiming = sourceTiming
         val timingReplaced = timing !== oldTiming
         val position = app.castTimingFramePositionMs()
@@ -223,6 +224,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
         }
         val cars = withContext(Dispatchers.Default) { mapSampler?.sample(now).orEmpty() }
         if (app.castTimingEpoch!=epoch || refreshSerial!=refresh || options!=CastTimingProtocol.captureOptions(app) ||
+            timingSnapshotKey!=currentTimingOverlayKey(app.timingOverlayOwner,app.timing) ||
             pitDriver!=app.pitDriver || pitFlip!=app.pitCircleFlipped || pitGaps!=app.pitGapsToLeader) {
             requestFullRefresh()
             return emptyList()
@@ -248,7 +250,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
             val owner=Triple(playbackId,epoch,timingOverlayKey(app.timingOverlayOwner,timing,timing.radioBase,timing.live,timing.startUtcMs))
             val payload=overtakePublication.sample(owner,options,timing,now,position,nativeRequested,app.overtakePlaybackReady())
             if(app.castTimingEpoch!=epoch||app.settings.overtakeOptions!=options||
-                owner.third!=timingOverlayKey(app.timingOverlayOwner,timing,timing.radioBase,timing.live,timing.startUtcMs)){
+                owner.third!=currentTimingOverlayKey(app.timingOverlayOwner,app.timing)){
                 overtakePublication.clear();requestFullRefresh();return emptyList()
             }
             if(payload!=null)message.put("overtakes",CastOvertakeWire.encode(payload))
@@ -264,6 +266,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
         // Worker completion may race a seek, a new layout, or a transport
         // request to resend prerequisites. Never retire that newer request.
         if (app.castTimingEpoch!=epoch || refreshSerial!=refresh || options!=CastTimingProtocol.captureOptions(app) ||
+            timingSnapshotKey!=currentTimingOverlayKey(app.timingOverlayOwner,app.timing) ||
             pitDriver!=app.pitDriver || pitFlip!=app.pitCircleFlipped || pitGaps!=app.pitGapsToLeader) {
             requestFullRefresh()
             return emptyList()

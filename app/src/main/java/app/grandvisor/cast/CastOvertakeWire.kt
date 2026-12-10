@@ -61,6 +61,9 @@ internal class CastOvertakePublication {
             if(batch==null||!localEngine.allowed(batch.frame.condition)){localEngine.reset();localSampler.reset();null}
             else batch
         }
+        // Default-dispatcher completion is not authority to touch a
+        // replacement receiver/session owner's notification history.
+        if(engine!==localEngine||sampler!==localSampler||key!=owner||this.options!=detectorOptions)return null
         if(batchResult==null){recent.clear();return null}
         recent.removeAll{position-it.utc !in 0..2000L||
             (it.kind==OvertakeKind.PREDICTION&&!overtakeStillBattling(it,batchResult.frame,options.thresholdMs))}
