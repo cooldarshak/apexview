@@ -857,7 +857,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("survivor.feed.sourceStream.profileLabel in atlas.sourceLabels",admissible)
         batch=state.split("fun applyPickedFeedBatch(",1)[1].split("private fun startArchiveSingleDecoderComposition(",1)[0]
         self.assertIn("startWithVideo=false",batch)
-        self.assertIn("it.player.playWhenReady=false",batch)
+        self.assertIn("it.playerOrNull?.playWhenReady=false",batch)
+        self.assertLess(batch.index("configureStagedPlaybackOwner(feed,register)"),batch.index("trackDeferredSource(it,contentId,channel)"))
         self.assertIn("it.setAudible(false)",batch)
         self.assertIn("ready && next.windowStartMs() == origin && !next.player.isCurrentMediaItemLive",batch)
         self.assertIn("canStageDirectSurvivor(directSurvivor) && qualityFor(directSurvivor) == quality",batch)
@@ -871,7 +872,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(committed.index("tile.feed.release()"),committed.index("survivor.feed=prepared"))
         self.assertLess(committed.index("survivor.feed.release()"),committed.index("survivor.feed=prepared"))
         self.assertIn("remaining.channel==channel&&!castingActive&&!castBusy&&!castPlaybackHandedOff",remove)
-        self.assertLess(remove.index("if (stillSingle()) {"),remove.index("sessions.remove(remaining.contentId)"))
+        self.assertLess(remove.index("if (stillSingle() && playOfferEpoch.owns(ticket) && api === owner"),remove.index("sessions.remove(remaining.contentId)"))
         self.assertIn("if (it !== directPreview", add)
         self.assertIn("deferClearOrdinaryPrepare=deferOrdinaryClearSource(keepFiniteHost,stream)",add)
         self.assertIn("feed.playerOrNull?.playWhenReady=false",add)

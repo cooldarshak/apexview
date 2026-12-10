@@ -4611,11 +4611,15 @@ class AppState(
             // Other routes still construct and prove their ordinary timeline.
             val deferredReplacements = linkedMapOf<Tile,Pair<Channel,PlayInfo>>()
             val deferredAdds = mutableListOf<Pair<Channel,PlayInfo>>()
-            fun stage(stream:PlayInfo):FeedPlayer = newFeed(stream,start,startWithVideo=false,
-                preferFastStart=contentId in knownArchiveContentIds,
-                deferClearOrdinaryPrepare=deferOrdinaryClearSource(prospectiveKeepHost,stream)).also {
-                it.player.playWhenReady=false
-                it.setAudible(false)
+            fun stage(channel:Channel, stream:PlayInfo, register:(FeedPlayer)->Unit):FeedPlayer {
+                val feed = newFeed(stream,start,startWithVideo=false,
+                    preferFastStart=contentId in knownArchiveContentIds,
+                    deferClearOrdinaryPrepare=deferOrdinaryClearSource(prospectiveKeepHost,stream))
+                return configureStagedPlaybackOwner(feed,register) {
+                    trackDeferredSource(it,contentId,channel)
+                    it.playerOrNull?.playWhenReady=false
+                    it.setAudible(false)
+                }
             }
             var previewOwner: RemovalPreview? = null
             try {
@@ -4641,8 +4645,7 @@ class AppState(
                     }
                     var candidate: FeedPlayer? = null
                     try {
-                        val next = stage(source)
-                        candidate = next
+                        val next = stage(directSurvivor.channel,source) { candidate = it }
                         fun current() = currentSelection() && directSurvivor.feed === incumbent &&
                             singleDecoderScenePlayer === host && host.installedArchiveAtlas === atlas &&
                             canStageDirectSurvivor(directSurvivor) && qualityFor(directSurvivor) == quality &&
@@ -4665,14 +4668,13 @@ class AppState(
                 replacementOffers.forEach { (tile, offer) ->
                     if (deferOrdinaryClearSource(prospectiveKeepHost, offer.second))
                         deferredReplacements[tile] = offer
-                    else staged[tile] = offer.first to stage(offer.second)
+                    else stage(offer.first,offer.second) { staged[tile] = offer.first to it }
                 }
                 plan.additions.forEach { channel ->
                     val stream = offers.getValue(channel)
                     if (deferOrdinaryClearSource(prospectiveKeepHost, stream)) deferredAdds += channel to stream
                     else {
-                        val feed = stage(stream)
-                        stagedAdds += channel to feed
+                        val feed = stage(channel,stream) { stagedAdds += channel to it }
                         if (fromStart && start == C.TIME_UNSET && tiles.isEmpty()) feed.startFromBeginning()
                     }
                 }
@@ -4723,12 +4725,10 @@ class AppState(
                 // never open their source manifests on this retained route.
                 if (!currentSelection()) throw kotlinx.coroutines.CancellationException("Batch selection superseded")
                 deferredReplacements.forEach { (tile, offer) ->
-                    val feed = stage(offer.second); trackDeferredSource(feed, contentId, offer.first)
-                    staged[tile] = offer.first to feed
+                    stage(offer.first,offer.second) { staged[tile] = offer.first to it }
                 }
                 deferredAdds.forEach { (channel, stream) ->
-                    val feed = stage(stream); trackDeferredSource(feed, contentId, channel)
-                    stagedAdds += channel to feed
+                    stage(channel,stream) { stagedAdds += channel to it }
                 }
                 stagedAdds.sortBy { (channel, _) -> plan.additions.indexOf(channel) }
                 if (!currentSelection() || keepHost &&
@@ -6876,8 +6876,8 @@ class AppState(
                     deferClearOrdinaryPrepare=deferOrdinaryClearSource(keepFiniteHost,stream))
                 streams.forEach{(channel,stream)->
                     val feed=stage(stream)
-                    trackDeferredSource(feed, contentId, channel)
                     staged[channel]=feed
+                    trackDeferredSource(feed, contentId, channel)
                     feed.playerOrNull?.playWhenReady=false
                     feed.setAudible(false)
                     feed.setProtectedCompositionVideoRole(false,1,1)
@@ -6885,6 +6885,7 @@ class AppState(
                 tvSurvivors.forEach{tile->
                     val feed=stage(requireNotNull(sharedSession).channelStream(tile.channel,contentId))
                     stagedSurvivors[tile]=feed
+                    trackDeferredSource(feed,contentId,tile.channel)
                     feed.playerOrNull?.playWhenReady=false
                     feed.setAudible(false)
                     feed.setProtectedCompositionVideoRole(false,1,1)
@@ -7035,8 +7036,11 @@ class AppState(
         startWithVideo: Boolean = !isTv,
         preferFastStart: Boolean = false,
         deferClearOrdinaryPrepare: Boolean = false,
-    ) = makeFeed(stream, startMs, startWithVideo, preferFastStart,
-        deferClearOrdinaryPrepare = deferClearOrdinaryPrepare).also { it.setBaseSpeed(playbackSpeed) }
+    ):FeedPlayer {
+        val feed = makeFeed(stream, startMs, startWithVideo, preferFastStart,
+            deferClearOrdinaryPrepare = deferClearOrdinaryPrepare)
+        return configureNewPlaybackOwner(feed, { it.release() }) { it.setBaseSpeed(playbackSpeed) }
+    }
 
     private fun makeFeed(stream: PlayInfo, startMs: Long, startWithVideo: Boolean, preferFastStart: Boolean = false,
                          directPreloadOnly: Boolean = false, deferClearOrdinaryPrepare: Boolean = false):FeedPlayer {
@@ -7070,7 +7074,9 @@ class AppState(
         descriptorOnly = deferClearOrdinaryPrepare && settings.descriptorOnlyClearTrial,
     ).also {
         playbackOwners.add(it)
-        if (castPlaybackHandedOff) it.suspendForRemotePlayback(true)
+        configureNewPlaybackOwner(it, { owner->owner.release() }) { owner ->
+            if (castPlaybackHandedOff) owner.suspendForRemotePlayback(true)
+        }
     }
     }
 

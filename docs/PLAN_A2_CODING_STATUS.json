@@ -31,6 +31,10 @@
     "A2-06": {
       "coding": "PARTIAL",
       "scope": "offer and login generation fencing, queued and completed request ownership, known network supersession distinct from service refusal, cached established offers retain same authorized route; physical timing and full Android checks pending"
+    },
+    "A2-07": {
+      "coding": "IMPLEMENTED",
+      "scope": "descriptor-safe batch staging, registered before fallible configuration, staged owner cleanup, new owner cleanup on speed/remote setup failure; full Android descriptor trial tests pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
