@@ -150,7 +150,7 @@
     },
     "A2-36": {
       "coding": "PARTIAL",
-      "scope": "Consolidated six review receipts and actual runtime activation; 1955 executed Android host tests, 643 Python, 176 Rust/Clippy, 4-ABI proof; final latest source with bounded live negotiation and 3 Android JNI instrumentation additions underway. No release/U/V/A1 physical promotion. Actual phone/TV campaign and remaining manual audit pending."
+      "scope": "Connected native candidates and single automatic A2 diagnostic screen; final source da8a7736: 1975 Android JVM cases, 649 Python tests, lint and instrumentation compilation passed; 176 Rust tests/Clippy and four ABI evidence on identical native source, actual host JNI probes pass. Qualification APK and physical campaign pending, no production promotion. Full tracked-tree literal audit not asserted."
     }
   },
   "unlistedItems": "NOT_STARTED",
