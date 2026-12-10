@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import app.grandvisor.AppState
 import app.grandvisor.cast.local.PitwallPairingCode
 import app.grandvisor.Ink
+import app.grandvisor.GrandVisorWordmark
 import app.grandvisor.PrimaryButton
 import app.grandvisor.SecondaryButton
 import app.grandvisor.Type
@@ -37,7 +38,8 @@ internal fun PitwallCastSheet(app: AppState) {
     ModalBottomSheet(onDismissRequest = { app.castPickerOpen = false }, containerColor = Ink.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Cast to TV", style = Type.title2)
-            Text("GrandVisor TV · same video layout", style = Type.headline)
+            GrandVisorWordmark(height = 24.dp, maxWidth = 180.dp)
+            Text("TV · same video layout", style = Type.headline)
             Text("On the TV, open TV casting → Receive from phone. Both devices need this GrandVisor version and the same Wi-Fi or Ethernet network.", style = Type.footnote)
             Text(app.localCastDiscoveryStatus, style = Type.subhead)
             Text("New TV: enter the identity code shown on the TV, then select it. Approve only on the TV. Leave blank for a remembered TV or an older receiver.", style = Type.footnote)

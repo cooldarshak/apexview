@@ -37,6 +37,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.grandvisor.PitwallPlayerMemoryPolicy
+import app.grandvisor.GrandVisorWordmark
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
@@ -1430,7 +1431,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Text("GrandVisor TV", style = Type.largeTitle)
+                GrandVisorWordmark(alignment = Alignment.Center)
                 Text(receiverName, style = Type.title2)
                 Text(status, style = Type.body, color = Ink.secondary)
                 Text("On your phone, choose Cast and select this TV. Keep the receiver open. Protected and live F1 feeds use the authorized F1 TV account signed in here.",

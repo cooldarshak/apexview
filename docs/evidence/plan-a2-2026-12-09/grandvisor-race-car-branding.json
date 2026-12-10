@@ -8,7 +8,7 @@
         640,
         360
       ],
-      "sha256": "a0a697de0e41c72cc55a72ce32d317da92136a4c45ccee1770b4374ba2ac2525"
+      "sha256": "27b2d429086458720328273039e6d11b9e51693b526709ce9002830ddc420ef3"
     },
     "mipmap-hdpi/ic_launcher.png": {
       "size": [
@@ -114,7 +114,16 @@
         192
       ],
       "sha256": "8da579e9ec76891b4ce66e30bd0b6ecfa7a4462f8ba0b4a975c8bc81f81b1114"
+    },
+    "drawable-nodpi/grandvisor_wordmark.png": {
+      "size": [
+        960,
+        134
+      ],
+      "sha256": "bb078a986283caf4b7e7f285d6cb3095c4c77f4baf3a6e401d5ff8a72cc20fdd"
     }
   },
-  "scope": "visual preview and resource shape, not installed APK"
+  "scope": "visual preview and resource shape, not installed APK",
+  "wordmark": "Shared banner-derived transparent wordmark, Montserrat SemiBold with manually constructed visor glyph; exact source PNG unavailable",
+  "fontLicense": "branding/Montserrat-OFL.txt"
 }

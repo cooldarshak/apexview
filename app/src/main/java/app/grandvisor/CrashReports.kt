@@ -97,7 +97,8 @@ fun CrashPrompt(app: AppState) {
                 .background(Ink.surface)
                 .padding(24.dp)
         ) {
-            Text("GrandVisor closed unexpectedly", style = Type.title2)
+            GrandVisorWordmark(height = 28.dp, maxWidth = 210.dp)
+            Text("App closed unexpectedly", style = Type.title2, modifier = Modifier.padding(top = 8.dp))
             Text(
                 "You can send the error to the developer as a GitHub issue. It holds the error, the app version and your phone model, nothing else, and you'll see it before anything is sent.",
                 style = Type.subhead,

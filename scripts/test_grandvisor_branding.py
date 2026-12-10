@@ -29,6 +29,13 @@ class GrandVisorBrandingTest(unittest.TestCase):
                     self.check_png(folder / f"{name}.png", (size, size), 6)
         self.check_png(RES / "drawable-xhdpi/tv_banner.png", (640, 360), 2)
 
+    def test_shared_wordmark_resource(self):
+        self.check_png(RES / "drawable-nodpi/grandvisor_wordmark.png", (960, 134), 6)
+        source = (RES.parent / "java/app/grandvisor/GrandVisorWordmark.kt").read_text()
+        self.assertIn("R.drawable.grandvisor_wordmark", source)
+        self.assertIn('contentDescription = "GrandVisor"', source)
+        self.assertTrue((ROOT / "branding/Montserrat-OFL.txt").is_file())
+
     def test_launcher_manifest_and_adaptive_layers(self):
         app = ET.parse(RES.parent / "AndroidManifest.xml").getroot().find("application")
         self.assertEqual(app.get(ANDROID+"icon"), "@mipmap/ic_launcher")

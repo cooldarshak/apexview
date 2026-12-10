@@ -847,9 +847,12 @@ fun SettingsScreen(app: AppState) {
                 }
             }
             item(key = "version") {
-                Text("GrandVisor ${BuildConfig.VERSION_NAME} · built ${BuildConfig.BUILT_AT}",
-                    style = Type.caption,
-                    modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(start = 36.dp, top = 24.dp, bottom = 40.dp))
+                Column(Modifier.widthIn(max = 860.dp).fillMaxWidth()
+                    .padding(start = 36.dp, end = 36.dp, top = 24.dp, bottom = 40.dp)) {
+                    GrandVisorWordmark(height = 22.dp, maxWidth = 160.dp)
+                    Text("${BuildConfig.VERSION_NAME} · built ${BuildConfig.BUILT_AT}",
+                        style = Type.caption, modifier = Modifier.padding(top = 6.dp))
+                }
             }
         }
         TopBar(

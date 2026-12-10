@@ -344,6 +344,7 @@ internal fun TopBar(
      * remote's down arrow finds nothing below them unless it's told where to go.
      */
     below: FocusRequester? = null,
+    brandTitle: Boolean = false,
 ) {
     Box(
         Modifier
@@ -354,18 +355,30 @@ internal fun TopBar(
             .height(BrowseLayoutPolicy.topBarHeightDp(LocalDensity.current.fontScale).dp)
             .padding(horizontal = 12.dp)
     ) {
-        leading?.let { Box(Modifier.align(Alignment.CenterStart)) { it(1f - fill()) } }
-        Text(
-            title,
-            style = Type.headline,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 56.dp)
-                .graphicsLayer { alpha = titleIn() },
-        )
-        trailing?.let { Box(Modifier.align(Alignment.CenterEnd)) { it(1f - fill()) } }
+        if (brandTitle) {
+            // Reserve the actual width of the action buttons first. The
+            // wordmark gets the remaining width, even on a narrow phone.
+            Row(Modifier.fillMaxWidth().align(Alignment.Center),
+                verticalAlignment = Alignment.CenterVertically) {
+                leading?.invoke(1f - fill())
+                GrandVisorWordmark(Modifier.weight(1f).padding(end = 8.dp),
+                    height = 28.dp, maxWidth = 210.dp)
+                trailing?.invoke(1f - fill())
+            }
+        } else {
+            leading?.let { Box(Modifier.align(Alignment.CenterStart)) { it(1f - fill()) } }
+            Text(
+                title,
+                style = Type.headline,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 56.dp)
+                    .graphicsLayer { alpha = titleIn() },
+            )
+            trailing?.let { Box(Modifier.align(Alignment.CenterEnd)) { it(1f - fill()) } }
+        }
     }
 }
 
@@ -391,6 +404,7 @@ internal fun ArtPage(
     /** In place of [hero]'s column: the whole hero area, for content that fills it. */
     heroBox: (@Composable BoxScope.() -> Unit)? = null,
     tvHeaderFocus: FocusRequester? = null,
+    brandTitle: Boolean = false,
     hero: @Composable ColumnScope.() -> Unit = {},
     rows: LazyListScope.() -> Unit,
 ) {
@@ -493,6 +507,7 @@ internal fun ArtPage(
             leading = leading,
             trailing = trailing,
             below = page,
+            brandTitle = brandTitle,
         )
     }
 }
@@ -678,7 +693,7 @@ fun SignInScreen(app: AppState) {
             Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(SidePadding).widthIn(max = 480.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("GrandVisor TV", style = Type.largeTitle)
+            GrandVisorWordmark()
             Text("Every feed of every session, arranged the way you want. Sign in with your F1 TV account.", style = Type.subhead)
             Spacer(Modifier.height(8.dp))
             PrimaryButton("Sign in", modifier = Modifier.fillMaxWidth(), enabled = !app.busy, onClick = app::startLogin)
@@ -777,6 +792,7 @@ fun HomeScreen(app: AppState) {
         image = null,
         artKey = null,
         title = "GrandVisor TV",
+        brandTitle = true,
         listState = app.homeList,
         tvHeaderFocus = headerFocus.takeIf { app.isTv },
         trailing = { backdrop ->

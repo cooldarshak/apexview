@@ -4,7 +4,8 @@ Produces adaptive layers, legacy square/round icons, and TV banner. The
 fallback vector is traced from the supplied square image's 1280-unit mark;
 optional original square/wide artwork files override the reconstruction.
 Usage: python make_icon.py <res dir> <preview.png> [--square-art FILE --wide-art FILE]
-Requires Pillow and DejaVu Sans Bold.
+Requires Pillow with FreeType variation-font support. The fallback typeface
+is the bundled Montserrat (OFL), with a custom visor glyph.
 """
 import argparse
 from pathlib import Path
@@ -147,7 +148,7 @@ def render_banner(res,mark,wide_art=None):
     if wide_art is not None:
         wide=Image.open(wide_art).convert("RGB")
         if abs(wide.width/wide.height-16/9)>.03:raise ValueError("wide logo must be 16:9")
-        save(wide,res/"drawable-xhdpi/tv_banner.png",(640,360));return
+        save(wide,res/"drawable-xhdpi/tv_banner.png",(640,360));return wide
     scale=4
     banner=Image.new("RGB",(640*scale,360*scale),NAVY)
     place_mark(banner,mark,(142*scale,174*scale),176*scale)
@@ -155,7 +156,8 @@ def render_banner(res,mark,wide_art=None):
     for label,x,y,height,max_width in (("GrandVisor",237,156,48,345),("Multiview",243,205,31,218)):
         size=int(height*scale*1.4)
         while True:
-            font=ImageFont.truetype("DejaVuSans-Bold.ttf",size)
+            font=ImageFont.truetype(str(Path(__file__).parent/"branding/Montserrat.ttf"),size)
+            font.set_variation_by_name("SemiBold")
             box=draw.textbbox((0,0),label,font=font)
             if font.getlength(label)<=max_width*scale and box[3]-box[1]<=height*scale:break
             size-=1
@@ -169,11 +171,32 @@ def render_banner(res,mark,wide_art=None):
         w=font.getlength("o");top=baseline+ob[1];bottom=baseline+ob[3];h=bottom-top
         draw.ellipse((ox,top,ox+w,bottom),fill=WHITE)
         # The reference wordmark uses a helmet-visor 'o', not a standard hole.
-        visor=[(ox+w*.12,top+h*.43),(ox+w*.87,top+h*.32),(ox+w*.89,top+h*.57),
-               (ox+w*.76,top+h*.67),(ox+w*.34,top+h*.71),(ox+w*.13,top+h*.60)]
-        draw.polygon(visor,fill=NAVY)
+        visor=cubic_points((.13,.43),(
+            ((.31,.46),(.63,.46),(.86,.38)),
+            ((.91,.37),(.91,.44),(.89,.54)),
+            ((.87,.66),(.75,.72),(.58,.74)),
+            ((.38,.76),(.20,.70),(.14,.63)),
+            ((.10,.58),(.09,.47),(.13,.43)),
+        ))
+        draw.polygon([(ox+w*x,top+h*y) for x,y in visor],fill=NAVY)
         draw.text((ox+w,baseline),"r",font=font,fill=WHITE)
     save(banner,res/"drawable-xhdpi/tv_banner.png",(640,360))
+    return banner
+
+def render_wordmark(res,banner):
+    # Derive the in-app wordmark from the same lockup as the TV banner.
+    # Crop the first line only, preserve the exact custom visor shape and
+    # make the navy area transparent for use on other dark app surfaces.
+    w,h=banner.size
+    crop=banner.crop((round(w*.369),round(h*.32),round(w*.938),round(h*.515)))
+    mask=ImageOps.grayscale(crop).point(lambda v:max(0,min(255,round((v-22)*255/222))))
+    bbox=mask.point(lambda v:255 if v>18 else 0).getbbox()
+    if bbox is None:raise ValueError("wide logo has no wordmark")
+    mask=mask.crop(bbox)
+    layer=Image.new("RGBA",mask.size,WHITE+(255,))
+    layer.putalpha(mask)
+    width=960
+    save(layer,res/"drawable-nodpi/grandvisor_wordmark.png",(width,round(width*layer.height/layer.width)))
 
 def generate(res,preview,square_art=None,wide_art=None):
     mark=mark_layer(square_art)
@@ -197,7 +220,7 @@ def generate(res,preview,square_art=None,wide_art=None):
         save(square,folder/"ic_launcher.png",(icon,icon))
         save(rounded,folder/"ic_launcher_round.png",(icon,icon))
     save(rounded,preview,(512,512))
-    render_banner(res,mark,wide_art)
+    render_wordmark(res,render_banner(res,mark,wide_art))
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)

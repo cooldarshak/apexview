@@ -412,7 +412,8 @@ fun UpdatePrompt(updater: Updater) {
                 }
                 return@Column
             }
-            Text("GrandVisor TV ${release.version} is out", style = Type.title2)
+            GrandVisorWordmark(height = 28.dp, maxWidth = 210.dp)
+            Text("${release.version} is out", style = Type.title2, modifier = Modifier.padding(top = 8.dp))
             Text("You have ${BuildConfig.VERSION_NAME}.", style = Type.subhead, modifier = Modifier.padding(top = 4.dp))
             if (release.notes.isNotEmpty()) {
                 Box(Modifier.padding(top = 16.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
