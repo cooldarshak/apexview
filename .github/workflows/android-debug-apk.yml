@@ -4687,8 +4687,11 @@ jobs:
           test -x "$sdk/build-tools/36.0.0/apksigner"
           # Stable sdkmanager previously lacked API 37. If available, prepare
           # it explicitly; otherwise retain the known-green AGP resolver.
-          if [ ! -s "$sdk/platforms/android-37/android.jar" ]; then
-            if sdkmanager --list | grep -E '^[[:space:]]*platforms;android-37[[:space:]]*\|' >/dev/null; then
+          if [ ! -s "$sdk/platforms/android-37.0/android.jar" ] && [ ! -s "$sdk/platforms/android-37/android.jar" ]; then
+            platforms="$(sdkmanager --list)"
+            if grep -E '^[[:space:]]*platforms;android-37\.0[[:space:]]*\|' >/dev/null <<< "$platforms"; then
+              sdkmanager "platforms;android-37.0"
+            elif grep -E '^[[:space:]]*platforms;android-37[[:space:]]*\|' >/dev/null <<< "$platforms"; then
               sdkmanager "platforms;android-37"
             else
               echo "API 37 not listed in stable sdkmanager; Gradle AAR metadata/compile will resolve it."
@@ -4738,7 +4741,7 @@ jobs:
           done
           ./gradlew "${flags[@]}" :app:checkDebugAarMetadata :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          test -s "$sdk/platforms/android-37/android.jar"
+          test -s "$sdk/platforms/android-37.0/android.jar" || test -s "$sdk/platforms/android-37/android.jar"
       - name: Retain compiler cache for next focused physical candidate
         uses: actions/cache/save@v4
         with:
