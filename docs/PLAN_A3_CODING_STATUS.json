@@ -12,11 +12,11 @@
     },
     "A3-02": {
       "coding": "PARTIAL",
-      "evidence": "ad7bac7e, 24087c6f: exact embedded HWUI receipt, measured metadata worker cap, descriptor eligibility, stable quality. Initial test failure corrected; latest integrated JVM blocked by native thread exhaustion."
+      "evidence": "ad7bac7e, 24087c6f: receipt grammar/metadata worker limit/descriptor eligibility/stable quality; targeted Rust 177 passed at first snapshot; integration must rerun after changed source."
     },
     "A3-03": {
       "coding": "PARTIAL",
-      "evidence": "24087c6f, 5d0eaa25: stable rendition, exact promoted warm receipt, focused matched A3 screen; actual device confirmation and partial resume open."
+      "evidence": "24087c6f, 5d0eaa25, c266a18b, b56938b8: exact warm receipts, stabilized matched scope, missing/unactivated/NOT_EXERCISED/miss-only unqualified. Final Android tests pending."
     },
     "A3-04": {
       "coding": "PARTIAL",
@@ -32,19 +32,19 @@
     },
     "A3-07": {
       "coding": "PARTIAL",
-      "evidence": "ab1828ae, 781613cd retained native pose owner; prior 1200-frame parity passed, final alias checks not retested. Existing Kotlin frame inputs remain."
+      "evidence": "ab1828ae, 781613cd: retained native pose and exact bound/alias checks; 1200-frame parity before final hardening, final probe pending."
     },
     "A3-08": {
       "coding": "PARTIAL",
-      "evidence": "80d53382, 781613cd actual Rust GLES marker-layer candidate, same EGL owner, batched texture presence and premultiplied upload; base circuit/tower and raster/placement still platform-owned. Android activation unverified."
+      "evidence": "80d53382, 781613cd, 4fbab4c7, e3bb2e1b: native map marker GLES actual draw owner, fixed receipt/premultiplication/capacity/alias; retained base circuit Compose and Kotlin placement/raster remain. Physical unverified."
     },
     "A3-09": {
       "coding": "IN_PROGRESS",
       "evidence": "Not yet verified"
     },
     "A3-10": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "c65df7cd, 0975ed2e: role-specific Rust tower GLES sprite layer and native order/dirty rank decision on eligible route; 11 standalone Rust hot_path tests pass. Kotlin timing/text/dirty-region raster/accessibility remain. Android runtime not qualified."
     },
     "A3-11": {
       "coding": "IN_PROGRESS",
@@ -60,15 +60,15 @@
     },
     "A3-14": {
       "coding": "PARTIAL",
-      "evidence": "acf8cd73, a746df8b, 2657fb54: eligible clear scalar selection authority and exact retirement/route gate; generic controls remain Kotlin, physical proof and integrated regression pending."
+      "evidence": "acf8cd73, a746df8b, 2657fb54: real clear scalar native selection authority; exact close/route fence and generic controls shadow-only. Full native seek/control/session ownership incomplete."
     },
     "A3-15": {
       "coding": "PARTIAL",
-      "evidence": "a746df8b: native lane ENTER/POLL/CLAIM actual candidate decision, Kotlin lock/queue/platform deadline owner remains; native demand consolidation incomplete."
+      "evidence": "a746df8b, 419d45f6: actual native lane decision, platform lock/queue/deadline remains, closed guards verified exact Kotlin lane JUnit 3/3."
     },
     "A3-16": {
       "coding": "PARTIAL",
-      "evidence": "a746df8b: native index hit/miss authority in selected path; Kotlin bytes/eviction/scope owner remains; warm physical hits pending."
+      "evidence": "16dcb03d, 419d45f6, e8cb5f6e: op6 native lookup avoids full key copies between reconciled mutations; scope-rejected LRU correction; Rust metadata 5/5 passed, host probe pass before new 24-entry assertion. Kotlin payload/expiry/eviction still owns bytes; final assertion/Android pending."
     },
     "A3-17": {
       "coding": "PARTIAL",
@@ -144,7 +144,7 @@
     },
     "A3-35": {
       "coding": "PARTIAL",
-      "evidence": "5d0eaa25 focused A3 screen under Layout diagnostics; physical activation not yet tested."
+      "evidence": "5d0eaa25, 626a7d96, fb109952: one-button A3 five matched pairs with actual selection/index/lane/map/tower proof and explicit partial scope. Physical untested."
     },
     "A3-36": {
       "coding": "PLANNED",
@@ -160,7 +160,7 @@
     },
     "A3-39": {
       "coding": "PARTIAL",
-      "evidence": "Batched texture presence JNI removes per-sprite query; Kotlin placement/raster/packet still present; broader hot-loop accounting pending."
+      "evidence": "9d101639, bb432c67, 7317689d: exact attempted HUD wrapper calls/packet/bitmap bytes and placement counts, batched presence; no total JNI/copy/memory/latency proof. Kotlin raster/placement retained."
     },
     "A3-40": {
       "coding": "PARTIAL",
@@ -176,7 +176,7 @@
     },
     "A3-43": {
       "coding": "PARTIAL",
-      "evidence": "5d0eaa25 runtime exact proof and explicit unqualified status; new device receipt pending."
+      "evidence": "c5126a62, e53659da, 4fbab4c7, e3bb2e1b: real selection and role-specific swap/order proof with rejection/fallback/contamination; packaged/physical untested."
     },
     "A3-44": {
       "coding": "PLANNED",
@@ -184,7 +184,7 @@
     },
     "A3-45": {
       "coding": "PARTIAL",
-      "evidence": "781613cd JNI overlap/capacity/alpha checks and a746df8b retirement corrections; complete failure matrix pending."
+      "evidence": "781613cd, a746df8b, 419d45f6: overlap/capacity/alpha/retire and post-close rejection; detailed end-to-end matrix pending."
     },
     "A3-46": {
       "coding": "PLANNED",
@@ -196,5 +196,5 @@
     }
   },
   "progressPolicy": "Report disposition counts, not estimated Rust implementation percent. IMPLEMENTED requires actual active scoped path and tests; CONDITIONAL/DECLINED are distinct; physical qualification always separate. No build dispatch until available implementation and tests are complete.",
-  "verificationInfrastructure": "At 17:05 UTC cloud PID1 tail owns ~32063 unreaped zombies; Rust/JVM native-thread EAGAIN blocks final tests. Do not dispatch CI until healthy local integrated verification. Terra continues source work; Sol critical review."
+  "verificationInfrastructure": "Cloud PID1 tail owns ~32k unreaped zombies. Repeated local Android compile/test failures EAGAIN/native-thread OOM, git/fork intermittently fail. Constrained host tests partly pass; final integrated Android/native ABI qualification blocked until fresh healthy workspace. No CI dispatch."
 }
