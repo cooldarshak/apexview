@@ -2949,6 +2949,8 @@ private fun LayoutSheet(app: AppState) {
                     if(PlanRProductionBenchmark.running){
                         PlayerSecondaryButton("Stop Plan R recording"){PlanRProductionBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
                     }else{
+                        PlayerSecondaryButton("Run automatic Plan A2 Rust benchmark"){PlanRProductionBenchmark.startA2(app)}
+                        Text("Start with one audible recorded replay feed at 1×, Track map and tower enabled. Compares the ordinary path with eligible Rust candidates, using matched replay windows and actual activation logs. Keep the network and layout unchanged; physical picture verification remains separate.",style=Type.footnote)
                         // The focused Plan S run must be available from the active
                         // player, not just the main Settings screen.
                         PlayerSecondaryButton("Run automatic progressive Rust playback test"){PlanRProductionBenchmark.startProgressiveScenarios(app)}
