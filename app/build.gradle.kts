@@ -103,7 +103,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "app.grandvisor_custom"
+        applicationId = "app.grandvisor"
         minSdk = 31
         targetSdk = 36
         // CI builds get a monotonically increasing version code so a same-signature APK installs

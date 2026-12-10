@@ -19,7 +19,7 @@ trap 'kill "$logger" 2>/dev/null || true; wait "$logger" 2>/dev/null || true' EX
 adb shell am instrument -w -e class app.grandvisor.OverlayProductionComparisonAndroidTest \
   -e overlayScope "$scope" -e overlayProof "full$fps" -e overlayRunKind repeat \
   -e overlayCandidate "$candidate" -e overlayBlock "$block" -e overlayExpectedHz "$hz" \
-  app.grandvisor_custom.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/instrumentation.txt"
+  app.grandvisor.test/androidx.test.runner.AndroidJUnitRunner | tee "$output/instrumentation.txt"
 adb shell dumpsys display > "$output/display-after.txt"
 tr -d '\r' < "$output/instrumentation.txt" | grep -Fxq 'OK (1 test)'
 echo 'Instrumentation and observed refresh bounds passed. Physical scanout, protected playback and visual acceptance still require separate evidence.'

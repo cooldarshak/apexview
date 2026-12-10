@@ -197,7 +197,9 @@ impl State {
 // Worker wakeup and completion are independent predicates; a waiter must
 // never consume a notification intended for the sole submission worker.
 type Shared=Arc<(Mutex<State>,Condvar,Condvar)>;
+#[cfg(any(target_os="android",test))]
 pub(crate) struct CompletionWaiter(Shared);
+#[cfg(any(target_os="android",test))]
 impl CompletionWaiter {
     pub(crate) fn await_result(&self, token:i64, wait_ms:u64)->i64 {
         if !(1..=100).contains(&wait_ms) {return INVALID;}
@@ -467,6 +469,7 @@ impl Engine {
         let mut s=self.shared.0.lock().expect("engine mutex");
         Self::acquire_locked(&mut s,token)
     }
+    #[cfg(any(target_os="android",test))]
     pub(crate) fn completion_waiter(&self)->CompletionWaiter {
         CompletionWaiter(Arc::clone(&self.shared))
     }

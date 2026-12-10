@@ -19,7 +19,8 @@ HASHES = {
     "Allocation": "4e98bf95b610db5a04492a602611e027285c2bcf599dad6c8301e3d52d863ea2",
 }
 TRIM_SHA = "9a1b5dcf457e364c2bdb289fba2013c14f856967baef7c57bc829e171c22ddfa"
-POLICY_BLOB = "9bd52dac0bbde03d824b823c280853db25fd1303"
+# Compared to the pinned old blob: only the Kotlin package declaration changed.
+POLICY_BLOB = "229efb9b181298eb7a18d02d974a952bd8e94ea4"
 SHIMS = {
     "androidx/annotation/Nullable.java": "package androidx.annotation; public @interface Nullable {}",
     "androidx/media3/common/util/NullableType.java": "package androidx.media3.common.util; import java.lang.annotation.*; @Target(ElementType.TYPE_USE) public @interface NullableType {}",

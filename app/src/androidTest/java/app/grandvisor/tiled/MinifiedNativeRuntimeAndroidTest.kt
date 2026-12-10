@@ -76,7 +76,7 @@ internal fun verifyMinifiedNativeRuntime(instrumentation: android.app.Instrument
             as com.google.android.gms.cast.framework.OptionsProvider
         val options = provider.getCastOptions(context)
         assertTrue(options.receiverApplicationId.isNotBlank())
-        assertEquals("app.grandvisor_custom",context.packageName)
+        assertEquals("app.grandvisor",context.packageName)
         assertEquals(31,application.minSdkVersion)
         assertEquals(36,application.targetSdkVersion)
         app.grandvisor.HudSwappyRuntimeFixture.verify(instrumentation)

@@ -416,6 +416,10 @@ jobs:
           RUSTFLAGS="-Zsanitizer=address" CARGO_TARGET_DIR="$RUNNER_TEMP/pitwall-ga-asan-target" \
             ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:exitcode=98" LSAN_OPTIONS="exitcode=98" \
             cargo +nightly-2025-11-15 test --locked --lib --target x86_64-unknown-linux-gnu -- --test-threads=1 2>&1 | tee "$report/ga-asan-lsan.txt"
+      - name: Prepare FFmpeg for actual marked fixture host gates
+        if: ${{ !cancelled() && needs.campaign_validate.outputs.host_reused != 'true' }}
+        timeout-minutes: 8
+        run: bash scripts/ci_ffmpeg.sh
       - name: Fresh full host regression suite
         if: ${{ !cancelled() && needs.campaign_validate.outputs.host_reused != 'true' }}
         run: |
@@ -1269,7 +1273,7 @@ jobs:
         if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && success() && steps.assemble_apks.outcome == 'success' && env.APK_SIGNING_READY == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: grandvisor-custom-debug-apk
+          name: grandvisor-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
           retention-days: 14
@@ -1345,7 +1349,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: grandvisor-custom-unit-test-reports
+          name: grandvisor-unit-test-reports
           path: |
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
@@ -2631,7 +2635,7 @@ jobs:
         if: ${{ success() && needs.g0_emulator.result == 'success' && inputs.android_emulator_proof_only != true }}
         uses: actions/upload-artifact@v4
         with:
-          name: grandvisor-custom-debug-apk
+          name: grandvisor-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -3815,7 +3819,7 @@ jobs:
         if: ${{ success() && inputs.plan_i_phase == 'plan-j-release' }}
         uses: actions/upload-artifact@v4
         with:
-          name: grandvisor-custom-debug-apk
+          name: grandvisor-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

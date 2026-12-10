@@ -75,7 +75,7 @@ def prepare(root, run_id):
     for name in ("feed_a.hevc", "feed_b.hevc"):
         os.link(fixture, root / "metadata-test" / name)
     ci.download(repo, artifacts["plan-j-release-provenance"], root / "release")
-    ci.download(repo, artifacts["grandvisor-custom-debug-apk"], root / "prior")
+    ci.download(repo, artifacts["grandvisor-debug-apk"], root / "prior")
     proof = ci.read(root / "release/plan-j-release.json")
     prior = root / "prior/app-debug.apk"
     require(proof["sourceSha"] == base and proof["apkSha256"] == digest(prior)
@@ -111,7 +111,7 @@ def verify(root):
     require(certificates(APK) == certificates(prior), "Candidate signer differs from installed release")
     package, code = version(APK)
     old_package, old_code = version(prior)
-    require(package == old_package == "app.grandvisor_custom" and code > old_code
+    require(package == old_package == "app.grandvisor" and code > old_code
             and code == 100000 + 2 * int(os.environ["GITHUB_RUN_NUMBER"]), "Invalid upgrade")
     proof.update(apkSha256=digest(APK), versionCode=code, qualification="COMBINED_PHONE_TEST_CANDIDATE",
                  focusedJvmTestsPassed=test_count(Path("app/build/test-results/testDebugUnitTest")), physicalAcceptance="pending", fullReleaseMatrix="not run on candidate")

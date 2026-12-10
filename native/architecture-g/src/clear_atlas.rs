@@ -19,6 +19,7 @@ const MAX_SEGMENT_SLICES: usize = 16_384;
 
 /// More precise diagnostic outcomes for the optional clear first-unit gate.
 /// These outcomes map to the same decline behavior as `Error::Timing`.
+#[cfg(any(target_os="android",test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeliveryError {
     General(Error),
@@ -29,9 +30,11 @@ pub(crate) enum DeliveryError {
     SourceLayoutMismatch,
     SourceTimingMismatch,
 }
+#[cfg(any(target_os="android",test))]
 impl From<Error> for DeliveryError {
     fn from(error: Error) -> Self { Self::General(error) }
 }
+#[cfg(any(target_os="android",test))]
 impl DeliveryError {
     pub(crate) fn diagnostic_code(self)->u8 {
         match self {
@@ -52,15 +55,19 @@ impl DeliveryError {
         }
     }
 }
+#[cfg(any(target_os="android",test))]
 fn validate_delivery_request(start:i64,duration:i64,step:i64)->Result<(),DeliveryError>{
     if start < -1 || duration<=0 || step<=0 { Err(DeliveryError::InvalidRequestTiming) } else { Ok(()) }
 }
+#[cfg(any(target_os="android",test))]
 fn validate_reference_clock(clock:i64,start:i64)->Result<(),DeliveryError>{
     if clock<0 || (start>=0 && clock!=start) { Err(DeliveryError::ReferenceClockMismatch) } else { Ok(()) }
 }
+#[cfg(any(target_os="android",test))]
 fn validate_sample_step(durations:impl IntoIterator<Item=u32>,step:i64)->Result<(),DeliveryError>{
     if durations.into_iter().any(|duration|i64::from(duration)!=step) { Err(DeliveryError::SampleStepMismatch) } else { Ok(()) }
 }
+#[cfg(any(target_os="android",test))]
 fn validate_window_duration(start:i64,last_clock:i64,last_duration:u32,duration:i64)->Result<(),DeliveryError>{
     if last_clock.checked_add(i64::from(last_duration)).and_then(|end|end.checked_sub(start))!=Some(duration) {
         Err(DeliveryError::WindowDurationMismatch)

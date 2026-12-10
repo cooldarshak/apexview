@@ -2,7 +2,7 @@
 # Run on the playback device with aShell/adb shell, not inside the app.
 # Native heap, graphics and ART graph deliberately run in separate phases.
 set -eu
-pkg=app.grandvisor_custom
+pkg=app.grandvisor
 action=${1:-}
 label=${2:-}
 case "$label" in ""|*[!A-Za-z0-9_-]*) echo "Usage: sh capture-root-cause.sh start|graphics|java|collect|idle RUN_LABEL"; exit 2;; esac
@@ -92,7 +92,7 @@ start)
   begin native 90 <<'CFG'
 buffers { size_kb: 32768 fill_policy: RING_BUFFER }
 data_sources { config { name: "android.heapprofd" target_buffer: 0 heapprofd_config {
-  process_cmdline: "app.grandvisor_custom" sampling_interval_bytes: 131072
+  process_cmdline: "app.grandvisor" sampling_interval_bytes: 131072
   shmem_size_bytes: 33554432 block_client: false
   continuous_dump_config { dump_interval_ms: 10000 }
 } } }
@@ -115,7 +115,7 @@ data_sources { config { name: "linux.ftrace" target_buffer: 0 ftrace_config {
   ftrace_events: "sched/sched_switch"
   ftrace_events: "sched/sched_wakeup"
   atrace_categories: "gfx" atrace_categories: "video" atrace_categories: "dalvik"
-  atrace_categories: "view" atrace_apps: "app.grandvisor_custom"
+  atrace_categories: "view" atrace_apps: "app.grandvisor"
 } } }
 data_sources { config { name: "linux.process_stats" target_buffer: 0 process_stats_config {
   scan_all_processes_on_start: true proc_stats_poll_ms: 1000
@@ -136,7 +136,7 @@ java)
   begin java 25 <<'CFG'
 buffers { size_kb: 65536 fill_policy: RING_BUFFER }
 data_sources { config { name: "android.java_hprof" target_buffer: 0 java_hprof_config {
-  process_cmdline: "app.grandvisor_custom" dump_smaps: true
+  process_cmdline: "app.grandvisor" dump_smaps: true
   continuous_dump_config { dump_phase_ms: 10000 dump_interval_ms: 10000 }
 } } }
 duration_ms: 25000

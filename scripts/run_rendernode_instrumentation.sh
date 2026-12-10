@@ -111,7 +111,7 @@ run_required_instrumentation() {
     rc=0
     timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w \
         -e class "$class_name" "${extra[@]}" \
-        "app.grandvisor_custom.test/$runner" \
+        "app.grandvisor.test/$runner" \
         > "$output" 2>&1 || rc=$?
     if [[ "$rc" == 0 ]]; then
       if [[ "$(grep -Fxc "$expected_footer" < <(tr -d '\r' < "$output") || true)" == 1 ]] &&
@@ -140,8 +140,8 @@ run_required_instrumentation() {
         timeout 15s adb shell ps -A || true
         timeout 15s adb logcat -d -t 1000 || true
       } > "$diagnostic" 2>&1
-      timeout 15s adb shell am force-stop app.grandvisor_custom.test || true
-      timeout 15s adb shell am force-stop app.grandvisor_custom || true
+      timeout 15s adb shell am force-stop app.grandvisor.test || true
+      timeout 15s adb shell am force-stop app.grandvisor || true
       services_verified=0
       printf '%s\t%s\t%s\t%s\tTIMEOUT\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
       return 1
@@ -158,9 +158,9 @@ run_required_instrumentation() {
     {
       timeout 15s adb logcat -b crash -d -v threadtime || true
       timeout 15s adb logcat -d -t 1500 -v threadtime || true
-      timeout 15s adb shell dumpsys activity exit-info app.grandvisor_custom || true
-      timeout 15s adb shell dumpsys activity exit-info app.grandvisor_custom.test || true
-      timeout 15s adb shell dumpsys meminfo app.grandvisor_custom || true
+      timeout 15s adb shell dumpsys activity exit-info app.grandvisor || true
+      timeout 15s adb shell dumpsys activity exit-info app.grandvisor.test || true
+      timeout 15s adb shell dumpsys meminfo app.grandvisor || true
     } > "$diagnostic" 2>&1
     printf '%s\t%s\t%s\t%s\tFAIL\n' "$class_name" "${4:-}" "${5:-}" "$((SECONDS-gate_started))" >> "$timing_report"
     echo "Mandatory instrumentation $class_name did not pass." >&2
@@ -274,8 +274,8 @@ if [[ -n "${PITWALL_G0_BASELINE_APK:-}" ]]; then
   aapt="$sdk/build-tools/36.0.0/aapt"
   baseline_package="$("$aapt" dump badging "$PITWALL_G0_BASELINE_APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
   candidate_package="$("$aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
-  [[ "$candidate_package" == app.grandvisor_custom ]]
-  [[ "$baseline_package" == app.grandvisor_custom || "$baseline_package" == app.apexview_custom || "$baseline_package" == app.pitlane_custom ]]
+  [[ "$candidate_package" == app.grandvisor ]]
+  [[ "$baseline_package" == app.grandvisor || "$baseline_package" == app.apexview_custom || "$baseline_package" == app.pitlane_custom ]]
   # A new-package qualification requires an actually fresh target install.
   if [[ "$baseline_package" != "$candidate_package" ]]; then
     [[ -z "$(adb shell pm path "$candidate_package" | tr -d '\r')" ]]
@@ -287,14 +287,14 @@ timeout --kill-after=15s 120s adb install -r "$apk"
 timeout --kill-after=15s 120s adb install -r "$tests"
 if [[ -n "$baseline_package" ]]; then
   [[ "$(adb shell run-as "$baseline_package" cat files/g0-upgrade-marker | tr -d '\r')" == "g0-baseline" ]]
-  if [[ "$baseline_package" == app.grandvisor_custom ]]; then
+  if [[ "$baseline_package" == app.grandvisor ]]; then
     echo "G0 signed upgrade/data retention PASS"
   else
     [[ -n "$(adb shell pm path "$baseline_package" | tr -d '\r')" ]]
-    [[ -n "$(adb shell pm path app.grandvisor_custom | tr -d '\r')" ]]
-    adb shell run-as app.grandvisor_custom test ! -e files/g0-upgrade-marker
+    [[ -n "$(adb shell pm path app.grandvisor | tr -d '\r')" ]]
+    adb shell run-as app.grandvisor test ! -e files/g0-upgrade-marker
     old_uid="$(adb shell pm list packages -U --user 0 "$baseline_package" | tr -d '\r' | awk -v pkg="package:$baseline_package" '$1 == pkg && $2 ~ /^uid:[0-9]+$/ { sub(/^uid:/, "", $2); print $2 }')"
-    new_uid="$(adb shell pm list packages -U --user 0 app.grandvisor_custom | sed -n 's/^package:app\.grandvisor_custom uid:\([0-9][0-9]*\)[[:space:]]*$/\1/p' | tr -d '\r')"
+    new_uid="$(adb shell pm list packages -U --user 0 app.grandvisor | sed -n 's/^package:app\.grandvisor uid:\([0-9][0-9]*\)[[:space:]]*$/\1/p' | tr -d '\r')"
     [[ "$old_uid" =~ ^[0-9]+$ && "$new_uid" =~ ^[0-9]+$ && "$old_uid" != "$new_uid" ]]
     echo "G0 separate install/package data isolation PASS (not an upgrade)"
   fi
@@ -710,21 +710,21 @@ if [[ ( "$mode" == full || "$mode" == minified ) && "${PITWALL_MINIFIED_NATIVE_P
   minified_report="${RUNNER_TEMP:?}/pitwall-minified-native-runtime.txt"
   benchmark="app/build/outputs/apk/benchmark/app-benchmark.apk"
   # Ensure no prior debug instrumentation or target process survives replacement.
-  timeout 15s adb shell am force-stop app.grandvisor_custom.test
-  timeout 15s adb shell am force-stop app.grandvisor_custom
+  timeout 15s adb shell am force-stop app.grandvisor.test
+  timeout 15s adb shell am force-stop app.grandvisor
   # Exercise production preferences/serialization before signed replacement.
   seed_report="$RUNNER_TEMP/pitwall-extra-R4UpgradeSeedAndroidTest.txt"
   run_required_instrumentation app.grandvisor.tiled.R4UpgradeSeedAndroidTest 'OK (1 test)' "$seed_report" || failed_gates+=("MinifiedUpgradeSeed")
   cat "$seed_report" >> "$report"
-  timeout 15s adb shell am force-stop app.grandvisor_custom.test
-  timeout 15s adb shell am force-stop app.grandvisor_custom
+  timeout 15s adb shell am force-stop app.grandvisor.test
+  timeout 15s adb shell am force-stop app.grandvisor
   if [[ ! -s "$benchmark" ]] ||
      ! timeout --kill-after=15s 120s adb install -r "$benchmark" >> "$report" 2>&1; then
     failed_gates+=("MinifiedNativeRuntimeInstall")
   else
     # Fresh process after installing same-signature non-debuggable benchmark.
-    timeout 15s adb shell am force-stop app.grandvisor_custom.test
-    timeout 15s adb shell am force-stop app.grandvisor_custom
+    timeout 15s adb shell am force-stop app.grandvisor.test
+    timeout 15s adb shell am force-stop app.grandvisor
     adb logcat -c
     run_required_instrumentation app.grandvisor.tiled.MinifiedNativeRuntimeAndroidTest \
       'OK (1 test)' "$minified_report" || failed_gates+=("MinifiedNativeRuntimeAndroidTest")

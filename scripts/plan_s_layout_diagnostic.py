@@ -89,7 +89,7 @@ def verify(root):
     require(libraries(APK)==p["nativeLibraries"],"native library bytes changed")
     require(certificates(APK)==certificates(prior),"persistent signing mismatch")
     a,old=version(prior);b,new=version(APK)
-    require(a==b=="app.grandvisor_custom" and new>old and new==100000+2*int(os.environ["GITHUB_RUN_NUMBER"]),"not an installable upgrade")
+    require(a==b=="app.grandvisor" and new>old and new==100000+2*int(os.environ["GITHUB_RUN_NUMBER"]),"not an installable upgrade")
     p.update(apkSha256=digest(APK),versionCode=new,nativeBytesIdentical=True,
              focusedKotlinTests="PASSED",fullReleaseGate="NOT_PASSED")
     c.dump(root/"provenance.json",p)

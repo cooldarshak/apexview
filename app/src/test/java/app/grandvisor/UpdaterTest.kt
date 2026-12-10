@@ -46,7 +46,7 @@ class UpdaterTest {
 
     @Test
     fun installerResultIsBoundedAndKeepsItsOwnAppAction() {
-        assertTrue(InstallStatusProtocol.uiAction("app.grandvisor_custom").startsWith("app.grandvisor_custom."))
+        assertTrue(InstallStatusProtocol.uiAction("app.grandvisor").startsWith("app.grandvisor."))
         val longFailure = "No install permission " + "x".repeat(1000)
         val result = InstallStatusProtocol.failureMessage(longFailure)
         assertTrue(result.contains("No install permission"))

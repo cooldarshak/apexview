@@ -29,6 +29,21 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn('OK (4 tests)',script)
         self.assertIn("G0 signed upgrade/data retention PASS",script)
 
+    def test_grandvisor_identity_and_marked_fixture_host_preparation(self):
+        wf=(ROOT/".github/workflows/android-debug-apk.yml").read_text()
+        gradle=(ROOT/"app/build.gradle.kts").read_text()
+        manifest=(ROOT/"app/src/androidTest/AndroidManifest.xml").read_text()
+        script=(ROOT/"scripts/run_rendernode_instrumentation.sh").read_text()
+        self.assertIn('applicationId = "app.grandvisor"', gradle)
+        self.assertIn('namespace = "app.grandvisor"', gradle)
+        self.assertIn('android:targetPackage="app.grandvisor"', manifest)
+        self.assertIn('app.grandvisor.test/', (ROOT/"scripts/plan_v_phone_instrumentation.sh").read_text())
+        self.assertIn('candidate_package" == app.grandvisor', script)
+        prepare=wf.index("Prepare FFmpeg for actual marked fixture host gates")
+        host=wf.index("Fresh full host regression suite")
+        self.assertLess(prepare,host)
+        self.assertIn("run: bash scripts/ci_ffmpeg.sh",wf[prepare:host])
+
     def test_build_id_linker_and_early_gate(self):
         build = (ROOT/"native/architecture-g/build.rs").read_text()
         wf = (ROOT/".github/workflows/android-debug-apk.yml").read_text()
@@ -179,7 +194,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("needs: [resume_prepare, resume_screen, resume_report, rust_adaptive_select, rust_adaptive_matrix, rust_adaptive_report, rust_endurance_select, rust_endurance_matrix, rust_endurance_report]",jobs["resume_final"])
         self.assertIn('test "$status" = success',jobs["resume_final"])
         for name in ("resume_prepare","resume_screen","resume_report","resume_final"):
-            for artifact in ("grandvisor-custom-debug-apk","pitwall-benchmark-target-apk","pitwall-macrobenchmark-instrumentation","grandvisor-hevc-single-decoder-instrumentation"):
+            for artifact in ("grandvisor-debug-apk","pitwall-benchmark-target-apk","pitwall-macrobenchmark-instrumentation","grandvisor-hevc-single-decoder-instrumentation"):
                 self.assertNotIn("name: "+artifact+"\n",jobs[name])
 
     def test_repair_dispatch_skips_research_workers_and_research_gate(self):

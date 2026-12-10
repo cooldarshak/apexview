@@ -169,7 +169,7 @@ def prepare(root, run_id):
     evidence = {}
     for name, folder in (("grandvisor-hevc-output-parameter-validation", "media"),
                          ("plan-j-release-provenance", "release"),
-                         ("grandvisor-custom-debug-apk", "prior"),
+                         ("grandvisor-debug-apk", "prior"),
                          ("pitwall-apk-footprint-audit", "footprint")):
         evidence[name] = ci.download(repo, artifacts[name], root / folder)
     proof = ci.read(unique(root / "release", "plan-j-release.json"))
@@ -313,7 +313,7 @@ def retry(root, kind, value):
         for name, original in proof["reusedArtifacts"].items():
             require(original["digest"] == manifest[name]["digest"] and original["id"] == manifest[name]["id"],
                     "Baseline evidence identity changed")
-        require({"plan-j-release-provenance", "pitwall-apk-footprint-audit", "grandvisor-custom-debug-apk",
+        require({"plan-j-release-provenance", "pitwall-apk-footprint-audit", "grandvisor-debug-apk",
                  "grandvisor-hevc-output-parameter-validation",
                  f"g0-encrypted-stage-{baseline}-{release['run_attempt']}"} == set(proof["reusedArtifacts"]),
                 "Baseline evidence incomplete")
@@ -400,7 +400,7 @@ def verify(root, native):
             require(fingerprint(apk.read("lib/" + name)) == expected, "Reused Swappy bytes drifted")
     package, code = version(APK)
     old_package, old_code = version(prior)
-    require(certificates(APK) == certificates(prior) and package == old_package == "app.grandvisor_custom"
+    require(certificates(APK) == certificates(prior) and package == old_package == "app.grandvisor"
             and code > old_code and code == 100000 + 2 * int(os.environ["GITHUB_RUN_NUMBER"]),
             "Invalid signed upgrade")
     test_apk = Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")

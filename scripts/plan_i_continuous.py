@@ -181,7 +181,7 @@ def run_session(session,lookup,out,source,bundle,apks):
         require(all(r["status"]==CAPABILITY_STATUS for r in measured.values()),"admission cache contains playback")
         ci_resume.dump(manifest,dict(seal,raw=file_hashes(directory)))
     if measured is None:
-        for pkg in ("app.grandvisor_custom","app.grandvisor_custom.test"):
+        for pkg in ("app.grandvisor","app.grandvisor.test"):
             rust.adb("shell","am","force-stop",pkg,check=False)
             require(rust.adb("shell","pm","clear",pkg)=="Success","session reset failed")
         rust.adb("logcat","-G","32M",check=False);rust.adb("logcat","-c")

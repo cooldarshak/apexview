@@ -73,7 +73,10 @@ fun main() {
                 p.startChild(id,lane,startedMs=stamp-500)
                 p.complete(id,500,6000,stamp)
             }
-            check((p.target(now,1.5f)!=null) == !guard)
+            // A1 requires all selected-lane and producer samples to be fresh
+            // in both modes; the guard only controls in-flight overrun checks.
+            check(p.target(now,1.5f)==null)
+            check(p.optionalTarget(now,1.5f)==null)
             passed++
             // Requalification needs a fresh window, not a permanent disable.
             repeat(8) { n ->

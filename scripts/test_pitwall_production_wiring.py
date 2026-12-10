@@ -1851,7 +1851,7 @@ class ProductionWiringTests(unittest.TestCase):
         restore = publish.split("- name: Restore verified APKs only after all gates", 1)[1].split("- name:", 1)[0]
         self.assertIn(gate, restore)
         self.assertIn("architecture_g0_stage.py unpack", restore)
-        names = ("grandvisor-custom-debug-apk", "pitwall-benchmark-target-apk",
+        names = ("grandvisor-debug-apk", "pitwall-benchmark-target-apk",
                  "pitwall-macrobenchmark-instrumentation", "grandvisor-hevc-single-decoder-instrumentation")
         def uploads(job, artifact):
             return [step for step in job.split("      - name: ")

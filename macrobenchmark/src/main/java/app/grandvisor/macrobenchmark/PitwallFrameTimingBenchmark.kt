@@ -26,7 +26,7 @@ import org.junit.runner.RunWith
 class PitwallFrameTimingBenchmark {
     @get:Rule val benchmarkRule = MacrobenchmarkRule()
 
-    private val targetPackage = "app.grandvisor_custom"
+    private val targetPackage = "app.grandvisor"
 
     // CompilationMode.Ignore preserves the pre-authorized live playback rather than
     // recompiling/restarting it between UI frame measurements.

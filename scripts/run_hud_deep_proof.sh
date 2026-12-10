@@ -25,7 +25,7 @@ case "${HUD_KIND:?}:$blocks" in
 esac
 for block in $blocks; do
   echo "HUD START profile=$HUD_PROFILE kind=$HUD_KIND block=$block $(date -u +%FT%TZ)"
-  adb_bounded shell am force-stop app.grandvisor_custom
+  adb_bounded shell am force-stop app.grandvisor
   adb_bounded logcat -c
   adb logcat -v brief -s PitwallOverlayTrial:I '*:S' > "$out/block-$block.log" 2>&1 &
   logger=$!
@@ -36,7 +36,7 @@ for block in $blocks; do
   timeout --signal=TERM --kill-after=15s "${limit}s" adb shell am instrument -w -e class app.grandvisor.OverlayProductionComparisonAndroidTest \
     -e overlayScope "$HUD_SCOPE" -e overlayProof "$HUD_FAMILY" -e overlayRunKind "$HUD_KIND" \
     -e overlayCandidate "$HUD_CHOSEN" -e overlayBlock "$block" \
-    app.grandvisor_custom.test/app.grandvisor.tiled.MinifiedNativeProofRunner > "$out/block-$block.txt" 2>&1 || rc=$?
+    app.grandvisor.test/app.grandvisor.tiled.MinifiedNativeProofRunner > "$out/block-$block.txt" 2>&1 || rc=$?
   kill "$logger" 2>/dev/null || true
   wait "$logger" 2>/dev/null || true
   trap - EXIT

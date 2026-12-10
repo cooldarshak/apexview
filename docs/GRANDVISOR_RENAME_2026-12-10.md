@@ -10,9 +10,9 @@ Owner requested a full rebrand from the previous names to GrandVisor; the alread
 |---|---|
 | App display name / TV banner | GrandVisor TV |
 | Android namespace, Kotlin and Java packages | `app.grandvisor` |
-| Android application ID | `app.grandvisor_custom` |
-| Instrumentation application ID | `app.grandvisor_custom.test` |
-| Macrobenchmark namespace / target | `app.grandvisor.macrobenchmark` / `app.grandvisor_custom` |
+| Android application ID | `app.grandvisor` |
+| Instrumentation application ID | `app.grandvisor.test` |
+| Macrobenchmark namespace / target | `app.grandvisor.macrobenchmark` / `app.grandvisor` |
 | Source package paths | `app/grandvisor` across main, debug, Android tests, JVM tests and macrobenchmark |
 | Native JNI exports and symbol verifiers | `Java_app_grandvisor_*` |
 | Current brand-specific diagnostic tags | GrandVisor-prefixed |
@@ -51,3 +51,7 @@ Re-read the tracked tree at `4e533beea2c5af6a4ac12da907039b651803b5ad` without s
 The mandatory full-build installation control originally downloaded the signed APK from Build 843 (run 45441485463), but the API now lists only its host and video fixture artifacts. The APK artifact is unavailable, so dispatching unchanged would fail. Replaced that selector with the verified immediate predecessor, Build 1166 (run 48338620607, artifact 16301943888, source `12f1647cf0584c3697e6ca98040c2fc26d431e16`). Downloaded its APK and independently matched SHA-256 `d509d091e7aaf6185a8f7f55d92a0f177efa7099bd9abf124646ae6ef2d8f22b` to its successful candidate receipt. It has four ABI libraries including Swappy; the workflow pins that exact digest and still requires the signer, native packaging, fresh link and installation isolation checks. It is a prior diagnostic candidate, not an accepted physical release. No prior app/JNI binary is reused in the new app. Use a fresh full current-source build, not a candidate-only reuse lane. The optional Build 972 footprint artifact still exists as of this audit.
 
 Independent full host regression re-run after the CI predecessor correction: 601/601 tests passed in 59.520 seconds. Android compilation and linked-device verification remain the responsibility of the fresh build.
+
+## Build 1167 repair and final application ID
+
+The owner subsequently requested removal of the application-ID suffix. The active installation ID is now exactly `app.grandvisor`; the test target and all current artifact names also use the suffix-free identity. The namespace and JNI exports remain unchanged. Build 1167 stopped before APK assembly; all observed failures and an additional stale M66 probe assertion have been corrected and locally checked as detailed in the [consolidated engineering ledger](PITWALL_PERFORMANCE_AUDIT_PLAN.md). No app from the intermediate identity was published. New build uses fresh source and intact signing, four-ABI, installation and regression gates.

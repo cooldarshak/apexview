@@ -9,7 +9,7 @@ import sys
 
 from check_pitwall_memory_trace import inspect_heap_quality, heap_quality_ok
 
-PACKAGE = "app.grandvisor_custom"
+PACKAGE = "app.grandvisor"
 HASH = re.compile(r"^[0-9a-f]{64}$")
 
 

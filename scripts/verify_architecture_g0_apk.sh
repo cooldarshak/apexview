@@ -28,7 +28,7 @@ def identity(name):
     return m[1], int(m[2])
 old, old_version = identity("baseline")
 new, new_version = identity("candidate")
-assert new == "app.grandvisor_custom", new
+assert new == "app.grandvisor", new
 if old == new:
     assert new_version > old_version, (old_version,new_version)
     install_mode = "same-package-upgrade"

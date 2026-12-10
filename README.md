@@ -59,7 +59,7 @@ feeds. In the US, F1 TV Premium comes with Apple TV: link your Apple account to 
 account on F1 TV's website or app (look for Activate), then sign in to GrandVisor with that F1 TV
 account.
 
-Android 12 or newer. The new application ID is `app.grandvisor_custom`; it installs separately from builds before the rename. Sign in again and configure your layout in the new app.
+Android 12 or newer. The new application ID is `app.grandvisor`; it installs separately from builds before the rename. Sign in again and configure your layout in the new app.
 
 GrandVisor checks for a new release each time it opens and offers to update itself (Android asks you to confirm the install, and the first time, to allow GrandVisor to install updates). Settings has a Check for updates button too. A fork can point its updates at its own releases with `UPDATE_REPO` in `app/build.gradle.kts`.
 

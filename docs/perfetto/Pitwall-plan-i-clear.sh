@@ -21,7 +21,7 @@ root="/sdcard/Download/Pitwall/Plan-I/clear-$label"
 mkdir -p "$root"
 snap() {
   suffix=$1
-  for pkg in app.grandvisor_custom app.grandvisor_custom.test; do
+  for pkg in app.grandvisor app.grandvisor.test; do
     paths=$(pm path "$pkg")
     [ "$(printf '%s\n' "$paths" | grep -c '^package:')" -eq 1 ] || exit 2
     path=$(printf '%s\n' "$paths" | sed 's/^package://')
@@ -32,7 +32,7 @@ snap() {
   done
   dumpsys display > "$root/display-$suffix.txt"
   dumpsys thermalservice > "$root/thermal-$suffix.txt" 2>&1 || true
-  dumpsys meminfo app.grandvisor_custom > "$root/meminfo-$suffix.txt" 2>&1 || true
+  dumpsys meminfo app.grandvisor > "$root/meminfo-$suffix.txt" 2>&1 || true
 }
 snap before
 printf 'quality=%s\nfps=%s\nfeeds=%s\nscope=%s\nvariant=%s\nhz=%s\nspeed=1\n' "$quality" "$fps" "$feeds" "$scope" "$variant" "$hz" > "$root/workload.txt"
@@ -47,7 +47,7 @@ timeout 240 am instrument -w -e class 'app.grandvisor.OverlayProductionCompariso
   -e overlayScope "$scope" -e overlayProof "feeds$fps" -e overlayRunKind screen \
   -e feedCount "$feeds" -e feedQuality "$quality" -e feedCase "$variant" \
   -e planIHudMetrics true -e planIShortProtocol true -e planIIndependentBlock 0 -e overlayExpectedHz "$hz" \
-  app.grandvisor_custom.test/app.grandvisor.tiled.MinifiedNativeProofRunner > "$root/b0-$variant.txt" 2>&1 || rc=$?
+  app.grandvisor.test/app.grandvisor.tiled.MinifiedNativeProofRunner > "$root/b0-$variant.txt" 2>&1 || rc=$?
 sleep 1
 kill "$logger" 2>/dev/null || true
 wait "$logger" 2>/dev/null || true

@@ -11,19 +11,19 @@ class RenameCompatibilityTest(unittest.TestCase):
 
     def test_rejects_old_jni_namespace_even_if_application_id_matches(self):
         with self.assertRaisesRegex(ValueError, 'full current-source build'):
-            self.check('namespace = "app.apexview"\napplicationId = "app.grandvisor_custom"',
-                       'namespace = "app.grandvisor"\napplicationId = "app.grandvisor_custom"')
+            self.check('namespace = "app.apexview"\napplicationId = "app.grandvisor"',
+                       'namespace = "app.grandvisor"\napplicationId = "app.grandvisor"')
 
     def test_accepts_same_identity(self):
-        source = 'namespace = "app.grandvisor"\napplicationId = "app.grandvisor_custom"'
+        source = 'namespace = "app.grandvisor"\napplicationId = "app.grandvisor"'
         self.check(source, source)
 
     def test_rejects_old_app_id_even_if_jni_namespace_matches(self):
         with self.assertRaisesRegex(ValueError, 'cannot be reused'):
             self.check('namespace = "app.grandvisor"\napplicationId = "app.apexview_custom"',
-                       'namespace = "app.grandvisor"\napplicationId = "app.grandvisor_custom"')
+                       'namespace = "app.grandvisor"\napplicationId = "app.grandvisor"')
 
     def test_rejects_pitlane_identity(self):
         with self.assertRaisesRegex(ValueError, "full current-source build"):
             self.check('namespace = "app.pitlane"\napplicationId = "app.pitlane_custom"',
-                       'namespace = "app.grandvisor"\napplicationId = "app.grandvisor_custom"')
+                       'namespace = "app.grandvisor"\napplicationId = "app.grandvisor"')

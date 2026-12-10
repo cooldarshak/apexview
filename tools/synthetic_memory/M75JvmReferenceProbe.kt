@@ -111,7 +111,7 @@ private fun compareMixedPlanner(input: File) {
             "reject_all" to { _, _ -> false })
         for ((mode, eligible) in predicates) {
             val before = LegacyMixedAtlasPlan.choose(legacy, maxW, maxH, eligible)
-            val after = HevcMixedArchiveAtlasPlan.choose(profile, maxW, maxH, eligible)
+            val after = HevcMixedArchiveAtlasPlan.choose(profile, maxW, maxH, outputEligible = eligible)
             check((before == null) == (after == null)) { "$name/$mode: route changed" }
             if (before != null && after != null) {
                 check(before.grid == after.grid && before.cells == after.cells &&

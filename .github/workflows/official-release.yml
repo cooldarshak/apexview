@@ -117,8 +117,8 @@ jobs:
           test "$(jq -r .conclusion <<< "$baseline_json")" = "success"
           test "$(jq -r .head_sha <<< "$baseline_json")" = "$baseline_sha"
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > "$memory_dir/evidence.zip"
-          gh run download "$baseline_run" --name grandvisor-custom-debug-apk --dir "$memory_dir/baseline"
-          gh run download "$ACCEPTED_RUN_ID" --name grandvisor-custom-debug-apk --dir "$memory_dir/candidate"
+          gh run download "$baseline_run" --name grandvisor-debug-apk --dir "$memory_dir/baseline"
+          gh run download "$ACCEPTED_RUN_ID" --name grandvisor-debug-apk --dir "$memory_dir/candidate"
           python3 scripts/validate_pitwall_memory_release.py verify \
             --metadata "$memory_dir/metadata.json" --bundle "$memory_dir/evidence.zip" \
             --baseline-dir "$memory_dir/baseline" --candidate-dir "$memory_dir/candidate" \

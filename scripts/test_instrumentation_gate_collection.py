@@ -25,7 +25,7 @@ class InstrumentationGateCollectionTest(unittest.TestCase):
             aapt = root / "sdk/build-tools/36.0.0/aapt"
             aapt.parent.mkdir(parents=True)
             aapt.write_text("#!/usr/bin/env bash\n" +
-                            'package=app.grandvisor_custom\n' +
+                            'package=app.grandvisor\n' +
                             'if [[ "$*" == *baseline.apk && -n "$HISTORICAL_BASELINE" ]]; then package=$HISTORICAL_BASELINE; fi\n' +
                             'echo "package: name=\'$package\' versionCode=\'100001\'"\n')
             aapt.chmod(0o755)
@@ -35,22 +35,22 @@ case "$*" in
   'shell getprop sys.boot_completed') echo 1 ;;
   'shell getprop ro.build.version.sdk') echo 31 ;;
   'shell getprop ro.kernel.qemu') echo "$EMULATOR_CODEC" ;;
-  'shell run-as app.grandvisor_custom cat files/g0-upgrade-marker'|'shell run-as app.apexview_custom cat files/g0-upgrade-marker'|'shell run-as app.pitlane_custom cat files/g0-upgrade-marker')
+  'shell run-as app.grandvisor cat files/g0-upgrade-marker'|'shell run-as app.apexview_custom cat files/g0-upgrade-marker'|'shell run-as app.pitlane_custom cat files/g0-upgrade-marker')
     [[ "$INSTALL_FAULT" != lost-marker ]] || exit 1
     echo g0-baseline ;;
   'install -r '*)
     if [[ "$*" == *app-debug.apk ]]; then touch "$INSTALL_STATE"; fi ;;
-  'shell pm path app.grandvisor_custom')
+  'shell pm path app.grandvisor')
     if [[ -f "$INSTALL_STATE" || "$INSTALL_FAULT" == preinstalled ]]; then echo package:/data/app/grandvisor/base.apk; fi ;;
   'shell pm path app.apexview_custom'|'shell pm path app.pitlane_custom')
     [[ "$INSTALL_FAULT" != missing-old ]] || exit 0
     echo "package:/data/app/$HISTORICAL_BASELINE/base.apk" ;;
-  'shell run-as app.grandvisor_custom test ! -e files/g0-upgrade-marker')
+  'shell run-as app.grandvisor test ! -e files/g0-upgrade-marker')
     [[ "$INSTALL_FAULT" != leaked-marker ]] || exit 1 ;;
   'shell pm list packages -U --user 0 app.apexview_custom'|'shell pm list packages -U --user 0 app.pitlane_custom') echo "package:$HISTORICAL_BASELINE uid:10101" ;;
-  'shell pm list packages -U --user 0 app.grandvisor_custom')
-    if [[ "$INSTALL_FAULT" == same-uid ]]; then echo 'package:app.grandvisor_custom uid:10101';
-    elif [[ "$INSTALL_FAULT" != missing-uid ]]; then echo 'package:app.grandvisor_custom uid:10102'; fi ;;
+  'shell pm list packages -U --user 0 app.grandvisor')
+    if [[ "$INSTALL_FAULT" == same-uid ]]; then echo 'package:app.grandvisor uid:10101';
+    elif [[ "$INSTALL_FAULT" != missing-uid ]]; then echo 'package:app.grandvisor uid:10102'; fi ;;
   'shell am instrument '*)
     while [[ "$1" != "-e" ]]; do shift; done
     name="${3##*.}"

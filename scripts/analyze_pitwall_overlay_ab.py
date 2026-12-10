@@ -63,10 +63,10 @@ def collect(processor, window, trace_origin_ns):
     low = trace_origin_ns + int(window.start * 1e9)
     high = trace_origin_ns + int(window.end * 1e9)
     # The process name is a fixed project constant, never an untrusted CLI SQL identifier.
-    process = scalar(processor, "SELECT upid FROM process WHERE name='app.grandvisor_custom' "
+    process = scalar(processor, "SELECT upid FROM process WHERE name='app.grandvisor' "
                      "ORDER BY start_ts DESC LIMIT 1")
     if not process.get("upid"):
-        raise ValueError("app.grandvisor_custom process is missing from the trace")
+        raise ValueError("app.grandvisor process is missing from the trace")
     upid = int(process["upid"])
     timeline = scalar(processor, f"""
         SELECT COUNT(*) frames,
