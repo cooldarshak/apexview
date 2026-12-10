@@ -386,7 +386,8 @@ exit 0
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["ArchitectureG0AndroidTest", "ArchitectureGAAndroidTest",
                                  "ArchitectureGBAndroidTest", "NativePlanVTimingAndroidTest",
-                                 "NativePlanVPrefixDigestAndroidTest", "OverlaySpriteRendererAndroidTest",
+                                 "NativePlanVPrefixDigestAndroidTest", "PlanA2NativeSessionShadowAndroidTest",
+                                 "PlanA2SelectionShadowObserverAndroidTest", "OverlaySpriteRendererAndroidTest",
                                  "PlanJProductionAndroidTest", "PitwallTlsAndroidTest"])
         self.assertIn("Mandatory instrumentation failed: ArchitectureGAAndroidTest", result.stderr)
 

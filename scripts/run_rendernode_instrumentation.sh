@@ -233,6 +233,20 @@ run_g0_gate() {
   fi
   cat "$v_digest_report" >> "$report"
   cat "$v_digest_report"
+  local a2_abi_report="${RUNNER_TEMP:?}/pitwall-a2-shadow-abi-api-$sdk-instrumentation.txt"
+  if ! run_required_instrumentation \
+    app.grandvisor.PlanA2NativeSessionShadowAndroidTest \
+    'OK (1 test)' "$a2_abi_report"; then
+    failed_gates+=("PlanA2NativeSessionShadowAndroidTest")
+  fi
+  cat "$a2_abi_report" >> "$report"
+  local a2_shadow_report="${RUNNER_TEMP:?}/pitwall-a2-shadow-observer-api-$sdk-instrumentation.txt"
+  if ! run_required_instrumentation \
+    app.grandvisor.PlanA2SelectionShadowObserverAndroidTest \
+    'OK (1 test)' "$a2_shadow_report"; then
+    failed_gates+=("PlanA2SelectionShadowObserverAndroidTest")
+  fi
+  cat "$a2_shadow_report" >> "$report"
 }
 
 wait_for_android_services

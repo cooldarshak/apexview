@@ -1698,14 +1698,16 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn('SwitchRow("' + label + '"', advanced)
         self.assertIn('SettingsDropdown("Streaming type"', advanced)
         diagnostic = screen.split('item(key = "diagnostics")', 1)[1].split('item(key = "updates")', 1)[0]
-        self.assertEqual(diagnostic.count("SwitchRow("), 4)
+        self.assertEqual(diagnostic.count("SwitchRow("), 5)
+        self.assertIn('SwitchRow("Rust selection shadow (A2)"',diagnostic)
+        self.assertIn("if(!enabled)app.updateRustSelectionShadow(false)",diagnostic)
         self.assertIn('SwitchRow("Descriptor-only clear sources (experimental)"',diagnostic)
         self.assertIn('SettingsDropdown("Original overlay renderer (comparison)"', diagnostic)
         self.assertIn('PlanJRenderingSettings(app)',advanced)
         self.assertIn('PlanJRenderingSettings(app,closeViewerOnApply=true)',contents(base+'Viewer.kt'))
         self.assertIn('SwitchRow("Experimental OpenGL performance hints"', diagnostic)
         self.assertIn("s::updateOverlayPerformanceHints", diagnostic)
-        self.assertIn("s::updateDiagnosticLogging", diagnostic)
+        self.assertIn("s.updateDiagnosticLogging(enabled)", diagnostic)
         viewer = contents(base + "Viewer.kt")
         layout = viewer.split("private fun LayoutSheet(app: AppState)", 1)[1].split("private fun MapSheet", 1)[0]
         gated = layout.split("if (app.settings.diagnosticLogging && app.tiles.isNotEmpty())", 1)[1].split("if (app.canMakeReplayClip", 1)[0]
