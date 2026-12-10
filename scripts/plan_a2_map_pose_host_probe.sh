@@ -10,11 +10,13 @@ mkdir -p "$work/src" "$work/classes"
 native="$root/native/architecture-g"
 cp "$native/src/map_pose.rs" "$work/src/"
 cp "$native/src/hud_jni.rs" "$work/src/"
+cp "$native/src/jni_buffers.rs" "$work/src/"
 cp "$native/Cargo.lock" "$work/"
 sed 's/\[target\.\x27cfg(target_os = "android")\x27\.dependencies\]/[dependencies]/' "$native/Cargo.toml" > "$work/Cargo.toml"
 cat > "$work/src/lib.rs" <<'RS'
 mod map_pose;
 mod hud_jni;
+mod jni_buffers;
 use jni::{objects::{JClass,JByteBuffer},sys::{jlong,jint},JNIEnv};
 use std::{panic::{catch_unwind,AssertUnwindSafe},slice};
 RS

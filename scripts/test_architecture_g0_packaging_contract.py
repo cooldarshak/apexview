@@ -280,7 +280,9 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("if(rust)OverlayRendererProofWindows.RUST_HUD else 0",renderer)
         self.assertIn("premultiplyArgb(pixels[it])",kotlin)
         self.assertIn('cp "$native/src/hud_jni.rs"',probe)
+        self.assertIn('cp "$native/src/jni_buffers.rs"',probe)
         self.assertIn("mod hud_jni;",probe)
+        self.assertIn("mod jni_buffers;",probe)
 
 if __name__ == "__main__":
     unittest.main()
