@@ -7296,3 +7296,19 @@ A2-34 local result: baseline four ABI cold native compilation completed (individ
 ### A2-12 next checkpoint — cancellation is not producer retirement
 
 Audited full ArchiveFetchBatch, selected archive worker capture/inspection/retained cleanup and Plan R parallel range owner. FutureTask.done runs on cancellation even when its transport is still unwinding. Track exact per-slot admission, actual callable entry/exit and cancelled-before-start separately, including rejected and never-submitted lanes. After failed archive fetch, cancel and record actual worker drain within at most 250 ms of the remaining original group deadline, never wait an interrupted caller or claim socket close from this receipt. Preserve original error with suppressed independent cleanup failures and wipe each retained byte owner. Healthy groups do not add a drain delay. All four actual Kotlin batch tests passed (including interrupt-ignoring transport fixture, queued non-execution and eventual worker exit); full Android delayed eight-feed and provider-close proof still pending.
+
+### A2-34 compiler profile screening completed
+
+The independent host probe trained PGO on a disjoint set of deterministic
+kernel vectors, then compared baseline, thin LTO and PGO on held-out
+vectors in six balanced orders. Every arm verified the same expected
+kernel values. Host executable sizes: baseline 4,240,872 B, thin LTO
+2,200,320 B, PGO 5,509,072 B (unstripped). Median of six per-vector p50
+samples in ns (baseline/thin/PGO): fixed32 24/24/25, ue5 6/6/6,
+ordinary 3/2/4, separate 8/7/7, onebyte 6/6/6. These are tiny synthetic
+kernel operations, not measured Android video composition or whole-app
+latency. No shipping flag changed; retain the pinned normal compiler profile
+until actual matched Android evidence supports another arm. Full raw
+host-only receipts retained under docs/evidence/plan-a2-2026-12-09.
+Coding checkpoint closed with the isolated probe and fresh four-ABI
+baseline; CI time and Android physical performance remain separate.

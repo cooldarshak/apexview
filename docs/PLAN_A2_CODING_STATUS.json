@@ -129,8 +129,8 @@
       "scope": "isolated actual Kotlin catalogue card policy vs narrow scalar Rust JNI probe: 4,816 exact-bit vectors and eight alternating million-call pairs; no host benefit, candidate declined for production; no UI/font/focus/accessibility changes and no Android performance claim"
     },
     "A2-34": {
-      "coding": "PARTIAL",
-      "scope": "exact four Android ABI current native root freshly rebuilt from compatible dependencies (75 declared JNI exports each, 16KiB load alignments on 64-bit); pinned locked cache key and root cleaning; separate host LTO/PGO probe underway, no physical or CI time claim"
+      "coding": "IMPLEMENTED",
+      "scope": "fresh pinned four Android ABI root links, exact compatible dependency cache reuse and 75 JNI exports/16KiB alignment, independent baseline/thin-LTO/PGO synthetic held-out host probe; no shipping profile promotion, actual Android runtime, CI wall and physical performance separate"
     },
     "A2-35": {
       "coding": "PARTIAL",
