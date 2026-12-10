@@ -4468,7 +4468,7 @@ jobs:
   # The APK and focused regressions are rebuilt on every candidate run.
   plan_v_native:
     name: Plan V fresh current-source Rust Android four ABIs
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' || (github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -4567,7 +4567,7 @@ jobs:
 
   plan_v_host_regression:
     name: Plan V current Rust host and receiver regressions
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' || (github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -4598,7 +4598,7 @@ jobs:
 
   plan_v_inputs:
     name: Plan V independently verified unchanged fixture and Swappy inputs
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' || (github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -4641,7 +4641,7 @@ jobs:
   plan_v_phone:
     name: Plan V/U signed phone candidate, focused live decoder gates
     needs: [plan_v_native, plan_v_host_regression, plan_v_inputs]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && needs.plan_v_native.result == 'success' && needs.plan_v_host_regression.result == 'success' && needs.plan_v_inputs.result == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && (github.ref == 'refs/heads/feature/architecture-g-rust-stitching' || (github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':'))) && needs.plan_v_native.result == 'success' && needs.plan_v_host_regression.result == 'success' && needs.plan_v_inputs.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

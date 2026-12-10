@@ -1,5 +1,6 @@
 import unittest
 import os
+import json
 import re
 from xml.etree import ElementTree
 from pathlib import Path
@@ -11,6 +12,45 @@ import plan_v_phone_instrumentation as instrumentation
 
 
 class PlanVPhoneApkTest(unittest.TestCase):
+    def test_native_rust_dispatch_is_fresh_only_and_source_bound(self):
+        sha="a"*40
+        with TemporaryDirectory() as tmp:
+            event=Path(tmp)/"event.json"
+            env={"GITHUB_SHA":sha,"GITHUB_REF":"refs/heads/native-rust",
+                 "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_EVENT_PATH":str(event)}
+            with patch.dict(os.environ,env,clear=True), patch.object(v.ci,"git",return_value=sha):
+                for phase,resume,valid in (("plan-v-phone-apk","1175",True),
+                                           ("plan-v-phone-apk","1175:1176",False),
+                                           ("plan-v-phone-apk","1175:1176:inputs-only",False),
+                                           ("none","1175",False)):
+                    event.write_text(json.dumps({"inputs":{"plan_i_phase":phase,"resume_run_id":resume}}))
+                    if valid: self.assertEqual(sha,v.checkout())
+                    else:
+                        with self.assertRaisesRegex(ValueError,"Unexpected source"): v.checkout()
+                event.write_text(json.dumps({"inputs":{"plan_i_phase":"plan-v-phone-apk","resume_run_id":"1175"}}))
+                with patch.object(v.ci,"git",return_value="b"*40):
+                    with self.assertRaisesRegex(ValueError,"Unexpected source"): v.checkout()
+                os.environ["BASELINE_RUN"]="1175:1176"
+                with self.assertRaisesRegex(ValueError,"Unexpected source"): v.checkout()
+                del os.environ["BASELINE_RUN"]
+                with self.assertRaisesRegex(ValueError,"fresh prerequisites"): v.retry(Path(tmp),"native","1175:1176")
+                (Path(tmp)/"retry-origin.json").write_text("{}")
+                with self.assertRaisesRegex(ValueError,"fresh native output"): v.checked_native(Path(tmp))
+                os.environ["GITHUB_REF"]="refs/heads/unrelated"
+                with self.assertRaisesRegex(ValueError,"Unexpected source"): v.checkout()
+                os.environ["GITHUB_REF"]="refs/heads/"+v.ci.BRANCH
+                self.assertEqual(sha,v.checkout())
+                with self.assertRaisesRegex(ValueError,"Expected baseline"): v.retry(Path(tmp),"native","invalid")
+                os.environ["GITHUB_REF"]="refs/heads/native-rust"
+                os.environ["GITHUB_EVENT_NAME"]="push"
+                with self.assertRaisesRegex(ValueError,"Unexpected source"): v.checkout()
+        workflow=(Path(__file__).resolve().parents[1]/v.ci.WORKFLOW).read_text()
+        jobs=workflow.split("\n  plan_v_native:\n",1)[1]
+        self.assertEqual(4,jobs.count("github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':')"))
+        self.assertEqual(4,jobs.count("github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk'"))
+        push=workflow.split("  push:\n",1)[1].split("  workflow_dispatch:\n",1)[0]
+        self.assertNotIn("native-rust",push)
+
     def test_candidate_timing_receipt_binds_source_runner_and_preupload_scope(self):
         identity={"GITHUB_SHA":"a"*40,"GITHUB_RUN_ID":"41","GITHUB_RUN_ATTEMPT":"2",
                   "RUNNER_NAME":"runner-7","RUNNER_OS":"Linux","RUNNER_ARCH":"X64",

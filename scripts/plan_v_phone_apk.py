@@ -2,6 +2,7 @@ from rename_compatibility import require_current_namespace
 """Focused phone candidate with an optional exact-input retry of successful prerequisite jobs."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -131,7 +132,15 @@ REQUIRED_METHODS = {
 
 def checkout():
     head = ci.git("rev-parse", "HEAD")
-    require(head == os.environ["GITHUB_SHA"] and os.environ["GITHUB_REF"] == "refs/heads/" + ci.BRANCH,
+    ref = os.environ["GITHUB_REF"]
+    accepted = ref == "refs/heads/" + ci.BRANCH
+    if ref == "refs/heads/native-rust" and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        inputs = event.get("inputs") or {}
+        resume = inputs.get("resume_run_id") or ""
+        accepted = (inputs.get("plan_i_phase") == "plan-v-phone-apk" and ":" not in resume
+                    and ("BASELINE_RUN" not in os.environ or os.environ["BASELINE_RUN"] == resume))
+    require(head == os.environ["GITHUB_SHA"] and accepted,
             "Unexpected source or branch")
     return head
 
@@ -369,6 +378,7 @@ def compile_recipe(workflow):
 
 
 def retry(root, kind, value):
+    require(os.environ.get("GITHUB_REF") != "refs/heads/native-rust", "Native-rust requires fresh prerequisites")
     baseline, prior = split_runs(value)
     require(kind != "native" or not value.endswith(":inputs-only"), "Inputs-only retry requires fresh native compilation")
     require(prior and prior != os.environ["GITHUB_RUN_ID"], "Retry needs a previous candidate run")
@@ -481,6 +491,8 @@ def native_manifest(root):
 
 def checked_native(root, source=None):
     head = checkout()
+    require(os.environ.get("GITHUB_REF") != "refs/heads/native-rust" or not (root/"retry-origin.json").exists(),
+            "Native-rust requires fresh native output")
     if source is None and (root/"retry-origin.json").is_file():
         requested_value = os.environ["BASELINE_RUN"]
         require(not requested_value.endswith(":inputs-only"), "Inputs-only retry must not reuse native output")
