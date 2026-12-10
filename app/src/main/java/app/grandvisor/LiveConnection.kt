@@ -13,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -110,6 +111,9 @@ object LiveConnection {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
+    // WebSocket has no read timeout on purpose. Negotiation is a finite HTTP
+    // request and must never hold recordingLifetime during an endless read.
+    private val negotiateClient = LiveTimingNegotiation.client(client)
 
     // Lifecycle admission never waits for disk IO. One generation owns a
     // FIFO recording worker and a lifetime mutex serializes file replacement.
@@ -398,7 +402,9 @@ object LiveConnection {
     /** One connection, until it closes. */
     private suspend fun connectOnce(context: Context, token: String, userAgent: String, actor: RecordingActor): Unit = kotlinx.coroutines.coroutineScope {
         val owner = actor.owner
-        val negotiated = withContext(Dispatchers.IO) { negotiate(token, userAgent) }
+        val negotiated = negotiate(token, userAgent)
+        currentCoroutineContext().ensureActive()
+        if (owner != generation) throw CancellationException("Live timing owner replaced")
         val inbox = LiveFrameInbox()
         // The token goes in the URL too: browsers can't set headers on a WebSocket, so SignalR
         // servers commonly read it from access_token there.
@@ -694,22 +700,14 @@ object LiveConnection {
     }
 
     /** POST /negotiate: the connection token to open the socket with, and any sticky-session cookie. */
-    private fun negotiate(token: String, userAgent: String): Pair<String, String?> {
+    private suspend fun negotiate(token: String, userAgent: String): Pair<String, String?> {
         val request = Request.Builder()
             .url("$HUB/negotiate?negotiateVersion=1")
             .header("Authorization", "Bearer $token")
             .header("User-Agent", userAgent)
             .post(ByteArray(0).toRequestBody())
             .build()
-        client.newCall(request).execute().use { response ->
-            if (response.code == 401 || response.code == 403) throw IOException("F1's live timing refused the login (HTTP ${response.code})")
-            if (!response.isSuccessful) throw IOException("negotiate HTTP ${response.code}")
-            val json = JSONObject(response.body?.string().orEmpty())
-            val id = json.optString("connectionToken").ifEmpty { json.optString("connectionId") }
-            if (id.isEmpty()) throw IOException("no connection token")
-            val cookies = response.headers("Set-Cookie").joinToString("; ") { it.substringBefore(';') }.ifEmpty { null }
-            return id to cookies
-        }
+        return LiveTimingNegotiation.execute(negotiateClient, request)
     }
 
     private fun parseUtc(text: String): Long =
