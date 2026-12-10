@@ -135,7 +135,7 @@ class AppState(
      * their existing platform-owned transition path. */
     private fun nativeSelectionCandidateEligible():Boolean = clearSceneBinding!=null &&
         protectedRollingScene==null && protectedCompositionHost==null &&
-        !castingActive && !castPlaybackHandedOff
+        !isLive && !castingActive && !castBusy && !castPlaybackHandedOff
 
     /** Opt-in local Track map pose experiment, independent of other Rust paths. */
     var rustMapPoseEnabled by mutableStateOf(false)
@@ -234,16 +234,26 @@ class AppState(
 
     private fun shadowControlDecision(op:Int,a:Int=0,b:Int=0,flags:Int,
         decision:PlaybackControlEffectPolicy.Decision):PlaybackControlEffectPolicy.Decision {
-        val candidate=rustSelectionCandidateEnabled
-        if(rustSelectionShadowEnabled||candidate){
+        // Generic control-policy calls remain Kotlin-authoritative. They are
+        // parity observations only; the native result never decides a Cast,
+        // decoder, quality, audio, or speed side effect. Retire selection
+        // authority as soon as this path leaves its eligible route.
+        if(PlaybackControlEffectPolicy.retireNativeSelection(rustSelectionCandidateEnabled,
+            nativeSelectionCandidateEligible(),op)){
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
+            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
+                "A3_SESSION verdict=ROUTE_FALLBACK reason=${if(op==5)"CAST_PREPARE" else "INELIGIBLE_CONTROL_ROUTE"}")
+            disableNativeSelection()
+        }
+        val observeControl=rustSelectionShadowEnabled
+        if(observeControl){
             val expected=decision.ordinal+1
             val result=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
                 catch(_:Exception){0}catch(_:LinkageError){0}
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
-                "A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$flags expected=$expected verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
-            PlanA2ActivationEvidence.mark(if(result!=expected)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else if(candidate)PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH else PlanA2ActivationEvidence.Event.CONTROL_SHADOW_MATCH)
-            if(result!=expected)disableNativeSelection()
-            else if(candidate)return PlaybackControlEffectPolicy.Decision.entries[result-1]
+                "A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$flags expected=$expected verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY authority=SHADOW")
+            if(result==expected)PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.CONTROL_SHADOW_MATCH)
+            if(result!=expected&&rustSelectionShadowEnabled)disableNativeSelection()
         }
         // Kotlin fallback is evaluated once. Actual Media3 and Cast effects
         // still follow the established route and exact owner checks.

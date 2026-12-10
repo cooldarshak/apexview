@@ -4,6 +4,9 @@ package app.grandvisor
  * decoder/route; retries and remote controls remain explicitly distinct. */
 internal object PlaybackControlEffectPolicy {
     enum class Decision { APPLY, NO_CHANGE, STALE, INVALID }
+    /** Cast preparation retires a clear-scene owner before route effects. */
+    fun retireNativeSelection(candidate:Boolean,eligible:Boolean,op:Int):Boolean =
+        candidate && (!eligible || op == 5)
     fun quality(previous:Int,target:Int,failed:Boolean):Decision =
         if(previous==target&&!failed)Decision.NO_CHANGE else Decision.APPLY
     fun audio(stillOwned:Boolean,exactPending:Boolean=false):Decision = when {

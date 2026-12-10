@@ -41,6 +41,13 @@ class PlaybackControlEffectPolicyTest {
         assertEquals(PlaybackControlEffectPolicy.Decision.INVALID,p.speed(1f,Float.NaN,false,false))
         assertEquals(PlaybackControlEffectPolicy.Decision.STALE,p.audio(false))
     }
+    @Test fun nativeSelectionRetiresOnRouteLossOrCastPreparation() {
+        val p=PlaybackControlEffectPolicy
+        assertTrue(p.retireNativeSelection(true,false,1))
+        assertTrue(p.retireNativeSelection(true,true,5))
+        assertFalse(p.retireNativeSelection(true,true,1))
+        assertFalse(p.retireNativeSelection(false,false,5))
+    }
     @Test fun pendingAudioOnlyJoinsExactPlayerProgrammeAndRoute() {
         val owner=Any();val archive=Any();val tile=Any();val baked=Any();val relay=Any();val native=Any()
         val pending=PendingArchiveAudioIntent(owner,archive,tile,"camera",true,baked,relay,native)
