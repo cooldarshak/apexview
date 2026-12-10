@@ -812,7 +812,8 @@ internal object PlanRProductionBenchmark {
         val cadence = if (composed) PlanRBenchmarkQualification.sceneSubmissionStatus(
             rendered, submitted, ended - begin, first.evidence.optDouble("displayRefreshHz")) else null
         row.put("uniqueComposedFrameSubmissions", if (composed) submitted else JSONObject.NULL)
-        val outcome = PlanRBenchmarkQualification.playbackStatus(ended-begin,advanced,rendered) ?: cadence ?: "OBSERVED"
+        val outcome = PlanRBenchmarkQualification.playbackStatus(ended-begin,advanced,rendered,
+            minWindowMs=(windowMs-1_000L).coerceAtLeast(1L)) ?: cadence ?: "OBSERVED"
         val geometry = app.planSVisualEvidence()
         row.put("geometryVerdict",geometry.verdict.name).put("geometryReason",geometry.reason)
             .put("physicalVisualVerdict","UNVERIFIED")

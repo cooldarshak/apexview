@@ -77,6 +77,7 @@ internal object PlanA2AutomaticRunner {
                     select(channels.take(1),"A2_RESET_$id")
                     val map=if(pair.factor==PlanA2AutomaticSchedule.Factor.MAP_POSE||pair.factor.overlayOnly)MapMode.TRACK else original.second
                     val tower=if(pair.factor.overlayOnly)true else original.third
+                    row.put("map",map.name).put("tower",tower).put("layout",original.first.name)
                     visuals(Triple(original.first,map,tower),"A2_VISUALS_$id")
                     seek(anchor,"A2_ANCHOR_$id")
                     if(pair.factor==PlanA2AutomaticSchedule.Factor.METADATA_INDEX){

@@ -12,7 +12,6 @@ class PlanA2AutomaticScheduleTest {
             pairs.take(PlanA2AutomaticSchedule.Factor.entries.size).map{it.factor}.toSet())
         assertTrue(pairs.take(PlanA2AutomaticSchedule.Factor.entries.size).all{it.count==4})
         assertEquals(pairs.size,pairs.map{it.id}.distinct().size)
-        assertEquals(pairs,pairs.toList())
         assertEquals(pairs,PlanA2AutomaticSchedule.pairs(4,123L))
         for(pair in pairs){
             assertEquals(setOf(false,true),pair.arms().toSet())
@@ -32,6 +31,13 @@ class PlanA2AutomaticScheduleTest {
         assertTrue(PlanA2AutomaticSchedule.excluded.containsKey("SLINT"))
         assertEquals(1_800_000L,PlanA2AutomaticSchedule.TOTAL_MS)
         assertTrue(PlanA2AutomaticSchedule.RESTORE_RESERVE_MS>=60_000L)
+    }
+
+    @Test fun shortWindowObservationStillRequiresRendering() {
+        val minimum=PlanA2AutomaticSchedule.WINDOW_MS-1_000L
+        assertNull(PlanRBenchmarkQualification.playbackStatus(12_000,12_000,250,minimum))
+        assertEquals("STALL_OBSERVED",PlanRBenchmarkQualification.playbackStatus(12_000,12_000,0,minimum))
+        assertEquals("INCOMPLETE_WINDOW",PlanRBenchmarkQualification.playbackStatus(10_000,10_000,250,minimum))
     }
 
     @Test fun flagsAreOneFactorAndNoControlFlag() {
