@@ -90,7 +90,7 @@
     },
     "A2-21": {
       "coding": "PARTIAL",
-      "scope": "reviewed existing zero-copy atlas/progressive arena adoption, private native read lease and bounded copy fallback; exact wipe byte/count and pressure-retired pinned capacity diagnostics, native tests passed; physical copy/lock/lease age attribution pending before changing buffer ownership"
+      "scope": "Existing zero-copy adoption retained; bounded fixed slots track actual unique backing ages and pressure-retired age, successful engine-to-arena fallback bytes/count, exact wipes and retired capacity; 167 native tests and clippy pass; Kotlin receipt test and physical role/lock/copy attribution pending before ownership changes"
     },
     "A2-22": {
       "coding": "PARTIAL",

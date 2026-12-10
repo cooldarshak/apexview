@@ -94,6 +94,13 @@ struct Arena {
     stale_releases: u64,
     release_count: u64,
     release_wiped_bytes: u64,
+    // Fixed slots follow the unique backing, not each retained JVM view.
+    // At most MAX_LIVE slots; no new per-fragment allocation.
+    birth: [Option<(i64, std::time::Instant)>; MAX_LIVE],
+    released_age_ms: u64,
+    released_max_age_ms: u64,
+    fallback_copies: u64,
+    fallback_copy_bytes: u64,
     peak_charged: usize,
     charged: usize,
     allocations: u64,
@@ -137,6 +144,7 @@ impl Arena {
         };
         self.serial = serial;
         self.live.insert(serial, bytes);
+        self.record_birth(serial);
         Some(serial)
     }
     fn best_free(&self,size:usize)->Option<usize> {
@@ -273,6 +281,7 @@ impl Arena {
         self.peak_charged=self.peak_charged.max(self.charged);
         self.serial=serial;
         self.live.insert(serial,bytes);
+        self.record_birth(serial);
         self.ranges.insert(serial,offset..packet_len);
         self.adopted=self.adopted.saturating_add(1);
         self.adopted_bytes=self.adopted_bytes.saturating_add(size as u64);
@@ -288,7 +297,12 @@ impl Arena {
         if self.viewed.contains(&id) || self.ranges.contains_key(&id) {return None;}
         let dst=self.live.get_mut(&id)?;
         if dst.len()!=size {return None;}
-        Some(write(dst))
+        let result=write(dst);
+        if result == size as i64 {
+            self.fallback_copies=self.fallback_copies.saturating_add(1);
+            self.fallback_copy_bytes=self.fallback_copy_bytes.saturating_add(size as u64);
+        }
+        Some(result)
     }
     fn mark_viewed(&mut self,id:i64)->bool {
         if !self.live.contains_key(&id) {return false;}
@@ -297,6 +311,12 @@ impl Arena {
     }
     fn release(&mut self, id: i64) -> bool {
         let Some(mut bytes) = self.live.remove(&id) else { return false; };
+        if let Some(slot)=self.birth.iter_mut().find(|slot|slot.is_some_and(|(key,_)|key==id)) {
+            let (_,born)=slot.take().expect("matched birth");
+            let age=Self::age_ms(born,std::time::Instant::now());
+            self.released_age_ms=self.released_age_ms.saturating_add(age);
+            self.released_max_age_ms=self.released_max_age_ms.max(age);
+        }
         self.viewed.remove(&id);
         let atlas=self.ranges.remove(&id).is_some();
         // Final Java owner has retired every view before calling release.
@@ -360,6 +380,19 @@ impl Arena {
         }
         true
     }
+    fn age_ms(born:std::time::Instant,now:std::time::Instant)->u64 {
+        u64::try_from(now.saturating_duration_since(born).as_millis()).unwrap_or(u64::MAX)
+    }
+    fn record_birth(&mut self,id:i64) {
+        let slot=self.birth.iter_mut().find(|slot|slot.is_none()).expect("live backing limit");
+        *slot=Some((id,std::time::Instant::now()));
+    }
+    fn oldest_ages(&self,now:std::time::Instant)->(u64,u64) {
+        self.birth.iter().flatten().fold((0,0),|(live,retired),(id,born)|{
+            let age=Self::age_ms(*born,now);
+            (live.max(age),if *id<=self.discard_through {retired.max(age)} else {retired})
+        })
+    }
     // Unique capacity and logical live payload are deliberately separate.
     fn snapshot(&self) -> [u64; 5] {
         [self.charged as u64,
@@ -422,16 +455,17 @@ pub fn release(id: i64) -> bool {
 #[cfg(target_os = "android")]
 pub fn trim() { if let Ok(mut a) = arena().lock() { a.trim_pressure(); } }
 #[cfg(target_os = "android")]
-pub fn snapshot() -> Option<[u64; 32]> {
+pub fn snapshot() -> Option<[u64; 38]> {
     let a=arena().lock().ok()?;
     let [capacity,live,payload,count,allocations]=a.snapshot();
     let (retired_count,retired_bytes)=a.retired_pinned();
+    let (oldest,oldest_retired)=a.oldest_ages(std::time::Instant::now());
     Some([capacity,live,payload,count,allocations,a.owned_allocations,a.owned_reuses,a.adopted,a.adopted_bytes,
           a.atlas_idle_limit as u64,a.atlas_idle.as_ref().map_or(0,|b|b.capacity()) as u64,
           a.owned_miss_empty,a.owned_miss_fit,a.owned_miss_ceiling,a.owned_alloc_failures,
           a.owned_eligible,a.owned_miss_pinned,a.owned_miss_disabled,a.adopt_rejected,
           a.stale_releases,a.peak_charged as u64,a.atlas_fit_small,a.atlas_fit_large,
-          a.resize_attempts,a.resize_same_address,a.resize_moved,a.resize_failed,a.resize_bypassed,a.release_count,a.release_wiped_bytes,retired_count,retired_bytes])
+          a.resize_attempts,a.resize_same_address,a.resize_moved,a.resize_failed,a.resize_bypassed,a.release_count,a.release_wiped_bytes,retired_count,retired_bytes,oldest,oldest_retired,a.released_age_ms,a.released_max_age_ms,a.fallback_copies,a.fallback_copy_bytes])
 }
 #[cfg(target_os = "android")]
 pub(crate) fn adopt(capacity:usize,packet_len:usize,offset:usize,size:usize,
@@ -475,6 +509,29 @@ pub fn view(id: i64) -> Option<(*mut u8, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unique_age_and_fallback_copy_receipts() {
+        let mut a=Arena::default();
+        let old=a.allocate(4096).unwrap();
+        let now=std::time::Instant::now();
+        // Deterministic sample without sleeping.
+        a.birth[0]=Some((old,now-std::time::Duration::from_millis(250)));
+        a.trim_pressure();
+        let fresh=a.allocate(1024).unwrap();
+        a.birth[1]=Some((fresh,now-std::time::Duration::from_millis(50)));
+        assert_eq!(a.oldest_ages(now),(250,250));
+        assert_eq!(a.write_unpublished(fresh,1024,|_|-1),Some(-1));
+        assert_eq!(a.write_unpublished(fresh,1024,|dst|{dst.fill(7);1024}),Some(1024));
+        assert_eq!((a.fallback_copies,a.fallback_copy_bytes),(1,1024));
+        assert!(a.release(old));
+        assert!(!a.release(old));
+        assert_eq!(a.oldest_ages(now),(50,0));
+        assert!(a.released_age_ms>=250);
+        assert!(a.released_max_age_ms>=250);
+        assert!(a.release(fresh));
+        assert_eq!(a.oldest_ages(now),(0,0));
+        assert!(a.birth.iter().all(Option::is_none));
+    }
     #[test]
     fn precise_retired_pinning_and_wipe_accounting() {
         let mut a=Arena::default();

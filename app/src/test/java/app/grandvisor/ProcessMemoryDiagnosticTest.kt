@@ -5,6 +5,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProcessMemoryDiagnosticTest {
+    @Test fun fragmentAgeAndSuccessfulCopyAreSeparateFromCapacity() {
+        val v=LongArray(38).apply {
+            this[0]=100;this[1]=80;this[2]=70;this[3]=2;this[20]=100
+            this[28]=4;this[29]=200;this[30]=1;this[31]=40
+            this[32]=250;this[33]=200;this[34]=900;this[35]=450
+            this[36]=3;this[37]=512
+        }
+        val result=ProcessMemoryDiagnostic.fragmentFields(v)
+        assertTrue(result.contains("nativeFragmentOldestPressureRetiredMs=200"))
+        assertTrue(result.contains("nativeFragmentFallbackCopyCount=3 nativeFragmentFallbackCopyBytes=512"))
+        assertTrue(!ProcessMemoryDiagnostic.fragmentFields(v.copyOf(32)).contains("nativeFragmentOldestBackingMs"))
+        v[33]=251
+        assertEquals("nativeFragmentArena=UNAVAILABLE",ProcessMemoryDiagnostic.fragmentFields(v))
+        v[33]=200;v[35]=901
+        assertEquals("nativeFragmentArena=UNAVAILABLE",ProcessMemoryDiagnostic.fragmentFields(v))
+    }
     @Test fun fragmentWipeAndPressurePinnedCapacityAreSeparate(){
         val v=LongArray(32).apply{
             this[0]=100;this[1]=80;this[2]=70;this[3]=2;this[20]=100
