@@ -4782,37 +4782,7 @@ class AppState(
         timeoutMs: Long,
         ownsSelection: () -> Boolean,
         stage: String,
-    ): Boolean {
-        val window = Timeline.Window()
-        var revision by mutableIntStateOf(0)
-        val listener = object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                if (events.contains(Player.EVENT_TIMELINE_CHANGED) ||
-                    events.contains(Player.EVENT_PLAYER_ERROR) ||
-                    events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) revision++
-            }
-        }
-        candidates.forEach { it.player.addListener(listener) }
-        try {
-            return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
-                androidx.compose.runtime.snapshotFlow {
-                    @Suppress("UNUSED_VARIABLE") val observedRevision = revision
-                    if (!ownsSelection()) throw kotlinx.coroutines.CancellationException("$stage superseded")
-                    candidates.forEach { it.player.playerError?.let { error ->
-                        throw IOException("$stage could not be prepared", error)
-                    } }
-                    candidates.all { candidate ->
-                        val player = candidate.player
-                        val timeline = player.currentTimeline
-                        val index = player.currentMediaItemIndex
-                        index in 0 until timeline.windowCount && !timeline.getWindow(index, window).isPlaceholder
-                    }
-                }.first { it }
-            } == true
-        } finally {
-            candidates.forEach { it.player.removeListener(listener) }
-        }
-    }
+    ): Boolean = PreparedTimelineAwaiter.await(candidates.map{it.player},timeoutMs,ownsSelection,stage)
 
     /** Resolve every replacement offer before touching the current selection.
      * The F1 PLAY mutex still owns authorization. Never stage a video decoder;

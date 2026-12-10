@@ -38,7 +38,7 @@
     },
     "A2-08": {
       "coding": "PARTIAL",
-      "scope": "Async fresh silent exact-owner descriptor restoration for add/remove/batch/replace, Multiple decoder/Tile test, renderer/capture rollback, rolling and Cast route entry; Cast connection generation and cancellation fenced; late remote acknowledgment keeps exact suspended finite owner; descriptor candidate published before independent cleanup; Android restoration fault and physical route qualification pending"
+      "scope": "Async fresh silent exact-owner descriptor restoration for selection/mode/failure/rolling/Cast, Cast route cancellation and descriptor cleanup fencing; shared actual timeline listener awaiter with partial-registration cleanup and final ownership check, actual Media3 timeline fault fixture execution pending; physical restoration qualification separate"
     },
     "A2-09": {
       "coding": "PARTIAL",
@@ -61,8 +61,8 @@
       "scope": "existing bounded forecast/lease preparation plus exact frozen Media3 playhead re-pin from validated cache, failure resumes incumbent and never fetches while frozen; actual measured handoff continuity remains pending"
     },
     "A2-14": {
-      "coding": "PARTIAL",
-      "scope": "Exact actual prior Media3 source rollback before candidate retirement, compatible atlas only on exact receipt, failed restore stops/clears; extracted the same production platform dispatch for actual ExoPlayer fault fixture after setMediaSource/before prepare, including candidate source release; fixture execution and physical surface/decoder qualification pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Exact prior Media3 source rollback and retain backing leases, compatible atlas only on exact receipt; actual ExoPlayer injected after setMediaSource/before prepare restores same source at exact position and observes candidate release; 4 regression tests passed; actual picture/decoder/physical qualification pending"
     },
     "A2-15": {
       "coding": "PARTIAL",
