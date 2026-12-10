@@ -1,0 +1,12 @@
+{
+  "sourceCommit": "76a1c246",
+  "classes": 358,
+  "tests": 1847,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "lint": "PASS",
+  "instrumentationCompilation": "PASS",
+  "duration": "9m34s",
+  "physical": "PENDING"
+}
