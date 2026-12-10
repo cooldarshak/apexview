@@ -3212,6 +3212,14 @@ class AppState(
 
     /** Play sessions by content ID. Every tile of a content shares one. */
     private val playOfferMutex get() = playbackWork.offerMutex
+    private val playOfferEpoch = PlayOfferEpoch()
+    private val loginEpoch = PlayOfferEpoch()
+
+    private fun invalidatePlayOffers() {
+        playOfferEpoch.invalidate()
+        sessions.clear()
+        singleSessionOnly.clear()
+    }
     private val sessions = mutableMapOf<Long, MultiPlay>()
     /** Contents whose multiview session F1 refused; their feeds use one session each. */
     private val singleSessionOnly = mutableSetOf<Long>()
@@ -3270,7 +3278,15 @@ class AppState(
     }
 
     private fun signIn(token: String) {
+        loginEpoch.invalidate()
+        val loginTicket = loginEpoch.ticket()
+        playbackWork.cancelOffer()
+        invalidatePlayOffers()
         invalidateCatalogue()
+        // Do not mutate the API owner of a running request. Publish only the
+        // latest successfully authenticated owner, even if a prior login drains late.
+        val loginOwner = F1TvApi(userAgent, chromeMajor).apply { platform = settings.platform }
+        auth = AuthState.CHECKING
         rollingRouteHint.clear()
         cancelPickerWarmup()
         PlanRMediaTransport.authorizationChanged()
@@ -3278,18 +3294,24 @@ class AppState(
         scope.launch {
             busy = true
             try {
-                api.platform = settings.platform
-                api.login(token)
+                loginOwner.login(token)
+                if (!loginEpoch.owns(loginTicket)) return@launch
+                api = loginOwner
+                invalidateCatalogue()
                 tier = api.tier
                 planPromptOpen = !hasVideoPlan
                 auth = AuthState.SIGNED_IN
                 message = null
                 loadHome()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                auth = AuthState.SIGNED_OUT
-                message = "Couldn't sign in: ${e.message}"
+                if (loginEpoch.owns(loginTicket)) {
+                    auth = AuthState.SIGNED_OUT
+                    message = "Couldn't sign in: ${e.message}"
+                }
             } finally {
-                busy = false
+                if (loginEpoch.owns(loginTicket)) busy = runningTasks > 0
             }
         }
     }
@@ -3321,6 +3343,7 @@ class AppState(
     }
 
     fun signOut() {
+        loginEpoch.invalidate()
         invalidateCatalogue()
         stopAll()
         PlanRMediaTransport.authorizationChanged()
@@ -3329,6 +3352,7 @@ class AppState(
         LoginCookie.clear()
         api = F1TvApi(userAgent, chromeMajor)
         auth = AuthState.SIGNED_OUT
+        busy = runningTasks > 0
         tier = ""
         backStack.clear()
         backStack.add(Screen.Home)
@@ -7079,62 +7103,97 @@ class AppState(
 
     private suspend fun resolveOffer(contentId: Long, channel: Channel, failures: MutableList<String>, standalone: Boolean,
                                     trace: SelectionPresentationTrace? = null, queuedNs: Long = 0L,
-                                    onAcquired: () -> Unit = {}): PlayInfo = playOfferMutex.withLock {
-        onAcquired()
-        suspend fun <T> traced(stage:PlanAActionTrace.Stage, block:suspend () -> T):T {
-            val opened = trace?.beginStage(stage) == true
-            return try {
-                block().also { if (opened) trace?.endStage(stage,PlanAActionTrace.End.COMPLETE) }
-            } catch (error:Exception) {
-                if (opened) trace?.endStage(stage,if (error is kotlinx.coroutines.CancellationException)
-                    PlanAActionTrace.End.CANCELLED else PlanAActionTrace.End.FAILED)
-                throw error
-            }
+                                    onAcquired: () -> Unit = {}): PlayInfo {
+        val ticket = playOfferEpoch.ticket()
+        val owner = api
+        val token = owner.ascendon
+        val entitlement = owner.entitlement
+        val platform = owner.platform
+        fun current() = playOfferEpoch.owns(ticket) && api === owner &&
+            owner.ascendon == token && owner.entitlement == entitlement && owner.platform == platform &&
+            auth == AuthState.SIGNED_IN
+        fun requireCurrent() {
+            if (!current()) throw kotlinx.coroutines.CancellationException("Play offer owner superseded")
         }
-        fun stage(kind: String) {
-            if (trace != null) android.util.Log.i("PitwallPlanT","OFFER_STAGE id=${trace.id} stage=$kind elapsedMs=${(System.nanoTime()-queuedNs)/1_000_000}")
-        }
-        stage("LOCK_ACQUIRED")
-        // G09 renders the 1920x1088 tiled multiview input incorrectly at its cropped 720p size.
-        // For one TV window ask F1 for its ordinary single-channel presentation.
-        if (standalone) {
-            try {
-                stage("STANDALONE_REQUEST")
-                val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { api.contentPlay(contentId, channel.channelId) }
+        return playOfferMutex.withLock {
+            requireCurrent()
+            onAcquired()
+            suspend fun <T> fetch(block: suspend () -> T): T {
+                requireCurrent()
+                val network = DefaultNetworkEpoch.snapshot()
+                val result = try { block() } catch (error: Exception) {
+                    requireCurrent()
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (PlayOfferEpoch.networkSuperseded(network, DefaultNetworkEpoch.snapshot()))
+                        throw PlayOfferNetworkChanged()
+                    throw error
+                }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                stage("STANDALONE_COMPLETE")
-                sessions.remove(contentId)
+                requireCurrent()
+                if (PlayOfferEpoch.networkSuperseded(network, DefaultNetworkEpoch.snapshot()))
+                    throw PlayOfferNetworkChanged()
+                return result
+            }
+            suspend fun <T> traced(stage:PlanAActionTrace.Stage, block:suspend () -> T):T {
+                val opened = trace?.beginStage(stage) == true
+                return try {
+                    block().also { if (opened) trace?.endStage(stage,PlanAActionTrace.End.COMPLETE) }
+                } catch (error:Exception) {
+                    if (opened) trace?.endStage(stage,if (error is kotlinx.coroutines.CancellationException)
+                        PlanAActionTrace.End.CANCELLED else PlanAActionTrace.End.FAILED)
+                    throw error
+                }
+            }
+            fun stage(kind: String) {
+                if (trace != null) android.util.Log.i("PitwallPlanT","OFFER_STAGE id=${trace.id} stage=$kind elapsedMs=${(System.nanoTime()-queuedNs)/1_000_000}")
+            }
+            stage("LOCK_ACQUIRED")
+            // G09 renders the 1920x1088 tiled multiview input incorrectly at its cropped 720p size.
+            // For one TV window ask F1 for its ordinary single-channel presentation.
+            if (standalone) {
+                try {
+                    stage("STANDALONE_REQUEST")
+                    val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch { owner.contentPlay(contentId, channel.channelId) } }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    stage("STANDALONE_COMPLETE")
+                    sessions.remove(contentId)
+                    return@withLock stream
+                } catch (e: PlayOfferNetworkChanged) {
+                    throw e
+                } catch (e: IOException) {
+                    android.util.Log.w("PitwallVideo", "Single-channel offer unavailable. Trying the shared F1 offer.")
+                    if (contentId in singleSessionOnly) throw e
+                }
+            }
+            if (contentId !in singleSessionOnly && contentId !in sessions) {
+                val list = channelsByContent[contentId].orEmpty()
+                val default = list.firstOrNull { it.isDefault } ?: list.firstOrNull()
+                try {
+                    stage("SHARED_REQUEST")
+                    val offer = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch { owner.multiPlay(contentId, default?.channelId) } }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    stage("SHARED_COMPLETE")
+                    sessions[contentId] = offer
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e is PlayOfferNetworkChanged) throw e
+                    requireCurrent()
+                    singleSessionOnly += contentId
+                    failures += "Multiview session refused, using one session per feed: ${e.message}"
+                }
+            }
+            val session = sessions[contentId] ?: run {
+                stage("FALLBACK_REQUEST")
+                val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch { owner.contentPlay(contentId, channel.channelId, fallback = true) } }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                stage("FALLBACK_COMPLETE")
                 return@withLock stream
-            } catch (e: IOException) {
-                android.util.Log.w("PitwallVideo", "Single-channel offer unavailable. Trying the shared F1 offer.")
-                if (contentId in singleSessionOnly) throw e
             }
+            stage("LOCAL_LOOKUP")
+            requireCurrent()
+            traced(PlanAActionTrace.Stage.LOCAL_LOOKUP) { session.channelStream(channel, contentId) }
         }
-        if (contentId !in singleSessionOnly && contentId !in sessions) {
-            val list = channelsByContent[contentId].orEmpty()
-            val default = list.firstOrNull { it.isDefault } ?: list.firstOrNull()
-            try {
-                stage("SHARED_REQUEST")
-                val offer = traced(PlanAActionTrace.Stage.OFFER_FETCH) { api.multiPlay(contentId, default?.channelId) }
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                stage("SHARED_COMPLETE")
-                sessions[contentId] = offer
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                singleSessionOnly += contentId
-                failures += "Multiview session refused, using one session per feed: ${e.message}"
-            }
-        }
-        val session = sessions[contentId] ?: run {
-            stage("FALLBACK_REQUEST")
-            val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { api.contentPlay(contentId, channel.channelId, fallback = true) }
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            stage("FALLBACK_COMPLETE")
-            return@withLock stream
-        }
-        stage("LOCAL_LOOKUP")
-        traced(PlanAActionTrace.Stage.LOCAL_LOOKUP) { session.channelStream(channel, contentId) }
     }
 
     private fun MultiPlay.channelStream(channel: Channel, contentId: Long): PlayInfo {
@@ -10406,15 +10465,21 @@ class AppState(
                 !castingActive&&!castBusy&&!castPlaybackHandedOff) {
                 val previous = remaining.feed
                 val channel=remaining.channel
+                val ticket = playOfferEpoch.ticket()
+                val owner = api
                 scope.launch {
                     try {
                         playOfferMutex.withLock {
                             fun stillSingle() = tiles.singleOrNull() === remaining && remaining.feed === previous &&
                                 remaining.channel==channel&&!castingActive&&!castBusy&&!castPlaybackHandedOff
-                            if (!stillSingle()) return@withLock
-                            val stream = api.contentPlay(remaining.contentId, channel.channelId)
+                            if (!stillSingle() || !playOfferEpoch.owns(ticket) || api !== owner ||
+                                auth != AuthState.SIGNED_IN) return@withLock
+                            val network = DefaultNetworkEpoch.snapshot()
+                            val stream = owner.contentPlay(remaining.contentId, channel.channelId)
                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                            if (stillSingle()) {
+                            if (stillSingle() && playOfferEpoch.owns(ticket) && api === owner &&
+                                auth == AuthState.SIGNED_IN &&
+                                !PlayOfferEpoch.networkSuperseded(network, DefaultNetworkEpoch.snapshot())) {
                                 sessions.remove(remaining.contentId)
                                 replaceTvFeed(remaining, stream)
                                 applyVideoBudget()
@@ -10441,6 +10506,7 @@ class AppState(
         cancelPickerWarmup()
         finiteArchiveMetadataReuse.clear()
         if (cancelOffer) playbackWork.cancelOffer()
+        invalidatePlayOffers()
         cancelControlSeek()
         stopExternalDisplay()
         clearExternalDisplayRequest()
@@ -10467,8 +10533,6 @@ class AppState(
         }
         tiles.clear()
         decoderMode = settings.decoderMode
-        sessions.clear()
-        singleSessionOnly.clear()
         browsing = false
         tileMenu = null
         targetTile = null

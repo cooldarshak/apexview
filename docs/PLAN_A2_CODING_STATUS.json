@@ -27,6 +27,10 @@
     "A2-05": {
       "coding": "PARTIAL",
       "scope": "bounded Cronet provider construction/retirement ownership, OkHttp per-request wire event correlation and negotiated protocol classification; unified ordinary/composed selected lane reservation and actual provider close evidence pending"
+    },
+    "A2-06": {
+      "coding": "PARTIAL",
+      "scope": "offer and login generation fencing, queued and completed request ownership, known network supersession distinct from service refusal, cached established offers retain same authorized route; physical timing and full Android checks pending"
     }
   },
   "unlistedItems": "NOT_STARTED",
