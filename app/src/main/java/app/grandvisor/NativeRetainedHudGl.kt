@@ -33,6 +33,9 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
         textureIds.clear()
         for(sprite in frame.sprites) textureIds.putLong(sprite.asset.damageId)
         if(frame.sprites.isNotEmpty()){
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PRESENCE_JNI_CALLS)
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PRESENCE_INPUT_BYTES, frame.sprites.size.toLong() * Long.SIZE_BYTES)
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PRESENCE_OUTPUT_BYTES, frame.sprites.size.toLong() * Int.SIZE_BYTES)
             check(NativeHotPath.hudGlTexturePresence(owner,textureIds,frame.sprites.size,texturePresence)) {
                 "Native GLES batched texture query failed"
             }
@@ -45,8 +48,10 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
             val id = asset.damageId
             if (texturePresence.getInt(index * Int.SIZE_BYTES)==0 && uploadedInFrame.add(id)) {
                 val pixels = IntArray(asset.width * asset.height)
+                PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_UPLOAD_PIXEL_COPY_BYTES, pixels.size.toLong() * Int.SIZE_BYTES)
                 retained.bitmap(asset).getPixels(pixels, 0, asset.width, 0, 0, asset.width, asset.height)
                 pixels.indices.forEach { pixels[it] = premultiplyArgb(pixels[it]) }
+                PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_UPLOAD_JNI_CALLS)
                 if(!NativeHotPath.hudGlUploadTexture(owner,id,asset.width,asset.height,pixels)){
                     android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=ASSET_UPLOAD_REJECTED before_clear=true assetBytes=${asset.bytes}")
                     error("Native GLES asset upload failed before frame clear")
@@ -70,6 +75,9 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
             packet.putFloat(at + 44, clip?.right ?: frame.width.toFloat())
             packet.putFloat(at + 48, clip?.bottom ?: frame.height.toFloat())
         }
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_DRAW_JNI_CALLS)
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PLACEMENT_PACKET_BYTES, frame.sprites.size.toLong() * SPRITE_BYTES)
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_KOTLIN_PLACEMENT_RECORDS, frame.sprites.size.toLong())
         val draws = NativeHotPath.hudGlDraw(owner, frame.width, frame.height, packet, frame.sprites.size)
         if(draws<0){
             android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=UNRESOLVED_ASSET_BEFORE_CLEAR=true sprites=${frame.sprites.size}")
