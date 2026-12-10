@@ -99,6 +99,10 @@
     "A2-26": {
       "coding": "PARTIAL",
       "scope": "existing retained immutable rows/floor-index/region path plus no unchanged Input allocation, bounded weather/clock formatting cache and observer-only changed-row scan; full Android compile and independent row/fine-renderer physical comparison pending"
+    },
+    "A2-27": {
+      "coding": "PARTIAL",
+      "scope": "fixed 32-slot pure Rust projection/damping candidate with caller-owned commands, exact frame/epoch/reentry and validation; shared Kotlin vectors, native leased JNI batch and actual draw integration pending"
     }
   },
   "unlistedItems": "NOT_STARTED",

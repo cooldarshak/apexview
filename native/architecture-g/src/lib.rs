@@ -41,6 +41,7 @@ pub mod session_core;
 pub mod control_policy;
 pub mod session_channel;
 pub mod demand_scheduler;
+pub mod map_pose;
 pub use annex_b::{convert_length_prefixed, convert_fixed_batch};
 use std::sync::atomic::{AtomicUsize, Ordering};
 static NEXT_ARENA_ID: AtomicUsize = AtomicUsize::new(1);
