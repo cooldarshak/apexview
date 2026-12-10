@@ -5,6 +5,27 @@ package app.grandvisor
 internal class SelectionTransitionCoordinator<Installed, Request> {
     data class Pending<Request>(val epoch: Long, val request: Request)
     private var epoch = 0L
+    private var shadow:NativeSelectionShadowObserver?=null
+
+    /** Opt-in only, attaching at a quiescent boundary. No effect is accepted
+     * from Rust. Any mismatch disables the observation immediately. */
+    @Synchronized fun enableNativeShadow(report:(String)->Unit):Boolean {
+        if(shadow!=null)return true
+        if(pending!=null)return false
+        shadow=NativeSelectionShadowObserver.open(epoch,installed,report)
+        return shadow!=null
+    }
+
+    @Synchronized fun disableNativeShadow() {
+        val previous=shadow
+        shadow=null
+        previous?.close()
+    }
+
+    private fun observe(op:Int,argument:Long,effect:Int) {
+        val owner=shadow?:return
+        if(!owner.observe(op,argument,installed,epoch,pending?.epoch,effect))shadow=null
+    }
     @Volatile var installed: Installed? = null
         private set
     @Volatile var pending: Pending<Request>? = null
@@ -14,6 +35,7 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
         installed = actual
         val next = ++epoch
         pending = Pending(next, request)
+        observe(1,0L,1)
         return next
     }
 
@@ -21,14 +43,24 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
 
     /** A requested selection can be accepted while the old atlas remains visible. */
     @Synchronized fun accept(token: Long): Boolean {
-        if (pending?.epoch != token) return false
+        if (pending?.epoch != token) {
+            observe(2,token,5)
+            return false
+        }
         pending = null
+        observe(2,token,2)
         return true
     }
 
     @Synchronized fun cancel(token: Long) {
-        if (pending?.epoch == token) pending = null
+        if (pending?.epoch == token) {
+            pending = null
+            observe(3,token,3)
+        }else observe(3,token,5)
     }
 
-    @Synchronized fun publishInstalled(actual: Installed?) { installed = actual }
+    @Synchronized fun publishInstalled(actual: Installed?) {
+        installed = actual
+        observe(4,0L,4)
+    }
 }

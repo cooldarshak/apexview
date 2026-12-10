@@ -20,14 +20,15 @@ def verify_elf(data, abi, name):
         raise ValueError(f"Invalid shared ELF ABI: {name}")
 
 def required_jni_symbols():
-    root=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor/tiled"
+    root=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
     result=set()
-    for name in ("NativeHotPath","NativeStitchingEngine"):
-        source=(root/(name+".java")).read_text()
+    for package,name in (("tiled","NativeHotPath"),("tiled","NativeStitchingEngine"),("","NativeSessionShadow")):
+        source=(root/package/(name+".java")).read_text()
         methods=re.findall(r"\bnative\s+\w+(?:\[\])?\s+(native\w+)\s*\(",source)
         if not methods or len(methods)!=len(set(methods)):
             raise ValueError("Missing or overloaded JNI declarations: "+name)
-        result.update(f"Java_app_grandvisor_tiled_{name}_{method}" for method in methods)
+        prefix="Java_app_grandvisor_"+(package+"_" if package else "")
+        result.update(f"{prefix}{name}_{method}" for method in methods)
     return result
 
 def inventory(path, require_symbols=False):

@@ -42,7 +42,11 @@
     },
     "A2-16": {
       "coding": "PARTIAL",
-      "scope": "pure constant-size Rust session_core selection reducer, shared vectors against actual Kotlin authoritative coordinator, generated stale/duplicate events; real shadow bridge, seek/audio/quality/cast effects and recorded route event parity still pending"
+      "scope": "pure Rust selection reducer, shared parity against actual Kotlin, generated stale events and opt-in live selection-only JNI observer; actual recorded device events, complete seek/audio/quality/cast effects still pending"
+    },
+    "A2-17": {
+      "coding": "PARTIAL",
+      "scope": "versioned bounded native registry, monotonic opaque handles, fixed primitive snapshot JNI, nonblocking admission, explicit close/mismatch, optional live shadow and Android test sources; Android ABI execution and any native authority candidate remain pending"
     }
   },
   "unlistedItems": "NOT_STARTED",

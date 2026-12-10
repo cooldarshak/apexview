@@ -2065,3 +2065,43 @@ pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_close(
     _env:JNIEnv<'_>,_class:JClass<'_>,id:jlong)->jboolean{
     if guarded(||if crate::media_http::close(id){1}else{0})==1{1}else{0}
 }
+
+// A2 shadow-only channel. Fixed primitive snapshots, no retained Java
+// references or raw addresses. Real media ownership stays with Kotlin/Media3.
+fn a2_session_channel() -> &'static crate::session_channel::SessionChannel {
+    static CHANNEL: std::sync::OnceLock<crate::session_channel::SessionChannel> = std::sync::OnceLock::new();
+    CHANNEL.get_or_init(crate::session_channel::SessionChannel::default)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeOpen(
+    _env: JNIEnv<'_>, _class: JClass<'_>, version: jint,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| a2_session_channel().open(version).unwrap_or(0))).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeCommand(
+    env: JNIEnv<'_>, _class: JClass<'_>, version: jint, handle: jlong,
+    opcode: jint, argument: jlong, request: jlong, out: JLongArray<'_>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        use crate::session_channel::OUT_WORDS;
+        if out.is_null() || env.get_array_length(&out).ok() != Some(OUT_WORDS as jint) {
+            return 0;
+        }
+        let Ok(snapshot) = a2_session_channel().command(version, handle, opcode, argument, request) else {
+            return 0;
+        };
+        if env.set_long_array_region(&out, 0, &snapshot).is_ok() { 1 } else { 0 }
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeClose(
+    _env: JNIEnv<'_>, _class: JClass<'_>, version: jint, handle: jlong,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        i32::from(a2_session_channel().close(version, handle).is_ok())
+    })).unwrap_or(0)
+}

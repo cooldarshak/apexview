@@ -763,11 +763,16 @@ fun SettingsScreen(app: AppState) {
                         SwitchRow("Experimental OpenGL performance hints", s.overlayPerformanceHints, s::updateOverlayPerformanceHints)
                         SettingsHint("Android 12+ performance hints for the dedicated overlay rendering thread only, if supported by the device. Off by default. Reopen the map after changing this setting. Compare with hints off before enabling permanently.")
                     }
-                    SwitchRow("Enable diagnostic logs", s.diagnosticLogging, s::updateDiagnosticLogging)
+                    SwitchRow("Enable diagnostic logs", s.diagnosticLogging) { enabled ->
+                        if(!enabled)app.updateRustSelectionShadow(false)
+                        s.updateDiagnosticLogging(enabled)
+                    }
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
                     if (s.diagnosticLogging) {
                         SwitchRow("Descriptor-only clear sources (experimental)",s.descriptorOnlyClearTrial,s::updateDescriptorOnlyClearTrial)
                         SettingsHint("Experimental retained clear-atlas preparation. Fallback qualification is incomplete; resets when the app restarts.")
+                        SwitchRow("Rust selection shadow (A2)",app.rustSelectionShadowEnabled,app::updateRustSelectionShadow)
+                        SettingsHint("Compares selection events with Rust while Kotlin continues to control playback. Diagnostic logs only; no change to decoder, transport or playback mode.")
                         SettingsSubheading("Plan R real playback benchmarks")
                         SettingsDropdown("Playback diagnostic profile", PlanRProductionProfile.entries.toList(), PlanRBenchmarkRequest.profile, { it.title }, { PlanRProductionBenchmark.selectManual(app,it) })
                         SettingsHint(PlanRBenchmarkRequest.profile.description)

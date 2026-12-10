@@ -128,6 +128,24 @@ class AppState(
     private data class BatchSelectionIntent(val removedTileIds: List<Int>, val additions: List<Channel>)
     private val selectionTransitions = SelectionTransitionCoordinator<ClearSceneBinding, BatchSelectionIntent>()
 
+    /** One independently selectable A2 observer, never a playback mode. */
+    var rustSelectionShadowEnabled by mutableStateOf(false)
+        private set
+    fun updateRustSelectionShadow(value:Boolean) {
+        if(!value) {
+            selectionTransitions.disableNativeShadow()
+            rustSelectionShadowEnabled=false
+        } else if(DiagnosticLogs.recording) {
+            rustSelectionShadowEnabled=selectionTransitions.enableNativeShadow {
+                if(DiagnosticLogs.recording) android.util.Log.i("PitwallPlanA2",it)
+                if("verdict=UNQUALIFIED" in it || "verdict=UNAVAILABLE" in it)
+                    rustSelectionShadowEnabled=false
+            }
+            if(!rustSelectionShadowEnabled)message="Rust shadow unavailable or selection in progress; retry when idle."
+        }
+    }
+
+
     private fun bindInstalledClearScene(host: FeedPlayer, selected: List<Tile>) {
         val atlas = checkNotNull(host.installedArchiveAtlas)
         clearSceneBinding = ClearSceneBinding(atlas, InstalledClearTileBinding(atlas.sourceLabels,
@@ -2650,6 +2668,7 @@ class AppState(
     }
 
     fun close() {
+        updateRustSelectionShadow(false)
         invalidateCatalogue()
         flushWatchPreferences(retire=true)
         playbackWork.cancelOffer()

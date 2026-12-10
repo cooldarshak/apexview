@@ -14,6 +14,11 @@ class MinifiedNativePackagingTest(unittest.TestCase):
                 struct.pack_into("<HH", header, 16, 3, {"arm64-v8a":183,"armeabi-v7a":40,"x86":3,"x86_64":62}[abi])
                 archive.writestr(f"lib/{abi}/libpitwall_g0.so", header + abi.encode() + suffix)
 
+    def test_a2_shadow_abi_requires_all_three_symbols(self):
+        from verify_minified_native_packaging import required_jni_symbols
+        symbols=required_jni_symbols()
+        self.assertTrue({f"Java_app_grandvisor_NativeSessionShadow_{m}" for m in ("nativeOpen","nativeCommand","nativeClose")} <= symbols)
+
     def test_complete_matching_package_and_negative_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "debug.apk", Path(tmp) / "benchmark.apk"

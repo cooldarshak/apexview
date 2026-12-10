@@ -19,3 +19,7 @@
 -keepclasseswithmembers,includedescriptorclasses class app.grandvisor.NativePlanRHttp {
     native <methods>;
 }
+# A2 shadow diagnostic, used by the independently qualified native parity test.
+-keepclasseswithmembers,includedescriptorclasses class app.grandvisor.NativeSessionShadow {
+    native <methods>;
+}

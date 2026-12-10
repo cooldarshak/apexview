@@ -1,0 +1,71 @@
+package app.grandvisor
+
+/** Independent observation only. The authoritative coordinator has already
+ * applied each effect. No native return value may change its state. Only a
+ * single installed reference is retained, with monotonically assigned IDs. */
+internal class NativeSelectionShadowObserver private constructor(
+    private val handle:Long,
+    private val baseEpoch:Long,
+    private val report:(String)->Unit,
+) {
+    private val words=LongArray(NativeSessionShadow.SNAPSHOT_WORDS)
+    private var installedOwner:Any?=null
+    private var installedId=0L
+    private var ownerSerial=0L
+    private var closed=false
+    private fun safeReport(message:String) { runCatching { report(message) } }
+
+    private fun installedIdentity(owner:Any?):Long {
+        if(owner !== installedOwner) {
+            installedOwner=owner
+            installedId=if(owner==null)0L else Math.incrementExact(ownerSerial).also{ownerSerial=it}
+        }
+        return installedId
+    }
+
+    fun observe(op:Int,argument:Long,actual:Any?,epoch:Long,pendingEpoch:Long?,effect:Int):Boolean {
+        if(closed)return false
+        return try {
+            val id=installedIdentity(actual)
+            val arg=if(op==1||op==4)id else (argument-baseEpoch).coerceAtLeast(0L)
+            val request=if(op==1)epoch else 0L
+            val expectedPending=(pendingEpoch?.minus(baseEpoch)?:0L)
+            val ok=NativeSessionShadow.nativeCommand(NativeSessionShadow.VERSION,handle,op,arg,request,words)==1 &&
+                words[0]==effect.toLong() && words[1]==epoch-baseEpoch && words[2]==id &&
+                words[3]==expectedPending && words[4]==(pendingEpoch?:0L)
+            safeReport("A2_SELECTION_SHADOW scope=SELECTION_ONLY epoch=$epoch op=$op verdict=${if(ok)"MATCH" else "UNQUALIFIED"}")
+            if(!ok)close()
+            ok
+        }catch(error:Exception){
+            safeReport("A2_SELECTION_SHADOW verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
+            close();false
+        }catch(error:LinkageError){
+            safeReport("A2_SELECTION_SHADOW verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
+            close();false
+        }
+    }
+
+    fun close() {
+        if(closed)return
+        closed=true
+        installedOwner=null
+        val released=try { NativeSessionShadow.nativeClose(NativeSessionShadow.VERSION,handle)==1 }
+        catch(_:Exception){false}
+        catch(_:LinkageError){false}
+        safeReport("A2_SELECTION_SHADOW close=${if(released)"CONFIRMED" else "UNCONFIRMED"}")
+    }
+
+    companion object {
+        fun open(epoch:Long,installed:Any?,report:(String)->Unit):NativeSelectionShadowObserver? {
+            val handle=try { NativeSessionShadow.nativeOpen(NativeSessionShadow.VERSION) }
+            catch(_:Exception){0L}
+            catch(_:LinkageError){0L}
+            if(handle<=0L) {
+                runCatching { report("A2_SELECTION_SHADOW verdict=UNAVAILABLE") }
+                return null
+            }
+            val observer=NativeSelectionShadowObserver(handle,epoch,report)
+            return observer.takeIf{it.observe(4,0L,installed,epoch,null,4)}
+        }
+    }
+}
