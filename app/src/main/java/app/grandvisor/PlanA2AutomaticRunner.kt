@@ -235,6 +235,11 @@ internal object PlanA2AutomaticRunner {
         }
         if(factor==PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY&&!any("DESCRIPTOR_CREATED"))
             return if(any("DESCRIPTOR_ELIGIBLE"))"ELIGIBLE_ROUTE_NOT_ACTIVATED" else "NOT_EXERCISED_NO_ELIGIBLE_ROUTE"
+        // A native miss proves a lookup occurred, but does not exercise the
+        // validated warm reuse that this candidate is meant to accelerate.
+        if(factor==PlanA2AutomaticSchedule.Factor.METADATA_INDEX && !fallback &&
+            any("INDEX_CANDIDATE_MISS") && !any("INDEX_CANDIDATE_HIT"))
+            return "NATIVE_INDEX_MISS_ONLY_WARM_REUSE_NOT_EXERCISED"
         return when{
             fallback->"NATIVE_FALLBACK_OBSERVED"
             match->"ACTUAL_PROCESS_EVENT_OBSERVED"

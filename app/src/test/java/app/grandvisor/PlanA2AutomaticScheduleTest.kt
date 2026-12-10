@@ -98,6 +98,18 @@ class PlanA2AutomaticScheduleTest {
             row("OBSERVED","SELECTION_CANDIDATE_MATCH" to 1,"SELECTION_FALLBACK" to 1),factor,true))
     }
 
+    @Test fun nativeIndexMissAloneDoesNotQualifyWarmCacheReuse() {
+        val factor=PlanA2AutomaticSchedule.Factor.METADATA_INDEX
+        fun row(vararg counts:Pair<String,Long>)=JSONObject().put("nativeActivation",JSONObject().put("counts",
+            JSONObject().also{json->counts.forEach{(key,value)->json.put(key,value)}}))
+        assertEquals("NATIVE_INDEX_MISS_ONLY_WARM_REUSE_NOT_EXERCISED",PlanA2AutomaticRunner.activation(
+            row("INDEX_CANDIDATE_MISS" to 2),factor,true))
+        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(
+            row("INDEX_CANDIDATE_MISS" to 2,"INDEX_CANDIDATE_HIT" to 1),factor,true))
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(
+            row("INDEX_CANDIDATE_MISS" to 2,"INDEX_CANDIDATE_FALLBACK" to 1),factor,true))
+    }
+
     @Test fun descriptorTrialSeparatesIneligibleRouteFromFailedActivation(){
         val factor=PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY
         fun receipt(vararg counts:Pair<String,Long>)=JSONObject().put("nativeActivation",JSONObject().put("counts",
