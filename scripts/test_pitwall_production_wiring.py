@@ -263,7 +263,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("lifecycleUnchanged=$unchanged", player)
         self.assertIn("private suspend fun runScenarioMatrix", benchmark)
         self.assertIn("::guard,::select,::visuals,::seek,::resume,::qualityTransition", benchmark)
-        self.assertIn("if (!responseRecorded)", transport)
+        self.assertIn("if (retired && !responseRecorded)", transport)
 
     def test_plan_s_progressive_rolling_storage_and_compatible_host(self):
         base = "app/src/main/java/app/grandvisor/"
@@ -818,6 +818,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("finally {", close)
         self.assertLess(close.index("trial = null"), close.index("observed?.record"))
         self.assertIn("if (retired) {", close)
+        self.assertIn("if (retired && !responseRecorded)", close)
         self.assertIn("A2_PROVIDER_CLOSE", close)
         self.assertNotIn("retired ||", close)
         self.assertIn("provider = null", close)

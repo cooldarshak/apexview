@@ -22,11 +22,11 @@
     },
     "A2-04": {
       "coding": "PARTIAL",
-      "scope": "Notification deadlines and network epoch wake, shared ordinary/composed origin retry admission, real failed close owner retained, no-wire admission avoids immediate archive replay and nested cancellation/TLS remain nonretryable; new fault fixtures execution and physical qualification pending"
+      "scope": "Notification deadline/network wake and shared retry, actual provider owners plus attempt outstanding counts remain pending until confirmed close; no-wire admission avoids immediate archive replay and nested cancellation/TLS remain nonretryable; actual regression execution and physical proof pending"
     },
     "A2-05": {
       "coding": "PARTIAL",
-      "scope": "bounded Cronet provider retirement and OkHttp per-request wire correlation; actual Rust role-aware native admission reserves two mandatory slots and pre-wire optional BUSY cannot fall back to second provider; real localhost JNI H1/2/3 and pressure proof passed; unified all-provider selected policy and device close/physical qualification pending"
+      "scope": "Shared process-wide optional admission across ordinary/composed providers, mandatory opens never wait on optional inventory; optional leases held until confirmed close, native hard table reserves two mandatory slots; Cronet provider retirement bounded and actual OkHttp/Cronet/Rust protocol correlation; real host JNI H1/2/3 pressure passed; Android regression and physical qualification pending"
     },
     "A2-06": {
       "coding": "PARTIAL",
@@ -142,7 +142,7 @@
     },
     "A2-34": {
       "coding": "IMPLEMENTED",
-      "scope": "fresh pinned four Android ABI root links, exact compatible dependency cache reuse and 75 JNI exports/16KiB alignment, independent baseline/thin-LTO/PGO synthetic held-out host probe; no shipping profile promotion, actual Android runtime, CI wall and physical performance separate"
+      "scope": "Fresh pinned four Android ABI root links, exact dependency cache reuse, latest 86 required JNI exports and 16KiB alignment, independent baseline/thin-LTO/PGO synthetic held-out host probe; no shipping profile promotion, actual Android runtime, CI wall and physical performance separate"
     },
     "A2-35": {
       "coding": "PARTIAL",

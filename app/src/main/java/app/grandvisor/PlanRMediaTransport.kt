@@ -482,16 +482,18 @@ internal object PlanRMediaTransport {
                 recordFailure(error)
                 throw error
             } finally {
-                // Record benchmark response once, but keep every provider's
-                // actual owner until its close succeeds. Dropping a failed
+                // Finalize benchmark closure only after the actual provider
+                // retires. A failed close remains outstanding until a later
+                // verified close (or the bounded export marks it missing).
+                // Dropping a failed
                 // Cronet/OkHttp close would make the next call falsely report
                 // retirement and release the enclosing origin recovery gate.
-                trial = null
                 marker.recoveryRequestId?.let { id ->
                     if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlayback",
                         "A2_PROVIDER_CLOSE id=$id provider=${marker.provider} confirmed=$retired")
                 }
                 if (retired) {
+                    trial = null
                     source = null
                     val oldProvider = provider
                     provider = null
@@ -499,7 +501,7 @@ internal object PlanRMediaTransport {
                 }
                 val duration=SystemClock.elapsedRealtime()-started
                 val complete=eof||expected>=0&&bytes==expected
-                if (!responseRecorded) {
+                if (retired && !responseRecorded) {
                 responseRecorded=true
                 val reason = if (marker.callCancelled && failureKind != "SOCKET_TIMEOUT") "CANCELLED_CALL" else failureKind
                 marker.sample?.let { request ->

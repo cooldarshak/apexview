@@ -36,7 +36,7 @@ internal object NetworkRetryBudget {
         chain.filterIsInstance<OriginAdmissionException>().firstOrNull()?.let {
             return when(it.reason){
                 OriginAdmissionReason.DEADLINE->Failure.ORIGIN_ADMISSION_DEADLINE
-                OriginAdmissionReason.SPECULATIVE_RECOVERY->Failure.ORIGIN_SPECULATIVE_DEFERRED
+                OriginAdmissionReason.SPECULATIVE_RECOVERY,OriginAdmissionReason.SPECULATIVE_CAPACITY->Failure.ORIGIN_SPECULATIVE_DEFERRED
                 else->Failure.ORIGIN_ADMISSION_CAPACITY
             }
         }

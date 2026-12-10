@@ -45,10 +45,12 @@ internal class OriginRecoveryDataSource(
     private val observation: () -> OriginRecoveryGate.Observation,
     private val speculative: Boolean = false,
     private val optionalReceipt: OptionalGroupReceipt? = null,
+    private val optionalSlots:SpeculativeRequestSlots=SpeculativeRequestSlots.process,
 ) : DataSource by upstream, PlanRHttpStatus {
     override fun planRResponseCode():Int=(upstream as? PlanRHttpStatus)?.planRResponseCode()
         ?: (upstream as? HttpDataSource)?.responseCode ?: -1
     private var permit: OriginRecoveryGate.Permit? = null
+    private var optionalLease:SpeculativeRequestSlots.Lease?=null
     private var reachable = false
     private var terminal:OriginRecoveryGate.Outcome?=null
     private var upstreamClosed=true
@@ -117,7 +119,7 @@ internal class OriginRecoveryDataSource(
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        check(permit == null && upstreamClosed) { "Media origin request not closed" }
+        check(permit == null && optionalLease==null && upstreamClosed) { "Media origin request not closed" }
         reachable = false;terminal=null;upstreamClosed=true
         requestId=0L;trace=false;failure=null
         admittedAt=-1L;upstreamAt=-1L;headersAt=-1L;firstBodyAt=-1L;closeStartedAt=-1L
@@ -130,10 +132,16 @@ internal class OriginRecoveryDataSource(
             trace=true
         }
         try {
-            if(key!=null)permit=gate.acquire(key,observation,speculative)
+            if(key!=null){
+                permit=gate.acquire(key,observation,speculative)
+                if(speculative)optionalLease=optionalSlots.reserve()?:throw OriginAdmissionException(
+                    OriginAdmissionReason.SPECULATIVE_CAPACITY,"Speculative media admission capacity reached",key)
+            }
             if(trace)admittedAt=now()
         }catch(error:Exception){
             failure=NetworkRetryBudget.classify(error)
+            optionalLease?.let(optionalSlots::release);optionalLease=null
+            finish(OriginRecoveryGate.Outcome.CANCELLED)
             emit("ADMISSION_REJECTED")
             trace=false
             throw error
@@ -184,6 +192,7 @@ internal class OriginRecoveryDataSource(
             throw error
         }
         upstreamClosed=true
+        optionalLease?.let(optionalSlots::release);optionalLease=null
         emit("CLOSED")
         trace=false
         finish(terminal?:if (reachable) OriginRecoveryGate.Outcome.REACHABLE else OriginRecoveryGate.Outcome.CANCELLED)

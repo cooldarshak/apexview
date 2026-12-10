@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicLong
 /** Admission rejection happened before the upstream DataSource was invoked.
  * Preserve the old ConnectException retry contract, but never count these
  * as socket/DNS failures or evidence of a request on the wire. */
-internal enum class OriginAdmissionReason { INVENTORY_FULL, SPECULATIVE_RECOVERY, WAITERS_FULL, DEADLINE }
+internal enum class OriginAdmissionReason { INVENTORY_FULL, SPECULATIVE_RECOVERY, SPECULATIVE_CAPACITY, WAITERS_FULL, DEADLINE }
 internal class OriginAdmissionException(val reason:OriginAdmissionReason,message:String,
                                        internal val originKey:String?=null):ConnectException(message)
 internal class OriginAdmissionCancelledException:InterruptedIOException("Media origin admission cancelled")

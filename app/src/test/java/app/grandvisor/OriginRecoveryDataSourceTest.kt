@@ -201,6 +201,52 @@ class OriginRecoveryDataSourceTest {
         }finally{recording.setBoolean(DiagnosticLogs,original)}
     }
 
+    @Test fun benchmarkDoesNotSealFailedProviderCloseAsRetired() {
+        val attempt=PlanVTransportAttempt(0,PlanVTransportArm.STANDARD,0,42,"fixture",AtomicLong())
+        val source=Source(Uri.parse("http://fixture/media.m4s"))
+        try {
+            val trial=PlanRProduction.compare(PlanRProductionProfile.STANDARD,attempt)
+            PlanRMediaTransport.beginComparison(trial)
+            val transport=PlanRMediaTransport.Source(DataSource.Factory { source },"fixture",emptyMap(),PlanRMediaTransport.SourceSession())
+            transport.open(DataSpec.Builder().setUri(Uri.parse("http://fixture/media.m4s")).build())
+            assertEquals(1L,attempt.unfinished())
+            source.closeFailure=java.io.IOException("fixture close failure")
+            assertThrows(java.io.IOException::class.java){transport.close()}
+            assertEquals(1L,attempt.unfinished())
+            assertEquals(0,attempt.snapshot().getJSONArray("requests").length())
+            source.closeFailure=null
+            transport.close()
+            transport.close()
+            assertEquals(0L,attempt.unfinished())
+            assertEquals(1,attempt.snapshot().getJSONArray("requests").length())
+            assertEquals(2,source.closes)
+        }finally{PlanRProduction.reset();PlanRMediaTransport.retireComparison()}
+    }
+
+    @Test fun optionalProviderSlotsNeverBlockForegroundAndHoldUntilConfirmedClose() {
+        val slots=SpeculativeRequestSlots(2)
+        val gate=OriginRecoveryGate(cooldownMs=0)
+        fun optional(source:Source)=OriginRecoveryDataSource(source,gate,::observe,true,optionalSlots=slots)
+        val firstSource=Source(uri)
+        val first=optional(firstSource);val second=optional(Source(uri))
+        val declined=Source(uri);val third=optional(declined)
+        val foreground=OriginRecoveryDataSource(Source(uri),gate,::observe,optionalSlots=slots)
+        try {
+            first.open(spec);second.open(spec)
+            assertEquals(2,slots.active())
+            assertEquals(OriginAdmissionReason.SPECULATIVE_CAPACITY,
+                assertThrows(OriginAdmissionException::class.java){third.open(spec)}.reason)
+            assertNull(declined.opened)
+            assertEquals(2L,foreground.open(spec));foreground.close()
+            firstSource.closeFailure=java.io.IOException("fixture close")
+            assertThrows(java.io.IOException::class.java){first.close()}
+            assertEquals(2,slots.active())
+            firstSource.closeFailure=null;first.close()
+            third.open(spec);assertEquals(2,slots.active())
+        }finally{firstSource.closeFailure=null;first.close();second.close();third.close();foreground.close()}
+        assertEquals(0,slots.active())
+    }
+
     @Test fun firstByteReleasesAdmissionAndLaterFailureStartsNewRecovery() {
         val gate = OriginRecoveryGate(cooldownMs = 0)
         gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
