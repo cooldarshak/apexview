@@ -24,8 +24,13 @@ internal class ArchiveVodLoadErrorPolicy : androidx.media3.exoplayer.upstream.De
         val failure = generateSequence(info.exception as Throwable) { it.cause }.filterIsInstance<ArchiveVodMediaException>().firstOrNull()
         if (failure?.retryable == false) return C.TIME_UNSET
         val bounded = app.grandvisor.NetworkRetryBudget.staggeredDelayFor(info.exception, info.errorCount, info.loadEventInfo.loadTaskId)
-        if (bounded != null) return bounded
+        if (bounded != null) return app.grandvisor.NetworkRetryBudget.reserveShared(
+            bounded,info.loadEventInfo.loadTaskId,info.exception)
         return super.getRetryDelayMsFor(info)
+    }
+    override fun onLoadTaskConcluded(loadTaskId:Long) {
+        app.grandvisor.SharedOriginRetrySlots.process.conclude(loadTaskId)
+        super.onLoadTaskConcluded(loadTaskId)
     }
 }
 

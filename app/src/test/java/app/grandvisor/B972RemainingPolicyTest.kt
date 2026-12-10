@@ -12,6 +12,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class B972RemainingPolicyTest {
+    @Test fun networkCallbackRetiresSleepingRetryReservationsAndRejectsStaleObservation() {
+        val slots=SharedOriginRetrySlots({1000L},maxOrigins=1)
+        assertEquals(1000L,slots.reserve("https://old:443",1000L,1L,1L,1L))
+        slots.networkChanged(2L,3L)
+        assertEquals(1000L,slots.reserve("https://new:443",1000L,2L,2L,4L))
+        slots.networkChanged(1L,2L)
+        assertNull(slots.reserve("https://old:443",1000L,1L,3L,2L))
+        assertEquals(1250L,slots.reserve("https://new:443",1000L,2L,4L,5L))
+    }
+
     @Test fun networkChangeRetiresOldOriginReservationsWithoutSpreadingOldOutage() {
         val slots = SharedOriginRetrySlots({ 1000L })
         assertEquals(1000L, slots.reserve("https://a:443", 1000L, 1L))

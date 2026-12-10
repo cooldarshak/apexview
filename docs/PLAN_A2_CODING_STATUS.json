@@ -18,11 +18,11 @@
     },
     "A2-03": {
       "coding": "PARTIAL",
-      "scope": "typed origin/native admission and distinct network/error classification, request-stage trace with pre-wire proof implemented; provider wire/connection event correlation and physical mobile validation pending"
+      "scope": "typed no-wire origin/native admission, per-request trace and retained normalized upstream origin for shared retry; full provider wire correlation and mobile physical qualification pending"
     },
     "A2-04": {
       "coding": "PARTIAL",
-      "scope": "deadline-prioritized notification wait, network epoch wake, cancellation and existing close ownership implemented; independent retry timer unification and physical fault tests pending"
+      "scope": "notification deadline waits and network epoch wake; actual ordinary/composed Media3 retry scheduling shares normalized upstream origin reservations and callback retires old epochs, no synthetic MPD origin; immediate archive worker retry and actual physical fault tests pending"
     },
     "A2-05": {
       "coding": "PARTIAL",

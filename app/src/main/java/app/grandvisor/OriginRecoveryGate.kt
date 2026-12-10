@@ -8,7 +8,8 @@ import java.util.concurrent.atomic.AtomicLong
  * Preserve the old ConnectException retry contract, but never count these
  * as socket/DNS failures or evidence of a request on the wire. */
 internal enum class OriginAdmissionReason { INVENTORY_FULL, SPECULATIVE_RECOVERY, WAITERS_FULL, DEADLINE }
-internal class OriginAdmissionException(val reason:OriginAdmissionReason, message:String):ConnectException(message)
+internal class OriginAdmissionException(val reason:OriginAdmissionReason,message:String,
+                                       internal val originKey:String?=null):ConnectException(message)
 internal class OriginAdmissionCancelledException:InterruptedIOException("Media origin admission cancelled")
 internal class OriginSpeculativeOverloadException:InterruptedIOException("Speculative media deferred by CDN overload")
 
@@ -86,13 +87,13 @@ internal class OriginRecoveryGate(
             throw OriginSpeculativeOverloadException()
         val state = origins[origin]
         if (state == null) {
-            if (now < overflowUntil) throw OriginAdmissionException(OriginAdmissionReason.INVENTORY_FULL,"Media origin recovery inventory is full")
+            if (now < overflowUntil) throw OriginAdmissionException(OriginAdmissionReason.INVENTORY_FULL,"Media origin recovery inventory is full",origin)
             return Permit(origin, generation, id, false)
         }
         // Optional prefetch must not consume the only foreground recovery probe.
-        if (speculative) throw OriginAdmissionException(OriginAdmissionReason.SPECULATIVE_RECOVERY,"Speculative media request deferred during origin recovery")
+        if (speculative) throw OriginAdmissionException(OriginAdmissionReason.SPECULATIVE_RECOVERY,"Speculative media request deferred during origin recovery",origin)
         if (state.waiters.none{it.id==id}) {
-            if (state.waiters.size >= maxWaiters) throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full")
+            if (state.waiters.size >= maxWaiters) throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full",origin)
             val oldHead=state.waiters.firstOrNull()?.id
             val next=Waiter(id,deadlineMs)
             val index=state.waiters.indexOfFirst{it.deadlineMs>next.deadlineMs ||
@@ -122,7 +123,7 @@ internal class OriginRecoveryGate(
                 val observed=observation()
                 val admission=synchronized(this){
                     if(waited && clockMs()-started>=waitMs)
-                        throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out")
+                        throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
                     val permit=attempt(origin,id,deadline,observed,speculative)
                     val state=origins[origin]
                     val wake=if(state!=null&&state.probe==null&&state.waiters.firstOrNull()?.id==id)
@@ -141,7 +142,7 @@ internal class OriginRecoveryGate(
                 waited=true
                 val now=clockMs()
                 val remaining=waitMs-(now-started)
-                if(remaining<=0)throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out")
+                if(remaining<=0)throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
                 val untilCooldown=if(admission.nextWakeMs==Long.MAX_VALUE)remaining
                     else (admission.nextWakeMs-now).coerceAtLeast(1L)
                 // Interrupted waits wake immediately. An optional external

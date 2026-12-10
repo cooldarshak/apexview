@@ -71,6 +71,31 @@ internal object NetworkRetryBudget {
         return (1_000L shl (count - 1).coerceIn(0, 4)).coerceAtMost(16_000L)
     }
 
+    /** Use the actual failed provider request, never the synthetic composed
+     * MPD URI. Only a normalized origin is retained, with no URL/query/header. */
+    fun originOf(uri:android.net.Uri?):String? {
+        val scheme=uri?.scheme?.lowercase(java.util.Locale.ROOT) ?: return null
+        val host=uri.host?.lowercase(java.util.Locale.ROOT) ?: return null
+        if(scheme!="http"&&scheme!="https")return null
+        val port=if(uri.port!=-1)uri.port else if(scheme=="https")443 else 80
+        return "$scheme://$host:$port"
+    }
+
+    fun upstreamOrigin(error:Throwable):String? {
+        val chain=generateSequence(error){it.cause}.take(16).toList()
+        return chain.filterIsInstance<OriginAdmissionException>().firstNotNullOfOrNull{it.originKey}
+            ?:chain.filterIsInstance<HttpDataSource.HttpDataSourceException>()
+                .asReversed().firstNotNullOfOrNull{originOf(it.dataSpec.uri)}
+    }
+
+    fun reserveShared(delay:Long,taskId:Long,error:Throwable,fallback:android.net.Uri?=null):Long {
+        if(delay==C.TIME_UNSET)return delay
+        val origin=upstreamOrigin(error)?:originOf(fallback)?:return delay
+        val observed=DefaultNetworkEpoch.observe()
+        return SharedOriginRetrySlots.process.reserve(origin,delay,observed.snapshot.generation,
+            taskId,observed.sequence)?:C.TIME_UNSET
+    }
+
     /** Media3 assigns each load a process-unique task ID. Dephase concurrent
      * feed retries without retaining tasks, scheduling jobs, or extending the
      * existing per-load time/count budget. Keep the earliest retry at 1s. */
@@ -115,18 +140,24 @@ internal class SharedOriginRetrySlots(
         slots.entries.removeAll { it.value.isEmpty() }
     }
 
+    // The process default-network callback clears old reservations even
+    // when every loader is sleeping. Sequence fencing also covers unknown
+    // transitions, because its generation is an explicit opaque epoch.
+    @Synchronized fun networkChanged(observedNetwork:Long,sequence:Long) {
+        observeNetwork(observedNetwork,sequence)
+    }
+
+    private fun observeNetwork(observedNetwork:Long?,observedSequence:Long?) {
+        val fresh=observedSequence==null||observedSequence>latestNetworkObservation
+        if(fresh&&observedSequence!=null)latestNetworkObservation=observedSequence
+        if(fresh&&observedNetwork!=null&&networkHandle!=observedNetwork){
+            slots.clear();networkHandle=observedNetwork
+        }
+    }
+
     @Synchronized fun reserve(origin: String, baseDelay: Long, observedNetwork: Long? = null,
                               taskId: Long? = null, observedSequence: Long? = null): Long? {
-        // Network reads can finish out of order on different loader threads.
-        // Unknown and stale samples must not retire the newer generation.
-        val fresh = observedSequence == null || observedSequence > latestNetworkObservation
-        if (fresh && observedSequence != null) latestNetworkObservation = observedSequence
-        if (fresh && observedNetwork != null) {
-            if (observedNetwork != networkHandle) {
-                slots.clear()
-                networkHandle = observedNetwork
-            }
-        }
+        observeNetwork(observedNetwork,observedSequence)
         require(baseDelay >= 0L)
         require(spacingMs > 0L)
         val now = nowMs()
@@ -151,16 +182,7 @@ internal class BoundedMediaNetworkRetryPolicy(private val context: android.conte
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val delay = NetworkRetryBudget.staggeredDelayFor(info.exception, info.errorCount, info.loadEventInfo.loadTaskId)
             ?: return super.getRetryDelayMsFor(info)
-        if (delay == C.TIME_UNSET) return delay
-        val uri = info.loadEventInfo.uri
-        val host = uri.host ?: return delay
-        val scheme = uri.scheme ?: return delay
-        if (scheme != "http" && scheme != "https") return delay
-        val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
-        val observed = DefaultNetworkEpoch.observe()
-        val observedNetwork = observed.snapshot.generation.takeIf { observed.snapshot.known }
-        return SharedOriginRetrySlots.process.reserve("$scheme://${host.lowercase(java.util.Locale.ROOT)}:$port", delay,
-            observedNetwork, info.loadEventInfo.loadTaskId, observed.sequence) ?: C.TIME_UNSET
+        return NetworkRetryBudget.reserveShared(delay,info.loadEventInfo.loadTaskId,info.exception,info.loadEventInfo.uri)
     }
 
     override fun onLoadTaskConcluded(loadTaskId: Long) {

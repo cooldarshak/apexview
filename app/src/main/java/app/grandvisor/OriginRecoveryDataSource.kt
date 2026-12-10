@@ -20,6 +20,7 @@ internal object MediaOriginRecovery {
     }
     fun networkChanged(observed:DefaultNetworkEpochReducer.Observation) {
         gate.networkChanged(OriginRecoveryGate.Observation(observed.sequence,observed.snapshot.generation))
+        SharedOriginRetrySlots.process.networkChanged(observed.snapshot.generation,observed.sequence)
     }
     private fun observe(): OriginRecoveryGate.Observation {
         val observed = DefaultNetworkEpoch.observe()

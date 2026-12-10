@@ -19,6 +19,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33, 36])
 class OriginRecoveryDataSourceTest {
+    @Test fun composedRetryUsesActualUpstreamOriginNotSyntheticManifestOrCredentials() {
+        val data=DataSpec.Builder().setUri(Uri.parse("https://media.example:8443/segment.m4s?secret=test")).build()
+        val upstream=androidx.media3.datasource.HttpDataSource.HttpDataSourceException.createForIOException(
+            SocketTimeoutException(),data,androidx.media3.datasource.HttpDataSource.HttpDataSourceException.TYPE_READ)
+        val wrapper=java.io.IOException("composed",upstream)
+        assertEquals("https://media.example:8443",NetworkRetryBudget.upstreamOrigin(wrapper))
+        val admission=OriginAdmissionException(OriginAdmissionReason.DEADLINE,"no wire","https://media.example:8443")
+        assertEquals("https://media.example:8443",NetworkRetryBudget.upstreamOrigin(admission))
+        assertNull(NetworkRetryBudget.upstreamOrigin(SocketTimeoutException()))
+        assertNull(NetworkRetryBudget.originOf(Uri.parse("archive://fixture/local.mpd")))
+    }
+
     private val uri = Uri.parse("https://fixture/media.m4s")
     private val spec = DataSpec.Builder().setUri(uri).setPosition(3).setLength(2).build()
     private val sequence = AtomicLong()
