@@ -138,58 +138,96 @@ class AppState(
 
     var rustArchiveSchedulerShadowEnabled by mutableStateOf(false)
         private set
+    var rustArchiveCacheCandidateEnabled by mutableStateOf(false)
+        private set
     fun updateRustArchiveSchedulerShadow(value:Boolean) {
         val enabled=value&&DiagnosticLogs.recording
         rustArchiveSchedulerShadowEnabled=enabled
         app.grandvisor.tiled.ArchiveSchedulerShadow.enabled=enabled
-        if(!enabled)finiteArchiveMetadataReuse.retireIndexObservation()
-    }
-
-    /** One independently selectable A2 observer, never a playback mode. */
-    var rustSelectionShadowEnabled by mutableStateOf(false)
-        private set
-    fun updateRustSelectionShadow(value:Boolean) {
-        if(!value) {
-            playbackWork.pendingSeek.setObserver(null)
-            selectionTransitions.disableNativeShadow()
-            rustSelectionShadowEnabled=false
-        } else if(DiagnosticLogs.recording) {
-            if(rustSelectionShadowEnabled)return
-            if(playbackWork.pendingSeek.targetMs!=null){
-                message="Wait for the current seek before enabling Rust shadow."
-                return
-            }
-            rustSelectionShadowEnabled=selectionTransitions.enableNativeShadow {
-                if(DiagnosticLogs.recording) android.util.Log.i("PitwallPlanA2",it)
-                if("verdict=UNQUALIFIED" in it || "verdict=UNAVAILABLE" in it){
-                    rustSelectionShadowEnabled=false
-                    playbackWork.pendingSeek.setObserver(null)
-                }
-            }
-            if(rustSelectionShadowEnabled)playbackWork.pendingSeek.setObserver{op,arg,returned,pending,effect->
-                if(!selectionTransitions.observeSeek(op,arg,returned,pending,effect))updateRustSelectionShadow(false)
-            }
-            else message="Rust shadow unavailable or selection in progress; retry when idle."
+        if(!enabled){
+            rustArchiveCacheCandidateEnabled=false
+            app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=false
+            finiteArchiveMetadataReuse.retireIndexObservation()
         }
     }
 
+    fun updateRustArchiveCacheCandidate(value:Boolean) {
+        val enabled=value&&DiagnosticLogs.recording
+        if(enabled&&!rustArchiveSchedulerShadowEnabled)updateRustArchiveSchedulerShadow(true)
+        rustArchiveCacheCandidateEnabled=enabled
+        app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=enabled
+    }
+
+    /** Independent shadow and guarded native scalar candidate. Both are
+     * transient diagnostic options; never persist or promote a default. */
+    var rustSelectionShadowEnabled by mutableStateOf(false)
+        private set
+    var rustSelectionCandidateEnabled by mutableStateOf(false)
+        private set
+    fun updateRustSelectionShadow(value:Boolean) {
+        if(!value){
+            disableNativeSelection()
+        }else if(!rustSelectionShadowEnabled)enableNativeSelection(false)
+    }
+    fun updateRustSelectionCandidate(value:Boolean) {
+        if(!value){
+            if(rustSelectionCandidateEnabled)disableNativeSelection()
+        }else if(!rustSelectionCandidateEnabled)enableNativeSelection(true)
+    }
+    private fun disableNativeSelection() {
+        playbackWork.pendingSeek.setObserver(null)
+        playbackWork.pendingSeek.setCandidate(null)
+        selectionTransitions.disableNativeShadow()
+        rustSelectionShadowEnabled=false
+        rustSelectionCandidateEnabled=false
+    }
+    private fun enableNativeSelection(candidate:Boolean) {
+        if(!DiagnosticLogs.recording)return
+        if(playbackWork.pendingSeek.targetMs!=null || selectionTransitions.pending!=null){
+            message="Wait for the current seek or selection before switching Rust control."
+            return
+        }
+        disableNativeSelection()
+        val report:(String)->Unit={text->
+            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",text)
+            if("verdict=UNQUALIFIED" in text || "verdict=UNAVAILABLE" in text){
+                // The bridge retires its exact native owner. Fall back to Kotlin
+                // before the next real effect, preserving pending target intent.
+                rustSelectionShadowEnabled=false
+                rustSelectionCandidateEnabled=false
+                playbackWork.pendingSeek.setObserver(null)
+                playbackWork.pendingSeek.setCandidate(null)
+            }
+        }
+        val enabled=if(candidate)selectionTransitions.enableNativeCandidate(report)
+            else selectionTransitions.enableNativeShadow(report)
+        rustSelectionCandidateEnabled=enabled&&candidate
+        rustSelectionShadowEnabled=enabled&&!candidate
+        if(enabled&&candidate)playbackWork.pendingSeek.setCandidate{op,arg,expected->
+            selectionTransitions.decideSeek(op,arg,expected).also{
+                if(it==null)disableNativeSelection()
+            }
+        }
+        else if(enabled)playbackWork.pendingSeek.setObserver{op,arg,returned,pending,effect->
+            if(!selectionTransitions.observeSeek(op,arg,returned,pending,effect))disableNativeSelection()
+        }
+        else message="Rust control unavailable or selection in progress; retry when idle."
+    }
 
     private fun shadowControlDecision(op:Int,a:Int=0,b:Int=0,flags:Int,
         decision:PlaybackControlEffectPolicy.Decision):PlaybackControlEffectPolicy.Decision {
-        if(rustSelectionShadowEnabled){
-            val expected=when(decision){
-                PlaybackControlEffectPolicy.Decision.APPLY->1
-                PlaybackControlEffectPolicy.Decision.NO_CHANGE->2
-                PlaybackControlEffectPolicy.Decision.STALE->3
-                PlaybackControlEffectPolicy.Decision.INVALID->4
-            }
+        val candidate=rustSelectionCandidateEnabled
+        if(rustSelectionShadowEnabled||candidate){
+            val expected=decision.ordinal+1
             val result=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
                 catch(_:Exception){0}catch(_:LinkageError){0}
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
-                "A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$flags expected=$expected verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY")
-            if(result!=expected)updateRustSelectionShadow(false)
+                "A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$flags expected=$expected verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
+            if(result!=expected)disableNativeSelection()
+            else if(candidate)return PlaybackControlEffectPolicy.Decision.entries[result-1]
         }
-        // Native observation never controls Media3, Cast or preferences.
+        // Kotlin fallback is evaluated once. Actual Media3 and Cast effects
+        // still follow the established route and exact owner checks.
         return decision
     }
 

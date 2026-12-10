@@ -1,13 +1,16 @@
 package app.grandvisor
 
-/** Independent observation only. The authoritative coordinator has already
- * applied each effect. No native return value may change its state. Only a
- * single installed reference is retained, with monotonically assigned IDs. */
+/** Exact scalar reducer bridge. Shadow observes already applied Kotlin
+ * effects; the isolated candidate obtains a result before the reducer commits.
+ * Kotlin still owns platform effects and verifies every candidate snapshot. */
+internal data class NativeSelectionResult(val effect:Int,val epoch:Long,val pendingEpoch:Long?)
+
 internal class NativeSelectionShadowObserver private constructor(
     private val handle:Long,
     private val baseEpoch:Long,
     private val report:(String)->Unit,
     private val trace:Long,
+    private val candidate:Boolean,
 ) {
     private val words=LongArray(NativeSessionShadow.SNAPSHOT_WORDS)
     private val seekWords=LongArray(3)
@@ -33,9 +36,9 @@ internal class NativeSelectionShadowObserver private constructor(
         return installedId
     }
 
-    fun observe(op:Int,argument:Long,actual:Any?,epoch:Long,pendingEpoch:Long?,effect:Int):Boolean {
-        if(closed)return false
-        val event=nextEvent()?:return false
+    fun decide(op:Int,argument:Long,actual:Any?,epoch:Long,pendingEpoch:Long?,effect:Int):NativeSelectionResult? {
+        if(closed)return null
+        val event=nextEvent()?:return null
         return try {
             val id=installedIdentity(actual)
             val arg=if(op==1||op==4)id else (argument-baseEpoch).coerceAtLeast(0L)
@@ -45,28 +48,35 @@ internal class NativeSelectionShadowObserver private constructor(
                 words[0]==effect.toLong() && words[1]==epoch-baseEpoch && words[2]==id &&
                 words[3]==expectedPending && words[4]==(pendingEpoch?:0L)
             safeReport("A2_SELECTION_SHADOW trace=$trace seq=$event scope=SELECTION_ONLY epoch=$epoch op=$op arg=$arg request=$request "+
-                "expected=$effect,${epoch-baseEpoch},$id,$expectedPending,${pendingEpoch?:0L} verdict=${if(ok)"MATCH" else "UNQUALIFIED"}")
-            if(!ok)close()
-            ok
+                "expected=$effect,${epoch-baseEpoch},$id,$expectedPending,${pendingEpoch?:0L} verdict=${if(ok)"MATCH" else "UNQUALIFIED"} authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
+            if(!ok){close();null}
+            else NativeSelectionResult(words[0].toInt(),Math.addExact(baseEpoch,words[1]),
+                words[3].takeIf{it!=0L}?.let{Math.addExact(baseEpoch,it)})
         }catch(error:Exception){
             safeReport("A2_SELECTION_SHADOW verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
-            close();false
+            close();null
         }catch(error:LinkageError){
             safeReport("A2_SELECTION_SHADOW verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
-            close();false
+            close();null
         }
     }
 
-    fun observeSeek(op:Int,arg:Long,returned:Long,pending:Long,effect:Int):Boolean{
-        if(closed)return false
-        val event=nextEvent()?:return false
+    fun observe(op:Int,argument:Long,actual:Any?,epoch:Long,pendingEpoch:Long?,effect:Int):Boolean =
+        decide(op,argument,actual,epoch,pendingEpoch,effect)!=null
+
+    fun decideSeek(op:Int,arg:Long,expected:NativeSeekResult):NativeSeekResult? {
+        if(closed)return null
+        val event=nextEvent()?:return null
         val ok=try{NativeSessionShadow.nativeSeekCommand(NativeSessionShadow.VERSION,handle,op,arg,seekWords)==1&&
-            seekWords[0]==effect.toLong()&&seekWords[1]==returned&&seekWords[2]==pending}
+            seekWords[0]==expected.effect.toLong()&&seekWords[1]==expected.returned&&seekWords[2]==expected.pending}
             catch(_:Exception){false}catch(_:LinkageError){false}
-        safeReport("A2_SEEK_SHADOW trace=$trace seq=$event op=$op arg=$arg expected=$effect,$returned,$pending verdict=${if(ok)"MATCH" else "UNQUALIFIED"} scope=LATEST_TARGET_ONLY")
-        if(!ok)close()
-        return ok
+        safeReport("A2_SEEK_SHADOW trace=$trace seq=$event op=$op arg=$arg expected=${expected.effect},${expected.returned},${expected.pending} verdict=${if(ok)"MATCH" else "UNQUALIFIED"} scope=LATEST_TARGET_ONLY authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
+        if(!ok){close();return null}
+        return NativeSeekResult(seekWords[0].toInt(),seekWords[1],seekWords[2])
     }
+
+    fun observeSeek(op:Int,arg:Long,returned:Long,pending:Long,effect:Int):Boolean =
+        decideSeek(op,arg,NativeSeekResult(effect,returned,pending))!=null
 
     fun close() {
         if(closed)return
@@ -99,7 +109,7 @@ internal class NativeSelectionShadowObserver private constructor(
             java.util.concurrent.TimeUnit.SECONDS,java.util.concurrent.ArrayBlockingQueue(8),
             {task->Thread(task,"A2ShadowRetire").apply{isDaemon=true}}).apply{allowCoreThreadTimeOut(true)}
 
-        fun open(epoch:Long,installed:Any?,report:(String)->Unit):NativeSelectionShadowObserver? {
+        fun open(epoch:Long,installed:Any?,report:(String)->Unit,candidate:Boolean=false):NativeSelectionShadowObserver? {
             val handle=try { NativeSessionShadow.nativeOpen(NativeSessionShadow.VERSION) }
             catch(_:Exception){0L}
             catch(_:LinkageError){0L}
@@ -107,7 +117,7 @@ internal class NativeSelectionShadowObserver private constructor(
                 runCatching { report("A2_SELECTION_SHADOW verdict=UNAVAILABLE") }
                 return null
             }
-            val observer=NativeSelectionShadowObserver(handle,epoch,report,traceIds.incrementAndGet())
+            val observer=NativeSelectionShadowObserver(handle,epoch,report,traceIds.incrementAndGet(),candidate)
             return observer.takeIf{it.observe(4,0L,installed,epoch,null,4)}
         }
     }

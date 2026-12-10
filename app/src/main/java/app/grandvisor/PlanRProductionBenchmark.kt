@@ -139,7 +139,7 @@ internal object PlanRProductionBenchmark {
         val reason=when{
             !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
-            (overlay?.observerFeeds!=null||overlay?.rendererPair!=null) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustArchiveSchedulerShadowEnabled||app.settings.descriptorOnlyClearTrial)->
+            (overlay?.observerFeeds!=null||overlay?.rendererPair!=null) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustSelectionCandidateEnabled||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.settings.descriptorOnlyClearTrial)->
                 "Turn off other A2 experimental playback/map/selection options before the controlled comparison"
             overlay?.rendererPair?.needsTower==true&&!app.towerOpen->"Enable the timing tower before comparing tower features"
             overlay?.rendererPair!=null&&app.mapMode!=MapMode.TRACK->"Enable the Track map before comparing renderer features"
@@ -1000,7 +1000,7 @@ internal object PlanRProductionBenchmark {
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
-            if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustArchiveSchedulerShadowEnabled,
+            if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,
             app.settings.descriptorOnlyClearTrial).joinToString("|")
         val configuration=configurationNow()
         val requestedClearSurface=app.settings.clearSceneSurfaceExperiment

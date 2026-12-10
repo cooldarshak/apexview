@@ -181,6 +181,39 @@ fun main(args:Array<String>) {
     val replayed=replay(lines.asSequence())
     check(replayed>2000)
     println("A2_SESSION_HOST_JNI_PASS events=$replayed scope=ACTUAL_KOTLIN_NATIVE_SHADOW_SYNTHETIC_REORDER")
+    // The production coordinator and seek batch consume native outputs
+    // before committing scalar state in the expressly enabled candidate.
+    val candidateLines=mutableListOf<String>()
+    val candidateSelection=SelectionTransitionCoordinator<Any,String>()
+    candidateSelection.publishInstalled(old)
+    check(candidateSelection.enableNativeCandidate{candidateLines+=it})
+    val candidateSeek=ControlSeekBatch()
+    candidateSeek.setCandidate{op,arg,expected->candidateSelection.decideSeek(op,arg,expected)}
+    val firstSelection=candidateSelection.begin(old,"first")
+    val nextSelection=candidateSelection.begin(old,"replacement")
+    check(!candidateSelection.accept(firstSelection))
+    check(candidateSelection.accept(nextSelection))
+    check(candidateSelection.installed===old&&candidateSelection.pending==null)
+    candidateSelection.publishInstalled(owners[1])
+    check(candidateSelection.installed===owners[1])
+    check(candidateSeek.offer(1000));check(!candidateSeek.offer(2000))
+    check(candidateSeek.take()==2000L)
+    check(candidateSeek.offer(-10));check(candidateSeek.targetMs==0L);candidateSeek.clear()
+    candidateSeek.setCandidate(null)
+    candidateSelection.disableNativeShadow()
+    check(candidateLines.any{"authority=CANDIDATE" in it})
+    check(replay(candidateLines.asSequence())>=10)
+    // Exhaust the bounded transcript while operating a candidate. Its exact
+    // owner retires and ordinary selection intent still commits once.
+    val limited=SelectionTransitionCoordinator<Any,String>()
+    val limitedLines=mutableListOf<String>()
+    check(limited.enableNativeCandidate{limitedLines+=it})
+    repeat(4096){limited.publishInstalled(old)}
+    val fallbackToken=limited.begin(old,"fallback")
+    check(limited.isPending(fallbackToken)&&limited.accept(fallbackToken))
+    check(limitedLines.any{"UNQUALIFIED" in it})
+    limited.disableNativeShadow()
+    println("A2_SELECTION_CANDIDATE_HOST_PASS scope=ACTUAL_PRE_EFFECT_KOTLIN_JNI_WITH_FALLBACK")
     val owner=NativeSessionShadow.nativeSchedulerOpen(v,1)
     check(owner>0)
     fun admit(ep:Long,n:Int,opt:Boolean)=NativeSessionShadow.nativeSchedulerAdmit(v,owner,ep,n,opt,1,100,8).also{check(it>0)}
