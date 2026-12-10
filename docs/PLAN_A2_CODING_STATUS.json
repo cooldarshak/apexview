@@ -116,6 +116,14 @@
       "coding": "PARTIAL",
       "scope": "fixed 32-slot safe Rust projection/damping, versioned private direct packet JNI, opt-in actual local Track marker draw adapter; detailed quality control and rejection fall back to Kotlin; 4 native tests passed; actual Android vector/physical command and CPU qualification pending"
     },
+    "A2-28": {
+      "coding": "BLOCKED_CONDITIONAL",
+      "scope": "plan explicitly requires attributable residual HUD CPU after A2-23\u201327 physical comparisons; no measured qualifying residual yet, no premature Rust renderer/prod migration"
+    },
+    "A2-29": {
+      "coding": "BLOCKED_CONDITIONAL",
+      "scope": "plan requires measured remaining GLES bottleneck after A2-28, no qualifying physical evidence; no wgpu/Vello/Skia backend introduced"
+    },
     "A2-30": {
       "coding": "PARTIAL",
       "scope": "catalogue generation invalidation detaches old tickets before synchronous cancellation callbacks; stale and replacement flights remain exact; remaining timing/telemetry work and measured overtake/caption attribution pending"
@@ -127,6 +135,10 @@
     "A2-32": {
       "coding": "IMPLEMENTED",
       "scope": "isolated actual Kotlin catalogue card policy vs narrow scalar Rust JNI probe: 4,816 exact-bit vectors and eight alternating million-call pairs; no host benefit, candidate declined for production; no UI/font/focus/accessibility changes and no Android performance claim"
+    },
+    "A2-33": {
+      "coding": "PARTIAL",
+      "scope": "isolated locked Slint 1.14.1 synthetic 1/4/8 feed-placeholder/20-row NativeActivity with focusable controls/text input/font scales; two Android ABIs linked, no warnings after binding loop correction; actual phone/TV runtime parity, matched Compose workload/PSS and hardware video-surface feasibility pending"
     },
     "A2-34": {
       "coding": "IMPLEMENTED",

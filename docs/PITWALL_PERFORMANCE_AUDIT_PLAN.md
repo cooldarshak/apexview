@@ -7312,3 +7312,7 @@ until actual matched Android evidence supports another arm. Full raw
 host-only receipts retained under docs/evidence/plan-a2-2026-12-09.
 Coding checkpoint closed with the isolated probe and fresh four-ABI
 baseline; CI time and Android physical performance remain separate.
+
+### A2-33 isolated Slint link feasibility and conditional backend gates
+
+Pinned Slint 1.14.1 (Rust 1.88 minimum) in a separate locked crate, no production dependency. The synthetic NativeActivity dashboard has 1/4/8 marked non-video placeholders, 20 deterministic timing rows, independently selectable 100/200% text, focusable standard controls and text field. First link revealed a possible responsive layout binding loop; corrected it and rebuilt arm64 and x86_64 successfully without warnings. Both include actual NativeActivity and android_main exports. Arm64 isolated library 100,211,464 bytes unstripped / 12,848,920 stripped; x86_64 96,951,096 / 13,753,280. These are linked-library sizes, not APK/PSS/device startup evidence. No Android/TV/DPAD/TalkBack, physical video-surface or matched Compose benchmark claimed; no packaging/distribution or licensing choice. A2-28/29 are explicitly conditional on measured residual map/tower cost and later demonstrated GLES bottleneck respectively, so neither unmeasured renderer is introduced or counted complete.
