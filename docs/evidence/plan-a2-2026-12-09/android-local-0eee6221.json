@@ -13,5 +13,20 @@
     "HEVC output parameter",
     "baked AVC/AAC TS"
   ],
-  "scope": "immutable source host unit/fixture, Android instrumentation compilation and lint; no physical APK execution"
+  "scope": "immutable source host unit/fixture, Android instrumentation compilation and lint; no physical APK execution",
+  "executedTestcases": 1829,
+  "classDiscoveryPlaceholders": [
+    "CastChooserThemeTest",
+    "CastConnectionServiceTest",
+    "ExpressiveUiAccessibilityTest",
+    "MapPanelRestoreTest",
+    "NamedLayoutPresetsTest",
+    "RemoteFocusTest",
+    "TowerAccessibilitySummaryTest",
+    "TowerPlacementPrefsTest",
+    "ReceiverCodecSelectorTest",
+    "CmafHttpReaderTest",
+    "ProtectedHevcCmafInitSegmentWriterTest"
+  ],
+  "coverageNote": "Legacy XML total includes these zero-duration discovered classes filtered by enabledSdks=36. Only executedTestcases counts actual executions; skipped=0 is not proof of all annotated SDK coverage."
 }
