@@ -92,7 +92,7 @@ internal class BakedCastLiveSession(
                     val started = System.nanoTime()
                     // Single owner of mux continuity counters and segment ordering.
                     // Never hold the session lock across packing or relay publication.
-                    try { hls.append(ready.orderedSamples(), ready.durationUs) }
+                    val phaseTiming=try { hls.append(ready.orderedSamples(), ready.durationUs) }
                     finally {
                         // Ready owns the encoder and AAC samples, not the newly
                         // packed immutable TS. No consumer can still read these.
@@ -111,7 +111,7 @@ internal class BakedCastLiveSession(
                         if (!firstSegment.isCompleted && BakedCastStartupPolicy.ready(published, publishedDurationUs))
                             firstSegment.complete(Unit)
                         if (published <= 3L || published % 5L == 0L) Log.i("PitwallCast",
-                            "BAKED_CAST_SEGMENT count=$published durationUs=${ready.durationUs} intervalMs=$intervalMs muxPublishMs=$muxMs ${health()} " +
+                            "BAKED_CAST_SEGMENT count=$published durationUs=${ready.durationUs} intervalMs=$intervalMs muxPublishMs=$muxMs muxNs=${phaseTiming.muxNs} publicationNs=${phaseTiming.publicationNs} diskWriteNs=${phaseTiming.diskWriteNs} ${health()} " +
                             "picture=${width}x$height feeds=$feeds audioFrames=${ready.audio.size} videoFrames=${ready.video.size} transport=HLS_AVC_AAC")
                     }
                 }

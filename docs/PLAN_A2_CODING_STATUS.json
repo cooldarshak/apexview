@@ -37,8 +37,8 @@
       "scope": "descriptor-safe batch staging, registered before fallible configuration, staged owner cleanup, new owner cleanup on speed/remote setup failure; full Android descriptor trial tests pending"
     },
     "A2-08": {
-      "coding": "PARTIAL",
-      "scope": "Async exact descriptor restoration across selection, mode, renderer/failure and rolling/Cast, route cancellation and cleanup; actual Media3 event-channel timeline gate (local previous snapshotFlow-only fixture failed, diagnosed and fixed); rerun pending; physical route qualification separate"
+      "coding": "IMPLEMENTED",
+      "scope": "Exact async fresh descriptor restoration for selection/mode/failure/rolling/Cast with route cancel and candidate cleanup; actual Media3 event-channel timeline test passed, synchronous callers never construct/check cold sources; opt-in descriptor physical qualification pending"
     },
     "A2-09": {
       "coding": "PARTIAL",
@@ -65,8 +65,8 @@
       "scope": "Exact prior Media3 source rollback and retain backing leases, compatible atlas only on exact receipt; actual ExoPlayer injected after setMediaSource/before prepare restores same source at exact position and observes candidate release; 4 regression tests passed; actual picture/decoder/physical qualification pending"
     },
     "A2-15": {
-      "coding": "PARTIAL",
-      "scope": "Shared live Kotlin/Rust pre-effect audio/quality/speed/decoder/Cast prepare and exact latest seek; deduplicate exact pending programme intent, fence changed tile/route and preserve later user mute; native vectors passed, latest Android tests and physical continuity pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Actual shared Kotlin/Rust audio/quality/speed/decoder/Cast pre-effects and latest seek, exact pending commentary joins and later mute retained; Kotlin native vectors passed; physical continuity pending"
     },
     "A2-16": {
       "coding": "PARTIAL",
@@ -97,8 +97,8 @@
       "scope": "Matched app schedstat role endpoints and gated observers plus host Perfetto exact unique process/UTID scheduler CPU by same role allowlist and separate SurfaceFlinger, missing evidence stays unknown; real trace/stack/simpleperf and physical role attribution pending"
     },
     "A2-23": {
-      "coding": "PARTIAL",
-      "scope": "Three isolated GLES/HWUI reference/atlas/instancing vectors, actual independent six-window pair collectors with exact runtime feature evidence, transient renderer state restores without saving experiment, rejects fallback/scope/identity; new regression/physical pixel and CPU qualification pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Independent actual six-window atlas-only and instancing-on-atlas collectors, exact runtime flag evidence and matched identity/CPU scopes, transient settings restore without persistence; pair and settings tests passed; physical renderer qualification and promotion pending"
     },
     "A2-24": {
       "coding": "IMPLEMENTED",
@@ -130,7 +130,7 @@
     },
     "A2-31": {
       "coding": "PARTIAL",
-      "scope": "Audited retained scene/relay identity and reader accounting; local and CAF retained geometry, CAF event-driven single pending RAF on video/scene/timing/seek/resize, bounded 250ms adoption/paused timing-expiry/stats fallback; fake RAF and receiver model tests passed; real browser/TV runtime and producer/retired/disk qualification pending"
+      "scope": "Retained relay/scene ownership audit, local/CAF retained geometry and event-driven RAF, exact mux/publication/disk-write phase timing (not double counted); real HLS phase and browser fixture rerun pending; physical TV/relay/resource proof separate"
     },
     "A2-32": {
       "coding": "IMPLEMENTED",

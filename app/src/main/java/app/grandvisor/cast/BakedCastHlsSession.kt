@@ -33,11 +33,13 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
     val url get() = relay.url
     internal val diagnosticRelayId get() = relay.diagnosticRelayId
 
-    @Synchronized fun append(samples: List<BakedCastTransportStream.Sample>, durationUs: Long) {
+    data class AppendTiming(val muxNs:Long,val publicationNs:Long,val diskWriteNs:Long)
+    @Synchronized fun append(samples: List<BakedCastTransportStream.Sample>, durationUs: Long):AppendTiming {
         check(!ended && !publicationFailed)
         require(durationUs in 800_000L..4_000_000L) { "Keep baked Cast segments at or below four seconds" }
         // The queued samples already occupy memory. Forecast only the new
         // exact transport extent, including packet headers and padding.
+        val muxStarted=System.nanoTime()
         val forecast = app.grandvisor.tiled.SpeculativeMemoryAdmission.process.beginForeground(
             muxer.encodedSize(samples).toLong())
         val native: app.grandvisor.tiled.NativeFragmentLease?
@@ -50,7 +52,13 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         } finally { forecast.close() }
         val segment = Segment(nextSequence, durationUs, packed?.let { app.grandvisor.tiled.HeapFragmentLease.take(it) }, native)
         window.addLast(segment)
-        try { publish(); nextSequence++ }
+        val publicationStarted=System.nanoTime()
+        val muxNs=(publicationStarted-muxStarted).coerceAtLeast(0L)
+        try {
+            val diskNs=publish()
+            nextSequence++
+            return AppendTiming(muxNs,(System.nanoTime()-publicationStarted).coerceAtLeast(0L),diskNs)
+        }
         catch (failure: Throwable) {
             publicationFailed = true // mux continuity advanced; this load cannot resume after rejection.
             check(window.removeLast() === segment)
@@ -84,7 +92,8 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
         expired.keys.forEach { name -> retired.remove(name)?.let { runCatching { it.lease.close() } } }
     }
 
-    private fun publish() {
+    private fun publish():Long {
+        var diskWriteNs=0L
         var duration = 0L
         val active = window.asReversed().takeWhile {
             if (duration >= BakedCastStartupPolicy.ADVERTISED_MEDIA_US) false else {
@@ -123,8 +132,10 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
             // any reader that was already admitted may still pin its bytes.
             for (segment in retiring) {
                 check(segment.longestPlaylistUs > 0L)
-                newRetired[segment.name] = Retired(diskStore.put(segment.readLease),
-                    segment.durationUs + segment.longestPlaylistUs, 0L)
+                val diskStarted=System.nanoTime()
+                val lease=diskStore.put(segment.readLease)
+                diskWriteNs+=(System.nanoTime()-diskStarted).coerceAtLeast(0L)
+                newRetired[segment.name] = Retired(lease,segment.durationUs + segment.longestPlaylistUs, 0L)
             }
             (liveRetired + newRetired).forEach { (name, entry) -> disk[name] = entry.lease.retain() }
             for (segment in active) {
@@ -153,6 +164,7 @@ internal class BakedCastHlsSession(address: String, peer: InetAddress?,
                 newRetired.values.forEach { runCatching { it.lease.close() } }
             }
         }
+        return diskWriteNs
     }
 
     // No HLS monitor: explicit stop must withdraw access even if a disk

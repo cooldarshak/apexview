@@ -27,10 +27,12 @@ class BakedCastHlsSessionTest {
             repeat(32) { index ->
                 clock = index * 1_000_000L
                 val time = index * 1_000_000L
-                session.append(listOf(
+                val phase=session.append(listOf(
                     BakedCastTransportStream.Sample(time, video, video = true, keyFrame = true),
                     BakedCastTransportStream.Sample(time, audio, video = false),
                 ), 1_000_000L)
+                assertTrue(phase.muxNs>=0L&&phase.publicationNs>=phase.diskWriteNs)
+                if(index<20)assertEquals(0L,phase.diskWriteNs) else assertTrue(phase.diskWriteNs>0L)
             }
             val playlist = URL(session.url).readText()
             assertTrue(playlist.contains("#EXT-X-MEDIA-SEQUENCE:12"))
