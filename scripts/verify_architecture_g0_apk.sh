@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build 843 signed APK -> current debug APK; verify packaged native libraries,
+# Pinned signed predecessor -> current debug APK; verify packaged native libraries,
 # signing identity, application identity, ABI, 16 KB ZIP alignment and symbols.
 set -euo pipefail
 apk="${1:?candidate APK}"
-baseline="${2:?Build 843 APK}"
+baseline="${2:?signed predecessor APK}"
 report="${3:?G.0 evidence directory}"
 sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 tools="$sdk/build-tools/36.0.0"

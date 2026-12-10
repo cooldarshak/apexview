@@ -65,7 +65,7 @@ on:
 
 permissions:
   contents: read
-  actions: read # Read exact Build 843 baseline artifact for G.0 upgrade gate.
+  actions: read # Read exact signed predecessor APK for the installation identity gate.
 
 # One branch HEAD, one useful CI run. Pushing an updated HEAD cancels only the
 # superseded run on that branch; a failed compiler/test never publishes an APK.
@@ -1109,12 +1109,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Download exact Build 843 signed baseline for G.0 upgrade
+      # Build 843's APK artifact is no longer retained. The exact, signed Build
+      # 1166 phone candidate is the immediate pre-rename installation control,
+      # not evidence that the new namespace has passed physical acceptance.
+      - name: Download exact Build 1166 signed predecessor for G.0 install gate
         if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
         uses: actions/download-artifact@v4
         with:
-          name: apexview-custom-debug-apk
-          run-id: 45441485463
+          name: pitwall-plan-u-v-phone-candidate-NOT-RELEASE
+          run-id: 48338620607
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/pitwall-g0-baseline
 
@@ -1127,6 +1130,7 @@ jobs:
           mapfile -t baseline_apks < <(find "$RUNNER_TEMP/pitwall-g0-baseline" -type f -name '*.apk')
           test "${#baseline_apks[@]}" -eq 1
           baseline="${baseline_apks[0]}"
+          printf '%s  %s\n' 'd509d091e7aaf6185a8f7f55d92a0f177efa7099bd9abf124646ae6ef2d8f22b' "$baseline" | sha256sum --check --strict
           bash scripts/verify_architecture_g0_apk.sh app/build/outputs/apk/debug/app-debug.apk "$baseline" "$RUNNER_TEMP/pitwall-g0"
           echo "PITWALL_G0_BASELINE_APK=$baseline" >> "$GITHUB_ENV"
 
