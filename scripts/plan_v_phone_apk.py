@@ -109,6 +109,7 @@ REQUIRED_CLASSES = {
     "app.grandvisor.tiled.CodecInventoryCacheTest",
     "app.grandvisor.tiled.F1HlsFeedCaptureTest",
     "app.grandvisor.tiled.FiniteArchiveMetadataReuseTest",
+    "app.grandvisor.tiled.F1ArchiveCaptureRetirementTest",
     "app.grandvisor.tiled.MetadataIndexCandidateTest",
     "app.grandvisor.tiled.NativePlanVGeometryTest",
     "app.grandvisor.tiled.OptionalGroupReceiptTest",
