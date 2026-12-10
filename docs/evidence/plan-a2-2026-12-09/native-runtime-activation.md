@@ -89,3 +89,30 @@ SDK package is Android API 37.0 (allow exact stable 37 alternative).
 No production APK reuse or official release promotion. The focused runner's
 20-minute limit excludes prerequisite jobs and queue time; do not promise
 total delivery under 20 minutes without observed CI timing.
+
+## Automatic A2 phone screen (single entry)
+
+Start one audible recorded replay feed at 1× in an ordinary Grid/Main + strip
+layout, enable Track map and tower and diagnostic logging. Open **Layout →
+Diagnostics → Run automatic Plan A2 Rust benchmark**. Leave the network, quality,
+layout and app foreground unchanged. The existing production scenario runner
+performs matched same-anchor control/candidate comparisons and prioritizes all
+12 eligible factors at a common workload before additional 1/4/8-feed counts.
+
+Factors: selection shadow, selection/seek candidate, archive scheduler shadow,
+metadata index, archive FIFO lanes, descriptor-only, native map pose, observer
+overhead, atlas, instancing, row offscreen and fine tower sprites. Each measured
+window is 12 seconds; the 30-minute screening budget reserves restoration time.
+Unavailable, cancelled, fallback, and not-run attempts remain explicit; no
+production promotion follows automatically. Physical/conditional backend work,
+Slint and the separate inherited transport campaign are not part of this screen.
+
+Export the `pitwall-plan-r-<run>-a2-summary.json` and all corresponding
+`-a2-<index>.json` files in `Download/Pitwall/Benchmark/PlanR/`, plus the
+same-session diagnostic logs. These include actual native process-event counts,
+selection action receipts, CPU normalized by observed wall time, geometry,
+resource samples, renderer evidence, APK/source identity and restoration status.
+Comparator rejects missing identity, changed network, contaminated control,
+unqualified renderer or unmatched scopes. Short internal comparisons are
+screening measurements, not proof of scanout or full long-window qualification.
+Run separately on Wi-Fi and mobile when comparing those networks.
