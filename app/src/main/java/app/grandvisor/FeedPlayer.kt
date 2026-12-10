@@ -1576,17 +1576,32 @@ class FeedPlayer(
         }
     }
 
-    internal fun materializeDeferredSource(positionMs: Long?, playWhenReady: Boolean, enableVideo: Boolean) {
+    internal fun materializeDeferredSource(positionMs: Long?, playWhenReady: Boolean, enableVideo: Boolean,
+        programmeTimelineOnly: Boolean = false) {
         check(isDescriptorOnly) { "Source is not descriptor-only" }
+        check(!programmeTimelineOnly || (!playWhenReady && !enableVideo))
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
         try {
             checkNotNull(initializePlayer).invoke()
+            if (programmeTimelineOnly) {
+                // The incumbent atlas owns every selected track during warming.
+                // Disable tracks before stopProtectedComposedPlayback calls prepare(),
+                // since a paused player can still allocate audio/text resources.
+                // Leave saved caption/audibility preferences intact; the validated
+                // handoff applies the actual new programme owner's preferences.
+                setAudible(false)
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,true)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true).build()
+            }
             stopProtectedComposedPlayback(positionMs, playWhenReady, enableVideo)
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setMaxVideoSize(qualityWidth(selectedVideoQuality), qualityHeight(selectedVideoQuality)).build()
             player.setPlaybackSpeed(baseSpeed * speed)
-            setCaptions(captionsSelected, selectedCaptionLanguage)
-            setAudible(descriptorDesiredAudible)
+            if (!programmeTimelineOnly) {
+                setCaptions(captionsSelected, selectedCaptionLanguage)
+                setAudible(descriptorDesiredAudible)
+            }
         } catch (failure: Exception) {
             try { release() } catch (retire: Exception) { failure.addSuppressed(retire) }
             throw failure
@@ -2186,7 +2201,10 @@ class FeedPlayer(
      * presentation. No ordinary video, audio or captions may become selected.
      * The caller owns this preparation until a validated handoff or re-parking. */
     internal fun warmParkedArchiveProgramme(positionMs:Long) {
-        if (isDescriptorOnly) { materializeDeferredSource(positionMs, false, false); return }
+        if (isDescriptorOnly) {
+            materializeDeferredSource(positionMs, playWhenReady=false, enableVideo=false, programmeTimelineOnly=true)
+            return
+        }
         check(isParkedArchiveProgramme && archiveVodSession==null &&
             protectedLiveDashSource==null && !remotePlaybackSuspended &&
             activeVideoDecoderCount==0)

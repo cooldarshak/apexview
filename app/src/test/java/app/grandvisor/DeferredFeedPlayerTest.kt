@@ -75,6 +75,33 @@ class DeferredFeedPlayerTest {
         } finally { feed.release() }
     }
 
+    @Test fun descriptorProgrammeWarmKeepsEveryTrackDisabledUntilHandoff() {
+        val feed=descriptor()
+        try {
+            feed.setAudible(true)
+            feed.setCaptions(true,"fr")
+            feed.setBaseSpeed(1.25f)
+            assertNull(feed.playerOrNull)
+            feed.warmParkedArchiveProgramme(500L)
+            val player=requireNotNull(feed.playerOrNull)
+            assertEquals(1,player.mediaItemCount)
+            assertFalse(player.playWhenReady)
+            assertEquals(0f,player.volume,0f)
+            for(type in listOf(C.TRACK_TYPE_VIDEO,C.TRACK_TYPE_AUDIO,C.TRACK_TYPE_TEXT))
+                assertTrue(type in player.trackSelectionParameters.disabledTrackTypes)
+            assertEquals(1.25f,player.playbackParameters.speed,0f)
+            // Mirror the admitted rolling handoff: apply audible owner and caption
+            // preference after the old scene has relinquished ownership.
+            feed.setAudible(true)
+            feed.setCaptions(true,"fr")
+            assertFalse(C.TRACK_TYPE_AUDIO in player.trackSelectionParameters.disabledTrackTypes)
+            assertFalse(C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes)
+            assertTrue(C.TRACK_TYPE_VIDEO in player.trackSelectionParameters.disabledTrackTypes)
+            assertEquals(listOf("fr"),player.trackSelectionParameters.preferredTextLanguages)
+            assertEquals(1f,player.volume,0f)
+        }finally{feed.release()}
+    }
+
     @Test fun explicitFallbackMaterializesOnceWithTracksDisabled() {
         val feed = descriptor()
         try {
