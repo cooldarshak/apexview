@@ -988,7 +988,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                                 val next=effectiveProof.observe(revision,motionGeneration,flags)
                                 if(next!=null)main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision &&
                                     (pending == null || generation.isCurrent(pending.generation)))
-                                    notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0,next and 32!=0,renderer.nativeHudActive)}
+                                    notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0,next and 32!=0,next and OverlayRendererProofWindows.RUST_HUD!=0)}
                             }
                         }
                     }
