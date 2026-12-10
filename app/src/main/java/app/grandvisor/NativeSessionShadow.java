@@ -12,5 +12,8 @@ public final class NativeSessionShadow {
     public static native int nativeControlDecision(int version,int op,int first,int second,int flags);
     public static native int nativeSeekCommand(int version,long handle,int op,long target,long[] snapshot);
     public static native int nativeRetireAfterDrain(int version,long handle);
+    public static native long nativeSchedulerOpen(int version,long epoch);
+    public static native long nativeSchedulerAdmit(int version,long handle,long epoch,int number,boolean optional,long now,long deadline,long charge);
+    public static native int nativeSchedulerEvent(int version,long handle,int op,long ticket,long argument);
     public static native int nativeClose(int version, long handle);
 }

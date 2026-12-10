@@ -486,3 +486,101 @@ mod tests {
         assert_eq!(s.snapshot().forecast, 2);
     }
 }
+
+/// Diagnostic-only session registry. Actual Kotlin work supplies group events;
+/// the candidate is never allowed to dispatch platform effects.
+#[derive(Default)]
+pub struct ShadowChannel(std::sync::Mutex<ShadowRegistry>);
+#[derive(Default)]
+struct ShadowRegistry {
+    next: i64,
+    sessions: std::collections::BTreeMap<i64, ShadowSession>,
+}
+struct ShadowSession {
+    scheduler: DemandScheduler,
+    retired_queued: std::collections::BTreeSet<u64>,
+}
+impl ShadowChannel {
+    pub fn open(&self, epoch: i64) -> Option<i64> {
+        if epoch <= 0 { return None; }
+        let mut registry = self.0.try_lock().ok()?;
+        if registry.sessions.len() >= 8 { return None; }
+        let handle = registry.next.checked_add(1)?;
+        registry.sessions.insert(handle, ShadowSession{scheduler:DemandScheduler::new(epoch as u64,2,32,i64::MAX as u64)?,retired_queued:Default::default()});
+        registry.next = handle;
+        Some(handle)
+    }
+    /// Request returns a positive opaque ticket. The shadow accepts an exact
+    /// actual group identity and forecast; memory/worker authority remains Kotlin.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit(&self, handle:i64, epoch:i64, number:i32, optional:bool, now:i64, deadline:i64, charge:i64)->Option<i64> {
+        if handle<=0 || epoch<=0 || number<0 || now<0 || deadline<=now || charge<=0 {return None;}
+        let mut registry=self.0.try_lock().ok()?;
+        let session=registry.sessions.get_mut(&handle)?;
+        let scheduler=&mut session.scheduler;
+        if epoch as u64>scheduler.epoch {
+            let retired=scheduler.advance_epoch(epoch as u64)?;
+            if session.retired_queued.len()+retired.queued().len()>32{return None;}
+            session.retired_queued.extend(retired.queued().iter().copied());
+        }
+        match scheduler.admit(Key{epoch:epoch as u64,kind:Kind::Group,source:1,number:number as u32},
+            if optional{Role::Optional}else{Role::Mandatory},deadline as u64,now as u64,charge as u64).ok()? {
+            Admission::New(ticket)=>Some(ticket as i64),
+            Admission::Joined{..}=>None, // actual single-flight calls only the producer
+        }
+    }
+    /// Exact actual lane acquisition must agree with the candidate dispatch.
+    pub fn start(&self,handle:i64,ticket:i64,now:i64)->bool {
+        if ticket<=0||now<0{return false;}
+        self.0.try_lock().ok().and_then(|mut registry|{
+            let scheduler=&mut registry.sessions.get_mut(&handle)?.scheduler;
+            Some(matches!(scheduler.dispatch(now as u64),Dispatch::Start{ticket:t,..} if t==ticket as u64))
+        }).unwrap_or(false)
+    }
+    pub fn finish(&self,handle:i64,ticket:i64,started:bool)->bool {
+        if ticket<=0{return false;}
+        self.0.try_lock().ok().and_then(|mut registry|{
+            let session=registry.sessions.get_mut(&handle)?;
+            Some(if started{session.scheduler.close_confirmed(ticket as u64)}else{
+                session.retired_queued.remove(&(ticket as u64))||session.scheduler.cancel(ticket as u64)
+            })
+        }).unwrap_or(false)
+    }
+    pub fn close(&self,handle:i64)->bool {
+        // Tiny fixed bounded registry, no platform calls or IO under mutex.
+        self.0.lock().ok().is_some_and(|mut registry|registry.sessions.remove(&handle).is_some())
+    }
+}
+
+#[cfg(test)]
+mod shadow_tests {
+    use super::*;
+    #[test]
+    fn actual_group_shadow_reports_order_and_retirement_without_effects() {
+        let channel=ShadowChannel::default();
+        let h=channel.open(1).unwrap();
+        let a=channel.admit(h,1,1,true,5,100,8).unwrap();
+        assert!(channel.start(h,a,6));
+        let b=channel.admit(h,1,2,false,6,100,8).unwrap();
+        assert!(channel.start(h,b,7));
+        let old_queued=channel.admit(h,1,3,false,7,100,8).unwrap();
+        let c=channel.admit(h,2,2,false,8,100,8).unwrap();
+        assert!(channel.finish(h,old_queued,false));
+        assert!(channel.finish(h,a,true));
+        assert!(channel.start(h,c,9));
+        assert!(channel.finish(h,b,true));
+        assert!(channel.finish(h,c,true));
+        assert!(channel.close(h));
+        assert!(!channel.start(h,c,10));
+    }
+    #[test]
+    fn incompatible_actual_order_is_not_reported_as_parity() {
+        let channel=ShadowChannel::default();
+        let h=channel.open(1).unwrap();
+        let optional=channel.admit(h,1,1,true,5,100,8).unwrap();
+        let mandatory=channel.admit(h,1,2,false,6,100,8).unwrap();
+        assert!(!channel.start(h,optional,7));
+        assert!(channel.finish(h,mandatory,true));
+        assert!(channel.close(h));
+    }
+}

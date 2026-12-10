@@ -431,6 +431,7 @@ internal class ArchiveWorkAdmission(private val maxWaiters: Int) : AutoCloseable
         lock.lockInterruptibly()
         try {
             if (closed) throw IOException("Archive work admission closed")
+            if(timeoutNs==0L)throw ArchiveVodMediaException("Archive work admission timed out",retryable=true)
             if (busy || waiting.isNotEmpty()) {
                 if (waiting.size >= maxWaiters) throw ArchiveVodMediaException(
                     "Archive work admission queue full", retryable = true)

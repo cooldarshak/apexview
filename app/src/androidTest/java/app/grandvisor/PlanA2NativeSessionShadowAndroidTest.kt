@@ -8,6 +8,24 @@ import org.junit.runner.RunWith
 /** The actual JNI ABI, not a Kotlin simulation. No real playback effects. */
 @RunWith(AndroidJUnit4::class)
 class PlanA2NativeSessionShadowAndroidTest {
+    @Test fun schedulerShadowRetiresExactGroupAcrossSeekGeneration() {
+        val v=NativeSessionShadow.VERSION
+        assertEquals(0L,NativeSessionShadow.nativeSchedulerOpen(v+1,1))
+        val owner=NativeSessionShadow.nativeSchedulerOpen(v,1)
+        assertTrue(owner>0)
+        fun admit(epoch:Long,number:Int,optional:Boolean)=NativeSessionShadow.nativeSchedulerAdmit(v,owner,epoch,number,optional,1,100,8)
+        fun event(op:Int,ticket:Long,arg:Long)=NativeSessionShadow.nativeSchedulerEvent(v,owner,op,ticket,arg)
+        try {
+            val warm=admit(1,1,true);assertTrue(warm>0);assertEquals(1,event(1,warm,2))
+            val mandatory=admit(1,2,false);assertTrue(mandatory>0);assertEquals(1,event(1,mandatory,3))
+            val queued=admit(1,3,false);assertTrue(queued>0)
+            val seek=admit(2,2,false);assertTrue(seek>0)
+            assertEquals(1,event(2,queued,0))
+            assertEquals(1,event(2,warm,1));assertEquals(1,event(1,seek,4))
+            assertEquals(1,event(2,mandatory,1));assertEquals(1,event(2,seek,1))
+        }finally{assertEquals(1,event(3,0,0))}
+        assertEquals(0,event(1,1,5))
+    }
     @Test fun nativeControlPreEffectsMatchKotlinAndRejectUnknownWire() {
         val version=NativeSessionShadow.VERSION
         fun check(op:Int,a:Int,b:Int,flags:Int,d:PlaybackControlEffectPolicy.Decision){

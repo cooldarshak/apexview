@@ -17,20 +17,20 @@
       "scope": "balanced pure fail-closed A/A/AB model, actual PlanV transport normalized CPU and six-window same-APK observer A/A collector with exact source/APK, route/device/network/thermal/overlay/quality/observer fences; internal observer cost only, independent physical picture witness and final A/A variance/full AB collector integration pending"
     },
     "A2-03": {
-      "coding": "PARTIAL",
-      "scope": "Typed origin/native no-wire admission, opaque ID correlation for actual provider/response, absolute monotonic provider header events and logical request timeline, unknown send remains unknown; nested real wrapper close/correlation fixture passed on API 33/36, latest timestamps and physical carrier qualification pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Typed pre-wire admission, safe request and actual provider header clock correlation, explicit unknown send and close evidence; actual Android wrapper tests passed; mobile physical qualification pending"
     },
     "A2-04": {
-      "coding": "PARTIAL",
-      "scope": "Notification deadline/network wake and shared retry, actual provider owners plus attempt outstanding counts remain pending until confirmed close; no-wire admission avoids immediate archive replay and nested cancellation/TLS remain nonretryable; actual regression execution and physical proof pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Notification deadline and network wake, shared upstream ordinary/composed retry, actual close and benchmark outstanding proof, no double immediate pre-wire retry, nested TLS/cancel classification; fault fixtures passed; physical qualification pending"
     },
     "A2-05": {
-      "coding": "PARTIAL",
-      "scope": "Shared process-wide optional admission across ordinary/composed providers, mandatory opens never wait on optional inventory; optional leases held until confirmed close, native hard table reserves two mandatory slots; Cronet provider retirement bounded and actual OkHttp/Cronet/Rust protocol correlation; real host JNI H1/2/3 pressure passed; Android regression and physical qualification pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Shared actual optional HTTP admission across providers, mandatory playback bypasses optional slots, native finite table reserves two mandatory lanes, actual verified close retention and protocol observation; localhost H1/H2/H3 plus Android wrapper pressure tests passed; physical recovery pending"
     },
     "A2-06": {
-      "coding": "PARTIAL",
-      "scope": "Offer/login/network generation fences and serialized exact offer ownership; reentrant cancellation cannot overwrite newer offer, ticket no copy; existing authorized cached offers unchanged; latest local fault test pending and physical timing qualification separate"
+      "coding": "IMPLEMENTED",
+      "scope": "Authorized offer/login/network generation and exact serialized request ownership, cached established sessions retained; reentrant cancellation and generation tests passed; physical timing qualification pending"
     },
     "A2-07": {
       "coding": "IMPLEMENTED",
@@ -78,15 +78,15 @@
     },
     "A2-18": {
       "coding": "PARTIAL",
-      "scope": "bounded Rust demand scheduler candidate plus actual Kotlin archive flight keys fenced by exact seek generation and bounded 32-flight inventory, scoped publication cannot adopt newer epoch; native scheduler execution/cache JNI parity and physical close/pressure still pending"
+      "scope": "Actual bounded generation-fenced Kotlin archive flights and expiry guard; opt-in native demand scheduler group lane shadow via versioned JNI, exact epoch/ticket/queued-retirement, reports mismatch without platform effects; six native tests and clippy pass; actual Android runtime and manifest/init/cache ownership parity pending"
     },
     "A2-19": {
       "coding": "IMPLEMENTED",
       "scope": "remove per-read JNI scratch allocation and intermediate copy; exact native body borrow/transactional cursor; Rust unit and real locked JNI H1/H2/H3 4 MiB fixture pass; Android four-ABI and device performance qualification pending"
     },
     "A2-20": {
-      "coding": "PARTIAL",
-      "scope": "Existing 8 transport x 2 pipelines, separate cold/warm app pools, strict negotiated/body/resource scope, elapsed CPU-rate pairing; exact current network epoch and OS proxy scope now fence campaign, configured/unknown proxy cannot qualify native-vs-platform comparison; actual Android test and physical carrier qualification pending"
+      "coding": "IMPLEMENTED",
+      "scope": "8 actual transports x 2 pipeline diagnostic, balanced blocks/cold and warm app pools, strict actual negotiated resource/entity proof, normalized elapsed CPU, network epoch and OS proxy scope guard; targeted tests passed; physical mobile/Wi-Fi comparison pending; no transport promotion"
     },
     "A2-21": {
       "coding": "PARTIAL",

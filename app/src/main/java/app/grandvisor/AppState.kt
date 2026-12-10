@@ -135,6 +135,14 @@ class AppState(
         rustMapPoseEnabled=value && DiagnosticLogs.recording
     }
 
+    var rustArchiveSchedulerShadowEnabled by mutableStateOf(false)
+        private set
+    fun updateRustArchiveSchedulerShadow(value:Boolean) {
+        val enabled=value&&DiagnosticLogs.recording
+        rustArchiveSchedulerShadowEnabled=enabled
+        app.grandvisor.tiled.ArchiveSchedulerShadow.enabled=enabled
+    }
+
     /** One independently selectable A2 observer, never a playback mode. */
     var rustSelectionShadowEnabled by mutableStateOf(false)
         private set
@@ -2837,6 +2845,7 @@ class AppState(
         cancelDeferredModeRestore()
         updateRustMapPose(false)
         updateRustSelectionShadow(false)
+        updateRustArchiveSchedulerShadow(false)
         invalidateCatalogue()
         flushWatchPreferences(retire=true)
         playbackWork.cancelOffer()

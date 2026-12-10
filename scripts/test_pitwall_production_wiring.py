@@ -1725,9 +1725,9 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn('SwitchRow("' + label + '"', advanced)
         self.assertIn('SettingsDropdown("Streaming type"', advanced)
         diagnostic = screen.split('item(key = "diagnostics")', 1)[1].split('item(key = "updates")', 1)[0]
-        self.assertEqual(diagnostic.count("SwitchRow("), 6)
+        self.assertEqual(diagnostic.count("SwitchRow("), 7)
         self.assertIn('SwitchRow("Rust selection shadow (A2)"',diagnostic)
-        self.assertIn("if(!enabled){app.updateRustSelectionShadow(false);app.updateRustMapPose(false)}",diagnostic)
+        self.assertIn("if(!enabled){app.updateRustSelectionShadow(false);app.updateRustMapPose(false);app.updateRustArchiveSchedulerShadow(false)}",diagnostic)
         self.assertIn('SwitchRow("Rust Track map pose (A2 experimental)"',diagnostic)
         self.assertIn('SwitchRow("Descriptor-only clear sources (experimental)"',diagnostic)
         self.assertIn('SettingsDropdown("Original overlay renderer (comparison)"', diagnostic)

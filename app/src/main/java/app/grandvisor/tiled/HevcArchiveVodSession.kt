@@ -504,6 +504,7 @@ internal class HevcArchiveVodSession(
     private var validatedStaticManifest: androidx.media3.exoplayer.dash.manifest.DashManifest? = null
     internal fun preparedStaticManifest() = synchronized(cacheLock) { checkOpen(); validatedStaticManifest }
     private val production = ArchiveSegmentSingleFlight()
+    private val schedulerShadow=if(ArchiveSchedulerShadow.enabled)ArchiveSchedulerShadow() else null
     private val delivery = ArchiveSegmentDelivery(
         cache = cache, cacheLock = cacheLock, production = production,
         checkOpen = ::checkOpen, composeAndPublish = { number -> composeAndPublish(number,System.nanoTime(),null,productionEpoch) },
@@ -1328,23 +1329,34 @@ internal class HevcArchiveVodSession(
         // Retire unrelated optional network work before waiting for the mandatory
         // group permit. Exact-target work remains joinable by its sole owner.
         if (!warm) ahead.cancelUnless(number,epoch)
+        val shadowTicket=schedulerShadow?.let { shadow ->
+            val observed=nativeBudgetObservation.sizes()
+            val charge=SpeculativeMemoryAdmission.charge(observed.input,observed.output)
+                ?.takeIf{it>0}?:SpeculativeMemoryAdmission.sourceForecast(sourceInputs.size,8*1024*1024)
+            shadow.admit(epoch,number,warm,ArchiveFetchDeadline.remainingNs(requestedAt,System.nanoTime()),charge)
+        }
+        var shadowStarted=false
         try {
             admission.run(ArchiveFetchDeadline.remainingNs(requestedAt, System.nanoTime())) {
-                checkOpen()
-                android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_VOD_WORK_ADMISSION segment=$number " +
-                    "worker=${if (warm) "PREFETCH" else "PLAYBACK"} " +
-                    "waitMs=${(System.nanoTime() - requestedAt) / 1_000_000L} queuedGroups=${admission.queued()}")
-                val observed = nativeBudgetObservation.sizes()
-                val foreground = if (warm) null else SpeculativeMemoryAdmission.process.beginForeground(
-                    SpeculativeMemoryAdmission.charge(observed.input, observed.output)
-                        ?: SpeculativeMemoryAdmission.sourceForecast(sourceInputs.size, 8 * 1024 * 1024))
-                try { composeAndPublishAdmitted(number, requestedAt, epoch, receipt) }
-                finally { foreground?.close() }
+                shadowStarted=true
+                schedulerShadow?.start(shadowTicket,number)
+                try {
+                    checkOpen()
+                    android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_VOD_WORK_ADMISSION segment=$number " +
+                        "worker=${if (warm) "PREFETCH" else "PLAYBACK"} " +
+                        "waitMs=${(System.nanoTime() - requestedAt) / 1_000_000L} queuedGroups=${admission.queued()}")
+                    val observed = nativeBudgetObservation.sizes()
+                    val foreground = if (warm) null else SpeculativeMemoryAdmission.process.beginForeground(
+                        SpeculativeMemoryAdmission.charge(observed.input, observed.output)
+                            ?: SpeculativeMemoryAdmission.sourceForecast(sourceInputs.size, 8 * 1024 * 1024))
+                    try { composeAndPublishAdmitted(number, requestedAt, epoch, receipt) }
+                    finally { foreground?.close() }
+                } finally { schedulerShadow?.finish(shadowTicket,number,true) }
             }
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             throw ArchiveWarmupCancelledException()
-        }
+        } finally { if(!shadowStarted)schedulerShadow?.finish(shadowTicket,number,false) }
     }
 
     private fun composeAndPublishAdmitted(number: Int, requestedAt: Long, epoch: Long,
@@ -2157,6 +2169,7 @@ internal class HevcArchiveVodSession(
         retirement.run { localProgressiveWorker.shutdownNow() }
         retirement.run { localProgressiveRetries.clear() }
         retirement.run { production.close() }
+        retirement.run { schedulerShadow?.close() }
         retirement.run { foregroundAdmission.close() }
         retirement.run { prefetchAdmission.close() }
         retirement.run { ahead.cancel() }

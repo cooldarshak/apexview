@@ -320,6 +320,11 @@ class ArchiveSegmentDeliveryTest {
         assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("tls",true,javax.net.ssl.SSLException("untrusted"))))
         assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("invalid",false,java.net.SocketTimeoutException())))
     }
+    @Test fun expiredGroupCannotEnterEvenAnIdleLane() {
+        val admission=ArchiveWorkAdmission(4)
+        try{assertThrows(ArchiveVodMediaException::class.java){admission.run(0L){error("Expired idle group ran")}}}
+        finally{admission.close()}
+    }
     @Test fun noWireAdmissionUsesOuterRetryBudgetWithoutImmediateGroupReplay() {
         for(reason in app.grandvisor.OriginAdmissionReason.entries){
             val admission=app.grandvisor.OriginAdmissionException(reason,"fixture")

@@ -139,7 +139,7 @@ internal object PlanRProductionBenchmark {
         val reason=when{
             !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
-            overlay?.observerFeeds!=null && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.settings.descriptorOnlyClearTrial)->
+            overlay?.observerFeeds!=null && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustArchiveSchedulerShadowEnabled||app.settings.descriptorOnlyClearTrial)->
                 "Turn off A2 experimental playback/map/selection options before the same-engine observer comparison"
             overlay!=null && overlaySpeed==null->"Select 1x or 1.5x for the overlay comparison"
             overlay!=null && app.durationMs<overlay.replayRequiredMs(app.playbackSpeed)->"Choose a longer replay for the selected measurement window"
@@ -989,13 +989,13 @@ internal object PlanRProductionBenchmark {
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
-            app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,
+            app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustArchiveSchedulerShadowEnabled,
             app.settings.descriptorOnlyClearTrial).joinToString("|")
         fun configurationNow()=listOf(app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
-            app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,
+            app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustArchiveSchedulerShadowEnabled,
             app.settings.descriptorOnlyClearTrial).joinToString("|")
         val requestedClearSurface=app.settings.clearSceneSurfaceExperiment
         val overlay=overlaySuite
