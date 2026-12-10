@@ -36,36 +36,85 @@ FIXTURE_INPUTS = ("tools/generate_hevc_fixtures.py", "tools/generate_hevc_tile_f
                   "tools/generate_hevc_tile_2x2_fixtures.py", "tools/validate_hevc_tizen_grid_composer.py",
                   "tools/validate_hevc_cmaf_grid.py", "tools/validate_hevc_output_parameters.py")
 REQUIRED_CLASSES = {
+    "app.grandvisor.A2MediaAdmissionClassificationTest",
+    "app.grandvisor.B972R4PolicyTest",
     "app.grandvisor.CastHandoffTest",
+    "app.grandvisor.CastTimingProtocolTest",
+    "app.grandvisor.CatalogueGenerationOwnerTest",
+    "app.grandvisor.ControllerSecurityOwnerTest",
     "app.grandvisor.DefaultNetworkEpochTest",
     "app.grandvisor.DeferredFeedPlayerTest",
+    "app.grandvisor.DriverTimingSnapshotOwnershipTest",
+    "app.grandvisor.DriverTimingTest",
+    "app.grandvisor.F1TvApiConnectionOwnershipTest",
+    "app.grandvisor.FlagsTest",
+    "app.grandvisor.HudPresentationProbeTest",
+    "app.grandvisor.InstalledClearTileBindingTest",
+    "app.grandvisor.LatestPreferenceSnapshotTest",
+    "app.grandvisor.LiveTimingTest",
+    "app.grandvisor.MediaMemoryAccountingTest",
     "app.grandvisor.MediaRequestRoleTest",
+    "app.grandvisor.NativeSeekCandidateTest",
     "app.grandvisor.OriginRecoveryDataSourceTest",
     "app.grandvisor.OriginRecoveryGateTest",
+    "app.grandvisor.OverlayMotionAdmissionTest",
+    "app.grandvisor.OverlayPerformanceProbeTest",
+    "app.grandvisor.OverlayPositionSamplerTest",
+    "app.grandvisor.OverlayRetiredSnapshotCacheTest",
+    "app.grandvisor.OvertakeEngineTest",
+    "app.grandvisor.PerFeedQualityPolicyTest",
+    "app.grandvisor.PlanA2QualificationTest",
+    "app.grandvisor.PlanA2SessionCoreParityTest",
     "app.grandvisor.PlanAActionTraceTest",
     "app.grandvisor.PlanAPhysicalGateMatrixTest",
     "app.grandvisor.PlanAThreadCpuSamplerTest",
     "app.grandvisor.PlanJWorkloadKeyTest",
+    "app.grandvisor.PlanRNativeFallbackPolicyTest",
+    "app.grandvisor.PlanROverlayEvidenceTest",
+    "app.grandvisor.PlanRProductionProfileTest",
+    "app.grandvisor.PlanRScenarioScheduleTest",
+    "app.grandvisor.PlanSProgressiveFaultTest",
+    "app.grandvisor.PlanSTransitionEvidenceTest",
     "app.grandvisor.PlanVExportWorkerTest",
-    "app.grandvisor.PlanVTransportSealedAttemptTest",
+    "app.grandvisor.PlanVOverlayComparisonTest",
     "app.grandvisor.PlanVTransportAttemptExportTest",
+    "app.grandvisor.PlanVTransportComparisonTest",
     "app.grandvisor.PlanVTransportPendingExportsTest",
+    "app.grandvisor.PlanVTransportSealedAttemptTest",
+    "app.grandvisor.PlaybackTimingWorkCoordinatorTest",
+    "app.grandvisor.ProcessMemoryDiagnosticTest",
+    "app.grandvisor.SelectionPresentationTraceTest",
     "app.grandvisor.SelectionTransitionCoordinatorTest",
-    "app.grandvisor.OverlayMotionAdmissionTest",
-    "app.grandvisor.OverlayRetiredSnapshotCacheTest",
+    "app.grandvisor.TimingOverlayKeyTest",
+    "app.grandvisor.TowerRegionVisualKeysTest",
+    "app.grandvisor.TrackMapControlsTest",
+    "app.grandvisor.ViewerOutputTest",
+    "app.grandvisor.cast.BakedCastSegmentQueueTest",
+    "app.grandvisor.cast.CastSidecarMetadataTest",
+    "app.grandvisor.cast.RelayResourceStoreTest",
+    "app.grandvisor.scene.BakedSupplementalRevisionsTest",
+    "app.grandvisor.scene.ClearSceneOwnerReusePolicyTest",
+    "app.grandvisor.scene.SceneAtlasFrameFenceTest",
+    "app.grandvisor.scene.SceneCodecTimestampCorrelationTest",
+    "app.grandvisor.scene.SceneOutputReadinessTest",
+    "app.grandvisor.scene.SceneQuadBufferCacheTest",
+    "app.grandvisor.tiled.ArchiveCompositionStartupTest",
+    "app.grandvisor.tiled.ArchiveDashSegmentSelectorTest",
+    "app.grandvisor.tiled.ArchivePreparedHandoffTest",
+    "app.grandvisor.tiled.ArchiveSegmentDeliveryTest",
     "app.grandvisor.tiled.CodecInventoryCacheTest",
+    "app.grandvisor.tiled.F1HlsFeedCaptureTest",
+    "app.grandvisor.tiled.FiniteArchiveMetadataReuseTest",
+    "app.grandvisor.tiled.NativePlanVGeometryTest",
     "app.grandvisor.tiled.OptionalGroupReceiptTest",
+    "app.grandvisor.tiled.PreparedArchivePlaylistStoreTest",
     "app.grandvisor.tiled.ProgressiveReuseGateTest",
-
-    "app.grandvisor.SelectionPresentationTraceTest", "app.grandvisor.HudPresentationProbeTest",
-    "app.grandvisor.PlanROverlayEvidenceTest", "app.grandvisor.PlanVOverlayComparisonTest","app.grandvisor.OverlayPerformanceProbeTest",
-    "app.grandvisor.ViewerOutputTest", "app.grandvisor.PlanVTransportComparisonTest",
-    "app.grandvisor.scene.ClearSceneOwnerReusePolicyTest", "app.grandvisor.scene.SceneAtlasFrameFenceTest",
-    "app.grandvisor.scene.SceneCodecTimestampCorrelationTest", "app.grandvisor.tiled.NativePlanVGeometryTest",
-    "app.grandvisor.cast.CastSidecarMetadataTest", "app.grandvisor.cast.BakedCastSegmentQueueTest",
-    "app.grandvisor.F1TvApiConnectionOwnershipTest",
-    "app.grandvisor.CatalogueGenerationOwnerTest",
-    "app.grandvisor.tiled.PreparedArchivePlaylistStoreTest", "app.grandvisor.MediaMemoryAccountingTest",
+}
+REQUIRED_METHODS = {
+    ("app.grandvisor.CastHandoffTest", "diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline"),
+    ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "noStoreMetadataCannotReportASuccessfulWarmup"),
+    ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "obsoleteWarmupStopsBeforeTheNextRequest"),
+    ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia"),
 }
 
 
@@ -381,6 +430,16 @@ def checked_native(root, source=None):
     return proof
 
 
+def focused_jvm_count(reports):
+    from xml.etree import ElementTree
+    methods = {(case.get("classname"), case.get("name")) for p in reports.glob("TEST-*.xml")
+               for case in ElementTree.parse(p).getroot().findall("testcase")}
+    classes = {class_name for class_name, _ in methods}
+    require(REQUIRED_CLASSES <= classes, "Required focused regression classes missing: " + str(REQUIRED_CLASSES-classes))
+    require(REQUIRED_METHODS <= methods, "Required focused regression methods missing: " + str(REQUIRED_METHODS-methods))
+    return test_count(reports)
+
+
 def verify(root, native):
     head = checkout()
     proof = ci.read(root / "candidate.json")
@@ -415,11 +474,7 @@ def verify(root, native):
         require(fixture_hash(apk.read("assets/hevc_tizen_cmaf_grid.mp4")) ==
                 proof["fixtureSha256"]["hevc_tizen_cmaf_grid.mp4"], "Candidate harness used different marked fixture")
     reports = Path("app/build/test-results/testDebugUnitTest")
-    from xml.etree import ElementTree
-    classes = {case.get("classname") for p in reports.glob("TEST-*.xml")
-               for case in ElementTree.parse(p).getroot().findall("testcase")}
-    require(REQUIRED_CLASSES <= classes, "Required Plan V/U regression classes missing: " + str(REQUIRED_CLASSES-classes))
-    count = test_count(reports)
+    count = focused_jvm_count(reports)
     report = (root / "phone-tests.txt").read_text()
     try:
         marked_test_count = verify_named_instrumentation(report)

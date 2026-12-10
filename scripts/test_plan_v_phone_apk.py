@@ -1,5 +1,7 @@
 import unittest
 import os
+import re
+from xml.etree import ElementTree
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -48,7 +50,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
 
     def test_named_instrumentation_manifest_requires_each_exact_status_once(self):
         selected=instrumentation.cases()
-        self.assertEqual(20,len(selected))
+        self.assertEqual(25,len(selected))
         def report(rows,footer=None):
             footer=len(selected) if footer is None else footer
             out=[]
@@ -59,7 +61,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
                         f"INSTRUMENTATION_STATUS: test={method}",f"INSTRUMENTATION_STATUS_CODE: {code}"]
             out.append(f"OK ({footer} tests)")
             return "\n".join(out)
-        self.assertEqual(20,instrumentation.verify(report([(x,"0") for x in selected])))
+        self.assertEqual(25,instrumentation.verify(report([(x,"0") for x in selected])))
         invalid=(selected[:-1],selected+[selected[0]])
         for rows in invalid:
             with self.assertRaises(ValueError):instrumentation.verify(report([(x,"0") for x in rows]))
@@ -139,6 +141,71 @@ class PlanVPhoneApkTest(unittest.TestCase):
         self.assertIn("SurfaceDecoderSceneInstrumentationTest", manifest)
         self.assertIn("NativePlanVTimingAndroidTest", manifest)
         self.assertIn("phone-apk-identities.sha256", instrument)
+
+    def test_focused_command_and_gate_require_every_class_and_exact_method(self):
+        root = Path(__file__).resolve().parents[1]
+        job = (root / v.ci.WORKFLOW).read_text().split("\n  plan_v_phone:\n", 1)[1]
+        selectors = re.search(r"for name in (CastHandoffTest.*?); do", job).group(1).split()
+        classes, methods = set(), set()
+        self.assertEqual(len(selectors), len(set(selectors)))
+        for selector in selectors:
+            if selector.rsplit(".", 1)[-1][0].islower():
+                cls, method = selector.rsplit(".", 1)
+                methods.add(("app.grandvisor." + cls, method))
+            else:
+                cls = selector
+            classes.add("app.grandvisor." + cls)
+            cls_path = Path(*("app.grandvisor." + cls).split("."))
+            directory = root / "app/src/test/java" / cls_path.parent
+            self.assertTrue(any(re.search(r"\bclass\s+" + cls_path.name + r"\b", p.read_text())
+                                for p in directory.glob("*.kt")), cls)
+        self.assertEqual(v.REQUIRED_CLASSES, classes)
+        self.assertEqual(v.REQUIRED_METHODS, methods)
+        for cls in ("A2MediaAdmissionClassificationTest", "PlanA2QualificationTest", "PlanA2SessionCoreParityTest",
+                    "TimingOverlayKeyTest", "PlaybackTimingWorkCoordinatorTest", "ProcessMemoryDiagnosticTest",
+                    "InstalledClearTileBindingTest", "NativeSeekCandidateTest", "ControllerSecurityOwnerTest",
+                    "tiled.ArchivePreparedHandoffTest"):
+            self.assertIn("app.grandvisor." + cls, classes)
+        for cls, count in (("PlanA2NativeSessionShadowAndroidTest", 4), ("PlanA2SelectionShadowObserverAndroidTest", 1)):
+            self.assertEqual(count, sum(case.startswith("app.grandvisor." + cls + "#")
+                                        for case in instrumentation.cases()))
+
+        # A report containing every named class is not sufficient if the
+        # method-filtered test was silently replaced by another method.
+        with TemporaryDirectory() as tmp:
+            report_dir = Path(tmp)
+            report = ElementTree.Element("testsuite")
+            for cls in classes:
+                ElementTree.SubElement(report, "testcase", classname=cls, name="anotherTest")
+            for cls, method in methods:
+                ElementTree.SubElement(report, "testcase", classname=cls, name=method)
+            report_path = report_dir / "TEST-focused.xml"
+            ElementTree.ElementTree(report).write(report_path)
+            self.assertEqual(len(classes) + len(methods), v.focused_jvm_count(report_dir))
+            missing_method = next(case for case in report if case.get("name") != "anotherTest")
+            report.remove(missing_method)
+            ElementTree.ElementTree(report).write(report_path)
+            with self.assertRaisesRegex(ValueError, "methods missing"):
+                v.focused_jvm_count(report_dir)
+            report.append(missing_method)
+            missing_class = next(cls for cls in classes if not any(c == cls for c, _ in methods))
+            for case in list(report):
+                if case.get("classname") == missing_class:
+                    report.remove(case)
+            ElementTree.ElementTree(report).write(report_path)
+            with self.assertRaisesRegex(ValueError, "classes missing"):
+                v.focused_jvm_count(report_dir)
+
+    def test_focused_compile_sdk_preparation_matches_declared_api(self):
+        root = Path(__file__).resolve().parents[1]
+        job = (root / v.ci.WORKFLOW).read_text().split("\n  plan_v_phone:\n", 1)[1]
+        sdk = re.search(r"\bcompileSdk\s*=\s*(\d+)\b", (root / "app/build.gradle.kts").read_text()).group(1)
+        self.assertIn(f'sdkmanager "platforms;android-{sdk}"', job)
+        self.assertIn("sdkmanager --list | grep -E", job)
+        self.assertIn(":app:checkDebugAarMetadata", job)
+        self.assertLess(job.index(":app:checkDebugAarMetadata"),
+                        job.index(f'test -s "$sdk/platforms/android-{sdk}/android.jar"'))
+        self.assertIn('test -x "$sdk/build-tools/35.0.0/apksigner"', job)
 
     def test_candidate_runner_timing_is_sealed_before_upload_with_narrow_scope(self):
         workflow=(Path(__file__).resolve().parents[1]/v.ci.WORKFLOW).read_text()

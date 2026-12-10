@@ -4672,12 +4672,27 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-      - name: Prepare stable SDK and exact native verifier tools
+      - name: Prepare Android target, compile platform and exact native verifier tools
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          if [ ! -s "$sdk/platforms/android-36/android.jar" ] || [ ! -x "$sdk/build-tools/36.0.0/apksigner" ]; then
+          test -n "$sdk"
+          if [ ! -s "$sdk/platforms/android-36/android.jar" ] ||
+             [ ! -x "$sdk/build-tools/35.0.0/apksigner" ] ||
+             [ ! -x "$sdk/build-tools/36.0.0/apksigner" ]; then
             sdkmanager "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0"
+          fi
+          test -s "$sdk/platforms/android-36/android.jar"
+          test -x "$sdk/build-tools/35.0.0/apksigner"
+          test -x "$sdk/build-tools/36.0.0/apksigner"
+          # Stable sdkmanager previously lacked API 37. If available, prepare
+          # it explicitly; otherwise retain the known-green AGP resolver.
+          if [ ! -s "$sdk/platforms/android-37/android.jar" ]; then
+            if sdkmanager --list | grep -E '^[[:space:]]*platforms;android-37[[:space:]]*\|' >/dev/null; then
+              sdkmanager "platforms;android-37"
+            else
+              echo "API 37 not listed in stable sdkmanager; Gradle AAR metadata/compile will resolve it."
+            fi
           fi
           if ! grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358[[:space:]]*$' "$sdk/ndk/28.2.13676358/source.properties" 2>/dev/null || [ ! -x "$sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" ]; then
             sdkmanager "ndk;28.2.13676358"
@@ -4718,10 +4733,12 @@ jobs:
           export PITWALL_BUILT_AT="$(LC_ALL=C date -u '+%b %-d, %H:%M')"
           flags=(--daemon --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --max-workers=4)
           tests=()
-          for name in CastHandoffTest.diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest HudPresentationProbeTest ViewerOutputTest PlanVTransportComparisonTest PlanVOverlayComparisonTest PlanROverlayEvidenceTest OverlayPerformanceProbeTest PlanSProgressiveFaultTest PlanSTransitionEvidenceTest PlanRScenarioScheduleTest PlanRNativeFallbackPolicyTest PlanRProductionProfileTest DriverTimingTest DriverTimingSnapshotOwnershipTest FlagsTest LatestPreferenceSnapshotTest LiveTimingTest F1TvApiConnectionOwnershipTest CatalogueGenerationOwnerTest DefaultNetworkEpochTest DeferredFeedPlayerTest MediaRequestRoleTest OriginRecoveryDataSourceTest OriginRecoveryGateTest PlanAActionTraceTest PlanAPhysicalGateMatrixTest PlanAThreadCpuSamplerTest PlanJWorkloadKeyTest PlanVExportWorkerTest PlanVTransportSealedAttemptTest PlanVTransportAttemptExportTest PlanVTransportPendingExportsTest SelectionTransitionCoordinatorTest OverlayMotionAdmissionTest OverlayRetiredSnapshotCacheTest tiled.CodecInventoryCacheTest tiled.OptionalGroupReceiptTest tiled.ProgressiveReuseGateTest MediaMemoryAccountingTest OvertakeEngineTest TowerRegionVisualKeysTest TrackMapControlsTest OverlayPositionSamplerTest cast.BakedCastSegmentQueueTest cast.RelayResourceStoreTest cast.CastSidecarMetadataTest CastTimingProtocolTest scene.BakedSupplementalRevisionsTest scene.ClearSceneOwnerReusePolicyTest scene.SceneAtlasFrameFenceTest scene.SceneCodecTimestampCorrelationTest scene.SceneQuadBufferCacheTest scene.SceneOutputReadinessTest tiled.ArchiveCompositionStartupTest tiled.ArchiveSegmentDeliveryTest tiled.ArchiveDashSegmentSelectorTest tiled.FiniteArchiveMetadataReuseTest tiled.NativePlanVGeometryTest tiled.PreparedArchivePlaylistStoreTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest; do
+          for name in CastHandoffTest.diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest HudPresentationProbeTest ViewerOutputTest PlanVTransportComparisonTest PlanVOverlayComparisonTest PlanROverlayEvidenceTest OverlayPerformanceProbeTest PlanSProgressiveFaultTest PlanSTransitionEvidenceTest PlanRScenarioScheduleTest PlanRNativeFallbackPolicyTest PlanRProductionProfileTest DriverTimingTest DriverTimingSnapshotOwnershipTest FlagsTest LatestPreferenceSnapshotTest LiveTimingTest F1TvApiConnectionOwnershipTest CatalogueGenerationOwnerTest DefaultNetworkEpochTest DeferredFeedPlayerTest MediaRequestRoleTest OriginRecoveryDataSourceTest OriginRecoveryGateTest PlanAActionTraceTest PlanAPhysicalGateMatrixTest PlanAThreadCpuSamplerTest PlanJWorkloadKeyTest PlanVExportWorkerTest PlanVTransportSealedAttemptTest PlanVTransportAttemptExportTest PlanVTransportPendingExportsTest SelectionTransitionCoordinatorTest OverlayMotionAdmissionTest OverlayRetiredSnapshotCacheTest tiled.CodecInventoryCacheTest tiled.OptionalGroupReceiptTest tiled.ProgressiveReuseGateTest MediaMemoryAccountingTest OvertakeEngineTest TowerRegionVisualKeysTest TrackMapControlsTest OverlayPositionSamplerTest cast.BakedCastSegmentQueueTest cast.RelayResourceStoreTest cast.CastSidecarMetadataTest CastTimingProtocolTest scene.BakedSupplementalRevisionsTest scene.ClearSceneOwnerReusePolicyTest scene.SceneAtlasFrameFenceTest scene.SceneCodecTimestampCorrelationTest scene.SceneQuadBufferCacheTest scene.SceneOutputReadinessTest tiled.ArchiveCompositionStartupTest tiled.ArchiveSegmentDeliveryTest tiled.ArchiveDashSegmentSelectorTest tiled.FiniteArchiveMetadataReuseTest tiled.NativePlanVGeometryTest tiled.PreparedArchivePlaylistStoreTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest A2MediaAdmissionClassificationTest PlanA2QualificationTest PlanA2SessionCoreParityTest PlaybackTimingWorkCoordinatorTest TimingOverlayKeyTest InstalledClearTileBindingTest ProcessMemoryDiagnosticTest NativeSeekCandidateTest ControllerSecurityOwnerTest tiled.ArchivePreparedHandoffTest; do
             tests+=(--tests "app.grandvisor.$name")
           done
-          ./gradlew "${flags[@]}" :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
+          ./gradlew "${flags[@]}" :app:checkDebugAarMetadata :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -s "$sdk/platforms/android-37/android.jar"
       - name: Retain compiler cache for next focused physical candidate
         uses: actions/cache/save@v4
         with:
