@@ -397,6 +397,12 @@ internal object PlanRMediaTransport {
                     trial?.nativeAdmissionFailure(admission.code)
                     selected.close()
                     source=null
+                    // Optional work must not bypass the reserved native
+                    // selected lanes by reopening on a second provider.
+                    if(admission.code==-4L && MediaRequestRole.current()==PlanVRequestRole.SPECULATIVE){
+                        request?.fallback=null
+                        throw admission
+                    }
                     marker.fallback=true
                     marker.protocol="unknown"
                     val ordinary=observedOrdinary()

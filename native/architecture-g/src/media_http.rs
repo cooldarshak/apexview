@@ -10,6 +10,10 @@ use sha2::{Digest,Sha256};
 const MAX_CONFIG:usize=1024*1024;
 const MAX_REQUEST:usize=128*1024;
 const MAX_SESSIONS:usize=12;
+const MANDATORY_RESERVE:usize=2;
+fn may_reserve(active:usize,speculative:bool)->bool {
+    active < if speculative {MAX_SESSIONS-MANDATORY_RESERVE}else{MAX_SESSIONS}
+}
 const MAX_READ:usize=64*1024;
 const MAX_PENDING:usize=1024*1024;
 const INVALID:i64=-1;
@@ -261,7 +265,7 @@ impl Drop for Reservation{
         }
     }
 }
-fn reserve(mode:i32,cancelled:&mut impl FnMut()->bool)->Result<(Reservation,Client,Arc<ClientMetrics>)>{
+fn reserve(mode:i32,speculative:bool,cancelled:&mut impl FnMut()->bool)->Result<(Reservation,Client,Arc<ClientMetrics>)>{
     let deadline=Instant::now()+ADMISSION_WAIT;
     loop{
         // JNI cancellation callback runs outside the registry mutex.
@@ -269,23 +273,24 @@ fn reserve(mode:i32,cancelled:&mut impl FnMut()->bool)->Result<(Reservation,Clie
         let mut s=state().lock().map_err(|_|IO)?;
         let (_,_,client,metrics)=s.client.as_ref().filter(|(m,_,_,_)|*m==mode).ok_or(CLIENT_MISSING)?;
         let (client,metrics)=(client.clone(),metrics.clone());
-        if s.active.len()<MAX_SESSIONS {
+        if may_reserve(s.active.len(),speculative) {
             let id=s.serial.checked_add(1).ok_or(INVALID)?;
             s.serial=id;s.active.insert(id,None);
             metrics.admissions.fetch_add(1,Ordering::Relaxed);
             metrics.peak_sessions.fetch_max(s.active.len() as u64,Ordering::Relaxed);
             return Ok((Reservation{id,committed:false},client,metrics));
         }
+        if speculative{return Err(BUSY);}
         let remaining=deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero(){return Err(BUSY);}
         let (guard,_)=SLOT_READY.wait_timeout(s,remaining.min(Duration::from_millis(20))).map_err(|_|IO)?;
         drop(guard);
     }
 }
-pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,mut cancelled:impl FnMut()->bool)->Result<i64>{
+pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,speculative:bool,mut cancelled:impl FnMut()->bool)->Result<i64>{
     if start<0||length==0||length< -1{return Err(INVALID);}
     let admission_started = Instant::now();
-    let (mut reservation,client,metrics)=reserve(mode,&mut cancelled)?;
+    let (mut reservation,client,metrics)=reserve(mode,speculative,&mut cancelled)?;
     let admission_ns = i64::try_from(admission_started.elapsed().as_nanos()).unwrap_or(i64::MAX);
     let mut response=catch_unwind(AssertUnwindSafe(||make_body(client,metrics,mode,packet,head,start as u64,
         u64::try_from(length).ok(),&mut cancelled))).map_err(|_|PANIC)??;
@@ -363,6 +368,14 @@ pub(crate) fn close(id:i64)->bool{
 mod admission_tests {
     use super::*;
     #[test]
+    fn speculative_admission_never_takes_the_last_two_selected_slots(){
+        assert!(may_reserve(9,true));
+        assert!(!may_reserve(10,true));
+        assert!(may_reserve(10,false));
+        assert!(may_reserve(11,false));
+        assert!(!may_reserve(12,false));
+    }
+    #[test]
     fn retirement_waits_for_reader_and_disposes_once(){
         use std::sync::mpsc;
         let owner=Arc::new(BodyOwner{closing:AtomicBool::new(false),body:Mutex::new(Some(17))});
@@ -385,7 +398,7 @@ mod admission_tests {
     #[test]
     fn missing_provider_is_not_session_capacity_or_network_failure() {
         retire();
-        assert_eq!(open(1, &[], false, 0, -1, || false), Err(CLIENT_MISSING));
+        assert_eq!(open(1, &[], false, 0, -1, false, || false), Err(CLIENT_MISSING));
         assert_ne!(CLIENT_MISSING, BUSY);
         assert_ne!(CLIENT_MISSING, IO);
     }

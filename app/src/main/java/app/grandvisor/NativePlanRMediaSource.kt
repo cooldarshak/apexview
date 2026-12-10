@@ -106,8 +106,8 @@ internal class NativePlanRMediaSource(
         checkInterrupted()
         transferInitializing(dataSpec)
         val request=packet(dataSpec)
-        val result=try{NativePlanRHttp.open(mode,request,dataSpec.httpMethod==DataSpec.HTTP_METHOD_HEAD,
-            dataSpec.position,dataSpec.length)}finally{request.fill(0)}
+        val result=try{NativePlanRHttp.openWithRole(mode,request,dataSpec.httpMethod==DataSpec.HTTP_METHOD_HEAD,
+            dataSpec.position,dataSpec.length,MediaRequestRole.current()==PlanVRequestRole.SPECULATIVE)}finally{request.fill(0)}
         if(result<=0L)throw failure(result)
         handle=result
         try{

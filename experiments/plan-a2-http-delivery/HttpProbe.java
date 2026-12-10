@@ -19,6 +19,27 @@ public class HttpProbe {
     public static void main(String[] args)throws Exception{
         byte[] certs=roots(Path.of(args[0]));
         int total=4*1024*1024;
+        // Hold admitted synthetic GET responses open. Optional pressure
+        // must refuse pre-wire while both reserved selected lanes still work.
+        check(NativePlanRHttp.prepare(1,certs),"prepare optional limit");
+        byte[] probe=request("https://127.0.0.1:"+Integer.parseInt(args[1])+"/health");
+        long[] held=new long[12];
+        try{
+            for(int i=0;i<10;i++){
+                held[i]=NativePlanRHttp.openWithRole(1,probe,false,0,-1,true);
+                check(held[i]>0,"optional slot "+i);
+            }
+            check(NativePlanRHttp.openWithRole(1,probe,false,0,-1,true)==-4,"optional pressure");
+            for(int i=10;i<12;i++){
+                held[i]=NativePlanRHttp.openWithRole(1,probe,false,0,-1,false);
+                check(held[i]>0,"reserved selected slot "+i);
+            }
+            check(NativePlanRHttp.close(held[0]),"retire optional");
+            held[0]=0;
+            check(NativePlanRHttp.openWithRole(1,probe,false,0,-1,true)==-4,"reserve remains protected");
+        }finally{for(long h:held)if(h>0)check(NativePlanRHttp.close(h),"retire selected/optional");}
+        NativePlanRHttp.retire();
+        System.out.println("PASS optional pressure preserves two mandatory native slots");
         for(int protocol=1;protocol<=3;protocol++){
             check(NativePlanRHttp.prepare(protocol,certs),"prepare "+protocol);
             long h=NativePlanRHttp.open(protocol,request("https://127.0.0.1:"+Integer.parseInt(args[1])+"/fixture/per-stream"),false,0,-1);

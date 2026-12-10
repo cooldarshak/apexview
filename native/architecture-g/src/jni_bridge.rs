@@ -2032,13 +2032,21 @@ pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_retire(_env:JNIEnv<'_
 }
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_open(
-    mut env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,request:jni::objects::JByteArray<'_>,head:jboolean,start:jlong,length:jlong)->jlong{
+    env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,request:jni::objects::JByteArray<'_>,head:jboolean,start:jlong,length:jlong)->jlong{
+    media_http_open_jni(env,mode,request,head,start,length,false)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativePlanRHttp_openWithRole(
+    env:JNIEnv<'_>,_class:JClass<'_>,mode:jint,request:jni::objects::JByteArray<'_>,head:jboolean,start:jlong,length:jlong,speculative:jboolean)->jlong{
+    media_http_open_jni(env,mode,request,head,start,length,speculative!=0)
+}
+fn media_http_open_jni(mut env:JNIEnv<'_>,mode:jint,request:jni::objects::JByteArray<'_>,head:jboolean,start:jlong,length:jlong,speculative:bool)->jlong{
     guarded(||{
         let Ok(n)=env.get_array_length(&request)else{return -1;};
         if n<=0||n>128*1024{return -1;}
         let Ok(mut packet)=env.convert_byte_array(&request)else{return -1;};
         let Ok(thread)=env.call_static_method("java/lang/Thread","currentThread","()Ljava/lang/Thread;",&[]).and_then(|v|v.l())else{packet.fill(0);return -1;};
-        let result=crate::media_http::open(mode,&packet,head!=0,start,length,||
+        let result=crate::media_http::open(mode,&packet,head!=0,start,length,speculative,||
             env.call_method(&thread,"isInterrupted","()Z",&[]).and_then(|v|v.z()).unwrap_or(true));
         packet.fill(0);
         result.unwrap_or_else(|e|e)

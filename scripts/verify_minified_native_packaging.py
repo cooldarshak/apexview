@@ -22,9 +22,9 @@ def verify_elf(data, abi, name):
 def required_jni_symbols():
     root=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
     result=set()
-    for package,name in (("tiled","NativeHotPath"),("tiled","NativeStitchingEngine"),("","NativeSessionShadow")):
+    for package,name in (("tiled","NativeHotPath"),("tiled","NativeStitchingEngine"),("","NativeSessionShadow"),("","NativePlanRHttp")):
         source=(root/package/(name+".java")).read_text()
-        methods=re.findall(r"\bnative\s+\w+(?:\[\])?\s+(native\w+)\s*\(",source)
+        methods=re.findall(r"\bnative\s+\w+(?:\[\])?\s+(\w+)\s*\(",source)
         if not methods or len(methods)!=len(set(methods)):
             raise ValueError("Missing or overloaded JNI declarations: "+name)
         prefix="Java_app_grandvisor_"+(package+"_" if package else "")

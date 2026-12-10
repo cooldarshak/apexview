@@ -7316,3 +7316,23 @@ baseline; CI time and Android physical performance remain separate.
 ### A2-33 isolated Slint link feasibility and conditional backend gates
 
 Pinned Slint 1.14.1 (Rust 1.88 minimum) in a separate locked crate, no production dependency. The synthetic NativeActivity dashboard has 1/4/8 marked non-video placeholders, 20 deterministic timing rows, independently selectable 100/200% text, focusable standard controls and text field. First link revealed a possible responsive layout binding loop; corrected it and rebuilt arm64 and x86_64 successfully without warnings. Both include actual NativeActivity and android_main exports. Arm64 isolated library 100,211,464 bytes unstripped / 12,848,920 stripped; x86_64 96,951,096 / 13,753,280. These are linked-library sizes, not APK/PSS/device startup evidence. No Android/TV/DPAD/TalkBack, physical video-surface or matched Compose benchmark claimed; no packaging/distribution or licensing choice. A2-28/29 are explicitly conditional on measured residual map/tower cost and later demonstrated GLES bottleneck respectively, so neither unmeasured renderer is introduced or counted complete.
+
+### A2-05 next checkpoint — reserved selected native transport capacity
+
+Reviewed actual JNI reqwest session registry, role propagation and fallback
+DataSource. Optional requests could occupy every one of the 12 native body
+slots, delaying the selected feed and then falling back on a second
+provider during capacity pressure. Capture real synchronous speculative
+role in a distinct JNI openWithRole entry; optional admits only while more
+than two slots remain, returns the existing typed pre-wire capacity error
+immediately at pressure, and never triggers an ordinary fallback for that
+optional capacity rejection. Mandatory retains the original cap and bounded
+admission deadline, and active body slots are still removed only after
+native response/read retirement. Legacy open remains mandatory-compatible.
+The real localhost locked JNI test held ten optional bodies, verified
+eleventh declined and both reserved mandatory opens succeeded, checked
+close/re-admission, and independently byte-verified 4 MiB on actual H1/H2/H3.
+All 100 production wiring and native packaging tests passed. Native HTTP
+JNI exports are now included in packaged symbol inventory. Ordinary
+OkHttp/Cronet role admission unification and device network performance
+remain open; no new default transport policy.
