@@ -5,8 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
-internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2), ROW_OFFSCREEN(0,3), FINE_TOWER(4,5), RUST_RETAINED_HUD(6,7);
-    val needsTower get()=this==ROW_OFFSCREEN||this==FINE_TOWER
+internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2), ROW_OFFSCREEN(0,3), FINE_TOWER(4,5), RUST_RETAINED_HUD(6,7), RUST_RETAINED_TOWER(8,9);
+    val needsTower get()=this==ROW_OFFSCREEN||this==FINE_TOWER||this==RUST_RETAINED_TOWER
 }
 internal data class PlanVOverlayConfig(val enduranceFeeds:Int?=null,val detailed:Boolean=false,
                                        val observerFeeds:Int?=null,val rendererFeeds:Int?=null,val rendererPair:A2RendererPair?=null) {
@@ -232,7 +232,7 @@ internal object PlanVOverlayComparison {
             val receipt=roles.singleOrNull{it.startsWith("$role GLES:swap_observed ")}?:return false
             return receipt.contains(" atlas=${vector.atlas} instancing=${vector.instancing} ")&&
                 receipt.contains(" fineSprites=$fine ")&&
-                receipt.contains(" nativeHud=${vector.nativeRetainedHudCandidate} ")&&receipt.endsWith("texture_acquired=true")
+                receipt.contains(" nativeHud=${if(role=="tower")vector.nativeRetainedTowerCandidate else vector.nativeRetainedHudCandidate} ")&&receipt.endsWith("texture_acquired=true")
         }
         if(!gl("map",false))return false
         return when(arm){
@@ -245,6 +245,7 @@ internal object PlanVOverlayComparison {
                 exact || arm!=3 && !needsTower && roles.none{it.startsWith("tower ")}
             }
             4,5->gl("tower",vector.fineTower)
+            8,9->gl("tower",vector.fineTower)
             6,7->{
                 val tower=roles.singleOrNull{it.startsWith("tower HWUI:embedded_hwui_frame_commit ")}?:return false
                 val composition=if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)
@@ -290,7 +291,7 @@ internal object PlanVOverlayComparison {
         }
         return role("map",true,false)&&role("tower",vector.tower==PlanJProfileRegistry.TowerBackend.GLES,vector.fineTower)&&
             hudRole("map",true,vector.nativeRetainedHudCandidate)&&hudRole("tower",
-                vector.tower==PlanJProfileRegistry.TowerBackend.GLES,false)
+                vector.tower==PlanJProfileRegistry.TowerBackend.GLES,vector.nativeRetainedTowerCandidate)
     }
     fun rendererEffects(rows:JSONArray,entries:List<Entry>,config:PlanVOverlayConfig,networkStable:Boolean,identityVerified:Boolean):JSONObject {
         val pair=checkNotNull(config.rendererPair)

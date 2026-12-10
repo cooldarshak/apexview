@@ -33,6 +33,7 @@ internal object PlanJProfileRegistry {
         val retainMapEvents: Boolean = true,
         val motionAdmission: Boolean = false,
         val nativeRetainedHudCandidate: Boolean = false,
+        val nativeRetainedTowerCandidate: Boolean = false,
     ) {
         val mapHosted get()=panel==PanelStrategy.MAP_ONLY || panel==PanelStrategy.SEPARATE || panel==PanelStrategy.COMBINED
         fun rawFor(role:String)=raw && if(role=="map")map==MapBackend.GLES else tower==TowerBackend.GLES
@@ -61,7 +62,8 @@ internal object PlanJProfileRegistry {
             val hasGles = map == MapBackend.GLES || tower == TowerBackend.GLES
             if (motionAdmission && (!hasGles || raw || damage)) add("MOTION_ADMISSION_REQUIRES_GLES_WITHOUT_RAW_OR_DAMAGE")
             if (nativeRetainedHudCandidate && map != MapBackend.GLES) add("RUST_HUD_REQUIRES_GLES_MAP")
-            if (nativeRetainedHudCandidate && (raw || atlas || instancing || damage || swappy)) add("RUST_HUD_REQUIRES_BASELINE_GLES2")
+            if (nativeRetainedTowerCandidate && tower != TowerBackend.GLES) add("RUST_TOWER_REQUIRES_GLES_TOWER")
+            if ((nativeRetainedHudCandidate || nativeRetainedTowerCandidate) && (raw || atlas || instancing || damage || swappy)) add("RUST_HUD_REQUIRES_BASELINE_GLES2")
             if ((atlas || instancing || damage || swappy || adpf) && !hasGles) add("GL_FLAGS_REQUIRE_GLES")
             if (fullTowerRedraw && tower !in setOf(TowerBackend.COMPOSE,TowerBackend.HWUI)) add("FULL_TOWER_REDRAW_REQUIRES_COMPOSE_ROWS")
             if (fineTower && tower==TowerBackend.COMPOSE) add("FINE_SPRITE_TOWER_REQUIRES_SPRITE_BACKEND")
@@ -84,6 +86,8 @@ internal object PlanJProfileRegistry {
     private val atlasNative = atlasPlain.copy(instancing=true,plainTower=false)
     private val nativeHwui = independentGlesHwui.copy(map=MapBackend.NATIVE)
     private val rustHud = glesHwui.copy(nativeRetainedHudCandidate=true)
+    private val towerBaseline = Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,coordinated=true)
+    private val rustTower = towerBaseline.copy(nativeRetainedTowerCandidate=true)
 
     val mobile = listOf(
         Entry("J-MOB-00","Current / Original / Standard","legacy",Kind.LEGACY),
@@ -123,7 +127,9 @@ internal object PlanJProfileRegistry {
         "a2-gles-tower-whole-row" to towerGles,
         "a2-gles-tower-fine-regions" to towerGles.copy(fineTower=true),
         "a3-gles2-marker-reference" to glesHwui,
-        "a3-rust-retained-marker-layer" to rustHud
+        "a3-rust-retained-marker-layer" to rustHud,
+        "a3-gles2-tower-reference" to towerBaseline,
+        "a3-rust-retained-tower-sprite-layer" to rustTower
     )
     /** Finite representative dependency/feature coverage, not an infinite Custom Cartesian product. */
     val representativeCustom:List<Pair<String,Vector>> = listOf(

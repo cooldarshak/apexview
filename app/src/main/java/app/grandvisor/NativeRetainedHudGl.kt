@@ -5,7 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** GLES2 candidate owned by the existing serialized OverlayGlWorker EGL thread. */
-internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
+internal class NativeRetainedHudGl(width: Int, height: Int, private val role: String = "map") : AutoCloseable {
     private val packet = ByteBuffer.allocateDirect(MAX_PLACEMENTS * SPRITE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
     private val textureIds = ByteBuffer.allocateDirect(MAX_PLACEMENTS * Long.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
     private val texturePresence = ByteBuffer.allocateDirect(MAX_PLACEMENTS * Int.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
@@ -106,7 +106,7 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
         val metrics=LongArray(5).takeIf{NativeHotPath.hudGlMetrics(owner,it)}
         if (!NativeHotPath.destroyHudGl(owner)) return false
         closed = true
-        android.util.Log.i(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_MARKER_LAYER retirement=RELEASED frames=$frames " +
+        android.util.Log.i(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_SPRITE_LAYER role=$role retirement=RELEASED frames=$frames " +
             "uploadedAssets=$uploadedAssets uploadedBytes=$uploadedBytes geometryUploadBytes=${metrics?.get(2) ?: -1L}")
         return true
     }
@@ -116,7 +116,7 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
         if (closed) return true
         if (!NativeHotPath.abandonHudGlAfterContextDestroyed(owner)) return false
         closed = true
-        android.util.Log.w(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_MARKER_LAYER retirement=EGL_CONTEXT_DESTROYED frames=$frames")
+        android.util.Log.w(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_SPRITE_LAYER role=$role retirement=EGL_CONTEXT_DESTROYED frames=$frames")
         return true
     }
 
@@ -124,7 +124,7 @@ internal class NativeRetainedHudGl(width: Int, height: Int) : AutoCloseable {
         val metrics=LongArray(5)
         if(!NativeHotPath.hudGlMetrics(owner,metrics))return
         peakResidentBytes=maxOf(peakResidentBytes,metrics[1])
-        android.util.Log.i(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_MARKER_LAYER frames=$frames sprites=$spriteCount " +
+        android.util.Log.i(TAG, "HUD_GLES requested=RUST actual=RUST_GLES2_SPRITE_LAYER role=$role frames=$frames sprites=$spriteCount " +
             "drawCalls=${metrics[4]} uploadedAssets=${metrics[3]} residentTextures=${metrics[0]} " +
             "residentTextureBytes=${metrics[1]} peakResidentTextureBytes=$peakResidentBytes " +
                 "geometryUploadBytes=${metrics[2]} texturePresenceBatches=$texturePresenceBatches " +

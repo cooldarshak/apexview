@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanJProfileRegistryTest {
+    @Test fun rustTowerCandidateChangesOnlyTowerOwnerAndRejectsUnsupportedVectors() {
+        val reference = PlanJProfileRegistry.rendererQualification[8].second
+        val candidate = PlanJProfileRegistry.rendererQualification[9].second
+        assertEquals(reference.copy(nativeRetainedTowerCandidate=true), candidate)
+        assertTrue(candidate.productionErrors().isEmpty())
+        assertTrue(candidate.copy(tower=PlanJProfileRegistry.TowerBackend.HWUI).productionErrors().contains("RUST_TOWER_REQUIRES_GLES_TOWER"))
+        assertTrue(candidate.copy(atlas=true).productionErrors().contains("RUST_HUD_REQUIRES_BASELINE_GLES2"))
+        val decoded = PlanJSelectionCodec.decode(PlanJSelectionCodec.encode(PlanJSelection("J-MOB-07", candidate)))
+        assertTrue(decoded.custom.nativeRetainedTowerCandidate)
+    }
     @Test fun motionAdmissionIsIndependentAndRejectsUnsupportedOwners() {
         val candidate = PlanJProfileRegistry.Vector(map=PlanJProfileRegistry.MapBackend.GLES, motionAdmission=true)
         assertTrue(candidate.productionErrors().isEmpty())

@@ -41,7 +41,8 @@ internal object PlanJSelectionCodec {
                 .put("raw",v.raw).put("fullRawMap",v.fullRawMap).put("fullRawTower",v.fullRawTower)
                 .put("combinedRaw",v.combinedRaw).put("damage",v.damage).put("swappy",v.swappy).put("adpf",v.adpf)
                 .put("retainCircuit",v.retainCircuit).put("retainMapEvents",v.retainMapEvents)
-                .put("motionAdmission",v.motionAdmission).put("nativeRetainedHudCandidate",v.nativeRetainedHudCandidate))
+                .put("motionAdmission",v.motionAdmission).put("nativeRetainedHudCandidate",v.nativeRetainedHudCandidate)
+                .put("nativeRetainedTowerCandidate",v.nativeRetainedTowerCandidate))
             .toString()
     }
     fun decode(value: String?): PlanJSelection {
@@ -63,7 +64,8 @@ internal object PlanJSelectionCodec {
                 damage=c.getBoolean("damage"),swappy=c.getBoolean("swappy"),adpf=c.getBoolean("adpf"),
                 retainCircuit=c.optBoolean("retainCircuit",true),retainMapEvents=c.optBoolean("retainMapEvents",true),
                 motionAdmission=c.optBoolean("motionAdmission",false),
-                nativeRetainedHudCandidate=c.optBoolean("nativeRetainedHudCandidate",false))
+                nativeRetainedHudCandidate=c.optBoolean("nativeRetainedHudCandidate",false),
+                nativeRetainedTowerCandidate=c.optBoolean("nativeRetainedTowerCandidate",false))
             val s=PlanJSelection(o.getString("id"),v)
             require(s.errors().isEmpty())
             s.canonicalized()

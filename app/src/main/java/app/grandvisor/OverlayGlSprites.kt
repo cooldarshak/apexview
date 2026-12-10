@@ -24,7 +24,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
     swappyActivity:android.app.Activity?=null,
     presentationEligible:Boolean=false, private val recording:Boolean=OverlayAtlasExperiment.recording,
     private val translationGeometry: Boolean = OverlayAtlasExperiment.translationGeometry,
-    private val nativeHudRequested:Boolean=false) : AutoCloseable {
+    private val nativeHudRequested:Boolean=false, private val nativeHudRole:String="map") : AutoCloseable {
     private val gpuAdmission = OverlayGpuAdmission.acquire()
     private val lease = try { SceneEglDisplays.acquire() }
         catch(error:Throwable){OverlayGpuAdmission.release(gpuAdmission);throw error}
@@ -152,7 +152,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
                 instanced=OverlayInstancedSprites.create()
             }
             val nativeEligible=nativeHudRequested&&surface!=null&&!atlasRequested&&!instancingRequested&&!damageRequested&&swappyActivity==null
-            if(nativeEligible)nativeHud=runCatching{NativeRetainedHudGl(width,height)}.getOrNull()
+            if(nativeEligible)nativeHud=runCatching{NativeRetainedHudGl(width,height,nativeHudRole)}.getOrNull()
             if(nativeHudRequested&&nativeHud==null)android.util.Log.i("GrandVisorA3HUD",
                 "HUD_GLES requested=RUST actual=ANDROID_GLES fallback=INITIALIZATION_OR_UNSUPPORTED_VECTOR")
             graphics.record(graphicsId,app.grandvisor.scene.SceneGraphicsOwners.Owner(

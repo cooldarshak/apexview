@@ -937,7 +937,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                     val start = if(sampleTotal)System.nanoTime()else 0L
                     val revision=proofRevision.get()
                     val renderer = gl ?: OverlayGlSprites(surface, frame.width, frame.height, atlasRequested, instancingRequested, damageRequested,swappyActivity,
-                        presentationEligible=surfaceOwnerThread!=null,recording=recording,nativeHudRequested=nativeHudRequested).also { gl = it }
+                        presentationEligible=surfaceOwnerThread!=null,recording=recording,nativeHudRequested=nativeHudRequested,
+                        nativeHudRole=if(role.startsWith("tower"))"tower" else "map").also { gl = it }
                     val countUploads=recording||sampleTotal||sampleSubmit
                     val before = if(countUploads)renderer.uploads else 0L
                     val geometryBefore = if(recording)renderer.geometryUploadBytes else 0L
@@ -1092,6 +1093,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     val scene=LocalPlanJScene.current?.takeIf{role=="track"||role=="edge"||role=="tower"||role=="track-full-raw"||role=="edge-full-raw"||role=="tower-full-raw"}
     val vector=scene?.vector
     val panel=if(role.startsWith("tower"))"tower" else "map"
+    val nativeHudForPanel = if(panel=="tower") vector?.nativeRetainedTowerCandidate==true else vector?.nativeRetainedHudCandidate==true
     val rawReason=LocalPlanJRawReason.current
     val rawRequested=vector?.rawFor(panel)==true
     val combined=LocalHudCombinedRaw.current
@@ -1121,7 +1123,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     if(!scene.ownsPanel(panel,lease[0])||observed[0]==0)return
                     val required=(if(vector.atlas)1 else 0) or (if(vector.instancing)2 else 0) or
                         (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0) or
-                        (if(vector.nativeRetainedHudCandidate)OverlayRendererProofWindows.RUST_HUD else 0)
+                        (if(nativeHudForPanel)OverlayRendererProofWindows.RUST_HUD else 0)
                     if(observed[1] and required==required)scene.activate(panel,"RAW_GLES","texture_acquired composition=${if(vector.combinedRaw)"shared_clock_layers" else "panel_layer"} flags="+observed[1]+" full="+rawRequired)
                     else scene.unavailable(panel,"RAW_GL_FLAGS_NOT_OBSERVED")
                 }
@@ -1161,7 +1163,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                         (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
                     if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
                     else if(flags and required!=required)scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED flags=$flags required=$required")
-                    else if(!rustHudActivationMatches(vector.nativeRetainedHudCandidate,flags))
+                    else if(!rustHudActivationMatches(nativeHudForPanel,flags))
                         scene.unavailable(panel,"RUST_HUD_FALLBACK")
                     // PlanJScene owns the platform backend category (GLES).
                     // The exact Rust owner is separately proved by the RUST_HUD
@@ -1174,7 +1176,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
                     hintRequested=vector.adpf,motionAdmissionRequested=vector.motionAdmission,
-                    nativeHudRequested=vector.nativeRetainedHudCandidate,firstEffective={a,i,d,s,h,f,rust->
+                    nativeHudRequested=nativeHudForPanel,firstEffective={a,i,d,s,h,f,rust->
                         effective[0]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0) or (if(f)32 else 0) or (if(rust)OverlayRendererProofWindows.RUST_HUD else 0)
                         qualify()
                     },onTexturePresented={shown->
