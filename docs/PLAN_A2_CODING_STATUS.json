@@ -35,6 +35,10 @@
     "A2-07": {
       "coding": "IMPLEMENTED",
       "scope": "descriptor-safe batch staging, registered before fallible configuration, staged owner cleanup, new owner cleanup on speed/remote setup failure; full Android descriptor trial tests pending"
+    },
+    "A2-08": {
+      "coding": "PARTIAL",
+      "scope": "async silent fresh candidate restoration for selection add/remove/batch/replace with exact owner, common timeline, cancellation and timeout before commit; other synchronous mode/seek/Cast/failure paths still require async transaction integration, no trial promotion"
     }
   },
   "unlistedItems": "NOT_STARTED",

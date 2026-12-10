@@ -840,9 +840,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(add.index("singleDecoderFallbackTileId = directPreview.id"), add.index("streams.forEach { (channel, stream)"))
         self.assertIn("if(!currentAddition())return@task",add)
         self.assertIn("if(isLive||leaderTile()?.contentId!=contentId)null",add)
-        self.assertLess(add.index("staged[channel]=feed"),add.index("stopProtectedCompositionPresentation("))
-        self.assertLess(add.index("stagedSurvivors[tile]=feed"),add.index("stopProtectedCompositionPresentation("))
-        self.assertLess(add.index('if(!ready)throw IOException("Added timelines are not ready; previous playback retained")'),add.index("stopProtectedCompositionPresentation("))
+        self.assertLess(add.index("staged[channel]=feed"),add.index("restoreCompositionForSelection("))
+        self.assertLess(add.index("stagedSurvivors[tile]=feed"),add.index("restoreCompositionForSelection("))
+        self.assertLess(add.index('if(!ready)throw IOException("Added timelines are not ready; previous playback retained")'),add.index("restoreCompositionForSelection("))
         self.assertIn("origin==candidate.windowStartMs()",add)
         self.assertLess(add.index("tile.feed.release()"),add.index("tile.feed=replacement"))
         self.assertIn("ADDITION_STAGED_RELEASE_FAILED",add)
@@ -863,7 +863,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("ready && next.windowStartMs() == origin && !next.player.isCurrentMediaItemLive",batch)
         self.assertIn("canStageDirectSurvivor(directSurvivor) && qualityFor(directSurvivor) == quality",batch)
         self.assertLess(batch.index("awaitPreparedTimelines(listOf(next), 2_000L"),batch.index("staged[directSurvivor] = directSurvivor.channel to next"))
-        self.assertLess(batch.index("staged[directSurvivor] = directSurvivor.channel to next"),batch.index("stopProtectedCompositionPresentation(keepSourceVideoDisabled=single"))
+        self.assertLess(batch.index("staged[directSurvivor] = directSurvivor.channel to next"),batch.index("restoreCompositionForSelection(keepSourceVideoDisabled=single"))
         self.assertLess(batch.index("tile.feed.release()"),batch.index("tile.feed = replacement.second"))
         self.assertIn("REMOVE_PREPARATION_DECLINED",batch)
         self.assertIn("candidate?.release()",batch)
@@ -882,7 +882,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("tile.feed !== requestedOwner", switch)
         self.assertIn("tile.channel != requestedChannel", switch)
         self.assertIn("startWithVideo = false", switch)
-        self.assertLess(switch.index("val feed = preloaded ?: newFeed("), switch.index("stopProtectedCompositionPresentation("))
+        self.assertLess(switch.index("val feed = preloaded ?: newFeed("), switch.index("restoreCompositionForSelection("))
         self.assertLess(switch.index("directCandidate?.take(stream,start)"), switch.index("old.release()"))
         self.assertLess(switch.index("feed.setAudible(false)"), switch.index("old.release()"))
         self.assertLess(switch.index("old.release()"), switch.index("tile.feed = feed"))
@@ -895,8 +895,8 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("Player.EVENT_TIMELINE_CHANGED",readiness)
         self.assertIn("origin==feed.windowStartMs()",switch)
         self.assertIn("feed.player.playerError?.let{throw IOException",switch)
-        self.assertLess(switch.index("awaitPreparedTimelines(listOf(feed),8_000L"),switch.index("stopProtectedCompositionPresentation("))
-        self.assertLess(switch.index('if(!ready)throw IOException("Replacement timeline is not ready; previous playback retained")'),switch.index("stopProtectedCompositionPresentation("))
+        self.assertLess(switch.index("awaitPreparedTimelines(listOf(feed),8_000L"),switch.index("restoreCompositionForSelection("))
+        self.assertLess(switch.index('if(!ready)throw IOException("Replacement timeline is not ready; previous playback retained")'),switch.index("restoreCompositionForSelection("))
         ingress=contents("app/src/main/java/app/grandvisor/scene/SceneDecoderIngress.kt")
         drain=ingress.split("private val drain = Runnable",1)[1].split("fun hasQueuedFrame",1)[0]
         snapshot=drain.split("synchronized(lock) {",1)[1].split("if (batchCount != 0L)",1)[0]
@@ -990,6 +990,21 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("PlanROverlayEvidence.end", benchmark)
         self.assertIn('put("overlayWork",overlays)', benchmark)
 
+    def test_a2_descriptor_restoration_prepares_separate_owners_before_commit(self):
+        state = contents("app/src/main/java/app/grandvisor/AppState.kt")
+        preparation = state.split("private suspend fun restoreCompositionForSelection(",1)[1].split("fun stopProtectedCompositionPresentation(",1)[0]
+        self.assertIn("newFeed(tile.feed.sourceStream,position,startWithVideo=false",preparation)
+        self.assertIn("configureStagedPlaybackOwner(candidate,{ prepared[tile]=it })",preparation)
+        self.assertIn("it.player.playWhenReady=false",preparation)
+        self.assertIn("it.setAudible(false)",preparation)
+        self.assertIn("scopes[it] === it.feed && ownsDeferredSource(it)",preparation)
+        self.assertLess(preparation.index("awaitPreparedTimelines(prepared.values.toList()"),preparation.index("preparedDescriptors=prepared"))
+        self.assertIn("prepared.values.filter { it !in installed }",preparation)
+        stop = state.split("fun stopProtectedCompositionPresentation(",1)[1].split("private fun renderedDirectSurvivor",1)[0]
+        self.assertNotIn("materializeDeferredSource(",stop)
+        self.assertLess(stop.index("Deferred source timeline is not verified"),stop.index("playbackWork.cancelCapture()"))
+        self.assertLess(stop.index("descriptor.release()"),stop.index("it.feed = prepared"))
+
     def test_plan_r_batch_picker_and_rolling_controls(self):
         state = contents("app/src/main/java/app/grandvisor/AppState.kt")
         picker = state.split("fun watchPicked(",1)[1].split("fun applyPickedFeedBatch(",1)[0]
@@ -999,8 +1014,8 @@ class ProductionWiringTests(unittest.TestCase):
         batch = state.split("fun applyPickedFeedBatch(",1)[1].split("private fun startArchiveSingleDecoderComposition(",1)[0]
         self.assertEqual(batch.count("taskWithJob("),1)
         self.assertEqual(batch.count("startArchiveSingleDecoderComposition("),1)
-        self.assertLess(batch.index("offers[channel] = stream"),batch.index("stopProtectedCompositionPresentation("))
-        self.assertLess(batch.index('if(!ready)throw IOException("Replacement timelines are not ready; previous playback retained")'),batch.index("stopProtectedCompositionPresentation("))
+        self.assertLess(batch.index("offers[channel] = stream"),batch.index("restoreCompositionForSelection("))
+        self.assertLess(batch.index('if(!ready)throw IOException("Replacement timelines are not ready; previous playback retained")'),batch.index("restoreCompositionForSelection("))
         self.assertIn("origin==candidate.windowStartMs()",batch)
         self.assertIn("if(!currentBatch())throw kotlinx.coroutines.CancellationException",batch)
         self.assertIn("startWithVideo=false",batch)

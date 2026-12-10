@@ -4746,8 +4746,8 @@ class AppState(
                     playbackWork.cancelCapture()
                     nativeArchiveTiles = nativeArchiveTiles.filter { it !in changed }
                 } else if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null) {
-                    stopProtectedCompositionPresentation(keepSourceVideoDisabled=single,
-                        restoreOnly=tiles.filter { it !in changed }.toSet())
+                    restoreCompositionForSelection(keepSourceVideoDisabled=single,
+                        restoreOnly=tiles.filter { it !in changed }.toSet(),ownsSelection=::currentSelection)
                 }
                 if (single) decoderMode = DecoderMode.SINGLE
                 val preview = if (single && !keepHost && finalCount>=2 && !castPlaybackHandedOff &&
@@ -6640,10 +6640,67 @@ class AppState(
         playbackWork.retireDetached(retire)
     }
 
+    /** Prepare fresh silent ordinary owners while the current atlas continues
+     * presenting. Never materialize the installed descriptor in place: a
+     * failed construction then could destroy the only valid source owner.
+     * Only a suspendable selection transaction may wait for these timelines. */
+    private suspend fun restoreCompositionForSelection(
+        keepSourceVideoDisabled:Boolean, restoreOnly:Set<Tile>, ownsSelection:()->Boolean,
+    ) {
+        val descriptors = if(nativeArchiveTiles.isNotEmpty())
+            tiles.filter { it in restoreOnly && deferredSourceScopes.containsKey(it.feed) }
+            else emptyList()
+        if(descriptors.isEmpty()) {
+            stopProtectedCompositionPresentation(keepSourceVideoDisabled=keepSourceVideoDisabled,restoreOnly=restoreOnly)
+            return
+        }
+        val host = checkNotNull(protectedCompositionHost)
+        val hostFeed = host.feed
+        val origin = hostFeed.windowStartMs()
+        check(origin != null && origin > 0L) { "Deferred restore has no verified archive clock" }
+        val before = tiles.map { it.id to it.feed }
+        val scopes = descriptors.associateWith { it.feed }
+        val qualities = descriptors.map { qualityFor(it) }
+        val mode = settings.decoderMode
+        val prepared = linkedMapOf<Tile,FeedPlayer>()
+        fun current() = ownsSelection() && protectedCompositionHost === host && host.feed === hostFeed &&
+            hostFeed.windowStartMs() == origin && before == tiles.map { it.id to it.feed } &&
+            settings.decoderMode == mode && descriptors.map { qualityFor(it) } == qualities &&
+            !castingActive && !castBusy && !castPlaybackHandedOff && !externalDisplayActive &&
+            !externalDisplayRequested && !replayClipRunning && !replayClipRequested &&
+            descriptors.all { scopes[it] === it.feed && ownsDeferredSource(it) }
+        try {
+            if(!current()) throw kotlinx.coroutines.CancellationException("Deferred restoration superseded")
+            val position = hostFeed.player.currentPosition.coerceAtLeast(0L)
+            descriptors.forEach { tile ->
+                val candidate = newFeed(tile.feed.sourceStream,position,startWithVideo=false,
+                    preferFastStart=tile.contentId in knownArchiveContentIds)
+                configureStagedPlaybackOwner(candidate,{ prepared[tile]=it }) {
+                    it.player.playWhenReady=false
+                    it.setAudible(false)
+                }
+            }
+            val ready = awaitPreparedTimelines(prepared.values.toList(),8_000L,::current,"Deferred restoration")
+            if(!current()) throw kotlinx.coroutines.CancellationException("Deferred restoration superseded")
+            if(!ready || prepared.values.any { it.player.isCurrentMediaItemLive || it.windowStartMs()!=origin })
+                throw IOException("Deferred restoration timeline not ready; current presentation retained")
+            val target = hostFeed.player.currentPosition.coerceAtLeast(0L)
+            prepared.values.forEach { it.player.seekTo(target) }
+            stopProtectedCompositionPresentation(keepSourceVideoDisabled=keepSourceVideoDisabled,
+                restoreOnly=restoreOnly,restorePositionOverride=target,preparedDescriptors=prepared)
+        } finally {
+            val installed = tiles.map { it.feed }.toSet()
+            retirePlaybackOwners(prepared.values.filter { it !in installed },{it.release()}) {
+                android.util.Log.w("PitwallPlayback","DESCRIPTOR_RESTORE_RELEASE_FAILED type=${it.javaClass.simpleName}")
+            }
+        }
+    }
+
     /** Stop protected capture and restore the original tile arrangement and feed player. */
     fun stopProtectedCompositionPresentation(restorePlayer: Boolean = true, keepSourceVideoDisabled: Boolean = false,
                                                 restoreOnly:Set<Tile>?=null,
-                                                restorePositionOverride:Long?=null) {
+                                                restorePositionOverride:Long?=null,
+                                                preparedDescriptors:Map<Tile,FeedPlayer> = emptyMap()) {
         val native = nativeArchiveTiles
         val resumePositionMs = restorePositionOverride ?: if (native.isNotEmpty()) protectedCompositionHost?.feed?.playerOrNull?.currentPosition
             else protectedCompositionAudioMaster?.feed?.playerOrNull?.currentPosition
@@ -6651,27 +6708,21 @@ class AppState(
             (native + tiles.filter { it.feed.deferredClearOrdinarySource }).distinct()
                 .filter { restoreOnly == null || it in restoreOnly }
         else emptyList()
-        val materialized = mutableSetOf<FeedPlayer>()
-        // An unmaterialized clear source is never made audible/video-active
-        // while the incumbent atlas still owns playback. If construction
-        // fails, leave the old capture and presentation untouched.
+        // Synchronous callers may reuse an already verified prepared source,
+        // but must never construct a cold player and check its timeline in
+        // the same stack frame. All cold restoration is a selection transaction.
         val descriptors = restores.filter { deferredSourceScopes.containsKey(it.feed) }
-        check(descriptors.all(::ownsDeferredSource)) {
+        check(descriptors.all(::ownsDeferredSource) && preparedDescriptors.keys.all { it in descriptors }) {
             "Deferred source authorization changed; refresh the feed offer before restoring"
-        }
-        descriptors.forEach { tile ->
-            if (tile.feed.isDescriptorOnly)
-                tile.feed.materializeDeferredSource(resumePositionMs, playWhenReady = false, enableVideo = false)
-            materialized += tile.feed
         }
         if (descriptors.isNotEmpty()) {
             val origin = protectedCompositionHost?.feed?.windowStartMs()
             check(origin != null && origin > 0L && descriptors.all { tile ->
-                val player = tile.feed.playerOrNull
+                val feed = preparedDescriptors[tile] ?: tile.feed
+                val player = feed.playerOrNull
                 player != null && player.playerError == null && !player.isCurrentMediaItemLive &&
-                    tile.feed.windowStartMs() == origin
+                    feed.sourceStream === tile.feed.sourceStream && feed.windowStartMs() == origin
             }) { "Deferred source timeline is not verified; current presentation retained" }
-            check(descriptors.all(::ownsDeferredSource)) { "Deferred source changed while restoring" }
         }
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
@@ -6690,7 +6741,13 @@ class AppState(
         protectedReportedLabels = emptyList()
         if (restorePlayer) {
             if (native.isNotEmpty()) restores.forEach {
-                if (it.feed in materialized) it.feed.playerOrNull?.playWhenReady = playing
+                val prepared = preparedDescriptors[it]
+                if (prepared != null) {
+                    val descriptor = it.feed
+                    descriptor.release()
+                    it.feed = prepared
+                }
+                if (it in descriptors) it.feed.playerOrNull?.playWhenReady = playing
                 else it.feed.stopProtectedComposedPlayback(resumePositionMs, playing, enableVideo = false)
                 it.feed.setAudible(it.audible && !mutedAll && !castingActive)
             }
@@ -6923,8 +6980,8 @@ class AppState(
                 if(!currentAddition())return@task
             }
             if ((singleDecoderSceneActive||protectedRollingSceneActive)&&!keepFiniteHost)
-                stopProtectedCompositionPresentation(keepSourceVideoDisabled = true,
-                    restoreOnly=tiles.filter{it !in stagedSurvivors}.toSet())
+                restoreCompositionForSelection(keepSourceVideoDisabled = true,
+                    restoreOnly=tiles.filter{it !in stagedSurvivors}.toSet(),ownsSelection=::currentAddition)
             if (requestedMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
             // A shared TV offer can supersede the standalone authorization.
             // Transfer only after each staged owner exists, and release before
@@ -7974,8 +8031,8 @@ class AppState(
             val feed = preloaded ?: newFeed(stream, start, startWithVideo = false,
                 preferFastStart = tile.contentId in knownArchiveContentIds,
                 deferClearOrdinaryPrepare=deferOrdinaryClearSource(keepFiniteHost,stream))
-            trackDeferredSource(feed, tile.contentId, channel)
             try {
+                trackDeferredSource(feed, tile.contentId, channel)
                 if (preloaded != null) feed.setBaseSpeed(playbackSpeed)
                 feed.playerOrNull?.playWhenReady = false
                 feed.setAudible(false)
@@ -8014,9 +8071,10 @@ class AppState(
                             feed.player.seekTo(previousProgramme.player.currentPosition.coerceAtLeast(0L))
                     }
                 }
-                if (restartComposition&&!keepFiniteHost) stopProtectedCompositionPresentation(
+                if (restartComposition&&!keepFiniteHost) restoreCompositionForSelection(
                     keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE,
-                    restoreOnly=tiles.filter{it!==tile}.toSet())
+                    restoreOnly=tiles.filter{it!==tile}.toSet(),
+                    ownsSelection={ tile in tiles && tile.feed === old && tile.channel == requestedChannel })
                 // Never grant replacement video ownership before old release.
                 old.release()
                 tile.feed = feed
@@ -10410,7 +10468,9 @@ class AppState(
     private fun removeSelected(tile: Tile, actionTrace:SelectionPresentationTrace? = null) {
         if (tile !in tiles) return
         val survivor = tiles.singleOrNull { it !== tile }
-        if (survivor != null && canStageDirectSurvivor(survivor)) {
+        if ((survivor != null && canStageDirectSurvivor(survivor)) ||
+            (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
+            !canRetainFiniteHost(tile.contentId,tiles.filter{it!==tile}.map{it.feed.sourceStream},tile))) {
             applyPickedFeedBatch(tile.contentId, listOf(tile), emptyList(), fromStart = false, actionTrace = actionTrace)
         } else removeCommitted(tile)
     }
