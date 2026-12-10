@@ -7718,6 +7718,15 @@ class AppState(
                 if (trace != null) android.util.Log.i("PitwallPlanT","OFFER_STAGE id=${trace.id} stage=$kind elapsedMs=${(System.nanoTime()-queuedNs)/1_000_000}")
             }
             stage("LOCK_ACQUIRED")
+            // A known authorised single-feed plan does not need an attempted
+            // multiview PLAY. Anonymous/no-video accounts are not such a plan.
+            val knownSinglePlan=owner.tier.isNotEmpty()&&owner.tier !in NO_VIDEO_TIERS&&!owner.hasMultiview
+            if(knownSinglePlan){
+                stage("SINGLE_PLAN_REQUEST")
+                return@withLock traced(PlanAActionTrace.Stage.OFFER_FETCH){
+                    fetch{owner.contentPlay(contentId,channel.channelId)}
+                }
+            }
             // G09 renders the 1920x1088 tiled multiview input incorrectly at its cropped 720p size.
             // For one TV window ask F1 for its ordinary single-channel presentation.
             if (standalone) {
@@ -7744,13 +7753,14 @@ class AppState(
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     stage("SHARED_COMPLETE")
                     sessions[contentId] = offer
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (e is PlayOfferNetworkChanged) throw e
+                } catch (ordinary: SharedPlayOrdinaryOffer) {
+                    // Only a successful, explicitly ordinary offer can change
+                    // this content's route. Network/HTTP/parser failures escape
+                    // without memoizing a refusal or opening another PLAY.
                     requireCurrent()
                     singleSessionOnly += contentId
-                    failures += "Multiview session refused, using one session per feed: ${e.message}"
+                    if(ordinary.channelId==channel.channelId)return@withLock ordinary.offer
+                    failures += "F1 supplied an ordinary offer; using the authorized standalone channel."
                 }
             }
             val session = sessions[contentId] ?: run {

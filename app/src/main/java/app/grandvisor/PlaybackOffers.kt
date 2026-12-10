@@ -67,6 +67,21 @@ internal object PlaybackOffers {
         return offers.distinctBy { it.url }
     }
 
+    /** A successful shared PLAY can explicitly return only an ordinary offer.
+     * This is not inferred from malformed multiview metadata, HTTP/transport
+     * exceptions, entitlement failure or an unknown response shape. No probe. */
+    fun explicitOrdinarySharedResponse(result:JSONObject,reportedType:String,licenseUrl:String?,
+                                       preferDash:Boolean):Boolean {
+        // Presence of the multiview field, including null/malformed/empty, is
+        // ambiguous rather than proof that a standalone session is required.
+        if(result.has("tme") || listOf("error","errors","errorCode").any{result.has(it)&&!result.isNull(it)})return false
+        val ordinary=preferred(read(result,reportedType,licenseUrl),preferDash)?:return false
+        val uri=runCatching{URI(ordinary.url)}.getOrNull()?:return false
+        if(uri.scheme!="https" || uri.host.isNullOrBlank() || uri.rawUserInfo!=null)return false
+        return ordinary.protocol!=ManifestProtocol.UNKNOWN || ordinary.streamType.uppercase(Locale.ROOT) in
+            setOf("DASH","HLS","DASH_WV","HLS_WV","WEB_DASH","WEB_HLS")
+    }
+
     /** Same-channel authorized HLS offer; the actual CMAF init must still prove CLEAR. */
     fun hlsCandidate(offers: List<PlaybackOffer>): PlaybackOffer? =
         offers.firstOrNull { it.protocol == ManifestProtocol.HLS }

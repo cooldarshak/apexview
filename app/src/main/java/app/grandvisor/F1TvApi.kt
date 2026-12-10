@@ -140,6 +140,12 @@ data class PlayInfo(
     val authorizedHlsCandidateUrl: String? = null,
 )
 
+/** A successful authorised shared request returned a validated ordinary offer,
+ * not a transport/HTTP/parser error. Preserve the exact returned channel; do
+ * not log its signed URL or label any unrelated channel as this offer. */
+internal class SharedPlayOrdinaryOffer(val channelId:Int?,val offer:PlayInfo):
+    IOException("F1 returned an ordinary offer instead of a multiview session")
+
 /** One play session holding every feed of a content, keyed by channel ID. */
 data class MultiPlay(
     val feeds: Map<Int, String>, val licenseUrl: String?, val streamType: String,
@@ -587,7 +593,13 @@ class F1TvApi internal constructor(
     /** All channel offers come from one authorised PLAY. Never open extra sessions for preflight. */
     suspend fun multiPlay(contentId: Long, defaultChannelId: Int?): MultiPlay = withContext(Dispatchers.IO) {
         val result = play(contentId, "player_tm", defaultChannelId)
+        val reported=text(result,"streamType")
+        val license=text(result,"laURL").ifEmpty{text(result,"laUrl")}.ifEmpty{null}
+        if(PlaybackOffers.explicitOrdinarySharedResponse(result,reported,license,platform.endsWith("DASH")))
+            throw SharedPlayOrdinaryOffer(defaultChannelId,
+                resolvePlayOffer(result,result,contentId,defaultChannelId,"player_tm",true))
         val feeds = result.getJSONObject("tme").getJSONArray("feeds")
+        if(feeds.length()==0)throw IOException("F1 returned empty multiview feed metadata")
         val streams = (0 until feeds.length()).associate { i ->
             val feed = feeds.getJSONObject(i)
             val id = feed.getJSONObject("metadata").getInt("channel_id")
