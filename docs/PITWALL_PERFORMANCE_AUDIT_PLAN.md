@@ -7108,3 +7108,9 @@ Full host regression after final test additions: 606/606 passed locally.
 ### GrandVisor launcher branding asset update
 
 Owner supplied the navy/white helmet and GrandVisor Multiview wordmark references. Recreated the helmet outline in the reproducible icon generator, regenerated adaptive foregrounds and both legacy masks at all five densities, replaced the background color and regenerated the 640x360 Android TV banner. Existing manifest resource references and application ID `app.grandvisor` are unchanged. Validated all PNG dimensions, manifest/adaptive resource references, matching background pixels and the visible helmet within the central 66dp adaptive mask. No playback, native code or build gate changes.
+
+### Build 1169 — Kotlin lint repair and new helmet artwork in the next build
+
+Run 48473715982 passed all four independent admission/native/browser/M66/M75 jobs and the main FFmpeg preparation. The sole failing task was `:app:lintDebug`: `SuspiciousIndentation` at NativePlanRMediaSource.kt:136. Align the optional 16-byte timing-tail reads and the following unconditional trailing-metadata check with their existing scopes. This is whitespace-only (verified by git diff -w), preserves header publication, timing checks, native cleanup and all transport semantics, and does not suppress lint. Add focused source-layout regression and retain mandatory full lint. Next exact-source build includes the prior GrandVisor helmet launcher/TV branding commit.
+
+Local validation: 609/609 host regressions passed, including the optional metadata layout and both launcher-resource checks. Full Android lint and packaging will run in the new consolidated CI build.

@@ -127,12 +127,12 @@ internal class NativePlanRMediaSource(
                     val h=linkedMapOf<String,MutableList<String>>()
                     repeat(count){val key=field();h.getOrPut(key){mutableListOf()}.add(field())}
                     if(input.available()==16){
-                    val headersWait=input.readLong()
-                    val admission=input.readLong()
-                    if(headersWait<0 || admission<0)throw IOException("Invalid native media timing")
-                    onNativeOpenTiming?.invoke(admission,headersWait)
-                }
-                if(input.available()!=0)throw IOException("Native media trailing metadata")
+                        val headersWait=input.readLong()
+                        val admission=input.readLong()
+                        if(headersWait<0 || admission<0)throw IOException("Invalid native media timing")
+                        onNativeOpenTiming?.invoke(admission,headersWait)
+                    }
+                    if(input.available()!=0)throw IOException("Native media trailing metadata")
                     headers=h
                     size
                 }
