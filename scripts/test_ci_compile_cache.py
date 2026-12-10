@@ -21,7 +21,7 @@ class CompileCacheTest(unittest.TestCase):
             ("--build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle", 1),
             ("path: ${{ runner.temp }}/pitwall-gradle-compile-cache", 2),
         ):
-            self.assertEqual(dict(expected, plan_v_phone=plan_v_count), {name: block.count(marker) for name, block in jobs.items() if marker in block})
+            self.assertEqual(dict(expected, build=3 if marker.startswith("--build-cache") else 2, plan_v_phone=plan_v_count), {name: block.count(marker) for name, block in jobs.items() if marker in block})
         self.assertNotIn("configuration-cache/",WF)
         save=WF.split("name: Save bounded compiler-only Gradle task cache",1)[1].split("- name:",1)[0]
         self.assertIn("success() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'",save)

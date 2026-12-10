@@ -126,6 +126,9 @@ PLAN_J_ISOLATED_ONLY={
     "app/src/androidTest/java/app/grandvisor/A1ComposedRelayoutAndroidTest.kt",
     # Device-only surface frame accounting, not any isolated host fixture input.
     "app/src/androidTest/java/app/grandvisor/tiled/HevcComposedPlaybackInstrumentationTest.kt",
+    "scripts/plan_j_apk_reuse.py",
+    "scripts/test_plan_j_apk_reuse.py",
+    "scripts/test_ci_compile_cache.py",
     "app/src/androidTest/java/app/grandvisor/R4RouteOwnershipSoakAndroidTest.kt",
     "scripts/test_emulator_shards.py",
     "scripts/test_build1001_runtime_contract.py",

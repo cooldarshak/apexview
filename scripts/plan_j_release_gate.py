@@ -49,6 +49,17 @@ def verify(root,source,bundle,apk_root=Path(".")):
     return {"sourceSha":source,"bundleSha256":bundle,"apkSha256":identities[DEBUG],"testApkSha256":identities[TESTS],"cases":sum(x["cases"] for x in results),"overlapCases":sum(x["overlapCases"] for x in results),"feedResults":results,"a1ComposedRelayoutDevices":relayout,"qualification":"CLEAR_DECODER_REGRESSION_NOT_PHYSICAL_ACCEPTANCE","physical":"PENDING"}
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("root",type=Path);p.add_argument("source");p.add_argument("bundle");p.add_argument("output",type=Path)
-    a=p.parse_args();result=verify(a.root,a.source,a.bundle);a.output.write_text(json.dumps(result,indent=2)+"\n")
+    p.add_argument("--reuse-receipt",type=Path)
+    a=p.parse_args();result=verify(a.root,a.source,a.bundle)
+    if a.reuse_receipt:
+        import os
+        from plan_j_apk_reuse import verify_receipt
+        receipt=verify_receipt(json.loads(a.reuse_receipt.read_text()),a.source,Path.cwd())
+        require(receipt["originalRun"] == os.environ.get("REUSE_RUN"),"wrong original reuse run")
+        result.update(appSourceSha=receipt["originalSource"],testSourceSha=receipt["testSource"],
+                      originalAppBuild=receipt["originalBuild"],independentApkReuse=receipt)
+    else:
+        result.update(appSourceSha=a.source,testSourceSha=a.source)
+    a.output.write_text(json.dumps(result,indent=2)+"\n")
     print(f"Verified {result['cases']} Plan J playback cases, exact APK {result['apkSha256']}")
 if __name__=="__main__":main()

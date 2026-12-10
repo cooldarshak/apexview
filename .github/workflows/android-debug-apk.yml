@@ -19,6 +19,10 @@ on:
       - '**/*.md'
   workflow_dispatch:
     inputs:
+      production_reuse_run_id:
+        description: "Plan J release only: completed full build run ID to reuse signed app/benchmark APKs; test Kotlin changes rebuild instrumentation only"
+        type: string
+        default: ''
       resume_run_id:
         description: "Baseline release run; Plan V retry accepts baseline:previous-candidate[:inputs-only]; other phases use continuation IDs"
         type: string
@@ -479,7 +483,19 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+
+      - name: Independent APK reuse - validate scope
+        if: inputs.production_reuse_run_id != ''
+        env:
+          REUSE_PHASE: ${{ inputs.plan_i_phase }}
+          REUSE_RUN: ${{ inputs.production_reuse_run_id }}
+        run: |
+          set -euo pipefail
+          test "$REUSE_PHASE" = plan-j-release
+          test "$GITHUB_REF" = refs/heads/feature/architecture-g-rust-stitching
+          [[ "$REUSE_RUN" =~ ^[0-9]+$ ]]
+          test "$PITWALL_MINIFIED_NATIVE_PROOF" = 1
 
       - name: Validate repair dispatch scope before any compilation
         if: ${{ inputs.rust_research_tier == 'repair' }}
@@ -577,20 +593,21 @@ jobs:
           test -x "$sdk/build-tools/36.0.0/apksigner"
 
       - name: Restore pinned cargo-ndk tool
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/pitwall-cargo-ndk
           key: pitwall-cargo-ndk-v1-ubuntu24-${{ runner.arch }}-rust1.91.1-4.1.2
 
       - name: Identify compatible native compiler environment
+        if: inputs.production_reuse_run_id == ''
         id: native_cache_image
         run: |
           set -euo pipefail
           fingerprint="$({ cat /etc/os-release; gcc --version; g++ --version; ld --version; ldd --version; uname -m; } | sha256sum | cut -c1-24)"
           echo "version=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Restore exact native release compiler outputs
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         uses: actions/cache@v4
         with:
           path: |
@@ -601,7 +618,7 @@ jobs:
             native/architecture-g/target/x86_64-linux-android/release
           key: pitwall-native-release-v1-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ hashFiles('native/architecture-g/Cargo.lock', 'native/architecture-g/Cargo.toml', 'native/architecture-g/rust-toolchain.toml', 'native/architecture-g/src/**', 'native/architecture-g/.cargo/**', 'native/architecture-g/build.rs', 'native/architecture-g/examples/**') }}
       - name: Architecture G.0 host kernel and Android ABI feasibility
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         timeout-minutes: 20
         run: |
           set -euo pipefail
@@ -653,7 +670,7 @@ jobs:
           done
 
       - name: Retain Architecture G.0 host and ELF evidence
-        if: always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: architecture-g0-host-abi
@@ -696,14 +713,16 @@ jobs:
           fi
 
       - name: Prepare verified FFmpeg tools from runner or Ubuntu packages
+        if: inputs.production_reuse_run_id == ''
         timeout-minutes: 8
         run: bash scripts/ci_ffmpeg.sh
 
       - name: Verify the encoded full-scene HEVC sample
+        if: inputs.production_reuse_run_id == ''
         run: python3 tools/validate_hevc_full_scene.py --output "$RUNNER_TEMP/pitwall-full-scene.mp4"
 
       - name: Verify real Rust baked AVC AAC transport and reference fixture
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/pitwall-g0/baked-ts"
@@ -712,20 +731,23 @@ jobs:
 
 
       - name: Validate physical FrameTimeline comparison tool
-        if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Upload the full-scene playback sample
+        if: inputs.production_reuse_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: pitwall-full-scene-hevc
           path: ${{ runner.temp }}/pitwall-full-scene.mp4
 
       - name: Read actual runner image version
+        if: inputs.production_reuse_run_id == ''
         id: runner_image
         run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
 
       - name: Restore pinned Kvazaar tool cache
+        if: inputs.production_reuse_run_id == ''
         id: kvazaar_cache
         uses: actions/cache@v4
         with:
@@ -733,6 +755,7 @@ jobs:
           key: pitwall-kvazaar-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-c997f08c805bd7ec82233654e417e06fe7c83cba
 
       - name: Build Kvazaar HEVC encoder with tile support
+        if: inputs.production_reuse_run_id == ''
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -752,6 +775,7 @@ jobs:
           echo "$tool_dir" >> "$GITHUB_PATH"
 
       - name: Generate and validate synthetic HEVC feed pair
+        if: inputs.production_reuse_run_id == ''
         run: |
           FIXTURE_DIR="$RUNNER_TEMP/grandvisor-hevc-fixtures"
           mkdir -p "$FIXTURE_DIR"
@@ -759,6 +783,7 @@ jobs:
           echo "GRANDVISOR_HEVC_FIXTURE_DIR=$FIXTURE_DIR" >> "$GITHUB_ENV"
 
       - name: Generate genuine synthetic HEVC tile feeds
+        if: inputs.production_reuse_run_id == ''
         run: |
           TILE_FIXTURE_DIR="$RUNNER_TEMP/grandvisor-hevc-tile-fixtures"
           mkdir -p "$TILE_FIXTURE_DIR"
@@ -766,12 +791,14 @@ jobs:
           echo "GRANDVISOR_HEVC_TILE_FIXTURE_DIR=$TILE_FIXTURE_DIR" >> "$GITHUB_ENV"
 
       - name: Generate four-tile 2x2 HEVC feeds and one-decoder sample
+        if: inputs.production_reuse_run_id == ''
         run: |
           TILE_FIXTURE_DIR="$RUNNER_TEMP/grandvisor-hevc-tile-fixtures"
           python3 tools/generate_hevc_tile_2x2_fixtures.py --output-dir "$TILE_FIXTURE_DIR"
           echo "GRANDVISOR_HEVC_TILE_FIXTURE_DIR=$TILE_FIXTURE_DIR" >> "$GITHUB_ENV"
 
       - name: Validate full-scene receiver protocol and JavaScript
+        if: inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           node tools/test_cast_receiver.mjs
@@ -809,11 +836,88 @@ jobs:
           echo "APK_SIGNING_READY=true" >> "$GITHUB_ENV"
           echo "Persistent APK signing key configured." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Independent APK reuse - restore verified production APKs and fixture assets
+        if: inputs.production_reuse_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_KEY_MATERIAL: ${{ secrets.APK_SIGNING_KEYSTORE_BASE64 }}
+          REUSE_PHASE: ${{ inputs.plan_i_phase }}
+          REUSE_RUN: ${{ inputs.production_reuse_run_id }}
+        run: |
+          set -euo pipefail
+          test "$APK_SIGNING_READY" = true
+          python3 scripts/plan_j_apk_reuse.py prepare "$REUSE_RUN" "$RUNNER_TEMP/independent-apk"
+
+      - name: Independent APK reuse - compile only changed instrumentation
+        if: inputs.production_reuse_run_id != '' && env.PITWALL_REBUILD_TEST_APK == 'true'
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          GITHUB_SHA="$PITWALL_REUSED_APP_SHA" ./gradlew --build-cache --no-configuration-cache --init-script scripts/ci_compile_cache.gradle -Dorg.gradle.jvmargs="-Xmx${PITWALL_GRADLE_HEAP}m -Dfile.encoding=UTF-8" --max-workers="$PITWALL_BUILD_WORKERS" :app:assembleDebugAndroidTest
+
+      - name: Independent APK reuse - verify signatures and restore exactly the original production bytes
+        if: inputs.production_reuse_run_id != ''
+        run: python3 scripts/plan_j_apk_reuse.py finish "$RUNNER_TEMP/independent-apk"
+
+      - name: Independent APK reuse - retain original grandvisor-unit-test-reports
+        if: inputs.production_reuse_run_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: grandvisor-unit-test-reports
+          path: ${{ runner.temp }}/independent-apk/evidence/grandvisor-unit-test-reports
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Independent APK reuse - retain original architecture-g0-apk-symbols
+        if: inputs.production_reuse_run_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: architecture-g0-apk-symbols
+          path: ${{ runner.temp }}/independent-apk/evidence/architecture-g0-apk-symbols
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Independent APK reuse - retain original pitwall-apk-footprint-audit
+        if: inputs.production_reuse_run_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-apk-footprint-audit
+          path: ${{ runner.temp }}/independent-apk/evidence/pitwall-apk-footprint-audit
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Independent APK reuse - retain original grandvisor-hevc-output-parameter-validation
+        if: inputs.production_reuse_run_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: grandvisor-hevc-output-parameter-validation
+          path: ${{ runner.temp }}/independent-apk/evidence/grandvisor-hevc-output-parameter-validation
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Independent APK reuse - retain original pitwall-cast-layout-receiver
+        if: inputs.production_reuse_run_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-cast-layout-receiver
+          path: ${{ runner.temp }}/independent-apk/evidence/pitwall-cast-layout-receiver
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Independent APK reuse - retain source and APK identity receipt
+        if: inputs.production_reuse_run_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: plan-j-independent-apk-reuse
+          path: ${{ runner.temp }}/independent-apk/provenance.json
+          if-no-files-found: error
+
       - name: Freeze build timestamp across Gradle invocations
+        if: inputs.production_reuse_run_id == ''
         run: echo "PITWALL_BUILT_AT=$(LC_ALL=C date -u '+%b %-d, %H:%M')" >> "$GITHUB_ENV"
 
       - name: Prepare proof-only HUD frame pacing
-        if: inputs.android_emulator_proof_only == true
+        if: inputs.android_emulator_proof_only == true && inputs.production_reuse_run_id == ''
         run: |
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
           if [ ! -x "$sdk/cmake/3.22.1/bin/cmake" ]; then sdkmanager "cmake;3.22.1"; fi
@@ -821,6 +925,7 @@ jobs:
           echo 'PITWALL_ENABLE_HUD_SWAPPY=1' >> "$GITHUB_ENV"
 
       - name: Run unit tests, including Kotlin analysis of real synthetic feeds
+        if: inputs.production_reuse_run_id == ''
         env:
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
@@ -883,6 +988,7 @@ jobs:
           exit "$TEST_STATUS"
 
       - name: Require actual aligned uniform archive admission JVM proof
+        if: inputs.production_reuse_run_id == ''
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
@@ -895,7 +1001,7 @@ jobs:
           PY
 
       - name: Verify offline receiver pixels in Chromium
-        if: ${{ !cancelled() && github.ref != 'refs/heads/feature/architecture-g-rust-stitching' }}
+        if: ${{ !cancelled() && github.ref != 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == '' }}
         run: |
           set -euo pipefail
           # A hosted Ubuntu worker can deny Chromium's user namespace sandbox.
@@ -904,7 +1010,7 @@ jobs:
           python3 tools/run_cast_browser_pixel_proof.py --ci-offline-no-sandbox 2>&1 | tee "$RUNNER_TEMP/pitwall-cast-browser-proof.txt"
 
       - name: Compare native clear CMAF writer with exact JVM fixture bytes
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           cd native/architecture-g
@@ -914,6 +1020,7 @@ jobs:
           target/release/slice_bench "$RUNNER_TEMP/pitwall-g0/slices" | tee "$RUNNER_TEMP/pitwall-g0/slice-host.txt"
 
       - name: Independently decode generated output parameter sets and re-identified feeds
+        if: inputs.production_reuse_run_id == ''
         run: |
           python3 tools/validate_hevc_output_parameters.py \
             --source-dir "$RUNNER_TEMP/grandvisor-hevc-fixtures" \
@@ -922,6 +1029,7 @@ jobs:
 
 
       - name: Independently decode Tizen-style 2x1 composition and compare source pixels
+        if: inputs.production_reuse_run_id == ''
         run: |
           python3 tools/validate_hevc_tizen_grid_composer.py \
             --fixture-dir "$RUNNER_TEMP/grandvisor-hevc-fixtures" \
@@ -930,12 +1038,14 @@ jobs:
       # This repository must sign every distributable APK with the same private key. Do not
       # fall back to the ephemeral debug.keystore on a hosted runner: Android will reject updates.
       - name: Independently decode clear HEVC CMAF init and media fragments
+        if: inputs.production_reuse_run_id == ''
         run: |
           python3 tools/validate_hevc_clear_cmaf.py \
             --fixture-dir "$RUNNER_TEMP/grandvisor-hevc-tile-fixtures" \
             --output-dir "$RUNNER_TEMP/grandvisor-hevc-output-parameters"
 
       - name: Independently decode Tizen-style CMAF grid composition and compare hstack pixels
+        if: inputs.production_reuse_run_id == ''
         run: |
           python3 tools/validate_hevc_cmaf_grid.py \
             --tile-dir "$RUNNER_TEMP/grandvisor-hevc-tile-fixtures" \
@@ -943,7 +1053,7 @@ jobs:
             --output-dir "$RUNNER_TEMP/grandvisor-hevc-output-parameters"
 
       - name: Verify exact Rust 2-feed clear CMAF and independently decode its output
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           native/architecture-g/target/release/gb_clear_grid \
@@ -959,6 +1069,7 @@ jobs:
              "$RUNNER_TEMP/grandvisor-hevc-tile-fixtures/"
 
       - name: Identify overlay fixture encoder and muxer
+        if: inputs.production_reuse_run_id == ''
         id: overlay_tools
         run: |
           set -euo pipefail
@@ -966,6 +1077,7 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Restore independently verified overlay fixtures
+        if: inputs.production_reuse_run_id == ''
         id: overlay_fixture_cache
         uses: actions/cache@v4
         with:
@@ -973,6 +1085,7 @@ jobs:
           key: pitwall-overlay-v1-${{ runner.arch }}-${{ steps.overlay_tools.outputs.fingerprint }}-${{ hashFiles('tools/generate_overlay_50fps_fixture.py') }}
 
       - name: Stage composed clear CMAF for Media3 device instrumentation
+        if: inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           TILE_FIXTURE_DIR="$RUNNER_TEMP/grandvisor-hevc-tile-fixtures"
@@ -992,7 +1105,7 @@ jobs:
           done
 
       - name: Identify fixture encoder and muxer
-        if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true
+        if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && inputs.production_reuse_run_id == ''
         id: camera_tools
         run: |
           set -euo pipefail
@@ -1000,7 +1113,7 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Restore content-addressed synthetic camera fixtures
-        if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true
+        if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && inputs.production_reuse_run_id == ''
         id: camera_cache
         uses: actions/cache@v4
         with:
@@ -1009,7 +1122,7 @@ jobs:
           restore-keys: |
             pitwall-camera-v3-${{ runner.arch }}-${{ steps.native_cache_image.outputs.version }}-${{ steps.camera_tools.outputs.fingerprint }}-c997f08c805bd7ec82233654e417e06fe7c83cba-
       - name: Generate verified independent camera inputs for Rust feed matrix
-        if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true
+        if: inputs.rust_feed_matrix_proof == true && inputs.android_emulator_proof_only == true && inputs.production_reuse_run_id == ''
         timeout-minutes: 25
         run: |
           set -euo pipefail
@@ -1021,7 +1134,7 @@ jobs:
           fi
 
       - name: Stage identical Swappy JNI inputs for both proof APKs
-        if: inputs.android_emulator_proof_only == true
+        if: inputs.android_emulator_proof_only == true && inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/pitwall-apk-footprint"
@@ -1032,7 +1145,7 @@ jobs:
 
       - name: Assemble debug APK
         id: assemble_apks
-        if: success()
+        if: success() && inputs.production_reuse_run_id == ''
         env:
           PITWALL_MINIFIED_NATIVE_PROOF: ${{ inputs.android_emulator_proof_only == true && '1' || '0' }}
         run: |
@@ -1046,7 +1159,7 @@ jobs:
           path: ${{ runner.temp }}/pitwall-gradle-compile-cache
           key: pitwall-gradle-compile-v1-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'scripts/ci_compile_cache.gradle') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Capture actual APK footprint and runtime dependency graphs
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/pitwall-apk-footprint"
@@ -1074,12 +1187,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Stop reused Gradle daemon
-        if: success()
+        if: success() && inputs.production_reuse_run_id == ''
         run: ./gradlew --stop
 
       - name: Download Build 972 comparison APK (read only)
         id: baseline972
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (inputs.android_emulator_proof_only != true || inputs.rust_research_tier == 'exhaustive')
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (inputs.android_emulator_proof_only != true || inputs.rust_research_tier == 'exhaustive') && inputs.production_reuse_run_id == ''
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -1088,14 +1201,14 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/pitwall-972-comparison
       - name: Compare exact Build 972 footprint when its artifact is available
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && steps.baseline972.outcome == 'success'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && steps.baseline972.outcome == 'success' && inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           mapfile -t baseline < <(find "$RUNNER_TEMP/pitwall-972-comparison" -type f -name '*.apk')
           test "${#baseline[@]}" -eq 1
           python3 scripts/apk_footprint_audit.py --debug app/build/outputs/apk/debug/app-debug.apk --benchmark app/build/outputs/apk/benchmark/app-benchmark.apk --baseline "${baseline[0]}" --output "$RUNNER_TEMP/pitwall-apk-footprint/current.json"
       - name: Retain APK footprint and shrinker evidence
-        if: always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: pitwall-apk-footprint-audit
@@ -1107,7 +1220,7 @@ jobs:
       # 1166 phone candidate is the immediate pre-rename installation control,
       # not evidence that the new namespace has passed physical acceptance.
       - name: Download exact Build 1166 signed predecessor for G.0 install gate
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: pitwall-plan-u-v-phone-candidate-NOT-RELEASE
@@ -1117,7 +1230,7 @@ jobs:
 
       - name: Verify G.0 signed native APK and build-ID-matched symbols
         id: verify_g0_symbols
-        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching'
+        if: github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && inputs.production_reuse_run_id == ''
         run: |
           set -euo pipefail
           test "${APK_SIGNING_READY:-false}" = true
@@ -1130,7 +1243,7 @@ jobs:
 
       - name: Check available G.0 symbol evidence
         id: g0_symbols_present
-        if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (steps.verify_g0_symbols.outcome == 'success' || steps.verify_g0_symbols.outcome == 'failure') }}
+        if: ${{ always() && github.ref == 'refs/heads/feature/architecture-g-rust-stitching' && (steps.verify_g0_symbols.outcome == 'success' || steps.verify_g0_symbols.outcome == 'failure') && inputs.production_reuse_run_id == '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1144,7 +1257,7 @@ jobs:
             fi
           fi
       - name: Retain G.0 APK and native symbol evidence
-        if: ${{ always() && steps.g0_symbols_present.outputs.present == 'true' }}
+        if: ${{ always() && steps.g0_symbols_present.outputs.present == 'true' && inputs.production_reuse_run_id == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: architecture-g0-apk-symbols
@@ -1308,7 +1421,7 @@ jobs:
           retention-days: 14
 
       - name: Upload HEVC output parameter validation evidence
-        if: always() && steps.assemble_apks.outcome == 'success'
+        if: always() && steps.assemble_apks.outcome == 'success' && inputs.production_reuse_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: grandvisor-hevc-output-parameter-validation
@@ -1318,7 +1431,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Cast layout receiver for HTTPS hosting
-        if: always()
+        if: always() && inputs.production_reuse_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: pitwall-cast-layout-receiver
@@ -1336,7 +1449,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload unit test reports
-        if: always()
+        if: always() && inputs.production_reuse_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: grandvisor-unit-test-reports
@@ -3731,6 +3844,8 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           name: ${{ (needs.build.outputs.stage_name || needs.campaign_validate.outputs.stage_name) }}
@@ -3791,12 +3906,24 @@ jobs:
         with:
           pattern: plan-j-playback-*
           path: ${{ runner.temp }}/plan-j-release-matrix
+      - name: Download exact independent APK reuse receipt
+        if: ${{ success() && inputs.plan_i_phase == 'plan-j-release' && inputs.production_reuse_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: plan-j-independent-apk-reuse
+          path: ${{ runner.temp }}/independent-apk-receipt
+
       - name: Verify phone 1–8 and TV 1/4/8 feed cases and exact tested APK identity
         if: ${{ success() && inputs.plan_i_phase == 'plan-j-release' }}
         env:
           SOURCE: ${{ github.sha }}
           BUNDLE: ${{ needs.build.outputs.bundle_sha256 }}
-        run: python3 scripts/plan_j_release_gate.py "$RUNNER_TEMP/plan-j-release-matrix" "$SOURCE" "$BUNDLE" "$RUNNER_TEMP/plan-j-release.json"
+          REUSE_RUN: ${{ inputs.production_reuse_run_id }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$REUSE_RUN" ]]; then args+=(--reuse-receipt "$RUNNER_TEMP/independent-apk-receipt/provenance.json"); fi
+          python3 scripts/plan_j_release_gate.py "$RUNNER_TEMP/plan-j-release-matrix" "$SOURCE" "$BUNDLE" "$RUNNER_TEMP/plan-j-release.json" "${args[@]}"
       - name: Retain Plan J exact-source publication provenance
         if: ${{ success() && inputs.plan_i_phase == 'plan-j-release' }}
         uses: actions/upload-artifact@v4
