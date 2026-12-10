@@ -2,26 +2,49 @@ package app.grandvisor.tiled
 
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicIntegerArray
 
 /** Completion order for latency, source order for composition. The exact
- * cancellable task is enqueued, so canceled queued work can be purged. */
+ * cancellable task is enqueued, so canceled queued work can be purged.
+ * FutureTask.done on cancellation is NOT proof the producer has exited. */
 internal class ArchiveFetchBatch<T:Any>(private val lane:ThreadPoolExecutor, private val count:Int){
     init { require(count>0) }
     private val finished=ArrayBlockingQueue<FutureTask<Pair<Int,T>>>(count)
     private val tasks=ArrayList<FutureTask<Pair<Int,T>>>(count)
-    private val submitted=BooleanArray(count)
-    fun submit(index:Int, load:()->T){
-        require(index in 0 until count && !submitted[index])
-        submitted[index]=true
-        val task=object:FutureTask<Pair<Int,T>>(Callable{index to load()}){
-            override fun done(){ check(finished.offer(this)) }
+    private val states=AtomicIntegerArray(count)
+    private val exited=CountDownLatch(count)
+    private var sealed=false
+    private companion object {const val NEW=0;const val QUEUED=1;const val RUNNING=2;const val EXITED=3}
+
+    private fun retire(index:Int,prior:Int) {
+        if(states.compareAndSet(index,prior,EXITED))exited.countDown()
+    }
+
+    @Synchronized fun submit(index:Int, load:()->T){
+        check(!sealed)
+        require(index in 0 until count && states.compareAndSet(index,NEW,QUEUED))
+        val task=object:FutureTask<Pair<Int,T>>(Callable{
+            // Cancellation can win between FutureTask entering run() and the
+            // callable actually acquiring the byte/network producer.
+            if(!states.compareAndSet(index,QUEUED,RUNNING))throw CancellationException("Archive fetch retired")
+            try{index to load()}finally{retire(index,RUNNING)}
+        }){
+            override fun done(){
+                if(isCancelled)retire(index,QUEUED)
+                check(finished.offer(this))
+            }
         }
         tasks.add(task)
-        lane.execute(task)
+        try{lane.execute(task)}catch(error:RuntimeException){
+            task.cancel(false)
+            throw error
+        }
     }
     fun awaitAll(remainingNs:()->Long):List<T>{
         check(tasks.size==count)
@@ -36,8 +59,20 @@ internal class ArchiveFetchBatch<T:Any>(private val lane:ThreadPoolExecutor, pri
         }
         return List(count){results.getValue(it)}
     }
-    fun cancel(){
+    @Synchronized fun cancel(){
+        if(sealed)return
+        sealed=true
         tasks.forEach{it.cancel(true)}
+        for(i in 0 until count)retire(i,NEW)
         lane.purge()
     }
+    /** A bounded actual callable-exit receipt, not a socket close attestation.
+     * Never manufacture retirement from a cancelled FutureTask. */
+    fun awaitWorkerExit(remainingNs:Long):Boolean {
+        if(exited.count==0L)return true
+        if(remainingNs<=0L || Thread.currentThread().isInterrupted)return false
+        return try{exited.await(remainingNs,TimeUnit.NANOSECONDS)}
+        catch(_:InterruptedException){Thread.currentThread().interrupt();false}
+    }
+    fun outstandingWorkers():Long=exited.count
 }

@@ -2047,9 +2047,18 @@ internal class HevcArchiveVodSession(
             if (error is InterruptedException) Thread.currentThread().interrupt()
             aborted.set(true)
             batch.cancel()
-            networkCapture?.close()
+            try{networkCapture?.close()}catch(cleanup:Exception){if(cleanup!==error)error.addSuppressed(cleanup)}
+            // A cancelled Future may complete before its reader exits.
+            // Wait only inside the remaining original group deadline, with a
+            // short ceiling and no wait at all for interrupted callers.
+            val drained=batch.awaitWorkerExit(minOf(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250),
+                ArchiveFetchDeadline.remainingNs(fetchStartedNs,System.nanoTime())))
+            if(app.grandvisor.DiagnosticLogs.recording)android.util.Log.i("GrandVisorSingleDecoder",
+                "A2_ARCHIVE_FETCH_DRAIN segment=$number workerExit=$drained outstanding=${batch.outstandingWorkers()} providerClose=SEPARATE_EVIDENCE")
             synchronized(retained) {
-                retainedProofs.forEach{it.close()}
+                retainedProofs.forEach{proof->
+                    try{proof.close()}catch(cleanup:Exception){if(cleanup!==error)error.addSuppressed(cleanup)}
+                }
                 retainedProofs.clear()
                 retained.forEach { it.fill(0) }
                 retained.clear()

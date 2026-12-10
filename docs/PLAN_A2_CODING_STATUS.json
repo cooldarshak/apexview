@@ -54,7 +54,7 @@
     },
     "A2-12": {
       "coding": "PARTIAL",
-      "scope": "exact startup ahead group receipt promoted before mandatory join; new per-request role honors promotion; optional-only join no longer misclassified mandatory; bounded cancellation/drain and delayed 8-feed physical fixture still pending"
+      "scope": "exact ahead receipt promotion and mandatory role, bounded actual callable-exit vs cancelled Future receipt on archive failure, independent cleanup, no wait beyond original deadline; provider close and delayed 8-feed Android/physical proof pending"
     },
     "A2-13": {
       "coding": "IMPLEMENTED",
