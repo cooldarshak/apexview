@@ -22,7 +22,7 @@
     },
     "A2-04": {
       "coding": "PARTIAL",
-      "scope": "Notification deadlines and network epoch wake, actual shared upstream retry admission, retained every failed-close provider owner until real retry succeeds and explicit close receipt; actual nested fixture added, immediate archive worker retry and physical faults pending"
+      "scope": "Notification deadlines and network epoch wake, shared ordinary/composed origin retry admission, real failed close owner retained, no-wire admission avoids immediate archive replay and nested cancellation/TLS remain nonretryable; new fault fixtures execution and physical qualification pending"
     },
     "A2-05": {
       "coding": "PARTIAL",
@@ -49,8 +49,8 @@
       "scope": "direct SurfaceHolder generation/period/seek receipt plus exact ordinary prepare dispatch/return and codec callback separate clocks including pre-tap warmed case; composed moving EGL metadata trace separate, physical marked scanout/gap and complete stage qualification pending"
     },
     "A2-11": {
-      "coding": "PARTIAL",
-      "scope": "Exact validated playlist/init receipt and source-specific warm ownership across changing selected counts if rendition, replay position, offer and trial remain exact; terminal admission/cancellation reason; actual expanded fixture tests added, execution and physical preparation pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Exact source-window warm lifecycle and validated playlist/init consumption receipt; actual 2-feed and 3-to-4 selection preparation fixtures observe exact warm receipt and no repeat source metadata requests; local tests passed unskipped; paired physical warm/cold qualification pending"
     },
     "A2-12": {
       "coding": "PARTIAL",

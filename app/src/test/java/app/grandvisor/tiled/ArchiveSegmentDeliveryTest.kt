@@ -320,6 +320,20 @@ class ArchiveSegmentDeliveryTest {
         assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("tls",true,javax.net.ssl.SSLException("untrusted"))))
         assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("invalid",false,java.net.SocketTimeoutException())))
     }
+    @Test fun noWireAdmissionUsesOuterRetryBudgetWithoutImmediateGroupReplay() {
+        for(reason in app.grandvisor.OriginAdmissionReason.entries){
+            val admission=app.grandvisor.OriginAdmissionException(reason,"fixture")
+            var attempts=0
+            val delivery=ArchiveSegmentDelivery(BoundedArchiveFragmentCache(),Any(),ArchiveSegmentSingleFlight(),{}, {
+                attempts++
+                throw ArchiveVodMediaException("admission",true,admission)
+            })
+            assertThrows(ArchiveVodMediaException::class.java){delivery.obtain(1,true)}
+            assertEquals(1,attempts)
+            assertEquals(0L,delivery.lookupTotals()["RECOVERY_ATTEMPTED"])
+            assertTrue(CaptureFailure.from(admission).retryable)
+        }
+    }
     @Test fun transientRetryUsesOriginalGroupDeadline() {
         val cache=BoundedArchiveFragmentCache(3,64)
         var now=0L

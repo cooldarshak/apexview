@@ -163,7 +163,11 @@ internal object ArchiveSegmentNetworkRecovery {
     fun eligible(error: ArchiveVodMediaException): Boolean {
         if (!error.retryable) return false
         val causes=generateSequence(error as Throwable){it.cause}.take(12).toList()
-        if(causes.any{it is PermanentCaptureException || it is javax.net.ssl.SSLException ||
+        // Admission did not reach a socket. Returning to the shared Media3
+        // retry policy avoids a second immediate per-group admission wait.
+        if(causes.any{it is app.grandvisor.OriginAdmissionException ||
+            it is app.grandvisor.NativeMediaAdmissionException ||
+            it is PermanentCaptureException || it is javax.net.ssl.SSLException ||
             it is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException ||
             it is java.util.concurrent.CancellationException ||
             (it is java.io.InterruptedIOException && it !is java.net.SocketTimeoutException)})return false

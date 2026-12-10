@@ -14,18 +14,36 @@ internal class GrowingArchiveBackendRequired : ArchiveVodBackendRequired(
 
 internal data class CaptureFailure(val reason: String, val retryable: Boolean) {
     companion object {
-        fun from(error: Exception): CaptureFailure = when (error) {
-            is PermanentCaptureException -> CaptureFailure(error.message.orEmpty(), false)
+        fun from(error: Exception): CaptureFailure {
+            val causes=generateSequence(error as Throwable){it.cause}.take(16).toList()
+            // Wrappers from Media3 and the archive worker must not turn
+            // explicit authorization/validation or cancelled requests into
+            // generic retryable network IO. Keep the existing HTTP policy.
+            causes.filterIsInstance<PermanentCaptureException>().firstOrNull()?.let{
+                return CaptureFailure(it.message.orEmpty(),false)
+            }
+            causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.let{
+                return CaptureFailure("F1 media HTTP ${it.responseCode}",it.responseCode in setOf(408,429)||it.responseCode>=500)
+            }
+            if(causes.any{it is ParserException})return CaptureFailure("Invalid or unsupported media manifest",false)
+            if(causes.any{it is javax.net.ssl.SSLException})return CaptureFailure("F1 media TLS validation failed",false)
+            if(causes.any{it is InterruptedException||it is java.util.concurrent.CancellationException||
+                    it is java.io.InterruptedIOException&&it !is java.net.SocketTimeoutException})
+                return CaptureFailure("F1 media request cancelled or deferred",false)
+            causes.filterIsInstance<app.grandvisor.OriginAdmissionException>().firstOrNull()?.let{
+                return CaptureFailure("F1 media origin admission ${it.reason.name}",true)
+            }
+            causes.filterIsInstance<app.grandvisor.NativeMediaAdmissionException>().firstOrNull()?.let{
+                return CaptureFailure("F1 media native admission declined",false)
+            }
+            return when (error) {
             is ArchivePlaylistPending -> CaptureFailure(error.message.orEmpty(), true)
-            is HttpDataSource.InvalidResponseCodeException -> CaptureFailure(
-                "F1 media HTTP ${error.responseCode}", error.responseCode in setOf(408, 429) || error.responseCode >= 500
-            )
-            is ParserException -> CaptureFailure("Invalid or unsupported media manifest", false)
             // Future.get() in the per-feed archive fetch lane throws TimeoutException,
             // which is not an IOException. It is still a transient network timeout.
             is TimeoutException -> CaptureFailure("F1 media segment download timed out", true)
             is IOException -> CaptureFailure("F1 media network read failed (${error.javaClass.simpleName})", true)
             else -> CaptureFailure("Capture validation failed (${error.javaClass.simpleName})", false)
+            }
         }
     }
 }
