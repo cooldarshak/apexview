@@ -49,8 +49,8 @@ class PlanA2ActivationEvidenceTest {
         val arm=e.begin()
         try {
             val lane=ArchiveLaneCandidate(4,{true},{1L},{_,op,_->if(op==1)1 else 0},{1},{})
-            assertEquals(1,lane.decide(1,lane.ticket(),1))
-            assertEquals(7,lane.decide(5,1L,7))
+            assertEquals(1,lane.candidateDecision(1,lane.ticket()))
+            assertNull(lane.candidateDecision(5,1L))
             val counts=e.snapshot(arm).getJSONObject("counts")
             assertEquals(1L,counts.getLong("LANE_APPLIED"))
             assertEquals(1L,counts.getLong("LANE_FALLBACK"))
