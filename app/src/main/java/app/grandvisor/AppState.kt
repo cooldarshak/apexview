@@ -2536,7 +2536,15 @@ class AppState(
         startArchiveSingleDecoderComposition(leader.contentId)
     }
 
-    fun chooseDecoderMode(mode: DecoderMode) {
+    fun chooseDecoderMode(mode: DecoderMode, force:Boolean=false) {
+        val exact=when(mode) {
+            DecoderMode.MULTIPLE->protectedCompositionHost==null&&playbackWork.captureJob==null&&!archiveCompositionStarting
+            DecoderMode.SINGLE->tiles.size<=1 ||
+                (singleDecoderScenePlayer?.installedArchiveAtlas?.let(::selectionMatchesInstalledAtlas)==true) ||
+                (protectedRollingSceneActive&&protectedRollingScene?.descriptor?.let(::selectionMatchesInstalledAtlas)==true)
+        }
+        if(PlaybackControlEffectPolicy.decoder(mode==decoderMode,exact,force,singleDecoderFailure!=null)==
+            PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
         if (mode == DecoderMode.MULTIPLE) {
             singleDecoderFallbackTileId = null
             stopProtectedCompositionPresentation()
@@ -8192,7 +8200,7 @@ class AppState(
             (protectedCompositionHost != null || playbackWork.captureJob != null)) {
             stopProtectedCompositionPresentation()
         }
-        if (mode == LayoutMode.SINGLE_DECODER_TEST) { chooseDecoderMode(DecoderMode.SINGLE); return }
+        if (mode == LayoutMode.SINGLE_DECODER_TEST) { chooseDecoderMode(DecoderMode.SINGLE,force=true); return }
         if (mode == LayoutMode.TILE_TEST) {
             // The explicit inspector replaces composition. Cosmetic layout changes do not.
             if (protectedRollingSceneActive || archiveCompositionStarting) stopProtectedCompositionPresentation()
@@ -10093,6 +10101,9 @@ class AppState(
 
     /** Moves the audio to [tile]. Choosing a feed to listen to also ends Mute all. */
     fun setAudio(tile: Tile, byUser: Boolean = false) {
+        // A retired tile-menu callback cannot mute every surviving feed or
+        // cancel the current commentary preparation.
+        if(PlaybackControlEffectPolicy.audio(tile in tiles)==PlaybackControlEffectPolicy.Decision.STALE)return
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
         if (byUser) mutedAll = false
@@ -11149,7 +11160,9 @@ class AppState(
     private fun applyFeedQualityChange(tile:Tile,label:String,previousQuality:VideoQuality){
         // Changing inheritance without changing the effective request must not
         // tear down an otherwise healthy composition or its decoder surfaces.
-        if (previousQuality == settings.videoQualityForFeed(label) && singleDecoderFailure == null) {
+        if (PlaybackControlEffectPolicy.quality(previousQuality.ordinal,
+                settings.videoQualityForFeed(label).ordinal,singleDecoderFailure!=null)==
+            PlaybackControlEffectPolicy.Decision.NO_CHANGE) {
             showChrome()
             return
         }
@@ -11181,6 +11194,11 @@ class AppState(
     }
 
     fun chooseSpeed(value: Float) {
+        when(PlaybackControlEffectPolicy.speed(playbackSpeed,value,castingActive,speedHeld)){
+            PlaybackControlEffectPolicy.Decision.INVALID->return
+            PlaybackControlEffectPolicy.Decision.NO_CHANGE->{showChrome();return}
+            else->Unit
+        }
         if (value != playbackSpeed) castTimingClockProbe.invalidate()
         if (castingActive) {
             remoteCastClock.update(castFramePositionMs, playing && !castRemoteBuffering && reconnectingDirect == null, value, durationMs)

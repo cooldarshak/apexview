@@ -38,6 +38,7 @@ pub mod audio_metadata;
 pub mod ts_mux;
 pub mod overlay_geometry;
 pub mod session_core;
+pub mod control_policy;
 pub mod session_channel;
 pub mod demand_scheduler;
 pub use annex_b::{convert_length_prefixed, convert_fixed_batch};

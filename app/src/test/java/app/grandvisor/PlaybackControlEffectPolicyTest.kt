@@ -1,0 +1,43 @@
+package app.grandvisor
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaybackControlEffectPolicyTest {
+    @Test fun kotlinMatchesSharedNativeControlVectors() {
+        val stream=checkNotNull(javaClass.getResourceAsStream("/a2-control-decisions.csv"))
+        val p=PlaybackControlEffectPolicy
+        stream.bufferedReader().useLines { lines ->
+            lines.filterNot{it.startsWith("#")}.forEach{line->
+                val v=line.split(',')
+                fun b(i:Int)=v[i].toBooleanStrict()
+                val actual=when(v[0]){
+                    "quality"->p.quality(v[1].toInt(),v[2].toInt(),b(3))
+                    "audio"->p.audio(b(1))
+                    "speed"->p.speed(v[1].toFloat(),v[2].toFloat(),b(3),b(4))
+                    "decoder"->p.decoder(b(1),b(2),b(3),b(4))
+                    else->error("Unknown vector $line")
+                }
+                assertEquals(line,v[5],actual.name)
+            }
+        }
+    }
+
+    @Test fun sameRequestIsNoOpOnlyForExactHealthyLocalState() {
+        val p=PlaybackControlEffectPolicy
+        val no=PlaybackControlEffectPolicy.Decision.NO_CHANGE
+        val apply=PlaybackControlEffectPolicy.Decision.APPLY
+        assertEquals(no,p.quality(2,2,false))
+        assertEquals(apply,p.quality(2,2,true))
+        assertEquals(apply,p.quality(2,3,false))
+        assertEquals(no,p.decoder(true,true,false,false))
+        assertEquals(apply,p.decoder(true,false,false,false))
+        assertEquals(apply,p.decoder(true,true,true,false))
+        assertEquals(apply,p.decoder(true,true,false,true))
+        assertEquals(no,p.speed(1f,1f,false,false))
+        assertEquals(apply,p.speed(1f,1f,true,false))
+        assertEquals(apply,p.speed(1f,1f,false,true))
+        assertEquals(PlaybackControlEffectPolicy.Decision.INVALID,p.speed(1f,Float.NaN,false,false))
+        assertEquals(PlaybackControlEffectPolicy.Decision.STALE,p.audio(false))
+    }
+}
