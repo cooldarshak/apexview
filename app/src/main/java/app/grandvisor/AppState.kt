@@ -11912,6 +11912,23 @@ class AppState(
     internal suspend fun planRScenarioChannels(contentId:Long):List<Channel> =
         channelsOf(contentId)
 
+    /** A2 matched cold metadata intervention. No active archive consumer is
+     * permitted; retire the exact optional picker producer before invalidating
+     * the cache generation. Identical intervention in both arms. */
+    internal suspend fun planA2ResetIdleMetadata(contentId:Long):Boolean {
+        val owner=benchmarkPlaybackOwner ?: return false
+        fun eligible()=PlanRBenchmarkRequest.running && planRScenarioRouteAllowed(contentId) &&
+            benchmarkPlaybackOwner===owner && owner.archiveSceneSession==null && picker==null &&
+            planRScenarioPlaybackReady(1)
+        if(!eligible())return false
+        val oldWarm=pickerWarmupJob
+        cancelPickerWarmup()
+        if(oldWarm!=null&&kotlinx.coroutines.withTimeoutOrNull(500L){oldWarm.join();true}!=true)return false
+        if(!eligible()||pickerWarmupJob!=null)return false
+        finiteArchiveMetadataReuse.clear()
+        return true
+    }
+
     internal fun planRScenarioSelect(contentId:Long,channels:List<Channel>):Boolean {
         if(!planRScenarioRouteAllowed(contentId)||busy||planRPreparationActive||benchmarkSeekPending||
             channels.isEmpty()||channels.size>feedSelectionLimit||channels.distinct().size!=channels.size)return false
