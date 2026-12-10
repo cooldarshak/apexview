@@ -5286,10 +5286,22 @@ class AppState(
                             clearHandoff.freezeClock()
                             programmeClockFeed.player.playWhenReady = false
                             host.feed.playerOrNull?.playWhenReady = false
-                            preparedHandoffPosition = target
+                            // The active Media3 clock may cross a fragment boundary
+                            // between the last main-loop observation and pause.
+                            // Re-pin only already validated cached media at the
+                            // exact frozen playhead. Failure restores the incumbent;
+                            // never download or jump while it is frozen.
+                            val frozenPosition=app.grandvisor.tiled.frozenArchiveHandoffPosition(
+                                programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
+                                session::tryRetainCachedHandoffAt)
+                                ?:throw IOException("Frozen handoff crossed an unprepared fragment; current presentation retained")
+                            validateSelection()
+                            check(session.hasRetainedHandoffAt(frozenPosition)) { "Exact frozen handoff lease expired" }
+                            preparedHandoffPosition = frozenPosition
                             android.util.Log.i("GrandVisorSingleDecoder",
                                 "ARCHIVE_HANDOFF_FROZEN_PREPARE elapsedMs=${android.os.SystemClock.elapsedRealtime() - freezeStarted} " +
-                                    "movingPrepareMs=${freezeStarted - prepareStarted} attempts=$attempts proof=RETAINED_LEASE")
+                                    "movingPrepareMs=${freezeStarted - prepareStarted} attempts=$attempts " +
+                                    "frozenDeltaMs=${frozenPosition-target} proof=EXACT_FROZEN_RETAINED_LEASE")
                             }
                         }
                         if (bakedQualityReplacement && bakedCastSession != null)

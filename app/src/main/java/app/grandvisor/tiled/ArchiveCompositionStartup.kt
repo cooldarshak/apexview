@@ -28,6 +28,13 @@ internal fun archiveWarmupFits(remainingMediaMs: Long, measuredProducerMs: Long,
     return measuredProducerMs * 1.25 < wallBudget
 }
 
+/** After pausing an incumbent the exact frozen position may be in the
+ * next group. Only already-retained/cache-owned proof is permitted here.
+ * Never use a previous forecast to jump or perform a frozen network fetch. */
+internal fun frozenArchiveHandoffPosition(actualPositionMs:Long,
+    retainExactCached:(Long)->Boolean):Long? =
+    actualPositionMs.takeIf { it>=0 && retainExactCached(it) }
+
 /** Immutable main-looper clock observation; no player access from capture I/O. */
 internal data class ArchiveStartupClock(val positionMs: Long, val speed: Float, val advancing: Boolean)
 

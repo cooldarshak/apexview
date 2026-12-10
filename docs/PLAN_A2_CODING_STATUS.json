@@ -56,6 +56,10 @@
       "coding": "PARTIAL",
       "scope": "exact startup ahead group receipt promoted before mandatory join; new per-request role honors promotion; optional-only join no longer misclassified mandatory; bounded cancellation/drain and delayed 8-feed physical fixture still pending"
     },
+    "A2-13": {
+      "coding": "IMPLEMENTED",
+      "scope": "existing bounded forecast/lease preparation plus exact frozen Media3 playhead re-pin from validated cache, failure resumes incumbent and never fetches while frozen; actual measured handoff continuity remains pending"
+    },
     "A2-16": {
       "coding": "PARTIAL",
       "scope": "pure Rust selection reducer, shared parity against actual Kotlin, generated stale events and opt-in live selection-only JNI observer; actual recorded device events, complete seek/audio/quality/cast effects still pending"

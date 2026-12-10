@@ -8,6 +8,19 @@ import org.junit.Test
 import java.io.IOException
 
 class ArchiveCompositionStartupTest {
+    @Test fun frozenClockRequiresExactCurrentGroupWithoutPreviousForecastFallback() {
+        val checked=mutableListOf<Long>()
+        fun retain(position:Long):Boolean {
+            checked+=position
+            return position in 1000L..1999L
+        }
+        assertEquals(1999L,frozenArchiveHandoffPosition(1999L,::retain))
+        assertNull(frozenArchiveHandoffPosition(2000L,::retain))
+        assertNull(frozenArchiveHandoffPosition(-1L,::retain))
+        assertEquals(listOf(1999L,2000L),checked)
+        assertEquals(2000L,frozenArchiveHandoffPosition(2000L){it==2000L})
+    }
+
     @Test fun shadowForecastUsesOnlyBoundedRecentObservedCosts() {
         val forecast = ArchiveShadowForecast()
         assertNull(forecast.estimateMs())
