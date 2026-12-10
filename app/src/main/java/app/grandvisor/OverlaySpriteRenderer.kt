@@ -572,7 +572,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     private val hintRequested:Boolean?=null,
     private val motionAdmissionRequested: Boolean = OverlayAtlasExperiment.motionAdmission,
-    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
+    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val onInvalidated:()->Unit={},
     private val onTexturePresented:((Boolean)->Unit)?=null,
     private val failed: () -> Unit) :
@@ -647,8 +647,8 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
                 releaseTarget={try{window?.release()}finally{surface.release()}},swappyActivity=activity,
                 recording=recording,hintRequested=hintRequested,motionAdmission=motionAdmissionEnabled,
                 motionAvailable=if(motionAdmissionEnabled)({if(surfaceEpoch==epoch&&!released)ticker.onMotionAvailable()})else null,
-                firstEffective=firstEffective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean->
-                    if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h)
+                firstEffective=firstEffective?.let{notify->{a:Boolean,i:Boolean,d:Boolean,s:Boolean,h:Boolean,f:Boolean->
+                    if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow)notify(a,i,d,s,h,f)
                 }},
                 failed={ if(!released && surfaceEpoch==epoch && activeSurface===surface && isAttachedToWindow) failed() })
             activeSurface = surface
@@ -717,7 +717,7 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     hintRequested:Boolean?=null,
     private val motionAdmission:Boolean=false,
-    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
+    private val firstEffective:((Boolean,Boolean,Boolean,Boolean,Boolean,Boolean)->Unit)?=null,
     private val motionAvailable:(()->Unit)?=null,
     private val failed: () -> Unit) {
     private val hint = OverlayWorkHint(context,hintRequested)
@@ -880,13 +880,14 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                                 (if(renderer.lastUsedInstancing)2 else 0) or
                                 (if(renderer.lastUsedDamage)4 else 0) or
                                 (if(renderer.lastUsedSwappy)8 else 0) or
-                                (if(hint.active)16 else 0)
+                                (if(hint.active)16 else 0) or
+                                (if(role=="tower" && frame.sprites.any{it.asset.fineTowerRegion})32 else 0)
                             val next=flags or observedOptions.coerceAtLeast(0)
                             if(next!=observedOptions||reportedRevision!=revision){
                                 observedOptions=next;reportedRevision=revision
                                 main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision &&
                                     (pending == null || generation.isCurrent(pending.generation)))
-                                    notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0)}
+                                    notify(next and 1!=0,next and 2!=0,next and 4!=0,next and 8!=0,next and 16!=0,next and 32!=0)}
                             }
                         }
                     }
@@ -1031,7 +1032,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated||vector.combinedRaw,recording=DiagnosticLogs.recording,
-                    hintRequested=vector.adpf,firstEffective={a,i,d,s,h->
+                    hintRequested=vector.adpf,firstEffective={a,i,d,s,h,_->
                         observed[1]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
                         glReady[0]=true;presentIfReady()
                     },onTexturePresented={shown->
@@ -1053,14 +1054,14 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
                         (if(vector.damage)4 else 0) or (if(vector.swappy)8 else 0) or (if(vector.adpf)16 else 0)
                     if(rawRequested)scene.unavailable(panel,rawReason?:"FULL_RAW_SURFACE_NOT_ADMITTED")
                     else if(flags and required!=required)scene.unavailable(panel,"GL_FLAG_NOT_OBSERVED flags=$flags required=$required")
-                    else scene.activate(panel,"GLES","swap_observed atlas=${flags and 1!=0} instancing=${flags and 2!=0} damage=${flags and 4!=0} swappy=${flags and 8!=0} adpf=${flags and 16!=0} motionAdmission=${vector.motionAdmission} texture_acquired=true")
+                    else scene.activate(panel,"GLES","swap_observed atlas=${flags and 1!=0} instancing=${flags and 2!=0} damage=${flags and 4!=0} swappy=${flags and 8!=0} adpf=${flags and 16!=0} motionAdmission=${vector.motionAdmission} fineSprites=${flags and 32!=0} texture_acquired=true")
                 }
                 AndroidView(factory={ctx->OverlayGlMarkerView(ctx,role,
                     atlasRequested=vector.atlas,instancingRequested=vector.instancing,
                     damageRequested=vector.damage,swappyRequested=vector.swappy,
                     coordinated=vector.coordinated,recording=DiagnosticLogs.recording,
-                    hintRequested=vector.adpf,motionAdmissionRequested=vector.motionAdmission,firstEffective={a,i,d,s,h->
-                        effective[0]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0)
+                    hintRequested=vector.adpf,motionAdmissionRequested=vector.motionAdmission,firstEffective={a,i,d,s,h,f->
+                        effective[0]=(if(a)1 else 0) or (if(i)2 else 0) or (if(d)4 else 0) or (if(s)8 else 0) or (if(h)16 else 0) or (if(f)32 else 0)
                         qualify()
                     },onTexturePresented={shown->
                         acquired[0]=shown

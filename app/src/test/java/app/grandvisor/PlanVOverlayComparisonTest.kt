@@ -49,9 +49,16 @@ class PlanVOverlayComparisonTest {
             val rows=JSONArray()
             for(entry in entries){
                 val arm=requireNotNull(entry.rendererArm)
-                val vector=PlanJProfileRegistry.atlasQualification[arm].second
-                val status="ACTIVATED · map GLES swap_observed atlas=${vector.atlas} instancing=${vector.instancing} damage=false"
+                val vector=PlanJProfileRegistry.rendererQualification[arm].second
+                fun gl(role:String,fine:Boolean)="$role GLES:swap_observed atlas=${vector.atlas} instancing=${vector.instancing} damage=false fineSprites=$fine texture_acquired=true"
+                val tower=if(vector.tower==PlanJProfileRegistry.TowerBackend.HWUI)
+                    "tower HWUI:composition=embedded_panel rowOffscreen=${vector.rowOffscreen} fineTower=OFF" else gl("tower",vector.fineTower)
+                val status="ACTIVATED · ${gl("map",false)}, $tower"
                 assertTrue(PlanVOverlayComparison.rendererQualified(status,arm))
+                assertTrue(!PlanVOverlayComparison.rendererQualified(status.replace("GLES:swap_observed","GLES swap_observed"),arm))
+                if(arm==5)assertTrue(!PlanVOverlayComparison.rendererQualified(status.replace("fineSprites=true","fineSprites=false"),arm))
+                if(pair.needsTower)assertTrue(!PlanVOverlayComparison.rendererQualified("ACTIVATED · ${gl("map",false)}",arm,true))
+                if(arm==3)assertTrue(!PlanVOverlayComparison.rendererQualified(status.replace("rowOffscreen=false","rowOffscreen=true"),arm))
                 rows.put(JSONObject().put("cell",entry.id).put("qualification","QUALIFIED_INTERNAL")
                     .put("feeds",4).put("map",true).put("tower",true).put("routeEvidence","same")
                     .put("displayEvidence","same60").put("thermal",1).put("playbackSpeed",1.0)

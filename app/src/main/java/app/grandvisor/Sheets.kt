@@ -473,6 +473,8 @@ private fun PlanVOverlayControls(app:AppState) {
     SettingRow("Compare diagnostic overhead (A2 A/A)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(observerFeeds=observerFeeds))})
     SettingsHint("Six matched 120-second replay windows with lean/detailed sampling in balanced order. Keep the same layout, map/tower, quality and network. Reports internal observer cost, not physical display qualification.")
     SettingRow("Compare atlas only (A2)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(rendererFeeds=observerFeeds,rendererPair=A2RendererPair.ATLAS))})
+    SettingRow("Compare tower row offscreen (A2)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(rendererFeeds=observerFeeds,rendererPair=A2RendererPair.ROW_OFFSCREEN))})
+    SettingRow("Compare fine tower sprites (A2)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(rendererFeeds=observerFeeds,rendererPair=A2RendererPair.FINE_TOWER))})
     SettingRow("Compare instancing on atlas (A2)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(rendererFeeds=observerFeeds,rendererPair=A2RendererPair.INSTANCING))})
     SettingsHint("Enable Track map. Each independent renderer feature test uses six matched 120-second windows at the selected A2 feed count. Run atlas first; only use the second test after atlas passes physical qualification. Renderer changes are temporary.")
 

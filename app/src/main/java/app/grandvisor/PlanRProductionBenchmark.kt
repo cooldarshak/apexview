@@ -141,6 +141,7 @@ internal object PlanRProductionBenchmark {
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
             (overlay?.observerFeeds!=null||overlay?.rendererPair!=null) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustArchiveSchedulerShadowEnabled||app.settings.descriptorOnlyClearTrial)->
                 "Turn off other A2 experimental playback/map/selection options before the controlled comparison"
+            overlay?.rendererPair?.needsTower==true&&!app.towerOpen->"Enable the timing tower before comparing tower features"
             overlay?.rendererPair!=null&&app.mapMode!=MapMode.TRACK->"Enable the Track map before comparing renderer features"
             overlay!=null && overlaySpeed==null->"Select 1x or 1.5x for the overlay comparison"
             overlay!=null && app.durationMs<overlay.replayRequiredMs(app.playbackSpeed)->"Choose a longer replay for the selected measurement window"
@@ -1380,11 +1381,11 @@ internal object PlanRProductionBenchmark {
                 ::guard,::select,::visuals,::seek,
                 observe={ cell,row,detailed->
                     val arm=row.optInt("rendererArm",-1)
-                    if(arm>=0)await("Exact renderer activation was not observed",10_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm)}
+                    if(arm>=0)await("Exact renderer activation was not observed",10_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
                     if(arm>=0)row.put("rendererStart",app.settings.planJRuntimeStatus)
                     observeOverlayWithCpu(app,view,context,trial,cell,row,{
                         guard()
-                        if(arm>=0&&!PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm))throw Stopped("Renderer activation changed during window")
+                        if(arm>=0&&!PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true))throw Stopped("Renderer activation changed during window")
                     },overlay.windowMs,!detailed)
                 },
                 publish={ index,row->withContext(NonCancellable+Dispatchers.IO){
@@ -1393,11 +1394,11 @@ internal object PlanRProductionBenchmark {
                         .put("apkSha256",observerApkSha?:JSONObject.NULL).put("window",row),"-overlay-${index+1}")
                 }},renderer={entry->entry.rendererArm?.let{arm->
                     guard()
-                    val vector=PlanJProfileRegistry.atlasQualification[arm].second
+                    val vector=PlanJProfileRegistry.rendererQualification[arm].second
                     val selection=PlanJSelection(if(app.isTv)"J-TV-07" else "J-MOB-07",vector).canonicalized()
                     check(app.settings.applyDiagnosticPlanJSelection(rendererOwner,selection)){"Renderer trial admission failed"}
                     expectedRenderer=selection;expectedRendererEpoch=app.settings.planJRequestEpoch
-                    await("Renderer feature did not activate",15_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm)}
+                    await("Renderer feature did not activate",15_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
                 }})
             else if(picker)PlanVPickerComparison.run(app,::guard,channels,anchor,actions,::seek){ selected,name,input->
                 pickerAction=input

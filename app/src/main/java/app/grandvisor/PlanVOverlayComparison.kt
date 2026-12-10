@@ -5,7 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
-internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2) }
+internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2), ROW_OFFSCREEN(0,3), FINE_TOWER(4,5);
+    val needsTower get()=this==ROW_OFFSCREEN||this==FINE_TOWER
+}
 internal data class PlanVOverlayConfig(val enduranceFeeds:Int?=null,val detailed:Boolean=false,
                                        val observerFeeds:Int?=null,val rendererFeeds:Int?=null,val rendererPair:A2RendererPair?=null) {
     init {
@@ -77,7 +79,7 @@ internal object PlanVOverlayComparison {
                 result=observe(cell,row,detailed)
                 entry.rendererArm?.let{arm->
                     val end=app.settings.planJRuntimeStatus
-                    row.put("rendererEnd",end).put("rendererVerified",rendererQualified(row.optString("rendererStart"),arm)&&rendererQualified(end,arm))
+                    row.put("rendererEnd",end).put("rendererVerified",rendererQualified(row.optString("rendererStart"),arm,config.rendererPair?.needsTower==true)&&rendererQualified(end,arm,config.rendererPair?.needsTower==true))
                 }
                 if(config.enduranceFeeds==1) {
                     val tile=app.tiles.singleOrNull()
@@ -211,10 +213,24 @@ internal object PlanVOverlayComparison {
             .put("sampleScope","INTERNAL_OBSERVER_COST_NOT_PHYSICAL_NOISE_BAND").put("physicalPictureWitness","UNKNOWN")
     }
 
-    fun rendererQualified(status:String,arm:Int):Boolean {
-        val vector=PlanJProfileRegistry.atlasQualification.getOrNull(arm)?.second?:return false
-        return status.startsWith("ACTIVATED ·")&&status.contains("map GLES swap_observed")&&
-            status.contains(" atlas=${vector.atlas} instancing=${vector.instancing} ")
+    fun rendererQualified(status:String,arm:Int,needsTower:Boolean=false):Boolean {
+        val vector=PlanJProfileRegistry.rendererQualification.getOrNull(arm)?.second?:return false
+        if(!status.startsWith("ACTIVATED · "))return false
+        // PlanJScene emits role + backend + colon + detail. Match the
+        // actual role segment, not unrelated flags found in the other role.
+        val roles=status.removePrefix("ACTIVATED · ").split(", ")
+        fun gl(role:String,fine:Boolean):Boolean {
+            val receipt=roles.singleOrNull{it.startsWith("$role GLES:swap_observed ")}?:return false
+            return receipt.contains(" atlas=${vector.atlas} instancing=${vector.instancing} ")&&
+                receipt.contains(" fineSprites=$fine ")&&receipt.endsWith("texture_acquired=true")
+        }
+        if(!gl("map",false))return false
+        return when(arm){
+            0,3->roles.any{it.startsWith("tower HWUI:composition=")&&
+                it.contains(" rowOffscreen=${vector.rowOffscreen} fineTower=OFF")} || arm==0 && !needsTower && roles.none{it.startsWith("tower ")}
+            4,5->gl("tower",vector.fineTower)
+            else->true
+        }
     }
     fun rendererEffects(rows:JSONArray,entries:List<Entry>,config:PlanVOverlayConfig,networkStable:Boolean,identityVerified:Boolean):JSONObject {
         val pair=checkNotNull(config.rendererPair)
@@ -233,9 +249,9 @@ internal object PlanVOverlayComparison {
                 a.optString("qualification")!="QUALIFIED_INTERNAL"||b.optString("qualification")!="QUALIFIED_INTERNAL"->"UNQUALIFIED_WINDOW"
                 a.optInt("rendererArm",-1)!=pair.reference||b.optInt("rendererArm",-1)!=pair.candidate||
                     !a.optBoolean("rendererVerified")||!b.optBoolean("rendererVerified")||
-                    !rendererQualified(a.optString("rendererStart"),pair.reference)||!rendererQualified(a.optString("rendererEnd"),pair.reference)||
-                    !rendererQualified(b.optString("rendererStart"),pair.candidate)||!rendererQualified(b.optString("rendererEnd"),pair.candidate)->"RENDERER_NOT_VERIFIED"
-                a.optInt("feeds")!=config.rendererFeeds||!a.optBoolean("map")||
+                    !rendererQualified(a.optString("rendererStart"),pair.reference,pair.needsTower)||!rendererQualified(a.optString("rendererEnd"),pair.reference,pair.needsTower)||
+                    !rendererQualified(b.optString("rendererStart"),pair.candidate,pair.needsTower)||!rendererQualified(b.optString("rendererEnd"),pair.candidate,pair.needsTower)->"RENDERER_NOT_VERIFIED"
+                a.optInt("feeds")!=config.rendererFeeds||!a.optBoolean("map")||pair.needsTower&&!a.optBoolean("tower")||
                     a.optBoolean("tower")!=entries.first().cell.overlay.tower||scope.any{!a.has(it)||a.isNull(it)||!b.has(it)||b.isNull(it)||a.optString(it)!=b.optString(it)}->"SCOPE_MISMATCH"
                 !a.optDouble("cpuPercentOneCore",Double.NaN).isFinite()||!b.optDouble("cpuPercentOneCore",Double.NaN).isFinite()->"CPU_UNKNOWN"
                 else->null
