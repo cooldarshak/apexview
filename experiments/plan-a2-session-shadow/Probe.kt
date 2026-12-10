@@ -469,9 +469,9 @@ fun main(args:Array<String>) {
         check(index.lookup(1,"manifest","wifi",true,false,false,none,none,candidate=true,prunedAt=100)==false)
     }
     val candidateTrace=android.util.Log.events.drop(candidateTraceStart).filter{"A2_MODEL_TRACE" in it}
-    check(candidateTrace.count{"op=5 " in it}==5)
+    check(candidateTrace.count{"op=6 " in it}==5)
     check(replayModels(candidateTrace.asSequence())==candidateTrace.size)
-    check(runCatching{replayModels(candidateTrace.map{if("op=5 " in it)it.replace("at=50","at=100")else it}.asSequence())}.isFailure)
+    check(runCatching{replayModels(candidateTrace.map{if("op=6 " in it)it.replace("at=50","at=100")else it}.asSequence())}.isFailure)
     app.grandvisor.tiled.MetadataIndexShadow().use { divergent->
         val none=emptySet<String>()
         val retained=setOf("manifest")

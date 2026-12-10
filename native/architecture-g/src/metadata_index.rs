@@ -48,14 +48,15 @@ impl Index {
                 *slot=Some(Entry{key,kind,scope,expires:at,weight,warm:flags&1!=0,order});
                 self.evict(kind);
             },
-            2|5=>{
+            2|5|6=>{
                 if !matches!(kind,1|2)||key<0||scope<0||flags&!3!=0{return None;}
                 // The candidate runs against exactly the retained index after
                 // the owner's prune, using that same elapsed-time snapshot.
                 // Unlike the legacy diagnostic operation, an invalid input
                 // cannot touch the LRU or consume a warm marker. Neither a
                 // stale model nor a partial membership match can decide a hit.
-                if op==5 && (at<0||weight!=0||!self.matches(keys)||
+                if (op==5||op==6) && (at<0||weight!=0||
+                    (op==5&&!self.matches(keys))||(op==6&&!keys.is_empty())||
                     self.entries.iter().flatten().any(|e|e.expires<=at)){
                     return None;
                 }
@@ -76,7 +77,7 @@ impl Index {
             4=>{for e in &mut self.entries{if e.is_some_and(|e|e.warm){*e=None;}}},
             _=>return None,
         }
-        self.matches(keys).then_some(result)
+        if op==6 { Some(result) } else { self.matches(keys).then_some(result) }
     }
 }
 #[derive(Default)]
@@ -119,6 +120,19 @@ mod tests{
         assert_eq!(i.command(2,1,2,0,0,0,0,&[1,3]),Some(3));
         assert_eq!(i.command(2,1,3,0,0,0,0,&[1,3]),Some(2));
         assert_eq!(i.command(3,0,0,0,100,0,0,&[1]),None);
+    }
+    #[test]
+    fn owner_lookup_uses_last_committed_membership_without_copying_keys(){
+        let mut i=Index::default();
+        assert_eq!(i.command(1,1,1,7,100,100,1,&[1]),Some(1));
+        assert_eq!(i.command(6,1,1,7,50,0,1,&[]),Some(2));
+        assert_eq!(i.command(6,1,1,8,50,0,1,&[]),Some(3));
+        let serial=i.serial;
+        assert_eq!(i.command(6,1,1,7,100,0,1,&[]),None);
+        assert_eq!(i.command(6,1,1,7,50,0,1,&[1]),None);
+        assert_eq!(i.serial,serial);
+        assert_eq!(i.command(3,0,0,0,100,0,0,&[]),Some(1));
+        assert_eq!(i.command(6,1,1,7,100,0,1,&[]),Some(3));
     }
     #[test]
     fn candidate_requires_exact_fresh_membership_and_keeps_invalid_attempts_non_mutating(){

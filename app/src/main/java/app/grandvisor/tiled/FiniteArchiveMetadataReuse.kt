@@ -351,8 +351,10 @@ internal class FiniteArchiveMetadataReuse(
             }
         }
         if(changed)accountFragments()
+        var metadataChanged=false
         playlists.entries.removeAll {
             val expired=it.value.expires<=now
+            if(expired)metadataChanged=true
             if(expired) { it.value.raw?.fill(0); if(it.value.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
             expired
         }
@@ -360,11 +362,13 @@ internal class FiniteArchiveMetadataReuse(
         while(iterator.hasNext()){
             val entry=iterator.next()
             if(entry.value.expires<=now){
+                metadataChanged=true
                 if(entry.value.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
                 entry.value.bytes.fill(0);iterator.remove()
             }
         }
-        indexObserver()?.prune(now,playlists.keys,inits.keys)
+        if(metadataChanged || indexMode()!=IndexMode.CANDIDATE)
+            indexObserver()?.prune(now,playlists.keys,inits.keys)
         return now
     }
     @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?,expiresAtMs:Long?,receipt:WarmReceipt?): Boolean {

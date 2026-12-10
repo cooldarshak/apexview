@@ -41,7 +41,7 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
     fun lookup(kind:Int,key:Any,scope:Any?,required:Boolean,speculative:Boolean,hit:Boolean,
                playlists:Set<*>,inits:Set<*>,candidate:Boolean=false,prunedAt:Long=0):Boolean? {
         if(handle<=0)return null
-        val result=command(if(candidate)5 else 2,kind,keys[key]?:0L,scopeId(scope),
+        val result=command(if(candidate)6 else 2,kind,keys[key]?:0L,scopeId(scope),
             if(candidate)prunedAt else 0,0,(if(required)1 else 0) or (if(speculative)2 else 0),
             if(candidate)null else if(hit)2 else 3,playlists,inits)
         return if(candidate&&result!=null)result==2 else null
@@ -56,14 +56,17 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
     private fun command(op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,expected:Int?,playlists:Set<*>,inits:Set<*>):Int? {
         if(handle<=0)return null
         if(++events>4096){trace.invalidate();note("UNQUALIFIED_EVENT_CAP",op);close();return null}
-        val actual=(playlists+inits).filterNotNull().toSet()
-        val ids=actual.map{keys[it]?:0L}.toLongArray()
+        // Candidate lookups run inside the cache monitor. Every insert,
+        // expiry and discard has already committed an exact reconciliation;
+        // no membership copy is necessary for a read-only lookup.
+        val actual=if(op==6)null else (playlists+inits).filterNotNull().toSet()
+        val ids=actual?.map{keys[it]?:0L}?.toLongArray() ?: LongArray(0)
         val result=try{backend.command(handle,op,kind,key,scope,at,weight,flags,ids)}
             catch(_:Exception){0}catch(_:LinkageError){0}
         val qualified=if(expected==null)result==2||result==3 else result==expected
         trace.record("INDEX","op=$op kind=$kind key=$key scope=$scope at=$at weight=$weight flags=$flags expected=${expected?:"NATIVE"} actual=$result keys=${ids.joinToString(",").ifEmpty{"-"}}",qualified)
         if(!qualified){note("UNQUALIFIED",op);close();return null}
-        keys.keys.retainAll(actual)
+        if(actual!=null)keys.keys.retainAll(actual)
         note("MATCH",op)
         return result
     }

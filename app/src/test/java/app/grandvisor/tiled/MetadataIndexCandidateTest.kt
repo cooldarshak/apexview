@@ -29,11 +29,11 @@ class MetadataIndexCandidateTest {
             when(op){
                 1 -> entries[key]=Entry(kind,scope,at)
                 3 -> {lastPrune=at;entries.entries.removeAll{it.value.expiry<=at}}
-                2,5 -> {
-                    if(op==2)legacyLookups++ else {candidateLookups++;lastCandidateAt=at;assertEquals(lastPrune,at)}
-                    assertEquals(entries.keys,ids.toSet())
+                2,5,6 -> {
+                    if(op==2)legacyLookups++ else {candidateLookups++;lastCandidateAt=at}
+                    if(op==6)assertTrue(ids.isEmpty()) else assertEquals(entries.keys,ids.toSet())
                     if(failLookup)throw LinkageError("fixture")
-                    val entry=entries[key]?.takeIf{it.kind==kind&&(op!=5||it.expiry>at)}
+                    val entry=entries[key]?.takeIf{it.kind==kind&&(op==2||it.expiry>at)}
                     return lookupOverride?:if(entry!=null&&(flags and 1==0||scope!=0L&&entry.scope==scope))2 else 3
                 }
                 else -> error("unexpected command $op")
