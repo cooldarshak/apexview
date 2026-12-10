@@ -164,7 +164,8 @@ class PlanVPhoneApkTest(unittest.TestCase):
         for cls in ("A2MediaAdmissionClassificationTest", "PlanA2QualificationTest", "PlanA2SessionCoreParityTest",
                     "TimingOverlayKeyTest", "PlaybackTimingWorkCoordinatorTest", "ProcessMemoryDiagnosticTest",
                     "InstalledClearTileBindingTest", "NativeSeekCandidateTest", "ControllerSecurityOwnerTest",
-                    "tiled.ArchivePreparedHandoffTest"):
+                    "tiled.ArchivePreparedHandoffTest", "ControllerAttachmentTest",
+                    "tiled.ArchiveLaneCandidateTest", "tiled.CmafHttpReaderTest"):
             self.assertIn("app.grandvisor." + cls, classes)
         for cls, count in (("PlanA2NativeSessionShadowAndroidTest", 4), ("PlanA2SelectionShadowObserverAndroidTest", 1)):
             self.assertEqual(count, sum(case.startswith("app.grandvisor." + cls + "#")
