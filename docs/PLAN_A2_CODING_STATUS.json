@@ -41,8 +41,8 @@
       "scope": "Exact async fresh descriptor restoration for selection/mode/failure/rolling/Cast with route cancel and candidate cleanup; actual Media3 event-channel timeline test passed, synchronous callers never construct/check cold sources; opt-in descriptor physical qualification pending"
     },
     "A2-09": {
-      "coding": "PARTIAL",
-      "scope": "Common selection coordinator for add/switch/remove/batch/route, exact immutable installed tile/label/window binding for clear and rolling archive/live; preflight mapping and retained picture/chrome for incompatible desired selection, stale menu fencing, explicit logical acceptance; latest compile/test and physical frame parity pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Common selection coordinator for add/switch/remove/batch/route, exact immutable tile/label/window binding for clear and rolling archive/live; preflight mapping and retained picture/chrome for incompatible desired selection, stale menu fencing and explicit logical acceptance; actual targeted 40 tests and instrumentation compilation pass, physical moving picture pending"
     },
     "A2-10": {
       "coding": "IMPLEMENTED",
@@ -89,8 +89,8 @@
       "scope": "8 actual transports x 2 pipeline diagnostic, balanced blocks/cold and warm app pools, strict actual negotiated resource/entity proof, normalized elapsed CPU, network epoch and OS proxy scope guard; targeted tests passed; physical mobile/Wi-Fi comparison pending; no transport promotion"
     },
     "A2-21": {
-      "coding": "PARTIAL",
-      "scope": "Existing zero-copy adoption retained; bounded fixed slots track actual unique backing ages and pressure-retired age, successful engine-to-arena fallback bytes/count, exact wipes and retired capacity; 167 native tests and clippy pass; Kotlin receipt test and physical role/lock/copy attribution pending before ownership changes"
+      "coding": "IMPLEMENTED",
+      "scope": "Existing zero-copy adoption retained; bounded fixed slots track unique backing/pressure-retired ages, successful fallback bytes/count, exact wipes/retired capacity; 167 Rust tests+clippy, four ABIs/89 JNI exports and Kotlin diagnostic schema tests pass; physical attribution required before further buffer ownership changes"
     },
     "A2-22": {
       "coding": "IMPLEMENTED",
@@ -109,8 +109,8 @@
       "scope": "Shared event-demand motion/metadata clock, paused small seek forces metadata, exact hidden/no-map demand; all six schedule and 13 sampler regression tests passed unskipped in 1840-test integrated host suite; physical device cadence pending"
     },
     "A2-26": {
-      "coding": "PARTIAL",
-      "scope": "Retained rows, no unchanged Input allocation, bounded weather/clock text cache, observer-only changed-row scan; independent balanced HWUI row-offscreen and GLES fine-sprite pairs implemented with actual role-specific activation receipt; latest compilation/test pending; no physical promotion"
+      "coding": "IMPLEMENTED",
+      "scope": "Retained rows, no unchanged Input allocation, bounded weather/clock text cache, observer-only changed-row scan; independent balanced row-offscreen and GLES fine-sprite pair with actual role-specific activation receipt; latest 40 tests and instrumentation compilation pass, no physical promotion"
     },
     "A2-27": {
       "coding": "IMPLEMENTED",
