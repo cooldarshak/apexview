@@ -22,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -138,6 +139,8 @@ internal object PlanRProductionBenchmark {
         val reason=when{
             !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
+            overlay?.observerFeeds!=null && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.settings.descriptorOnlyClearTrial)->
+                "Turn off A2 experimental playback/map/selection options before the same-engine observer comparison"
             overlay!=null && overlaySpeed==null->"Select 1x or 1.5x for the overlay comparison"
             overlay!=null && app.durationMs<overlay.replayRequiredMs(app.playbackSpeed)->"Choose a longer replay for the selected measurement window"
             !app.playing||app.durationMs<120_000L||app.isLive->"Start a recorded replay"
@@ -985,11 +988,15 @@ internal object PlanRProductionBenchmark {
         val configuration=listOf(app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
-            app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment).joinToString("|")
+            app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
+            app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,
+            app.settings.descriptorOnlyClearTrial).joinToString("|")
         fun configurationNow()=listOf(app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
-            app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment).joinToString("|")
+            app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
+            app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,
+            app.settings.descriptorOnlyClearTrial).joinToString("|")
         val requestedClearSurface=app.settings.clearSceneSurfaceExperiment
         val overlay=overlaySuite
         val picker=pickerSuite
@@ -1004,6 +1011,7 @@ internal object PlanRProductionBenchmark {
         val actions=JSONArray()
         val reported=mutableSetOf<String>()
         val report=JSONObject().put("schema",5).put("kind",when{
+            overlay?.observerFeeds!=null->"A2_OBSERVER_AA"
             overlay!=null->"MATCHED_OVERLAY_CPU"
             picker->"ORDINARY_PICKER_TIMING"
             progressive->"REAL_PROGRESSIVE_PLAYBACK_SUITE"
@@ -1017,6 +1025,23 @@ internal object PlanRProductionBenchmark {
             .put("physicalVisualVerdict","UNVERIFIED")
             .put("physicalGateManifest",PlanAPhysicalGateMatrix.report())
             .put("physicalPresentation","NOT_MEASURED").put("startupPercentileQualified",false)
+        val observerApkSha=if(overlay?.observerFeeds!=null)withContext(Dispatchers.IO){
+            if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
+                val digest=java.security.MessageDigest.getInstance("SHA-256")
+                java.io.File(context.applicationInfo.sourceDir).inputStream().use{input->
+                    val buffer=ByteArray(64*1024)
+                    while(true){
+                        coroutineContext.ensureActive()
+                        val count=input.read(buffer)
+                        if(count<0)break
+                        digest.update(buffer,0,count)
+                    }
+                }
+                digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(_:Exception){null}
+        }else null
+        if(overlay?.observerFeeds!=null)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
         val trial=PlanRProduction.select(if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD)
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
         val startingNetwork=if(progressive||deviceWindows||overlay!=null||picker)PlanSProgressiveNetwork.observe(context)else null
@@ -1348,10 +1373,11 @@ internal object PlanRProductionBenchmark {
             await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
             if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,
-                observe={ cell,row->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,overlay.windowMs,!overlay.detailed) },
+                observe={ cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,overlay.windowMs,!detailed) },
                 publish={ index,row->withContext(NonCancellable+Dispatchers.IO){
                     save(context,run,JSONObject().put("kind","OVERLAY_CPU_WINDOW").put("sourceSha",BuildConfig.SOURCE_SHA)
-                        .put("run",run).put("device",Build.FINGERPRINT).put("orderSeed",run).put("window",row),"-overlay-${index+1}")
+                        .put("run",run).put("device",Build.FINGERPRINT).put("orderSeed",run)
+                        .put("apkSha256",observerApkSha?:JSONObject.NULL).put("window",row),"-overlay-${index+1}")
                 }})
             else if(picker)PlanVPickerComparison.run(app,::guard,channels,anchor,actions,::seek){ selected,name,input->
                 pickerAction=input
@@ -1400,10 +1426,17 @@ internal object PlanRProductionBenchmark {
                 overlayEntries.filter { it.id !in reported }.forEach { missing ->
                     rows.put(JSONObject().put("cell",missing.id).put("block",missing.block).put("feeds",missing.cell.count).put("result","NOT_RUN"))
                 }
-                report.put("orderSeed",run).put("detailedObserver",overlay.detailed)
+                report.put("orderSeed",run).put("detailedObserver",if(overlay.observerFeeds==null)overlay.detailed else JSONObject.NULL)
                     .put("windowCounts",PlanVOverlayComparison.windowCounts(rows))
-                    .put("cpuEffects",if(overlay.enduranceFeeds==null)PlanVOverlayComparison.effects(rows) else JSONObject.NULL)
+                    .put("cpuEffects",if(overlay.enduranceFeeds==null&&overlay.observerFeeds==null)PlanVOverlayComparison.effects(rows) else JSONObject.NULL)
                     .put("physicalAcceptance","UNVERIFIED")
+                if(overlay.observerFeeds!=null){
+                    val endingNetwork=PlanSProgressiveNetwork.observe(context)
+                    val stable=startingNetwork?.validated==true&&startingNetwork==endingNetwork
+                    report.put("networkAtEnd",endingNetwork.json()).put("networkRouteStable",stable)
+                        .put("observerEffects",PlanVOverlayComparison.observerEffects(rows,overlayEntries,stable,
+                            observerApkSha!=null&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))))
+                }
             }
             report.put("result",result).put("restoredOriginalSelectionAndVisualMode",restored)
                 .put("networkCumulative",trial.snapshot())

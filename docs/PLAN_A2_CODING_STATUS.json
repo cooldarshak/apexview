@@ -14,7 +14,7 @@
     },
     "A2-02": {
       "coding": "PARTIAL",
-      "scope": "pure balanced fail-closed A/A/AB model, normalized elapsed CPU rates and actual Plan V transport steady-window collector integration; general A/A collector, bounded export and full physical scope still pending"
+      "scope": "balanced pure fail-closed A/A/AB model, actual PlanV transport normalized CPU and six-window same-APK observer A/A collector with exact source/APK, route/device/network/thermal/overlay/quality/observer fences; internal observer cost only, independent physical picture witness and final A/A variance/full AB collector integration pending"
     },
     "A2-03": {
       "coding": "PARTIAL",

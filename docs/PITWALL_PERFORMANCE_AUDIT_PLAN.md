@@ -7336,3 +7336,22 @@ All 100 production wiring and native packaging tests passed. Native HTTP
 JNI exports are now included in packaged symbol inventory. Ordinary
 OkHttp/Cronet role admission unification and device network performance
 remain open; no new default transport policy.
+
+### A2-02 next checkpoint — actual observer A/A replay collector
+
+Connected the balanced six-window lean/detailed observer campaign to the
+existing real replay runner in Settings → Diagnostics. Operator selects
+1/4/8 feeds; same anchor and current map/tower/layout/speed, three
+counterbalanced 120-second pairs. Ordinary selected feed and quality,
+actual output/rendition, display, thermal and stable sampled network
+scope remain guarded. Include exact installed universal APK SHA-256
+(streamed before measurement), source identity and per-window raw export;
+unknown identity or incomplete/unmatched pair produces no aggregate.
+Prohibit the separately experimental A2 map/descriptor/selection paths
+during this same-engine observer test; otherwise the detailed observer
+could intentionally fall back to Kotlin and change the measured engine.
+Fence exact custom renderer vector and A2 options across ordinary
+render/transport experiments too. Exports internal-only max absolute CPU
+percentage-point cost, not a physical noise band; all pairs retained.
+100 production wiring tests passed; actual new collector unit/Android
+physical execution still pending.

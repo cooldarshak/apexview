@@ -5,18 +5,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
-internal data class PlanVOverlayConfig(val enduranceFeeds: Int? = null, val detailed: Boolean = false) {
-    init { require(enduranceFeeds==null || enduranceFeeds in PlanRScenarioSchedule.counts) }
+internal data class PlanVOverlayConfig(val enduranceFeeds:Int?=null,val detailed:Boolean=false,
+                                       val observerFeeds:Int?=null) {
+    init {
+        require(enduranceFeeds==null||enduranceFeeds in PlanRScenarioSchedule.counts)
+        require(observerFeeds==null||observerFeeds in PlanRScenarioSchedule.counts)
+        require(enduranceFeeds==null||observerFeeds==null)
+    }
     val windowMs = if(enduranceFeeds==null)120_000L else 600_000L
     val warmupMs = 10_000L
     fun replayRequiredMs(speed:Float) = ((windowMs+warmupMs+10_000L)*speed).toLong()
 }
 
 internal object PlanVOverlayComparison {
-    data class Entry(val block:Int,val cell:PlanRScenarioSchedule.Cell){
-        val id get()="B${block+1}_${cell.id}"
+    data class Entry(val block:Int,val cell:PlanRScenarioSchedule.Cell,val observer:Boolean?=null){
+        val id get()="B${block+1}_${cell.id}"+when(observer){true->"_AA_DETAIL";false->"_AA_LEAN";null->""}
     }
     fun schedule(config:PlanVOverlayConfig, current:PlanRScenarioSchedule.Overlay, seed:Long):List<Entry>{
+        config.observerFeeds?.let{count->
+            val cell=PlanRScenarioSchedule.Cell(count,current)
+            return PlanA2Qualification.schedule(seed,3).map{Entry(it.pair,cell,it.arm==PlanA2Qualification.Arm.COMPARISON)}
+        }
         config.enduranceFeeds?.let{return listOf(Entry(0,PlanRScenarioSchedule.Cell(it,current)))}
         val rng=Random(seed)
         val counts=PlanRScenarioSchedule.counts.toMutableList().also { java.util.Collections.shuffle(it,rng) }
@@ -34,24 +43,25 @@ internal object PlanVOverlayComparison {
                     original:Triple<LayoutMode,MapMode,Boolean>,anchor:Long,rows:JSONArray,reported:MutableSet<String>,
                     guard:()->Unit,select:suspend(List<Channel>,String)->Unit,
                     visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,seek:suspend(Long,String)->Unit,
-                    observe:suspend(PlanRScenarioSchedule.Cell,JSONObject)->String,
+                    observe:suspend(PlanRScenarioSchedule.Cell,JSONObject,Boolean)->String,
                     publish:suspend(Int,JSONObject)->Unit) {
         val speed=app.playbackSpeed
         val target=anchor+(speed*config.warmupMs).toLong()
         for ((index,entry) in entries.withIndex()) {
             val cell=entry.cell
+            val detailed=entry.observer?:config.detailed
             val row=JSONObject().put("cell",entry.id).put("feeds",cell.count).put("block",entry.block)
                 .put("map",cell.overlay.map).put("tower",cell.overlay.tower).put("warmupReplayAnchorMs",anchor)
-                .put("targetMeasurementStartMs",target).put("playbackSpeed",speed).put("detailedObserver",config.detailed)
+                .put("targetMeasurementStartMs",target).put("playbackSpeed",speed).put("detailedObserver",detailed)
             var result="INCOMPLETE"
             try {
                 guard()
                 if(channels.size<cell.count || app.feedSelectionLimit<cell.count){result="INAPPLICABLE_CHANNELS";continue}
                 select(channels.take(cell.count),"SELECT_${entry.id}")
-                val map=if(!cell.overlay.map)MapMode.OFF else if(config.enduranceFeeds==null)MapMode.TRACK else original.second
+                val map=if(!cell.overlay.map)MapMode.OFF else if(config.enduranceFeeds==null&&config.observerFeeds==null)MapMode.TRACK else original.second
                 visuals(Triple(original.first,map,cell.overlay.tower),"OVERLAYS_${entry.id}")
                 seek(anchor,"SEEK_${entry.id}")
-                result=observe(cell,row)
+                result=observe(cell,row,detailed)
                 if(config.enduranceFeeds==1) {
                     val tile=app.tiles.singleOrNull()
                     if(tile!=null) row.put("requestedQuality",app.settings.videoQualityForFeed(tile.feed.sourceStream.profileLabel).name)
@@ -139,6 +149,48 @@ internal object PlanVOverlayComparison {
         return JSONObject().put("rows",all.size).put("observedWindows",observed)
             .put("qualifiedInternalWindows",qualified).put("unqualifiedOrNotRun",all.size-qualified)
             .put("physicalPresentation", "UNKNOWN")
+    }
+
+    /** Same-APK A/A observer screen. Internal telemetry never supplies the
+     * independent picture/physical noise threshold; expose all three pairs. */
+    fun observerEffects(rows:JSONArray,entries:List<Entry>,networkStable:Boolean,identityVerified:Boolean):JSONObject {
+        require(entries.size==6&&entries.map{it.id}.distinct().size==6&&entries.all{it.observer!=null}&&
+            entries.map{it.cell}.distinct().size==1)
+        val all=(0 until rows.length()).map{rows.getJSONObject(it)}
+        val results=JSONArray()
+        val deltas=mutableListOf<Double>()
+        val order=all.map{it.optString("cell")}==entries.map{it.id}
+        for(pair in 0..2){
+            val expected=entries.filter{it.block==pair}
+            val a=all.singleOrNull{it.optString("cell")==expected.singleOrNull{e->e.observer==false}?.id}
+            val b=all.singleOrNull{it.optString("cell")==expected.singleOrNull{e->e.observer==true}?.id}
+            val scope=listOf("feeds","map","tower","routeEvidence","displayEvidence","thermal",
+                "playbackSpeed","targetMeasurementStartMs","requestedWindowMs")
+            val reason=when{
+                a==null||b==null->"MISSING_OR_DUPLICATE"
+                !order->"OUT_OF_ORDER_OR_INCOMPLETE"
+                !identityVerified->"APK_OR_SOURCE_UNKNOWN"
+                !networkStable->"NETWORK_CHANGED_OR_UNKNOWN"
+                a.optString("qualification")!="QUALIFIED_INTERNAL"||b.optString("qualification")!="QUALIFIED_INTERNAL"->"UNQUALIFIED_WINDOW"
+                !a.has("detailedObserver")||a.optBoolean("detailedObserver")||
+                    !b.has("detailedObserver")||!b.optBoolean("detailedObserver")->"OBSERVER_MISMATCH"
+                scope.any{!a.has(it)||a.isNull(it)||!b.has(it)||b.isNull(it)||a.optString(it)!=b.optString(it)} ||
+                    a.optInt("feeds")!=entries.first().cell.count ||
+                    a.optBoolean("map")!=entries.first().cell.overlay.map ||
+                    a.optBoolean("tower")!=entries.first().cell.overlay.tower->"SCOPE_MISMATCH"
+                !a.optDouble("cpuPercentOneCore",Double.NaN).isFinite()||!b.optDouble("cpuPercentOneCore",Double.NaN).isFinite()->"CPU_UNKNOWN"
+                else->null
+            }
+            val item=JSONObject().put("pair",pair).put("status",reason?:"MATCHED_INTERNAL_ONLY")
+            if(reason==null){
+                val delta=b!!.getDouble("cpuPercentOneCore")-a!!.getDouble("cpuPercentOneCore")
+                deltas+=delta;item.put("cpuPercentagePointDelta",delta)
+            }
+            results.put(item)
+        }
+        return JSONObject().put("pairs",results).put("internalObserverMaxAbsCpuPercentagePoints",
+            if(deltas.size==3)deltas.maxOf{abs(it)}else JSONObject.NULL)
+            .put("sampleScope","INTERNAL_OBSERVER_COST_NOT_PHYSICAL_NOISE_BAND").put("physicalPictureWitness","UNKNOWN")
     }
 
     fun effects(rows:JSONArray): JSONArray {

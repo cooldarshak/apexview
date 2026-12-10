@@ -20,6 +20,26 @@ class PlanVOverlayComparisonTest {
         assertEquals(schedule,PlanVOverlayComparison.schedule(PlanVOverlayConfig(),original,912))
         assertEquals(48,schedule.map{it.id}.distinct().size)
     }
+    @Test fun observerAaUsesExactSameWorkloadAndRejectsUnmatchedPairs(){
+        val config=PlanVOverlayConfig(observerFeeds=4)
+        val entries=PlanVOverlayComparison.schedule(config,original,21)
+        assertEquals(6,entries.size)
+        assertEquals(6,entries.map{it.id}.distinct().size)
+        assertTrue(entries.all{it.cell.count==4&&it.cell.overlay==original})
+        val rows=JSONArray()
+        for(entry in entries)rows.put(JSONObject().put("cell",entry.id).put("qualification","QUALIFIED_INTERNAL")
+            .put("feeds",4).put("map",true).put("tower",true).put("routeEvidence","same")
+            .put("displayEvidence","same60").put("thermal",1).put("playbackSpeed",1.0)
+            .put("targetMeasurementStartMs",20_000).put("requestedWindowMs",120_000)
+            .put("detailedObserver",entry.observer).put("cpuPercentOneCore",if(entry.observer==true)122.0 else 120.0))
+        fun result(stable:Boolean=true,identity:Boolean=true)=PlanVOverlayComparison.observerEffects(rows,entries,stable,identity)
+        assertEquals(2.0,result().getDouble("internalObserverMaxAbsCpuPercentagePoints"),0.0)
+        assertEquals("UNKNOWN",result().getString("physicalPictureWitness"))
+        assertTrue(result(false).isNull("internalObserverMaxAbsCpuPercentagePoints"))
+        assertTrue(result(identity=false).isNull("internalObserverMaxAbsCpuPercentagePoints"))
+        rows.getJSONObject(0).put("thermal",2)
+        assertTrue(result().isNull("internalObserverMaxAbsCpuPercentagePoints"))
+    }
     @Test fun enduranceUsesOnlyRequestedConfiguration(){
         val config=PlanVOverlayConfig(8)
         val cell=PlanVOverlayComparison.schedule(config,original,12).single().cell

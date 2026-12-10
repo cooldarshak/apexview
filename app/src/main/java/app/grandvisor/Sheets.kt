@@ -468,6 +468,11 @@ private fun PlanVOverlayControls(app:AppState) {
     SettingsHint("Start with one audible replay feed at 1x or 1.5x. Runs four counterbalanced 120-second windows per overlay setting at 1, 4 and 8 feeds, with 10 seconds of warmup before each. Each completed window is saved locally.")
     SettingsDropdown("Endurance feed count",listOf(1,4,8),endurance,{it.toString()},{endurance=it})
     SettingRow("Run 10-minute overlay endurance",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(endurance,detailed))})
+    var observerFeeds by remember { mutableStateOf(4) }
+    SettingsDropdown("A2 observer feed count",listOf(1,4,8),observerFeeds,{it.toString()},{observerFeeds=it})
+    SettingRow("Compare diagnostic overhead (A2 A/A)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(observerFeeds=observerFeeds))})
+    SettingsHint("Six matched 120-second replay windows with lean/detailed sampling in balanced order. Keep the same layout, map/tower, quality and network. Reports internal observer cost, not physical display qualification.")
+
 }
 
 @Composable
