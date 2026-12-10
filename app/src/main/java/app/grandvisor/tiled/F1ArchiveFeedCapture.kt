@@ -52,8 +52,15 @@ internal class F1ArchiveFeedCapture(
         // A context-backed production capture stays strict even when a
         // new caller omits the optional startup/cold-probe context.
         val productionContext = startupContext ?: nativeContext
-        return try { worker.prepareVod(feeds, positionMs, clockLabel, preferredHeight, commentary, minimumHeight, preferredHeights, coldNativeProbe, primaryProgramme, compactTrialBaseline, startupClock, productionContext) }
-        finally { finiteOffers = worker.offeredSourceDimensions; worker.reset() }
+        return prepareWithCaptureRetirement(
+            prepare = { worker.prepareVod(feeds, positionMs, clockLabel, preferredHeight, commentary, minimumHeight,
+                preferredHeights, coldNativeProbe, primaryProgramme, compactTrialBaseline, startupClock, productionContext) },
+            retire = {
+                val retirement=ArchiveRetirementSteps()
+                retirement.run { finiteOffers = worker.offeredSourceDimensions }
+                retirement.run { worker.reset() }
+                retirement.finish()
+            })
     }
 
     suspend fun captureNext(group: String, feeds: List<F1DashFeedCapture.Feed>): F1DashFeedCapture.Snapshot {
@@ -119,5 +126,36 @@ internal class F1ArchiveFeedCapture(
         if (usingHls) hls.outputWindow(group, shareNative)
         else ProtectedHevcLiveComposition.outputWindow(group, shareNative)
     fun widevinePssh(): ByteArray? = if (usingHls) hls.widevinePssh() else dash.widevinePssh()
-    override fun reset() { dash.reset(); hls.reset(); usingHls = false; finiteOffers = emptyMap() }
+    override fun reset() {
+        usingHls = false
+        finiteOffers = emptyMap()
+        val retirement=ArchiveRetirementSteps()
+        retirement.run { dash.reset() }
+        retirement.run { hls.reset() }
+        retirement.finish()
+    }
+}
+
+/** A capture worker is retired before handing its independently owned result
+ * to the caller. A throwing retirement must not discard that result, nor
+ * replace the primary preparation failure. */
+internal suspend fun <T:AutoCloseable> prepareWithCaptureRetirement(
+    prepare:suspend ()->T, retire:()->Unit
+):T {
+    val result:T
+    try { result=prepare() }
+    catch(failure:Throwable){
+        val retirement=ArchiveRetirementSteps(failure)
+        retirement.run(retire)
+        retirement.finish()
+        throw failure
+    }
+    try { retire() }
+    catch(failure:Throwable){
+        val retirement=ArchiveRetirementSteps(failure)
+        retirement.run { result.close() }
+        retirement.finish()
+        throw failure
+    }
+    return result
 }
