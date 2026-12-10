@@ -67,6 +67,8 @@ REQUIRED_CLASSES = {
     "app.grandvisor.OvertakeEngineTest",
     "app.grandvisor.PerFeedQualityPolicyTest",
     "app.grandvisor.PlanA2QualificationTest",
+    "app.grandvisor.PlanA2ActivationEvidenceTest",
+    "app.grandvisor.PlanA2AutomaticScheduleTest",
     "app.grandvisor.PlanA2SessionCoreParityTest",
     "app.grandvisor.PlanAActionTraceTest",
     "app.grandvisor.PlanAPhysicalGateMatrixTest",
