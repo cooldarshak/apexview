@@ -26,7 +26,7 @@ def startup_fields(text):
         match=re.search(r"^"+key+r":\s+(\d+)\s*$",text,re.M)
         return int(match.group(1)) if match else None
     result={k:field(k) for k in ("TotalTime","WaitTime","ThisTime")}
-    if result["TotalTime"] is None:
+    if result["TotalTime"] is None or result["TotalTime"] <= 0:
         raise ValueError("actual activity launch time missing")
     return result
 
@@ -35,13 +35,51 @@ def meminfo_fields(text,pid,package):
         raise ValueError("memory report owner mismatch")
     pss=re.search(r"TOTAL PSS:\s*(\d+)",text)
     rss=re.search(r"TOTAL RSS:\s*(\d+)",text)
-    if not pss:raise ValueError("PSS unavailable")
+    if not pss or int(pss.group(1))<=0:raise ValueError("PSS unavailable")
     return {"pssKiB":int(pss.group(1)),"rssKiB":int(rss.group(1)) if rss else None}
+
+def paired_resource_screen(rows, seed):
+    """Descriptive paired screen only; no UI, CPU or video qualification.
+    Never cherry-pick completed attempts from a partial/failed pair."""
+    expected=schedule(seed,3)
+    if [(r.get("pair"),r.get("arm")) for r in rows]!=expected or any(
+            r.get("result")!="OBSERVED_STARTUP_PSS_ONLY" or
+            r.get("cleanup")!="PROCESS_EXIT_CONFIRMED" for r in rows):
+        return {"verdict":"INCOMPLETE","pairs":[]}
+    pairs=[]
+    for i in range(3):
+        by_arm={r["arm"]:r for r in rows if r["pair"]==i}
+        a,b=by_arm["CONTROL"],by_arm["CANDIDATE"]
+        # Exact observed whole-process PSS and launch time, in original units.
+        metrics={}
+        for name,get in (("startupMs",lambda r:r["startup"]["TotalTime"]),
+                         ("pssKiB",lambda r:r["medianPssKiB"])):
+            x,y=get(a),get(b)
+            if not isinstance(x,(int,float)) or not isinstance(y,(int,float)) or x<=0 or y<=0:
+                return {"verdict":"INCOMPLETE","pairs":[]}
+            metrics[name]={"control":x,"candidate":y,"improvementPercent":100*(x-y)/x}
+        pairs.append(metrics)
+    median={k:statistics.median(pair[k]["improvementPercent"] for pair in pairs)
+            for k in ("startupMs","pssKiB")}
+    return {"verdict":"PROMISING_RESOURCE_SCREEN_ONLY" if max(median.values())>=20 else "NO_20_PERCENT_RESOURCE_SCREEN_GAIN",
+            "pairs":pairs,"medianImprovementPercent":median,
+            "scope":"THREE_BALANCED_PAIRS_NOT_PHYSICAL_UI_OR_VIDEO_ACCEPTANCE"}
 
 def collect(adb,serial,receipt,seed):
     def run(*args,binary=False):
         return subprocess.check_output([adb,"-s",serial,*args],timeout=40,text=not binary)
     def shell(*args):return run("shell",*args)
+    def pid_of(package):
+        try:return shell("pidof",package).strip()
+        except subprocess.CalledProcessError as error:
+            if error.returncode==1 and not (error.output or "").strip():return ""
+            raise
+    def stop_confirmed(package):
+        shell("am","force-stop",package)
+        for _ in range(20):
+            if not pid_of(package):return
+            time.sleep(.1)
+        raise ValueError("process retirement unconfirmed")
     identity={arm:receipt["apk"][name] for arm,name in (("CONTROL","compose"),("CANDIDATE","slint"))}
     for arm,(package,_) in PACKAGES.items():
         lines=shell("pm","path",package).strip().splitlines()
@@ -67,14 +105,14 @@ def collect(adb,serial,receipt,seed):
         rows.append(row)
         try:
             if environment()!=base:raise ValueError("display/device scope changed")
-            for own,_ in PACKAGES.values():shell("am","force-stop",own)
+            for own,_ in PACKAGES.values():stop_confirmed(own)
             row["startup"]=startup_fields(shell("am","start","-W","-n",package+"/"+activity))
-            pid=shell("pidof",package).strip()
+            pid=pid_of(package)
             if not re.fullmatch(r"\d+",pid):raise ValueError("single exact process unavailable")
             row["pid"]=int(pid);time.sleep(2)
             samples=[]
             for _ in range(3):
-                if shell("pidof",package).strip()!=pid:raise ValueError("process changed")
+                if pid_of(package)!=pid:raise ValueError("process changed")
                 activities=shell("dumpsys","activity","activities")
                 if not any(package+"/" in line and ("ResumedActivity" in line or "topResumedActivity" in line) for line in activities.splitlines()):
                     raise ValueError("synthetic app not foreground")
@@ -87,12 +125,13 @@ def collect(adb,serial,receipt,seed):
             row["result"]="FAILED_OR_UNAVAILABLE";row["reason"]=type(error).__name__
         finally:
             try:
-                shell("am","force-stop",package)
-                row["cleanup"]="REQUESTED_NOT_PROCESS_EXIT_PROOF"
-            except subprocess.SubprocessError:
+                stop_confirmed(package)
+                row["cleanup"]="PROCESS_EXIT_CONFIRMED"
+            except (ValueError,subprocess.SubprocessError):
                 row["cleanup"]="UNVERIFIED"
     return {"schema":1,"seed":seed,"scope":"SYNTHETIC_DEBUG_STARTUP_PSS_ONLY","device":base,
-            "rows":rows,"physicalUiParity":"UNKNOWN","hardwareVideoSurface":"NOT_TESTED","promotion":"NOT_AUTHORIZED"}
+            "rows":rows,"resourceScreen":paired_resource_screen(rows,seed),
+            "physicalUiParity":"UNKNOWN","hardwareVideoSurface":"NOT_TESTED","promotion":"NOT_AUTHORIZED"}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
