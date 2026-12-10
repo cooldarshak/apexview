@@ -2517,11 +2517,85 @@ class AppState(
         android.util.Log.i("GrandVisorSingleDecoder",choice.diagnostic(path))
     }
 
+    private var deferredModeRestoreToken:Long?=null
+    private var deferredModeForTileTest=false
+    private var deferredModePersistsPreference=false
+
+    private fun needsDeferredModeRestore()=nativeArchiveTiles.isNotEmpty() &&
+        tiles.any { deferredSourceScopes.containsKey(it.feed) }
+
+    private fun cancelDeferredModeRestore() {
+        val token=deferredModeRestoreToken ?: return
+        deferredModeRestoreToken=null;deferredModeForTileTest=false
+        if(selectionTransitions.isPending(token)){
+            selectionTransitions.cancel(token)
+            playbackWork.cancelOffer()
+        }
+    }
+
+    /** Keep the installed composition and preference until the exact ordinary
+     * candidates are ready. A newer selection/mode/route owns cancellation. */
+    private fun startDeferredMultipleMode(persistPreference:Boolean,forTileTest:Boolean=false) {
+        if(tiles.size>MAX_FEEDS){
+            message="Remove feeds until four remain before switching to Multiple decoders."
+            return
+        }
+        if(deferredModeRestoreToken?.let(selectionTransitions::isPending)==true &&
+            deferredModeForTileTest==forTileTest && deferredModePersistsPreference==persistPreference)return
+        cancelDeferredModeRestore()
+        val token=selectionTransitions.begin(clearSceneBinding,BatchSelectionIntent(emptyList(),emptyList()))
+        deferredModeRestoreToken=token;deferredModeForTileTest=forTileTest
+        deferredModePersistsPreference=persistPreference
+        val selected=tiles.toSet()
+        val preference=settings.decoderMode
+        fun owns()=deferredModeRestoreToken==token && selectionTransitions.isPending(token) &&
+            settings.decoderMode==preference && tiles.toSet()==selected
+        val job=playbackWork.launchOffer(scope) {
+            try {
+                restoreCompositionForSelection(false,selected,::owns)
+                if(!owns())return@launchOffer
+                selectionTransitions.accept(token)
+                deferredModeRestoreToken=null;deferredModeForTileTest=false
+                if(persistPreference)settings.updateDecoderMode(DecoderMode.MULTIPLE)
+                finishMultipleDecoderMode()
+                if(forTileTest)chooseLayout(LayoutMode.TILE_TEST)
+            } catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(error:Exception){
+                if(owns()) message="Could not restore Multiple decoders; retry."
+                android.util.Log.w("PitwallPlayback","DEFERRED_MODE_RESTORE_FAILED type=${error.javaClass.simpleName}")
+            } finally {
+                if(deferredModeRestoreToken==token){deferredModeRestoreToken=null;deferredModeForTileTest=false}
+                selectionTransitions.cancel(token)
+            }
+        }
+        job.invokeOnCompletion {
+            selectionTransitions.cancel(token)
+            main.post {
+                if(deferredModeRestoreToken==token){deferredModeRestoreToken=null;deferredModeForTileTest=false}
+            }
+        }
+    }
+
+    private fun finishMultipleDecoderMode() {
+        singleDecoderFallbackTileId=null
+        singleDecoderFailure=null
+        playbackWork.cancelRetry()
+        decoderMode=DecoderMode.MULTIPLE
+        tiles.forEach { it.feed.clearProtectedCompositionVideoRole();it.feed.playerOrNull?.playWhenReady=playing }
+        applyVideoBudget()
+        layoutRequest++
+    }
+
     fun setDecoderPreference(mode: DecoderMode) {
         if (mode == DecoderMode.MULTIPLE && tiles.size > MAX_FEEDS) {
             message = "Remove feeds until four remain before switching to Multiple decoders."
             return
         }
+        if(mode==DecoderMode.MULTIPLE && needsDeferredModeRestore()){
+            startDeferredMultipleMode(persistPreference=true)
+            return
+        }
+        cancelDeferredModeRestore()
         settings.updateDecoderMode(mode)
         if (mode == DecoderMode.MULTIPLE) {
             playbackWork.cancelRetry()
@@ -2544,6 +2618,11 @@ class AppState(
     }
 
     fun chooseDecoderMode(mode: DecoderMode, force:Boolean=false) {
+        if(mode==DecoderMode.MULTIPLE && needsDeferredModeRestore()){
+            startDeferredMultipleMode(persistPreference=false)
+            return
+        }
+        cancelDeferredModeRestore()
         val exact=when(mode) {
             DecoderMode.MULTIPLE->protectedCompositionHost==null&&playbackWork.captureJob==null&&!archiveCompositionStarting
             DecoderMode.SINGLE->tiles.size<=1 ||
@@ -2553,12 +2632,8 @@ class AppState(
         if(PlaybackControlEffectPolicy.decoder(mode==decoderMode,exact,force,singleDecoderFailure!=null)==
             PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
         if (mode == DecoderMode.MULTIPLE) {
-            singleDecoderFallbackTileId = null
             stopProtectedCompositionPresentation()
-            decoderMode = mode
-            tiles.forEach { it.feed.clearProtectedCompositionVideoRole(); it.feed.playerOrNull?.playWhenReady = playing }
-            applyVideoBudget()
-            layoutRequest++
+            finishMultipleDecoderMode()
             return
         }
         val leader = leaderTile() ?: run { decoderMode = mode; return }
@@ -2683,6 +2758,8 @@ class AppState(
     }
 
     fun close() {
+        cancelDeferredModeRestore()
+        updateRustMapPose(false)
         updateRustSelectionShadow(false)
         invalidateCatalogue()
         flushWatchPreferences(retire=true)
@@ -8194,6 +8271,11 @@ class AppState(
 
     /** Lays the feeds out afresh in [mode]. */
     fun chooseLayout(mode: LayoutMode) {
+        if(deferredModeForTileTest && mode!=LayoutMode.TILE_TEST)cancelDeferredModeRestore()
+        if(mode==LayoutMode.TILE_TEST && needsDeferredModeRestore()){
+            startDeferredMultipleMode(persistPreference=false,forTileTest=true)
+            return
+        }
         if (mode == layoutMode && activeNamedLayoutId == null && !handPlaced && !arranging &&
             mode != LayoutMode.TILE_TEST && mode != LayoutMode.SINGLE_DECODER_TEST) {
             showChrome()
