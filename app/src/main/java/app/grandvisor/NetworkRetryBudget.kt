@@ -16,19 +16,53 @@ import androidx.media3.datasource.HttpDataSource
  * fallback and all local source semantics with the existing Media3 policies. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object NetworkRetryBudget {
-    fun isTransient(error: Throwable): Boolean {
-        val chain = generateSequence(error) { it.cause }.take(16).toList()
-        // Never turn an explicit HTTP response, malformed content, missing local
-        // resource or interrupted operation into a transport retry just because
-        // an incidental inner exception is a timeout.
-        if (chain.any { it is HttpDataSource.InvalidResponseCodeException ||
-                it is ParserException || it is FileNotFoundException ||
-                it is InterruptedException || it is java.util.concurrent.CancellationException ||
-                (it is InterruptedIOException && it !is SocketTimeoutException) })
-            return false
-        return chain.any {
-            it is UnknownHostException || it is ConnectException || it is SocketTimeoutException
+    /** These categories report the actual observed boundary, not a guessed
+     * socket request count. Retry eligibility is kept separate for A2-03. */
+    enum class Failure {
+        ORIGIN_ADMISSION_DEADLINE, ORIGIN_ADMISSION_CAPACITY, ORIGIN_SPECULATIVE_DEFERRED,
+        NATIVE_ADMISSION, ADMISSION_CANCELLED, CANCELLED, HTTP_RESPONSE,
+        PARSER, LOCAL_RESOURCE, DNS, CONNECT, SOCKET_TIMEOUT, OTHER
+    }
+
+    fun classify(error:Throwable):Failure {
+        val chain=generateSequence(error){it.cause}.take(16).toList()
+        if(chain.any{it is HttpDataSource.InvalidResponseCodeException})return Failure.HTTP_RESPONSE
+        if(chain.any{it is ParserException})return Failure.PARSER
+        if(chain.any{it is FileNotFoundException})return Failure.LOCAL_RESOURCE
+        if(chain.any{it is OriginAdmissionCancelledException})return Failure.ADMISSION_CANCELLED
+        if(chain.any{it is OriginSpeculativeOverloadException})return Failure.ORIGIN_SPECULATIVE_DEFERRED
+        if(chain.any{it is InterruptedException || it is java.util.concurrent.CancellationException ||
+                (it is InterruptedIOException && it !is SocketTimeoutException)})return Failure.CANCELLED
+        chain.filterIsInstance<OriginAdmissionException>().firstOrNull()?.let {
+            return when(it.reason){
+                OriginAdmissionReason.DEADLINE->Failure.ORIGIN_ADMISSION_DEADLINE
+                OriginAdmissionReason.SPECULATIVE_RECOVERY->Failure.ORIGIN_SPECULATIVE_DEFERRED
+                else->Failure.ORIGIN_ADMISSION_CAPACITY
+            }
         }
+        if(chain.any{it is NativeMediaAdmissionException})return Failure.NATIVE_ADMISSION
+        return when {
+            chain.any{it is UnknownHostException}->Failure.DNS
+            chain.any{it is ConnectException}->Failure.CONNECT
+            chain.any{it is SocketTimeoutException}->Failure.SOCKET_TIMEOUT
+            else->Failure.OTHER
+        }
+    }
+
+    fun isTransportFailure(error:Throwable):Boolean = isTransportFailure(classify(error))
+    fun isTransportFailure(failure:Failure):Boolean = when(failure){
+        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT->true
+        else->false
+    }
+
+    fun isTransient(error: Throwable): Boolean = when(classify(error)){
+        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT,
+        Failure.ORIGIN_ADMISSION_DEADLINE,Failure.ORIGIN_ADMISSION_CAPACITY->true
+        // Legacy speculative recovery ConnectException was retryable; explicit
+        // CDN overload was an InterruptedIOException. Preserve both contracts.
+        Failure.ORIGIN_SPECULATIVE_DEFERRED->generateSequence(error){it.cause}.take(16)
+            .any{it is OriginAdmissionException}
+        else->false
     }
 
     fun delayFor(error: Throwable, count: Int): Long? {

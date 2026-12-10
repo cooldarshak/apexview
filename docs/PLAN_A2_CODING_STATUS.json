@@ -15,6 +15,10 @@
     "A2-02": {
       "coding": "PARTIAL",
       "scope": "pure balanced schedule and fail-closed A/A/AB evidence model implemented, actual Plan R/V collector and bounded export pending; no physical measurements"
+    },
+    "A2-03": {
+      "coding": "PARTIAL",
+      "scope": "typed origin/native admission and distinct network/error classification, request-stage trace with pre-wire proof implemented; provider wire/connection event correlation and physical mobile validation pending"
     }
   },
   "unlistedItems": "NOT_STARTED",

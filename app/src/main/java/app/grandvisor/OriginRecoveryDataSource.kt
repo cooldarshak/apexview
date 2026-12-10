@@ -7,6 +7,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 /** Only media GET/HEAD requests use this gate; license/authentication calls
  * continue using their original independent HttpDataSource. */
@@ -48,6 +49,22 @@ internal class OriginRecoveryDataSource(
     private var terminal:OriginRecoveryGate.Outcome?=null
     private var upstreamClosed=true
     private var probeStartedMs = 0L
+    private var requestId=0L
+    private var requestedAt=0L
+    private var admittedAt=-1L
+    private var upstreamAt=-1L
+    private var headersAt=-1L
+    private var firstBodyAt=-1L
+    private var closeStartedAt=-1L
+    private var failure:NetworkRetryBudget.Failure?=null
+    private var trace=false
+    private fun now()=android.os.SystemClock.elapsedRealtime()
+    private fun elapsed(at:Long)=if(at<0L)-1L else (at-requestedAt).coerceAtLeast(0L)
+    private fun emit(event:String){
+        if(!trace)return
+        android.util.Log.i("PitwallPlayback","A2_MEDIA_REQUEST id=$requestId role=${if(speculative)"SPECULATIVE" else "MANDATORY"} event=$event failure=${failure?.name ?: "NONE"} wire=${if(upstreamAt<0L||failure==NetworkRetryBudget.Failure.NATIVE_ADMISSION)"NOT_OPENED" else "PROVIDER_EVIDENCE_REQUIRED"} admissionMs=${elapsed(admittedAt)} upstreamInvokedMs=${elapsed(upstreamAt)} openReturnedMs=${elapsed(headersAt)} firstBodyMs=${elapsed(firstBodyAt)} closeMs=${if(closeStartedAt<0L)-1L else (now()-closeStartedAt).coerceAtLeast(0L)} elapsedMs=${elapsed(now())}")
+    }
+    private companion object { val requestIds=AtomicLong() }
 
     private fun origin(spec: DataSpec): String? {
         if (spec.httpMethod != DataSpec.HTTP_METHOD_GET && spec.httpMethod != DataSpec.HTTP_METHOD_HEAD) return null
@@ -80,8 +97,10 @@ internal class OriginRecoveryDataSource(
                 }.getOrNull() } ?: 1000L
             gate.overloaded(owned,delay,observation())
         }
+        val classified=NetworkRetryBudget.classify(error)
+        failure=classified
         val outcome = when {
-            NetworkRetryBudget.isTransient(error) -> OriginRecoveryGate.Outcome.TRANSIENT_FAILURE
+            NetworkRetryBudget.isTransportFailure(classified) -> OriginRecoveryGate.Outcome.TRANSIENT_FAILURE
             // An explicit HTTP response proves reachability but retains its
             // original error and existing Media3 auth/fallback semantics.
             causes.any { it is HttpDataSource.InvalidResponseCodeException } -> OriginRecoveryGate.Outcome.REACHABLE
@@ -96,14 +115,34 @@ internal class OriginRecoveryDataSource(
     override fun open(dataSpec: DataSpec): Long {
         check(permit == null && upstreamClosed) { "Media origin request not closed" }
         reachable = false;terminal=null;upstreamClosed=true
-        origin(dataSpec)?.let { permit = gate.acquire(it, observation, speculative) }
+        requestId=0L;trace=false;failure=null
+        admittedAt=-1L;upstreamAt=-1L;headersAt=-1L;firstBodyAt=-1L;closeStartedAt=-1L
+        val key=origin(dataSpec)
+        // Only authorized HTTP media GET/HEAD is included. All diagnostics
+        // use opaque local IDs, never URLs, headers, or credentials.
+        if(key!=null && DiagnosticLogs.recording){
+            requestId=requestIds.incrementAndGet()
+            requestedAt=now()
+            trace=true
+        }
+        try {
+            if(key!=null)permit=gate.acquire(key,observation,speculative)
+            if(trace)admittedAt=now()
+        }catch(error:Exception){
+            failure=NetworkRetryBudget.classify(error)
+            emit("ADMISSION_REJECTED")
+            trace=false
+            throw error
+        }
         if (permit?.probe == true) probeStartedMs = android.os.SystemClock.elapsedRealtime()
         try {
             upstreamClosed=false
+            if(trace)upstreamAt=now()
             val length = MediaRequestRole.withRole(if (speculative) PlanVRequestRole.SPECULATIVE else PlanVRequestRole.MANDATORY,
                 if (speculative) optionalReceipt else null) {
                 upstream.open(dataSpec)
             }
+            if(trace)headersAt=now()
             if (length == 0L) reachable = true
             return length
         } catch (error: Exception) {
@@ -115,6 +154,7 @@ internal class OriginRecoveryDataSource(
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         try {
             val count = upstream.read(buffer, offset, length)
+            if(trace && count>0 && firstBodyAt<0L)firstBodyAt=now()
             if (count > 0 || count == C.RESULT_END_OF_INPUT) reachable = true
             if (count > 0 && permit?.probe == true) permit = permit?.let { owned ->
                 val next = gate.progressed(owned, observation())
@@ -134,8 +174,14 @@ internal class OriginRecoveryDataSource(
         // A failed close leaves socket ownership unverified. Retain the permit
         // until a subsequent successful close or a real network generation
         // change; never let another elected probe overlap this one.
-        upstream.close()
+        if(trace)closeStartedAt=now()
+        try { upstream.close() } catch(error:Exception){
+            emit("CLOSE_UNCONFIRMED")
+            throw error
+        }
         upstreamClosed=true
+        emit("CLOSED")
+        trace=false
         finish(terminal?:if (reachable) OriginRecoveryGate.Outcome.REACHABLE else OriginRecoveryGate.Outcome.CANCELLED)
     }
 }

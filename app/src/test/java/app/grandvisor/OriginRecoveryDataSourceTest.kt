@@ -107,6 +107,22 @@ class OriginRecoveryDataSourceTest {
         }
     }
 
+    @Test fun admissionDeadlineNeverCallsUpstreamAndCannotBeMistakenForTransportFailure() {
+        val gate=OriginRecoveryGate(waitMs=40,cooldownMs=0)
+        gate.complete(gate.acquire(key,::observe),OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,observe())
+        val elected=gate.acquire(key,::observe)
+        val upstream=Source(uri)
+        val waiting=wrap(upstream,gate)
+        val error=assertThrows(OriginAdmissionException::class.java){waiting.open(spec)}
+        assertEquals(OriginAdmissionReason.DEADLINE,error.reason)
+        assertFalse(NetworkRetryBudget.isTransportFailure(error))
+        assertNull(upstream.opened)
+        waiting.close()
+        assertEquals(0,upstream.closes)
+        gate.complete(elected,OriginRecoveryGate.Outcome.REACHABLE,observe())
+        assertFalse(gate.acquire(key,::observe).probe)
+    }
+
     @Test fun postRequestsNeverParticipateInMediaRecoveryAdmission() {
         val gate = OriginRecoveryGate(cooldownMs = 0)
         gate.complete(gate.acquire(key, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())

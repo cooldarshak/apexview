@@ -4,6 +4,14 @@ import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.util.concurrent.atomic.AtomicLong
 
+/** Admission rejection happened before the upstream DataSource was invoked.
+ * Preserve the old ConnectException retry contract, but never count these
+ * as socket/DNS failures or evidence of a request on the wire. */
+internal enum class OriginAdmissionReason { INVENTORY_FULL, SPECULATIVE_RECOVERY, WAITERS_FULL, DEADLINE }
+internal class OriginAdmissionException(val reason:OriginAdmissionReason, message:String):ConnectException(message)
+internal class OriginAdmissionCancelledException:InterruptedIOException("Media origin admission cancelled")
+internal class OriginSpeculativeOverloadException:InterruptedIOException("Speculative media deferred by CDN overload")
+
 /** Bounded process-wide outage admission, separate from Media3 retry delays.
  * Healthy origins are never serialized. A confirmed transport failure allows
  * one real recovery request at a time on that origin/network generation.
@@ -59,16 +67,16 @@ internal class OriginRecoveryGate(
         val now = clockMs()
         prune(now)
         if (speculative && (overloadUntil[origin] ?: Long.MIN_VALUE) > now)
-            throw InterruptedIOException("Speculative media deferred by CDN overload")
+            throw OriginSpeculativeOverloadException()
         val state = origins[origin]
         if (state == null) {
-            if (now < overflowUntil) throw ConnectException("Media origin recovery inventory is full")
+            if (now < overflowUntil) throw OriginAdmissionException(OriginAdmissionReason.INVENTORY_FULL,"Media origin recovery inventory is full")
             return Permit(origin, generation, id, false)
         }
         // Optional prefetch must not consume the only foreground recovery probe.
-        if (speculative) throw ConnectException("Speculative media request deferred during origin recovery")
+        if (speculative) throw OriginAdmissionException(OriginAdmissionReason.SPECULATIVE_RECOVERY,"Speculative media request deferred during origin recovery")
         if (id !in state.waiters) {
-            if (state.waiters.size >= maxWaiters) throw ConnectException("Media origin recovery waiters full")
+            if (state.waiters.size >= maxWaiters) throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full")
             state.waiters.add(id)
         }
         if (state.probe != null || now < state.nextProbe || state.waiters.firstOrNull() != id) return null
@@ -83,23 +91,23 @@ internal class OriginRecoveryGate(
         val started = clockMs()
         try {
             while (true) {
-                if (cancelled() || Thread.currentThread().isInterrupted) throw InterruptedIOException("Media origin admission cancelled")
+                if (cancelled() || Thread.currentThread().isInterrupted) throw OriginAdmissionCancelledException()
                 attempt(origin, id, observation(), speculative)?.let { permit ->
                     if(cancelled()||Thread.currentThread().isInterrupted){
                         complete(permit,Outcome.CANCELLED,observation())
-                        throw InterruptedIOException("Media origin admission cancelled")
+                        throw OriginAdmissionCancelledException()
                     }
                     if (permit.probe && DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
                         "ORIGIN_RECOVERY_PROBE admissionWaitMs=${(clockMs() - started).coerceAtLeast(0L)}")
                     return permit
                 }
                 val remaining = waitMs - (clockMs() - started)
-                if (remaining <= 0) throw ConnectException("Media origin recovery admission timed out")
+                if (remaining <= 0) throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out")
                 // No I/O, user callbacks or sleeps while holding the monitor.
                 try { Thread.sleep(minOf(25L, remaining)) }
                 catch (cancelled: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    throw InterruptedIOException("Media origin admission cancelled").apply { initCause(cancelled) }
+                    throw OriginAdmissionCancelledException().apply { initCause(cancelled) }
                 }
             }
         } finally {
