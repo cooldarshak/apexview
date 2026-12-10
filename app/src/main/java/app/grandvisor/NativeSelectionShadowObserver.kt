@@ -65,6 +65,45 @@ internal class NativeSelectionShadowObserver private constructor(
         }
     }
 
+    /** Mutating Rust-owned reducer path. No Kotlin expected decision is
+     * supplied or recomputed; only the returned wire shape/effect is checked. */
+    fun reduce(op:Int,argument:Long,actual:Any?,request:Long=0L):NativeSelectionResult? {
+        if(closed||!candidate)return null
+        val event=nextEvent()?:return null
+        return try {
+            val id=installedIdentity(actual)
+            val arg=if(op==1||op==4)id else (argument-baseEpoch).coerceAtLeast(0L)
+            if(op==1&&request<=0L)return null
+            if(op!=1&&request!=0L)return null
+            if(NativeSessionShadow.nativeCommand(NativeSessionShadow.VERSION,handle,op,arg,request,words)!=1){
+                safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED reason=NATIVE_CALL")
+                null
+            }else{
+                val effect=words[0].toInt()
+                val valid=when(op){
+                    1->effect==1&&words[1]>0&&words[2]==id&&words[3]==words[1]&&words[4]==request
+                    2->words[1]>=0&&((effect==2&&words[3]==0L&&words[4]==0L)||
+                        (effect==5&&(words[3]==0L)==(words[4]==0L)&&words[3]<=words[1]))
+                    3->words[1]>=0&&((effect==3&&words[3]==0L&&words[4]==0L)||
+                        (effect==5&&(words[3]==0L)==(words[4]==0L)&&words[3]<=words[1]))
+                    4->effect==4&&words[1]>=0&&words[2]==id&&(words[3]==0L)==(words[4]==0L)
+                    else->false
+                }
+                val accepted=valid&&op!=4
+                PlanA2ActivationEvidence.mark(if(accepted)PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH else if(!valid)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else PlanA2ActivationEvidence.Event.SELECTION_SHADOW_MATCH)
+                safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=${if(valid)"AUTHORITATIVE" else "UNQUALIFIED"} evidence=${if(accepted)"SELECTION_CANDIDATE_MATCH" else "NONE"} epoch=${words[1]} pending=${words[3]}")
+                if(valid)NativeSelectionResult(effect,Math.addExact(baseEpoch,words[1]),
+                    words[3].takeIf{it!=0L}?.let{Math.addExact(baseEpoch,it)}) else null
+            }
+        }catch(error:Exception){
+            safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
+            null
+        }catch(error:LinkageError){
+            safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED cause=${error.javaClass.simpleName}")
+            null
+        }
+    }
+
     fun observe(op:Int,argument:Long,actual:Any?,epoch:Long,pendingEpoch:Long?,effect:Int):Boolean =
         decide(op,argument,actual,epoch,pendingEpoch,effect)!=null
 

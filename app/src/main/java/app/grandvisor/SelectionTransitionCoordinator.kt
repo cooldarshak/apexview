@@ -2,15 +2,19 @@ package app.grandvisor
 
 /** Main selection intent and installed presentation have separate lifetimes.
  * Completion of an offer is not proof that a replacement picture was installed. */
-internal class SelectionTransitionCoordinator<Installed, Request> {
+internal class SelectionTransitionCoordinator<Installed, Request>(
+    private val nativeCandidateEligible:()->Boolean={true},
+) {
     data class Pending<Request>(val epoch: Long, val request: Request)
     private var epoch = 0L
     private var shadow:NativeSelectionShadowObserver?=null
     private var candidate=false
+    private var requestSerial=0L
+    private var candidateReport:((String)->Unit)?=null
 
-    /** Attach only at a quiescent boundary. The candidate is explicitly
-     * selected, with exact Kotlin safety parity for each scalar command.
-     * It never owns platform presentation, entitlement or decoder effects. */
+    /** Attach only at a quiescent boundary. The candidate's Rust reducer owns
+     * eligible scalar transitions; Kotlin retains request payloads and checks
+     * owner/route receipts before platform effects. */
     @Synchronized fun enableNativeShadow(report:(String)->Unit):Boolean =
         enableNative(false,report)
     @Synchronized fun enableNativeCandidate(report:(String)->Unit):Boolean =
@@ -21,6 +25,7 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
         if(pending!=null)return false
         shadow=NativeSelectionShadowObserver.open(epoch,installed,report,useCandidate)
         candidate=shadow!=null&&useCandidate
+        candidateReport=report.takeIf{candidate}
         return shadow!=null
     }
 
@@ -28,11 +33,25 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
         val previous=shadow
         shadow=null
         candidate=false
+        candidateReport=null
         previous?.close()
     }
 
     private fun retireFailed(owner:NativeSelectionShadowObserver) {
-        if(shadow===owner){shadow=null;candidate=false}
+        if(shadow===owner){shadow=null;candidate=false;candidateReport=null}
+    }
+
+    private fun mismatch(owner:NativeSelectionShadowObserver,reason:String) {
+        runCatching{candidateReport?.invoke("A3_SESSION verdict=UNQUALIFIED reason=$reason")}
+        retireFailed(owner)
+    }
+
+    private fun candidateActive():Boolean {
+        if(!candidate)return false
+        if(nativeCandidateEligible())return true
+        runCatching{candidateReport?.invoke("A3_SESSION verdict=ROUTE_FALLBACK reason=INELIGIBLE_PLATFORM_ROUTE")}
+        disableNativeShadow()
+        return false
     }
 
     @Synchronized fun observeSeek(op:Int,arg:Long,returned:Long,pending:Long,effect:Int):Boolean {
@@ -69,12 +88,17 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
         private set
 
     @Synchronized fun begin(actual: Installed?, request: Request): Long {
-        val next = Math.incrementExact(epoch)
-        val usedCandidate=candidate
-        val native=decide(1,0L,actual,next,next,1)
-        epoch = native?.epoch ?: next
+        val usedCandidate=candidateActive()
+        val nextRequest=if(usedCandidate)Math.incrementExact(requestSerial) else 0L
+        if(usedCandidate)requestSerial=nextRequest
+        val owner=shadow
+        val native=if(usedCandidate)owner?.reduce(1,0L,actual,nextRequest) else null
+        val next=native?.takeIf{it.effect==1&&it.epoch>epoch&&it.pendingEpoch==it.epoch}?.epoch
+        if(usedCandidate&&next==null&&owner!=null)mismatch(owner,"BEGIN_RECEIPT")
+        val fallbackEpoch=if(next==null)Math.incrementExact(epoch) else next
+        epoch = fallbackEpoch
         installed = actual
-        pending = Pending(native?.pendingEpoch ?: next, request)
+        pending = Pending(next?:fallbackEpoch, request)
         if(!usedCandidate)observe(1,0L,1)
         return epoch
     }
@@ -84,21 +108,31 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
     /** A requested selection can be accepted while the old atlas remains visible. */
     @Synchronized fun accept(token: Long): Boolean {
         val expected=pending?.epoch == token
-        val usedCandidate=candidate
-        val native=decide(2,token,installed,epoch,if(expected)null else pending?.epoch,if(expected)2 else 5)
-        val accepted=native?.let{it.effect==2}?:expected
+        val active=candidateActive()
+        val owner=if(active)shadow else null
+        val native=if(active)owner?.reduce(2,token,installed) else null
+        val valid=native?.takeIf{it.epoch==epoch&&
+            ((it.effect==2&&it.pendingEpoch==null)||(it.effect==5&&it.pendingEpoch==pending?.epoch))}
+        val agreement=valid?.let{(it.effect==2)==expected}==true
+        if(active&&!agreement&&owner!=null)mismatch(owner,if(valid==null)"ACCEPT_RECEIPT" else "ACCEPT_OWNER")
+        val accepted=if(active&&agreement)expected&&valid?.effect==2 else expected
         if(accepted)pending = null
-        if(!usedCandidate)observe(2,token,if(accepted)2 else 5)
+        if(!active)observe(2,token,if(accepted)2 else 5)
         return accepted
     }
 
     @Synchronized fun cancel(token: Long) {
         val expected=pending?.epoch == token
-        val usedCandidate=candidate
-        val native=decide(3,token,installed,epoch,if(expected)null else pending?.epoch,if(expected)3 else 5)
-        val cancelled=native?.let{it.effect==3}?:expected
+        val active=candidateActive()
+        val owner=if(active)shadow else null
+        val native=if(active)owner?.reduce(3,token,installed) else null
+        val valid=native?.takeIf{it.epoch==epoch&&
+            ((it.effect==3&&it.pendingEpoch==null)||(it.effect==5&&it.pendingEpoch==pending?.epoch))}
+        val agreement=valid?.let{(it.effect==3)==expected}==true
+        if(active&&!agreement&&owner!=null)mismatch(owner,if(valid==null)"CANCEL_RECEIPT" else "CANCEL_OWNER")
+        val cancelled=if(active&&agreement)expected&&valid?.effect==3 else expected
         if(cancelled)pending=null
-        if(!usedCandidate)observe(3,token,if(cancelled)3 else 5)
+        if(!active)observe(3,token,if(cancelled)3 else 5)
     }
 
     @Synchronized fun cancelPending() {
@@ -106,7 +140,12 @@ internal class SelectionTransitionCoordinator<Installed, Request> {
     }
 
     @Synchronized fun publishInstalled(actual: Installed?) {
+        val active=candidateActive()
+        val owner=if(active)shadow else null
+        val native=if(active)owner?.reduce(4,0L,actual) else null
+        if(active&&(native?.epoch!=epoch||native.pendingEpoch!=pending?.epoch)&&owner!=null)
+            mismatch(owner,"PUBLISH_RECEIPT")
         installed = actual
-        observe(4,0L,4)
+        if(!active||native?.epoch!=epoch)observe(4,0L,4)
     }
 }

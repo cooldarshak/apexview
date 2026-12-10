@@ -127,7 +127,15 @@ class AppState(
     )
     private var clearSceneBinding by mutableStateOf<InstalledSceneBinding?>(null)
     private data class BatchSelectionIntent(val removedTileIds: List<Int>, val additions: List<Channel>)
-    private val selectionTransitions = SelectionTransitionCoordinator<InstalledSceneBinding, BatchSelectionIntent>()
+    private val selectionTransitions = SelectionTransitionCoordinator<InstalledSceneBinding, BatchSelectionIntent>(
+        ::nativeSelectionCandidateEligible)
+
+    /** The A3 scalar owner is exercised only while an installed eligible clear
+     * composition is current. Decoder/auth/protected/live/Cast routes stay on
+     * their existing platform-owned transition path. */
+    private fun nativeSelectionCandidateEligible():Boolean = clearSceneBinding!=null &&
+        protectedRollingScene==null && protectedCompositionHost==null &&
+        !castingActive && !castPlaybackHandedOff
 
     /** Opt-in local Track map pose experiment, independent of other Rust paths. */
     var rustMapPoseEnabled by mutableStateOf(false)
@@ -187,6 +195,11 @@ class AppState(
     }
     private fun enableNativeSelection(candidate:Boolean) {
         if(!DiagnosticLogs.recording)return
+        if(candidate&&!nativeSelectionCandidateEligible()){
+            rustSelectionCandidateEnabled=false
+            message="Rust session authority requires an installed clear multi-feed scene; protected, live and Cast routes remain platform-owned."
+            return
+        }
         if(playbackWork.pendingSeek.targetMs!=null || selectionTransitions.pending!=null){
             message="Wait for the current seek or selection before switching Rust control."
             return
@@ -194,7 +207,8 @@ class AppState(
         disableNativeSelection()
         val report:(String)->Unit={text->
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",text)
-            if("verdict=UNQUALIFIED" in text || "verdict=UNAVAILABLE" in text){
+            if("verdict=UNQUALIFIED" in text || "verdict=UNAVAILABLE" in text ||
+                "verdict=ROUTE_FALLBACK" in text){
                 // The bridge retires its exact native owner. Fall back to Kotlin
                 // before the next real effect, preserving pending target intent.
                 rustSelectionShadowEnabled=false

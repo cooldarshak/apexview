@@ -1,5 +1,7 @@
-//! Bounded, versioned session-core command admission for shadow use only.
-//! No native queue, no blocking on a contended registry, no platform effects.
+//! Bounded, versioned session-core command admission. In the explicitly
+//! selected eligible route this owns scalar reducer state; otherwise it can
+//! compare through the diagnostic observer. No platform effects or native
+//! queue, and no blocking on a contended registry for user commands.
 use crate::session_core::{Effect, Event, SessionCore};
 use std::collections::BTreeMap;
 use std::sync::Mutex;

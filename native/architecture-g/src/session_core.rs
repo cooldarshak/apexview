@@ -1,7 +1,9 @@
-//! A2 selection shadow reducer. No platform objects, media bytes, authorization,
-//! JNI or side effects. The current Kotlin coordinator remains authoritative.
-//! The adapter must assign opaque, nonzero identities to real owners and must
-//! only submit Published after the incumbent's existing Media3 proof succeeds.
+//! Scalar session transition reducer. No platform objects, media bytes,
+//! authorization, JNI or side effects. When explicitly activated for an
+//! eligible clear session this is authoritative for epochs and pending state;
+//! Kotlin retains request payloads and platform owner/authorization receipts.
+//! The adapter assigns opaque, nonzero identities to real owners and submits
+//! Published only after the incumbent's existing Media3 proof succeeds.
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Snapshot {
