@@ -60,3 +60,12 @@ Corrected host suite at `fd3ae08d`: **1,927 actually executed testcases from 369
 - PlaybackLifetime failed-controller query/retirement could strand controller and registered owners. AppState terminal close now independently retires registered active and staged feeds, capture, observer, listeners, radio and updater, preserving first failure. Unavailable controller secure-window query is conservative, never treated as permission for clear output.
 - M11 indexed and unordered archive alignment used signed subtraction/absolute value and unchecked offset arithmetic. Checked offset and upper lead, unsigned distance, one allocation-free validation scan; malformed overflow cannot become an unordered valid candidate. Sidecar actual ProgrammeOffer carries immutable URI/caption metadata rather than an owned media buffer; no invented disposer or change to retirement authority.
 - A2-35 receipt intervals must meet the sealed minimum duration, and all same-device/same-boot capture windows must be nonoverlapping and monotonic. Phone/TV assignments cannot be substituted across cells. A2-33 startup/PSS screen now verifies exact process exit before cold start and after collection, and compares all three balanced pairs without cherry-picking. None of these tools can qualify actual video presentation without independent physical review.
+
+### Specialist quota-reset review tranche
+The reset restored six specialist reviewers. Their exact scope receipts are
+now archived under [resumed-specialists](resumed-specialists/). They include
+current source ranges, committed fixes, tests, limitations, and remaining
+unread ranges. These are substantial additional manual reads, not a claim
+of complete 1,460-path line-by-line coverage. The current runtime wiring
+and explicit nonshipping Slint decision are documented in
+[native-runtime-activation.md](native-runtime-activation.md).

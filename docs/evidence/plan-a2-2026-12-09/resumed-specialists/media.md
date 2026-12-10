@@ -1,0 +1,44 @@
+# A2-00 specialist media re-audit — resumed 2026-12-10
+
+Scope: Android `app/src/main/java/app/grandvisor/tiled`. Read-only review initially, then parent explicitly authorized the narrow candidate/cache and HTTP ownership corrections; no APK build, CI dispatch or push by this specialist. Baseline snapshots: `4215fae651586f07597889ab5b8094aa51192d89` for the first pass; immutable `4bad843225dc9f8c186bf81a881f9550c4727135` for the resumed pass. No claim of complete 30,044-line tiled package review.
+
+## Exact newly covered whole files and partial ranges
+
+| Commit | File | Manually displayed and reviewed ranges | Unread at that snapshot |
+|---|---|---|---|
+| 4215fae6 | ArchiveAheadFetch.kt | 1–115 | none |
+| 4215fae6 | ArchiveFetchBatch.kt | 1–78 | none |
+| 4215fae6 | ArchivePreparedHandoff.kt | 1–59 | none |
+| 4215fae6 | HevcArchiveVodSession.kt | 1–2398 | none at baseline; later changed portions reviewed as exact diff |
+| 4bad8432 | ArchiveMetadataSchedulerShadow.kt | 1–84 | none |
+| 4bad8432 | ArchiveSchedulerShadow.kt | 1–70 | none |
+| 4bad8432 | ArchiveModelTrace.kt | 1–30 | none |
+| 4bad8432 | MetadataIndexShadow.kt | 1–57 | none |
+| 4bad8432 | FiniteArchiveMetadataReuse.kt | 1–390 (including re-read 183–186) | none |
+| 4bad8432 | CmafHttpReader.kt | 1–315 | none |
+| 4bad8432 | F1HlsFeedCapture.kt | 1–1346 | none |
+| 4bad8432 | ProgressiveNetworkCapture.kt | 1–466 (targeted current-tree portions cross-checked) | none |
+
+| 4bad8432 | F1DashFeedCapture.kt | 447–521 targeted current-tree copy | all other ranges |
+| 4bad8432 | ProtectedHevcLiveComposition.kt | 838–945 targeted current-tree copy | all other ranges |
+| 4bad8432 | Hev1InbandParameterSetRecovery.kt | 50–140 targeted current-tree copy | all other ranges |
+
+Additional exact 4215fae6..4bad8432 diff reviewed for HevcArchiveVodSession: parent already implemented independent retirement steps, atomic startup transfer, and catch Throwable for output/fetch ownership; the prior findings must not be reported as still open. Current read of `MediaMemoryAccounting.kt` in full established weak-owner lifetime tracking. Current cache/native adapter whole-file review and `FiniteArchiveMetadataReuseTest.kt` 1–224; `CmafHttpReaderTest.kt` 1–340; `F1HlsFeedCaptureTest.kt` 1–88 targeted test context. Historical receipts in media.md and post-rename-reconciliation.md remain separate.
+
+## Implemented corrections (new authorized change, not measured physical qualification)
+
+- **Native cache candidate** (`8b33d022` native agent, `47c6baee` Kotlin owner): independent native exact member snapshot and timestamp-bounded hit/miss opcode 5. Owner computes validated generation/auth/network-scope entry, only consumes native 2/3 if exact equality; failure returns the existing Kotlin choice, retires observer, and increments explicit fallback total. Default-off independent mode plus diagnostic recording gate; no reverse migration of real data, authorization, entitlement, protection, raw bytes, warm receipts, TTL, or network scheduling. Native receives opaque ordinals and bounded scalar data only. On late enable a nonempty cache remains on Kotlin until empty (unless continuously observed by an already valid shadow). Added owner-level regressions for native hit/miss, false-hit/false-miss and LinkageError fallback, exact playlist network scope and warm receipt, stale generation, expiry, late enable/default off. Actual JNI model proof is the native specialist's separate host test. No claim of faster cache lookup: equality gate deliberately retains existing work.
+- **CMAF read ownership** (`7827b065`): original known-length path caught only Exception and could skip release if decline threw; original unknown-length coalesced buffer was not enrolled before copy; a throw in cleanup could strand other arrays. New identity ledger enrolls every array before callbacks/copy, captures first Throwable and independent cleanup, closes original DataSource best-effort, keeps valid exact returned array, only wipes borrowed clear backing after successful synchronous decline. Uncertain borrower array is the weak accounting owner (no additional strong reference or native memory authority). Existing protected callbacks have no explicit decline acknowledgement and may retain the original array via prefix cursors; retain original backing immutable instead of wiping on failed or trailing-box provisional response; weak charge retires as its real borrower releases. This is conservative ownership accounting, not a new protected prefix protocol. Unmodified full validation and source authorization. Added exact and unknown-length callback Error + decline-throw tests, and updated original protected retention expectations.
+
+## Remaining observations and limits
+
+- Metadata/group schedulers still observe real callable/group lane transitions, not authorize network provider start/cancel; exact provider deadline/retirement and device parity cannot be invented. Default remains off. Group model replay captures actual scalar events and invalidates bounded/incomplete receipts.
+- `ArchiveAheadFetch` clears active receipt ahead of actual worker exit; single warmer worker serialization means subsequent warm cannot physically enter until original parent returns. Child source-worker lifetime can persist after interruption; no proof that group reservation matches every lingering child socket. Actual measured ownership in fetch inspection charge is separate. Investigate through explicit worker-exit receipt/hold, not assumed performance regression. Do not introduce real native scheduler authority without qualified exact provider cancellation and deadline evidence.
+- Protected prefix opaque callback retirement remains unprovable at CmafHttpReader boundary by design. No changes to protected protocol or full proof; future candidate with explicit owner-acknowledged retirement needs independent validation. Conservative no-wipe on uncertain borrow avoids corrupting live readers but may retain charged memory until actual borrower drops reference.
+- No complete line-by-line claim: every tiled file not listed above or prior receipt remains unread in this resumed specialist pass, including large codec/bitstream/inspector/other protected composition and delivery models. A2-00 is not 100% based on these receipts.
+- HLS whole-file continuation (361–699, 791–1346) complete. Candidate source read `loadFittingVod` prepared playlists only nonempty for independent quality choices; independent branch rejects instead of retrying alternate rendition, so no claimed stale-selection retry bug. Exact remaining metadata freshness issue: loadInit lines 1319–1320 recreates expiration from now+remaining TTL instead of response's absolute expiry, publishFiniteMetadata lines 78 and 89–90 converts it to relative TTL and rememberInit recomputes current clock after prune. Processing delay can extend upstream freshness; solution use absolute `rememberInitUntil`, cap once and reject stale at insertion. Parent authorized correction, implemented 09b1c703: absolute upstream expiry preserved through loadInit/publication, rememberInitUntil enforces original deadline after prune and cap. Delayed publication, deadline-crossing and zero freshness regressions added.
+- HLS caller cleanup lines 1009–1014: earlyGroup.close failure still reaches media wipe; discoveries.forEach can skip later cursor close after first exception. Existing protected-owner retirement protocol left unchanged per parent; reader-level conservative handling does not prove this later group-owner lifecycle.
+
+- Progressive completed Result.close 229–236: native media close throw could skip source-init wipe and borrowed-source reference release; reservation null assignment could be skipped on throwing forecast close. Parent authorized correction committed 6af48d11, independently retire completed owners after detaching fields, never wipe source media (fetch owner alone owns it). Regression verifies throwing reservation propagates once, other owners retire and source media remains intact.
+- CMAF static wiring assertions updated at 51c8fff1, preserving exact new callback/retirement ordering checks. Python py_compile and all three affected tests pass. Full wiring module ran 103 tests with four failures unrelated to these hunks (separate agents addressing).
+- Targeted immutable `47c6baee` Gradle run `/tmp/a2-cache-candidate-47c6.log` encountered compiler daemon EOF under concurrent heavy compilation; fallback compiler remained active. Parent authorized cancellation to free final combined suite resources; exact own Gradle client, daemon and fallback compiler terminated, exit 143. No claim that new Android JVM regressions have passed yet. Native specialist has real host JNI candidate proof; final Android integrated suite must cover all added tests.
