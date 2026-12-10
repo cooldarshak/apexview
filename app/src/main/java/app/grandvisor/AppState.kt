@@ -4992,6 +4992,7 @@ class AppState(
         var startupRollbackGeneration: Long? = null
         val clearHandoff=app.grandvisor.tiled.ClearHandoffBoundary()
         val previousScene=host.feed.archiveSceneSession
+        val previousBinding=clearSceneBinding
         var clearRestored=false
         fun resumeNativeFallback() {
             if (singleDecoderSceneActive || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
@@ -5056,6 +5057,20 @@ class AppState(
                     return
                 }
                 resumeNativeFallback()
+                return
+            }
+            // The compatible one-player route may have dispatched a real
+            // rollback to the exact previous Media3 source. Do not dismantle
+            // that source just because the candidate failed after setMediaSource.
+            if(retainCompatibleHostDecoder && previousScene!=null && previousBinding!=null &&
+                clearSceneBinding===previousBinding && protectedCompositionHost===host &&
+                host.feed.archiveRollbackDispatched(previousScene,previousBinding.atlas) &&
+                !castPlaybackHandedOff&&!castingActive&&!castBusy&&!browsing) {
+                host.feed.setAudible(!mutedAll)
+                host.feed.playerOrNull?.playWhenReady=playing
+                layoutRequest++
+                android.util.Log.i("GrandVisorSingleDecoder",
+                    "ARCHIVE_ROLLBACK_PREVIOUS_SOURCE_DISPATCHED pictureProof=UNVERIFIED")
                 return
             }
             if(nativeArchiveTiles.isNotEmpty() || retainingRollingForClear)

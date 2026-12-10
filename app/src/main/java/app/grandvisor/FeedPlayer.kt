@@ -310,6 +310,47 @@ class FeedPlayer(
     private lateinit var originalMediaItem: MediaItem
     private lateinit var drmManager: DefaultDrmSessionManager
     private var protectedLiveDashSource: ProtectedHevcLiveDashSource? = null
+    // Exact installed composed MediaSource, retained only by this player.
+    // A failed setMediaSource/prepare must restore the actual platform source,
+    // not merely change Kotlin's archive/atlas labels back.
+    private var installedComposedSource: androidx.media3.exoplayer.source.MediaSource?=null
+    private var restoredArchiveOwner:HevcArchiveVodSession?=null
+    internal fun archiveRollbackDispatched(session:HevcArchiveVodSession,
+        atlas:app.grandvisor.scene.InstalledAtlasDescriptor):Boolean =
+        restoredArchiveOwner===session && archiveVodSession===session &&
+            installedComposedSource!=null && installedArchiveAtlas===atlas &&
+            sceneCodecCorrelation.atlasFence.installedDescriptor()===atlas
+    private data class PriorMediaSource(
+        val composed:androidx.media3.exoplayer.source.MediaSource?,
+        val item:MediaItem?,val positionMs:Long,val playWhenReady:Boolean,
+    )
+    private fun priorMediaSource()=PriorMediaSource(installedComposedSource,
+        player.currentMediaItem,player.currentPosition.coerceAtLeast(0L),player.playWhenReady)
+
+    private fun rollbackMediaSource(boundary:MediaSourceInstallBoundary,prior:PriorMediaSource,
+                                    failure:Throwable):Boolean {
+        val restored=boundary.rollback(failure,restore={
+            player.playWhenReady=false
+            if(prior.composed!=null)player.setMediaSource(prior.composed,prior.positionMs)
+            else if(prior.item!=null)player.setMediaItem(prior.item,prior.positionMs)
+            else player.clearMediaItems()
+            if(prior.composed!=null||prior.item!=null)player.prepare()
+            player.playWhenReady=prior.playWhenReady&&!remotePlaybackSuspended
+        },stopUncertain={
+            player.playWhenReady=false
+            try{player.stop()}finally{player.clearMediaItems()}
+        })
+        installedComposedSource=prior.composed.takeIf{restored}
+        if(!restored) {
+            firstFrameRendered=false
+            installedArchiveAtlas=null
+            sceneCodecCorrelation.atlasFence.install(null)
+            problem="Playback source restoration failed; retry the selection"
+            android.util.Log.w("PitwallPlayback","MEDIA_SOURCE_ROLLBACK_UNCONFIRMED")
+        }
+        return restored
+    }
+
     internal var installedArchiveAtlas by mutableStateOf<app.grandvisor.scene.InstalledAtlasDescriptor?>(null)
         private set
     @Volatile private var archiveVodSession: HevcArchiveVodSession? = null
@@ -1652,9 +1693,15 @@ class FeedPlayer(
         playWhenReady:Boolean=true,validatePrepared:()->Unit={},
     ){
         validatePrepared()
-        val nextSource=prepared.take()
         val previous = protectedLiveDashSource
         val previousAtlasFence = sceneCodecCorrelation.atlasFence.installedDescriptor()
+        val priorMedia=priorMediaSource()
+        val previousSelection=player.trackSelectionParameters
+        val previousParked=parkedForArchive
+        val previousVideoSuppressed=videoSuppressedByProtectedComposition
+        val previousVideoOn=videoOn
+        val nextSource=prepared.take()
+        val sourceBoundary=MediaSourceInstallBoundary()
         var handoffInstalled=false
         try{
             firstFrameRendered=false;error=null;problem=null
@@ -1673,10 +1720,13 @@ class FeedPlayer(
                 .setMaxVideoSize(Int.MAX_VALUE,Int.MAX_VALUE)
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,remotePlaybackSuspended).build()
             sceneCodecCorrelation.atlasFence.install(null)
-            if(startPositionMs==null)player.setMediaSource(mediaSource)
-            else player.setMediaSource(mediaSource,startPositionMs)
+            sourceBoundary.install {
+                if(startPositionMs==null)player.setMediaSource(mediaSource)
+                else player.setMediaSource(mediaSource,startPositionMs)
+            }
             player.playWhenReady=playWhenReady&&!remotePlaybackSuspended
             player.prepare()
+            installedComposedSource=mediaSource
             handoffInstalled=true
             parkedForArchive=false
             updateMemoryOwner()
@@ -1685,8 +1735,13 @@ class FeedPlayer(
             if (!handoffInstalled){
                 if (protectedLiveDashSource === nextSource) protectedLiveDashSource = previous
                 sceneCodecCorrelation.atlasFence.install(previousAtlasFence)
+                try{player.trackSelectionParameters=previousSelection}catch(restore:Throwable){if(restore!==error)error.addSuppressed(restore)}
+                val restored=rollbackMediaSource(sourceBoundary,priorMedia,error)
+                parkedForArchive=previousParked
+                videoSuppressedByProtectedComposition=previousVideoSuppressed
+                videoOn=restored&&previousVideoOn
                 try{nextSource.release()}catch(retirement:Throwable){if(retirement!==error)error.addSuppressed(retirement)}
-                outputCadence.composedSingle=protectedLiveDashSource!=null||archiveVodSession!=null
+                outputCadence.composedSingle=restored&&(protectedLiveDashSource!=null||archiveVodSession!=null)
             }
             throw error
         }
@@ -1852,6 +1907,7 @@ class FeedPlayer(
             session.startupStage("HOST_EXACT_INSTALLED_SOURCE_REUSED")
             return
         }
+        restoredArchiveOwner=null
         val candidateAtlas = installedArchiveAtlas?.takeIf {
             archiveVodSession === session && it.codecFormatId == session.codecFormatId
         } ?: archiveAtlasDescriptor(session)
@@ -1894,8 +1950,8 @@ class FeedPlayer(
                 .setStreamKeys(caption.streamKeys).build()), setOf(C.TRACK_TYPE_TEXT)),
                 Media3SourceAllocationLedger.Kind.CAPTION_SOURCE)
         }
-        firstFrameRendered = false; error = null; problem = null
-        archiveForwardBuffers.reset(false)
+        val priorMedia=priorMediaSource()
+        val sourceBoundary=MediaSourceInstallBoundary()
         val previousArchive = archiveVodSession
         val previousAtlasFence = sceneCodecCorrelation.atlasFence.installedDescriptor()
         val previousProtected = protectedLiveDashSource
@@ -1906,30 +1962,36 @@ class FeedPlayer(
         val previousProgramme = archiveProgrammeLabel
         val previousCaptionChildren = archiveCaptionChildren
         val previousSelection = player.trackSelectionParameters
-        // Compose retires AndroidView on a later pass. Revoke the direct
-        // surface before Media3 can send it even one frame of the packed atlas.
-        if (session.sourceLabels.size > 1) directView?.let { view ->
-            detachDirectPresentation(view)
-            check(view.player !== player) { "Direct video surface is still attached during archive handoff" }
-        }
-        archiveVodSession = session
-        protectedLiveDashSource = null
-        archiveAudioChildren = emptyList() // Old-source track events cannot select a new child.
-        archiveCaptionChildren = emptyMap()
-        archiveProgrammeLabel = programme
-        archiveCaptionSelected = false
-        availableCaptionTracks = emptyList()
-        archiveSelectedAudioUri = audioUri
-        session.updateThermalStatus(VideoThermalBudget.effectiveStatus(archivePower?.currentThermalStatus ?: -1))
-        outputCadence.composedSingle = true
-        videoSuppressedByProtectedComposition = false
-        videoOn = !remotePlaybackSuspended
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, remotePlaybackSuspended).build()
+        val previousParked=parkedForArchive
+        val previousVideoSuppressed=videoSuppressedByProtectedComposition
+        val previousVideoOn=videoOn
+        val previousDirectView=directView
         try {
+            firstFrameRendered = false; error = null; problem = null
+            archiveForwardBuffers.reset(false)
+            // Compose retires AndroidView on a later pass. Revoke the direct
+            // surface before Media3 can send it even one frame of the packed atlas.
+            if (session.sourceLabels.size > 1) directView?.let { view ->
+                detachDirectPresentation(view)
+                check(view.player !== player) { "Direct video surface is still attached during archive handoff" }
+            }
+            archiveVodSession = session
+            protectedLiveDashSource = null
+            archiveAudioChildren = emptyList() // Old-source track events cannot select a new child.
+            archiveCaptionChildren = emptyMap()
+            archiveProgrammeLabel = programme
+            archiveCaptionSelected = false
+            availableCaptionTracks = emptyList()
+            archiveSelectedAudioUri = audioUri
+            session.updateThermalStatus(VideoThermalBudget.effectiveStatus(archivePower?.currentThermalStatus ?: -1))
+            outputCadence.composedSingle = true
+            videoSuppressedByProtectedComposition = false
+            videoOn = !remotePlaybackSuspended
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, remotePlaybackSuspended).build()
             // Keep the audio child indexes stable for native TrackSelectionOverride.
             val children = audioSources + captionChildren
             val token = Any()
@@ -1954,38 +2016,56 @@ class FeedPlayer(
             session.startupStage("HOST_MEDIA_SOURCE_INSTALL")
             playbackEvent("archive-startup-begin", "generation=$archiveStartupSequence targetMs=$positionMs children=${children.size + 1}")
             sceneCodecCorrelation.atlasFence.install(candidateAtlas)
-            player.setMediaSource(MergingMediaSource(true, false, ArchiveSchedulerFactory(scheduler),
-                video, *children.toTypedArray()), positionMs.coerceAtLeast(0))
+            val mediaSource=MergingMediaSource(true, false, ArchiveSchedulerFactory(scheduler),
+                video, *children.toTypedArray())
+            sourceBoundary.install { player.setMediaSource(mediaSource,positionMs.coerceAtLeast(0)) }
             parkedForArchive = false
             updateMemoryOwner()
             archiveAudioChildren = audioChildren
             archiveCaptionChildren = captionIndexes
             player.playWhenReady = playWhenReady && !remotePlaybackSuspended
             player.prepare()
+            installedComposedSource=mediaSource
             session.startupStage("MEDIA3_PREPARE_DISPATCHED")
             Log.i("PitwallPlayback", "ARCHIVE_AUDIO_SOURCE_READY stableChildren=${audioChildren.size}")
         } catch (failure: Throwable) {
-            session.finishPreparedHandoff()
-            session.startupStage("HOST_INSTALL_FAILED")
+            try{session.finishPreparedHandoff()}catch(cleanup:Throwable){if(cleanup!==failure)failure.addSuppressed(cleanup)}
+            try{session.startupStage("HOST_INSTALL_FAILED")}catch(diagnostic:Throwable){if(diagnostic!==failure)failure.addSuppressed(diagnostic)}
             archiveReuseCandidateRevision = null
             archiveStartupAtMs = null
-            if (archiveVodSession === session) {
-                archiveVodSession = previousArchive
-                protectedLiveDashSource = previousProtected
-                sceneCodecCorrelation.atlasFence.install(previousAtlasFence)
-                archiveBufferSourceToken = previousBufferSourceToken
-                archiveBufferScheduler = previousBufferScheduler
-                if (previousArchive != null) archiveForwardBuffers.bindProduction(previousArchive.bufferProduction,previousBufferScheduler)
-                else archiveForwardBuffers.unbindProduction()
-                archiveSelectedAudioUri = previousAudio
-                archiveAudioChildren = previousAudioChildren
-                archiveCaptionChildren = previousCaptionChildren
-                archiveProgrammeLabel = previousProgramme
-                applyArchiveCaptionTrack(player.currentTracks)
-                player.trackSelectionParameters = previousSelection
+            var metadataRestored=true
+            try {
+                if (archiveVodSession === session) {
+                    archiveVodSession = previousArchive
+                    protectedLiveDashSource = previousProtected
+                    sceneCodecCorrelation.atlasFence.install(previousAtlasFence)
+                    archiveBufferSourceToken = previousBufferSourceToken
+                    archiveBufferScheduler = previousBufferScheduler
+                    if (previousArchive != null) archiveForwardBuffers.bindProduction(previousArchive.bufferProduction,previousBufferScheduler)
+                    else archiveForwardBuffers.unbindProduction()
+                    archiveSelectedAudioUri = previousAudio
+                    archiveAudioChildren = previousAudioChildren
+                    archiveCaptionChildren = previousCaptionChildren
+                    archiveProgrammeLabel = previousProgramme
+                    applyArchiveCaptionTrack(player.currentTracks)
+                    player.trackSelectionParameters = previousSelection
+                }
+            }catch(restore:Throwable){
+                metadataRestored=false
+                if(restore!==failure)failure.addSuppressed(restore)
             }
-            outputCadence.composedSingle =
-                archiveVodSession != null || protectedLiveDashSource != null
+            val restored=rollbackMediaSource(sourceBoundary,priorMedia,failure)
+            if(restored&&metadataRestored&&previousArchive!=null&&priorMedia.composed!=null)
+                restoredArchiveOwner=previousArchive
+            parkedForArchive=previousParked
+            videoSuppressedByProtectedComposition=previousVideoSuppressed
+            videoOn=restored&&previousVideoOn
+            outputCadence.composedSingle = restored &&
+                (archiveVodSession != null || protectedLiveDashSource != null)
+            if(restored&&previousDirectView?.isAttachedToWindow==true&&directView!==previousDirectView) {
+                try{attachDirectPresentation(previousDirectView)}
+                catch(restore:Throwable){if(restore!==failure)failure.addSuppressed(restore)}
+            }
             throw failure
         }
         installedArchiveAtlas = candidateAtlas
@@ -2079,6 +2159,8 @@ class FeedPlayer(
         archiveBufferScheduler = null
         if (protectedLiveDashSource == null) sceneCodecCorrelation.atlasFence.install(null)
         archiveVodSession?.close(); archiveVodSession = null
+        if(protectedLiveDashSource==null)installedComposedSource=null
+        restoredArchiveOwner=null
         archiveSelectedAudioUri = null
         archiveAudioChildren = emptyList()
         archiveCaptionChildren = emptyMap()
@@ -2338,6 +2420,8 @@ class FeedPlayer(
         outputCadence.composedSingle = false
         val priorProtected = protectedLiveDashSource
         val priorArchive = archiveVodSession
+        installedComposedSource=null
+        restoredArchiveOwner=null
         sceneCodecCorrelation.atlasFence.install(null)
         protectedLiveDashSource = null
         archiveVodSession = null
@@ -2352,6 +2436,7 @@ class FeedPlayer(
         deferredClearOrdinarySource = false
         val restorePositionMs = positionMs?.coerceAtLeast(0L)
             ?: initialStartPositionMs.takeIf { it != C.TIME_UNSET }
+        var primaryFailure:Throwable?=null
         try {
             if (restorePositionMs == null) {
                 player.setMediaItem(originalMediaItem)
@@ -2366,9 +2451,19 @@ class FeedPlayer(
                 .build()
             player.playWhenReady = playWhenReady && !remotePlaybackSuspended
             player.prepare()
+        } catch(failure:Throwable) {
+            primaryFailure=failure
+            // The previous composed owner cannot be claimed installed after
+            // a failed ordinary-source replacement.
+            try{player.playWhenReady=false;try{player.stop()}finally{player.clearMediaItems()}}
+            catch(cleanup:Throwable){if(cleanup!==failure)failure.addSuppressed(cleanup)}
+            throw failure
         } finally {
             // Releases the old generations even if Media3 throws while restoring.
-            try { priorProtected?.release() } finally { priorArchive?.close() }
+            val retirement=app.grandvisor.tiled.ArchiveRetirementSteps(primaryFailure)
+            retirement.run { priorProtected?.release() }
+            retirement.run { priorArchive?.close() }
+            retirement.finish()
         }
     }
 
@@ -2524,6 +2619,7 @@ class FeedPlayer(
         player.setMediaSource(video)
         player.playWhenReady=true
         player.prepare()
+        installedComposedSource=video
         updateMemoryOwner()
         installedArchiveAtlas = candidateAtlas
     }
@@ -2570,6 +2666,8 @@ class FeedPlayer(
         sceneCodecCorrelation.atlasFence.install(null)
         sceneCodecCorrelation.shutdown()
         val archive = archiveVodSession
+        installedComposedSource=null
+        restoredArchiveOwner=null
         archiveVodSession = null
         archiveSelectedAudioUri = null
         archiveAudioChildren = emptyList()

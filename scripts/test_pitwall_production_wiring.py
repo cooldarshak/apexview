@@ -994,6 +994,24 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("PlanROverlayEvidence.end", benchmark)
         self.assertIn('put("overlayWork",overlays)', benchmark)
 
+    def test_a2_source_install_rollback_is_platform_rebind_not_labels_only(self):
+        feed=contents("app/src/main/java/app/grandvisor/FeedPlayer.kt")
+        rollback=feed.split("private fun rollbackMediaSource(",1)[1].split("internal var installedArchiveAtlas",1)[0]
+        self.assertIn("player.setMediaSource(prior.composed,prior.positionMs)",rollback)
+        self.assertIn("player.prepare()",rollback)
+        self.assertIn("try{player.stop()}finally{player.clearMediaItems()}",rollback)
+        self.assertIn("installedArchiveAtlas=null",rollback)
+        archive=feed.split("internal fun startArchiveVodPlayback(",1)[1].split("private fun applyArchiveAudioTrack(",1)[0]
+        self.assertIn("sourceBoundary.install { player.setMediaSource(mediaSource",archive)
+        self.assertLess(archive.index("sourceBoundary.install"),archive.index("player.prepare()"))
+        self.assertLess(archive.index("rollbackMediaSource(sourceBoundary,priorMedia,failure)"),archive.index("previousArchive?.close()"))
+        self.assertIn("restoredArchiveOwner=previousArchive",archive)
+        protected=feed.split("internal fun installPreparedProtectedPlayback(",1)[1].split("internal suspend fun startProtectedComposedPlayback(",1)[0]
+        self.assertLess(protected.index("rollbackMediaSource(sourceBoundary,priorMedia,error)"),protected.index("nextSource.release()"))
+        state=contents("app/src/main/java/app/grandvisor/AppState.kt")
+        self.assertIn("host.feed.archiveRollbackDispatched(previousScene,previousBinding.atlas)",state)
+        self.assertIn("pictureProof=UNVERIFIED",state)
+
     def test_a2_descriptor_restoration_prepares_separate_owners_before_commit(self):
         state = contents("app/src/main/java/app/grandvisor/AppState.kt")
         preparation = state.split("private suspend fun restoreCompositionForSelection(",1)[1].split("fun stopProtectedCompositionPresentation(",1)[0]
