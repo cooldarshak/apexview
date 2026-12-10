@@ -1,0 +1,113 @@
+//! Diagnostic index parity only. No URL, token, media body, cache entry
+//! ownership or authorization crosses this model. Kotlin still owns every
+//! byte and every freshness/no-store/crypto gate.
+use std::sync::Mutex;
+const MAX:usize=32;
+#[derive(Clone, Copy)]
+struct Entry {key:i64,kind:i32,scope:i64,expires:i64,weight:i64,warm:bool,order:u64}
+#[derive(Default)]
+struct Index { entries:[Option<Entry>;MAX], serial:u64 }
+impl Index {
+    fn touch(&mut self)->Option<u64>{self.serial=self.serial.checked_add(1)?;Some(self.serial)}
+    fn matches(&self,keys:&[i64])->bool{
+        self.entries.iter().flatten().count()==keys.len()&&
+            keys.iter().enumerate().all(|(i,k)|*k>0&&!keys[..i].contains(k)&&self.entries.iter().flatten().any(|e|e.key==*k))
+    }
+    fn evict(&mut self,kind:i32){
+        loop {
+            let (count,weight)=self.entries.iter().flatten().filter(|e|e.kind==kind)
+                .fold((0,0),|(n,w),e|(n+1,w+e.weight));
+            if (kind==1&&count<=24&&weight<=12000)||(kind==2&&count<=8){break;}
+            if let Some((i,_))=self.entries.iter().enumerate()
+                .filter_map(|(i,e)|e.filter(|e|e.kind==kind).map(|e|(i,e.order))).min_by_key(|(_,order)|*order){
+                self.entries[i]=None;
+            }else{break;}
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn command(&mut self,op:i32,kind:i32,key:i64,scope:i64,at:i64,weight:i64,flags:i32,keys:&[i64])->Option<i32>{
+        let mut result=1;
+        match op{
+            1=>{
+                if !matches!(kind,1|2)||key<=0||scope<0||at<=0||!(1..=12000).contains(&weight)||flags&!1!=0{return None;}
+                let order=self.touch()?;
+                // At full total capacity, insert must evict within its own
+                // kind before reserving a slot; the other kind is independent.
+                let index=self.entries.iter().position(|e|e.is_some_and(|e|e.key==key));
+                if let Some(i)=index{
+                    if self.entries[i]?.kind!=kind{return None;}
+                    self.entries[i]=None;
+                }
+                if self.entries.iter().all(Option::is_some){
+                    let (i,_)=self.entries.iter().enumerate()
+                        .filter_map(|(i,e)|e.filter(|e|e.kind==kind).map(|e|(i,e.order))).min_by_key(|(_,o)|*o)?;
+                    self.entries[i]=None;
+                }
+                let slot=self.entries.iter_mut().find(|e|e.is_none())?;
+                *slot=Some(Entry{key,kind,scope,expires:at,weight,warm:flags&1!=0,order});
+                self.evict(kind);
+            },
+            2=>{
+                if !matches!(kind,1|2)||key<0||scope<0||flags&!3!=0{return None;}
+                result=3;
+                if let Some(i)=self.entries.iter().position(|e|e.is_some_and(|e|e.key==key&&e.kind==kind)){
+                    let order=self.touch()?;
+                    let e=self.entries[i].as_mut()?;
+                    // LinkedHashMap access-order also touches a present
+                    // playlist whose optional exact network filter rejects.
+                    e.order=order;
+                    if flags&1==0 || scope!=0&&e.scope==scope{
+                        result=2;
+                        if flags&2==0{e.warm=false;}
+                    }
+                }
+            },
+            3=>{if at<0{return None;}for e in &mut self.entries{if e.is_some_and(|e|e.expires<=at){*e=None;}}},
+            4=>{for e in &mut self.entries{if e.is_some_and(|e|e.warm){*e=None;}}},
+            _=>return None,
+        }
+        self.matches(keys).then_some(result)
+    }
+}
+#[derive(Default)]
+struct Registry { next:i64,indices:std::collections::BTreeMap<i64,Index> }
+#[derive(Default)]
+pub struct MetadataIndexChannel(Mutex<Registry>);
+impl MetadataIndexChannel{
+    pub fn open(&self)->Option<i64>{
+        let mut r=self.0.try_lock().ok()?;
+        if r.indices.len()>=8{return None;}
+        let id=r.next.checked_add(1)?;r.next=id;r.indices.insert(id,Index::default());Some(id)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn command(&self,h:i64,op:i32,kind:i32,key:i64,scope:i64,at:i64,weight:i64,flags:i32,keys:&[i64])->Option<i32>{
+        self.0.try_lock().ok()?.indices.get_mut(&h)?.command(op,kind,key,scope,at,weight,flags,keys)
+    }
+    pub fn close(&self,h:i64)->bool{
+        self.0.lock().ok().is_some_and(|mut r|r.indices.remove(&h).is_some())
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn exact_membership_scope_lru_and_unused_warm(){
+        let mut i=Index::default();
+        assert_eq!(i.command(1,1,1,7,100,100,1,&[1]),Some(1));
+        assert_eq!(i.command(1,2,2,0,200,1,1,&[1,2]),Some(1));
+        assert_eq!(i.command(2,1,1,8,0,0,1,&[1,2]),Some(3));
+        assert_eq!(i.command(2,1,1,7,0,0,1,&[1,2]),Some(2));
+        assert_eq!(i.command(4,0,0,0,0,0,0,&[1]),Some(1));
+        assert_eq!(i.command(3,0,0,0,100,0,0,&[]),Some(1));
+    }
+    #[test]
+    fn weighted_and_entry_limit_preserve_the_other_kind(){
+        let mut i=Index::default();
+        assert_eq!(i.command(1,2,1,0,100,1,0,&[1]),Some(1));
+        assert_eq!(i.command(1,1,2,0,100,8000,0,&[1,2]),Some(1));
+        assert_eq!(i.command(1,1,3,0,100,8000,0,&[1,3]),Some(1));
+        assert_eq!(i.command(2,1,2,0,0,0,0,&[1,3]),Some(3));
+        assert_eq!(i.command(2,1,3,0,0,0,0,&[1,3]),Some(2));
+        assert_eq!(i.command(3,0,0,0,100,0,0,&[1]),None);
+    }
+}

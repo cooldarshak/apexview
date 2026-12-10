@@ -1,0 +1,54 @@
+package app.grandvisor.tiled
+
+import app.grandvisor.DiagnosticLogs
+import app.grandvisor.NativeSessionShadow
+
+/** One bounded independently modeled LRU/expiry membership index. Never
+ * retains a media body, raw authorization or any source ID outside Kotlin. */
+internal class MetadataIndexShadow:AutoCloseable {
+    private val keys=HashMap<Any,Long>()
+    private val scopes=HashMap<Any,Long>()
+    private var serial=0L
+    private var handle=try{NativeSessionShadow.nativeMetadataIndexOpen(NativeSessionShadow.VERSION)}
+        catch(_:Exception){0L}catch(_:LinkageError){0L}
+    private var events=0
+    private fun note(verdict:String,op:Int) {
+        if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
+            "A2_METADATA_INDEX op=$op events=$events verdict=$verdict scope=VALIDATED_TTL_LRU_ONLY")
+    }
+    init{if(handle<=0)note("UNAVAILABLE",0)}
+    fun put(kind:Int,key:Any,scope:Any?,expires:Long,weight:Int,warm:Boolean,playlists:Set<*>,inits:Set<*>) {
+        if(handle<=0)return
+        val id=keys.getOrPut(key){++serial}
+        command(1,kind,id,scopeId(scope),expires,weight.toLong(),if(warm)1 else 0,1,playlists,inits)
+    }
+    fun lookup(kind:Int,key:Any,scope:Any?,required:Boolean,speculative:Boolean,hit:Boolean,playlists:Set<*>,inits:Set<*>) {
+        if(handle<=0)return
+        command(2,kind,keys[key]?:0L,scopeId(scope),0,0,(if(required)1 else 0) or (if(speculative)2 else 0),if(hit)2 else 3,playlists,inits)
+    }
+    fun prune(now:Long,playlists:Set<*>,inits:Set<*>)=command(3,0,0,0,now,0,0,1,playlists,inits)
+    fun discardWarm(playlists:Set<*>,inits:Set<*>)=command(4,0,0,0,0,0,0,1,playlists,inits)
+    private fun scopeId(scope:Any?):Long {
+        if(scope==null)return 0L
+        if(scopes.size>=64&&!scopes.containsKey(scope)){note("UNQUALIFIED_SCOPE_CAP",0);close();return 0L}
+        return scopes.getOrPut(scope){++serial}
+    }
+    private fun command(op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,expected:Int,playlists:Set<*>,inits:Set<*>) {
+        if(handle<=0)return
+        if(++events>4096){note("UNQUALIFIED_EVENT_CAP",op);close();return}
+        val actual=(playlists+inits).filterNotNull().toSet()
+        val ids=actual.map{keys[it]?:0L}.toLongArray()
+        val result=try{NativeSessionShadow.nativeMetadataIndexCommand(NativeSessionShadow.VERSION,handle,op,kind,key,scope,at,weight,flags,ids)}
+            catch(_:Exception){0}catch(_:LinkageError){0}
+        if(result!=expected){note("UNQUALIFIED",op);close();return}
+        keys.keys.retainAll(actual)
+        note("MATCH",op)
+    }
+    override fun close(){
+        if(handle<=0)return
+        val old=handle;handle=0
+        val done=try{NativeSessionShadow.nativeMetadataIndexClose(NativeSessionShadow.VERSION,old)==1}
+            catch(_:Exception){false}catch(_:LinkageError){false}
+        keys.clear();scopes.clear();note(if(done)"RETIRED_MODEL_ONLY" else "UNCONFIRMED",0)
+    }
+}

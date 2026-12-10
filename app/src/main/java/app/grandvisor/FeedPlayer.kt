@@ -558,6 +558,7 @@ class FeedPlayer(
     }
     private fun updateMemoryOwner() {
         if (memoryOwnerRetired) return
+        val player=playerOrNull?:return
         val role = when {
             parkedForArchive && player.mediaItemCount == 0 -> "ARCHIVE_PARKED"
             remotePlaybackSuspended -> "REMOTE"
@@ -590,6 +591,11 @@ class FeedPlayer(
     }
 
     internal fun logPlaybackSample() {
+        val player=playerOrNull
+        if(memoryOwnerRetired||player==null){
+            playbackEvent("sample","scope=NO_MATERIALIZED_PLAYER counters=UNKNOWN physicalPresentation=NOT_MEASURED")
+            return
+        }
         updateMemoryOwner()
         val counters = player.videoDecoderCounters
         counters?.ensureUpdated()

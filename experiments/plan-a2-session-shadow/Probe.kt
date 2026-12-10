@@ -133,5 +133,22 @@ fun main(args:Array<String>) {
     check(receipts.any{"CALLABLE_EXIT" in it&&"MATCH" in it})
     check(receipts.any{"ADMISSION_OR_LANE" in it&&"UNQUALIFIED" in it})
     println("A2_METADATA_ADAPTER_HOST_PASS scope=EXACT_KOTLIN_JNI_OBSERVATION")
+    val initialLogs=android.util.Log.events.size
+    app.grandvisor.tiled.MetadataIndexShadow().use { index->
+        val none=emptySet<String>()
+        index.prune(1,none,none)
+        index.put(1,"manifest","wifi",100,100,true,setOf("manifest"),none)
+        index.lookup(1,"manifest","mobile",true,false,false,setOf("manifest"),none)
+        index.lookup(1,"manifest","wifi",true,false,true,setOf("manifest"),none)
+        index.put(2,"init","wifi",200,1,true,setOf("manifest"),setOf("init"))
+        index.discardWarm(setOf("manifest"),none)
+        index.prune(100,none,none)
+    }
+    check(android.util.Log.events.drop(initialLogs).none{"UNQUALIFIED" in it||"UNAVAILABLE" in it})
+    app.grandvisor.tiled.MetadataIndexShadow().use { divergent->
+        divergent.put(1,"manifest",null,100,100,false,emptySet<String>(),emptySet<String>())
+    }
+    check(android.util.Log.events.last{it.contains("A2_METADATA_INDEX")&&it.contains("op=1")}.contains("UNQUALIFIED"))
+    println("A2_METADATA_INDEX_HOST_PASS scope=EXACT_TTL_LRU_MEMBERSHIP_ONLY")
 
 }

@@ -34,6 +34,17 @@ class DeferredFeedPlayerTest {
         assertFalse(feed.isDescriptorOnly)
     }
 
+    @Test fun diagnosticsNeverMaterializeOrDereferenceDescriptor() {
+        val feed=descriptor()
+        try {
+            feed.logPlaybackSample()
+            assertTrue(feed.isDescriptorOnly)
+            assertNull(feed.playerOrNull)
+        }finally{feed.release()}
+        feed.logPlaybackSample()
+        assertNull(feed.playerOrNull)
+    }
+
     @Test fun deferredSettingsAreAppliedWhenMaterialized() {
         val feed = descriptor()
         try {

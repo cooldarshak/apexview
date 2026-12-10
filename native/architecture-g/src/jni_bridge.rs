@@ -2190,3 +2190,31 @@ pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeSchedulerAd
     optional:jboolean,now:jlong,charge:jlong)->jlong {
     catch_unwind(AssertUnwindSafe(||if version==1{a2_scheduler_channel().admit_metadata(handle,epoch,kind,source,optional!=0,now,charge).unwrap_or(0)}else{0})).unwrap_or(0)
 }
+
+fn a2_metadata_index()->&'static crate::metadata_index::MetadataIndexChannel {
+    static CHANNEL:std::sync::OnceLock<crate::metadata_index::MetadataIndexChannel>=std::sync::OnceLock::new();
+    CHANNEL.get_or_init(crate::metadata_index::MetadataIndexChannel::default)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeMetadataIndexOpen(
+    _env:JNIEnv<'_>,_class:JClass<'_>,version:jint)->jlong{
+    catch_unwind(AssertUnwindSafe(||if version==1{a2_metadata_index().open().unwrap_or(0)}else{0})).unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeMetadataIndexCommand(
+    env:JNIEnv<'_>,_class:JClass<'_>,version:jint,h:jlong,op:jint,kind:jint,key:jlong,
+    scope:jlong,at:jlong,weight:jlong,flags:jint,keys:JLongArray<'_>)->jint{
+    catch_unwind(AssertUnwindSafe(||{
+        if version!=1||keys.is_null(){return 0;}
+        let Ok(count)=env.get_array_length(&keys)else{return 0;};
+        if !(0..=32).contains(&count){return 0;}
+        let mut ids=[0i64;32];
+        if env.get_long_array_region(&keys,0,&mut ids[..count as usize]).is_err(){return 0;}
+        a2_metadata_index().command(h,op,kind,key,scope,at,weight,flags,&ids[..count as usize]).unwrap_or(0)
+    })).unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeMetadataIndexClose(
+    _env:JNIEnv<'_>,_class:JClass<'_>,version:jint,h:jlong)->jint{
+    catch_unwind(AssertUnwindSafe(||i32::from(version==1&&a2_metadata_index().close(h)))).unwrap_or(0)
+}

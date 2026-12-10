@@ -78,7 +78,7 @@
     },
     "A2-18": {
       "coding": "PARTIAL",
-      "scope": "Actual group and metadata callable lane shadow with opaque exact manifest/init scope, duplicate/optional reserve and actual Kotlin cache consumption receipts; 168 native tests+clippy, actual Kotlin/JNI host adapter and 68 Android targeted tests pass, 4 ABIs/91 exports; actual provider deadline/closure, native cache ownership and production migration conditional"
+      "scope": "Actual group and metadata lane shadow plus opt-in independently computed validated TTL/LRU exact membership shadow over current finite metadata cache, no payload/auth crosses JNI; actual Kotlin adapter and host JNI proof pass, latest Rust/Android tests and physical authority pending"
     },
     "A2-19": {
       "coding": "IMPLEMENTED",
@@ -125,8 +125,8 @@
       "scope": "plan requires measured remaining GLES bottleneck after A2-28, no qualifying physical evidence; no wgpu/Vello/Skia backend introduced"
     },
     "A2-30": {
-      "coding": "PARTIAL",
-      "scope": "Current timing/telemetry/compact projection reviewed, exact catalogue page/archive generation and single-flight incl auth handoff/cache reset, exact job detachment, Cast current snapshot/overtake worker fence; new tests pending, further captions/overtake cost changes conditional on stack attribution"
+      "coding": "IMPLEMENTED",
+      "scope": "Exact catalogue page/archive generation and single-flight, auth handoff/cache reset and job detachment, current Cast timing/overtake fence, existing compact indices; 26 targeted tests no skips and instrumentation compilation passed; further caption/overtake cost work conditional on actual attribution"
     },
     "A2-31": {
       "coding": "IMPLEMENTED",

@@ -17,5 +17,8 @@ public final class NativeSessionShadow {
     public static native long nativeSchedulerOpenMetadata(int version,long epoch);
     public static native long nativeSchedulerAdmitMetadata(int version,long handle,long epoch,int kind,long source,boolean optional,long now,long charge);
     public static native int nativeSchedulerEvent(int version,long handle,int op,long ticket,long argument);
+    public static native long nativeMetadataIndexOpen(int version);
+    public static native int nativeMetadataIndexCommand(int version,long handle,int op,int kind,long key,long scope,long at,long weight,int flags,long[] keys);
+    public static native int nativeMetadataIndexClose(int version,long handle);
     public static native int nativeClose(int version, long handle);
 }

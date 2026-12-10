@@ -37,6 +37,16 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
     private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
+    private var indexShadow:MetadataIndexShadow?=null
+    // Attach only to a real empty cache; an existing live index would
+    // otherwise produce a misleading comparison on enable.
+    private fun indexObserver():MetadataIndexShadow? {
+        if(!ArchiveSchedulerShadow.enabled||!app.grandvisor.DiagnosticLogs.recording){
+            indexShadow?.close();indexShadow=null;return null
+        }
+        if(indexShadow==null&&playlists.isEmpty()&&inits.isEmpty())indexShadow=MetadataIndexShadow()
+        return indexShadow
+    }
     private enum class Lookup {
         PLAYLIST_HIT, PLAYLIST_MISS, INIT_HIT, INIT_MISS,
         FRAGMENT_HIT, FRAGMENT_MISS, FRAGMENT_PRESSURE_DENIED, STALE_SCOPE,
@@ -64,6 +74,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
                 entry.bytes.fill(0);initializations.remove();count(Lookup.WARMED_INIT_DISCARDED)
             }
         }
+        indexObserver()?.discardWarm(playlists.keys,inits.keys)
     }
 
     private var fragmentBytes=0L
@@ -81,6 +92,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
     private var auth:ByteArray?=null
     private var generation=0L
     private fun clearLocked(){
+        indexShadow?.close();indexShadow=null
         generation++
         auth?.fill(0);auth=null
         playlists.values.forEach { if (it.unusedWarmup) count(Lookup.WARMED_PLAYLIST_DISCARDED) }
@@ -160,6 +172,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             entry.receiptReported = true
             expectedReceipt.consumedPlaylist()
         }
+        indexObserver()?.lookup(1,key,networkScope,requireNetworkScope,speculative,entry!=null,playlists.keys,inits.keys)
         return entry?.let { PlaylistHit(it.value,it.raw?.copyOf(),it.expires,it.rawScope) }
     }
     @Synchronized private fun initialization(epoch:Long,key:InitKey,speculative:Boolean):ByteArray?=
@@ -177,6 +190,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_INIT_USED)
         }
+        indexObserver()?.lookup(2,key,null,false,speculative,entry!=null,playlists.keys,inits.keys)
         return entry
     }
     @Synchronized private fun initializationHit(epoch:Long,key:InitKey,speculative:Boolean,
@@ -206,10 +220,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         val copy:ByteArray
         synchronized(this) {
             if(epoch!=generation)return null
-            prune()
-            entry=inits[key] ?: run { count(Lookup.INIT_MISS);return null }
-            count(Lookup.INIT_HIT)
-            if(entry.unusedWarmup){entry.unusedWarmup=false;count(Lookup.WARMED_INIT_USED)}
+            entry=initLookup(epoch,key,false)?:return null
             entry.directProof?.let{return it}
             copy=entry.bytes.copyOf()
         }
@@ -286,6 +297,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
                 entry.value.bytes.fill(0);iterator.remove()
             }
         }
+        indexObserver()?.prune(now,playlists.keys,inits.keys)
     }
     @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?,expiresAtMs:Long?,receipt:WarmReceipt?): Boolean {
         val now=nowMs()
@@ -317,6 +329,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             i.remove()
         }
         if (warmup) count(Lookup.WARMED_PLAYLIST_STORED)
+        indexObserver()?.put(1,key,rawScope,expires,weight,warmup,playlists.keys,inits.keys)
         return true
     }
     @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean,proof:DirectInitProof?=null,
@@ -326,7 +339,8 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
         if((0..bytes.size-4).any{i->bytes[i]==112.toByte()&&bytes[i+1]==115.toByte()&&
             bytes[i+2]==115.toByte()&&bytes[i+3]==104.toByte()})return false
         prune()
-        inits.put(key,InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL),warmup,proof,
+        val expires=nowMs()+ttl.coerceAtMost(MAX_TTL)
+        inits.put(key,InitEntry(bytes.copyOf(),expires,warmup,proof,
             receipt.takeIf{warmup},networkScope))?.let{
             if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
             it.bytes.fill(0)
@@ -337,6 +351,7 @@ internal class FiniteArchiveMetadataReuse(private val nowMs:()->Long={android.os
             old.bytes.fill(0);i.remove()
         }
         if (warmup) count(Lookup.WARMED_INIT_STORED)
+        indexObserver()?.put(2,key,networkScope,expires,1,warmup,playlists.keys,inits.keys)
         return true
     }
     companion object {
