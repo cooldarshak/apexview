@@ -1616,7 +1616,7 @@ class AppState(
             message = "Restore the standard local atlas before starting Cast."
             return
         }
-        val secureWindow = controllerSecureWindow?.invoke() ?: lastControllerSecure
+        val secureWindow = controllerSecurity.secure()
         if (secureWindow || protectedRollingSceneActive || canvasSize.first <= 0f || canvasSize.second <= 0f) {
             message = "A clear, authorized video scene is required to start baked Cast."
             return
@@ -3515,16 +3515,9 @@ class AppState(
     // Only a controller which has supplied a real window may authorize
     // private clear presentation. Retain that decision when it detaches;
     // actual clear archive/decoder eligibility is rechecked at every start.
-    private var controllerSecureWindow: (() -> Boolean)? = null
-    private var lastControllerSecure = true
-    internal fun attachControllerSecurity(secure: () -> Boolean) {
-        controllerSecureWindow = secure
-        lastControllerSecure = secure()
-    }
-    internal fun detachControllerSecurity() {
-        lastControllerSecure = controllerSecureWindow?.invoke() ?: lastControllerSecure
-        controllerSecureWindow = null
-    }
+    private val controllerSecurity = ControllerSecurityOwner()
+    internal fun attachControllerSecurity(secure: () -> Boolean) = controllerSecurity.attach(secure)
+    internal fun detachControllerSecurity() = controllerSecurity.detach()
     internal fun retainForCast(): Boolean = castingActive || castControllerOnly || castBusy
 
     /** Clear offline lifecycle instrumentation only. There is no media item,

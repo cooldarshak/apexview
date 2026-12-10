@@ -1,6 +1,7 @@
 package app.grandvisor
 
 import android.content.Context
+import app.grandvisor.tiled.ArchiveRetirementSteps
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
@@ -25,7 +26,14 @@ internal object PlaybackLifetime {
         val owner = existing ?: browserIdentity().let { (userAgent, chromeMajor) ->
             Owner(context.applicationContext, userAgent, chromeMajor).also { current = it }
         }
-        owner.attach(token, login, secure)
+        try { owner.attach(token, login, secure) }
+        catch (failure: Throwable) {
+            if(existing==null) {
+                try { retire(owner) }
+                catch (cleanup: Throwable) { if(cleanup!==failure)failure.addSuppressed(cleanup) }
+            }
+            throw failure
+        }
         if (DiagnosticLogs.recording) android.util.Log.i("PitwallStartup",
             "ownerAttach=${if (existing == null) "created" else "reused"} elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}")
         return owner
@@ -36,8 +44,10 @@ internal object PlaybackLifetime {
     }
     fun stopFromService(): Boolean {
         val owner = current ?: return false
-        owner.app.stopFullSceneCast()
-        if (!owner.attached) retire(owner)
+        val cleanup=ArchiveRetirementSteps()
+        cleanup.run { owner.app.stopFullSceneCast() }
+        cleanup.run { if (!owner.attached) retire(owner) }
+        cleanup.finish()
         return true
     }
     fun serviceRetired() {
@@ -138,11 +148,13 @@ internal object PlaybackLifetime {
             controllerVisible = false
             castWatchdog?.cancel(); castWatchdog = null
             login = null
-            app.detachControllerSecurity()
-            castContext?.sessionManager?.removeSessionManagerListener(castSessionListener, CastSession::class.java)
-            try { app.stopAll() } finally {
-                try { app.close() } finally { scope.cancel() }
-            }
+            val cleanup=ArchiveRetirementSteps()
+            cleanup.run { app.detachControllerSecurity() }
+            cleanup.run { castContext?.sessionManager?.removeSessionManagerListener(castSessionListener, CastSession::class.java) }
+            cleanup.run { app.stopAll() }
+            cleanup.run { app.close() }
+            cleanup.run { scope.cancel() }
+            cleanup.finish()
         }
     }
 }
