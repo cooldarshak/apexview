@@ -94,7 +94,7 @@
     },
     "A2-22": {
       "coding": "PARTIAL",
-      "scope": "name-allowlisted matched CPU role attribution and late HUD worker priority, gate inactive sample/clock/counter work including GL/native; observer A/A, actual Perfetto/simpleperf and physical role attribution pending"
+      "scope": "Matched app schedstat role endpoints and gated observers plus host Perfetto exact unique process/UTID scheduler CPU by same role allowlist and separate SurfaceFlinger, missing evidence stays unknown; real trace/stack/simpleperf and physical role attribution pending"
     },
     "A2-23": {
       "coding": "PARTIAL",

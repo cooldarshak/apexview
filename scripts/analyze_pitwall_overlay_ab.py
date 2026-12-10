@@ -59,15 +59,63 @@ def overlap_sql(start, duration, low, high):
     return f"MAX(0, MIN({start}+{duration}, {high})-MAX({start}, {low}))"
 
 
+def cpu_role(name, main=False):
+    """Same bounded role labels as PlanAThreadCpuSampler; not stack attribution."""
+    if main:
+        return "MAIN"
+    name = name or ""
+    exact = {"GV-gl-map": "HUD_GL_MAP", "GV-gl-tower": "HUD_GL_TOWER", "GV-gl-both": "HUD_GL_COMBINED",
+             "GV-raw-map": "HUD_RAW_MAP", "GV-raw-tower": "HUD_RAW_TOWER", "GV-raw-both": "HUD_RAW_COMBINED"}
+    if name in exact:
+        return exact[name]
+    prefixes = [("HUD_GL_OTHER", ("GV-gl-", "PitwallOverlayG")), ("HUD_RAW_OTHER", ("GV-raw-", "PitwallRawHud")),
+                ("HWUI_RENDER", ("RenderThread",)), ("MEDIA3_PLAYBACK", ("ExoPlayer:Play",)),
+                ("MEDIA_CODEC", ("MediaCodec", "CodecLooper")), ("NETWORK", ("OkHttp", "Cronet", "tokio-runtime", "PitwallPlanRQui")),
+                ("ARCHIVE", ("GrandVisorVod", "PitwallCmaf", "pitwall-native")),
+                ("RUNTIME_GC_FINALIZER", ("HeapTaskDaemon", "GC Thread", "Finalizer"))]
+    return next((role for role, names in prefixes if name.startswith(names)), "OTHER")
+
+
+def exact_process_owner(processor, names):
+    # Fixed caller-owned process names; never interpolate arbitrary trace data.
+    valid = {"app.grandvisor", "surfaceflinger", "/system/bin/surfaceflinger"}
+    if not names or any(name not in valid for name in names):
+        raise ValueError("unsupported process identity")
+    name_list = ",".join("'" + name + "'" for name in names)
+    rows = list(processor.query(f"SELECT upid, pid FROM process WHERE name IN ({name_list})"))
+    if len(rows) != 1:
+        return None
+    return int(rows[0].upid), int(rows[0].pid)
+
+
+def collect_cpu_roles(processor, upid, pid, low, high):
+    overlap = overlap_sql("s.ts", "s.dur", low, high)
+    rows = list(processor.query(f"""
+        SELECT t.utid, t.tid, t.name, SUM({overlap}) cpu_ns, COUNT(*) slices
+          FROM sched s JOIN thread t USING (utid)
+         WHERE t.upid={upid} AND s.ts < {high} AND s.ts+s.dur > {low} AND s.dur > 0
+         GROUP BY t.utid,t.tid,t.name
+    """))
+    if not rows:
+        return None
+    roles = {}
+    for row in rows:
+        role = cpu_role(row.name, int(row.tid) == pid)
+        total = roles.setdefault(role, {"cpu_ns": 0, "threads": 0, "sched_slices": 0})
+        total["cpu_ns"] += int(row.cpu_ns)
+        total["threads"] += 1
+        total["sched_slices"] += int(row.slices)
+    return roles
+
+
 def collect(processor, window, trace_origin_ns):
     low = trace_origin_ns + int(window.start * 1e9)
     high = trace_origin_ns + int(window.end * 1e9)
     # The process name is a fixed project constant, never an untrusted CLI SQL identifier.
-    process = scalar(processor, "SELECT upid FROM process WHERE name='app.grandvisor' "
-                     "ORDER BY start_ts DESC LIMIT 1")
-    if not process.get("upid"):
-        raise ValueError("app.grandvisor process is missing from the trace")
-    upid = int(process["upid"])
+    process = exact_process_owner(processor, ["app.grandvisor"])
+    if process is None:
+        raise ValueError("app.grandvisor process identity missing or multiple lifetime owners; split trace")
+    upid, pid = process
     timeline = scalar(processor, f"""
         SELECT COUNT(*) frames,
                SUM(INSTR(jank_type, 'App Deadline Missed') > 0) missed,
@@ -78,20 +126,12 @@ def collect(processor, window, trace_origin_ns):
          WHERE upid={upid} AND ts >= {low} AND ts < {high}
            AND layer_name LIKE '%app.grandvisor.MainActivity%'
     """)
-    overlap = overlap_sql("s.ts", "s.dur", low, high)
-    cpu = scalar(processor, f"""
-        SELECT ROUND(COALESCE(SUM({overlap}), 0) / 1e9, 3) cpu_seconds
-          FROM sched s JOIN thread t USING (utid)
-          JOIN process p USING (upid)
-         WHERE p.upid={upid} AND s.ts < {high} AND s.ts+s.dur > {low} AND s.dur > 0
-    """)
-    rt = scalar(processor, f"""
-        SELECT ROUND(COALESCE(SUM({overlap}), 0) / 1e9, 3) cpu_seconds
-          FROM sched s JOIN thread t USING (utid)
-          JOIN process p USING (upid)
-         WHERE p.upid={upid} AND t.name LIKE 'RenderThread%'
-           AND s.ts < {high} AND s.ts+s.dur > {low} AND s.dur > 0
-    """)
+    role_cpu = collect_cpu_roles(processor, upid, pid, low, high)
+    cpu = sum(value["cpu_ns"] for value in role_cpu.values()) / 1e9 if role_cpu else None
+    rt = role_cpu.get("HWUI_RENDER", {}).get("cpu_ns", 0) / 1e9 if role_cpu else None
+    sf = exact_process_owner(processor, ["surfaceflinger", "/system/bin/surfaceflinger"])
+    sf_roles = collect_cpu_roles(processor, *sf, low, high) if sf else None
+    sf_cpu = sum(value["cpu_ns"] for value in sf_roles.values()) / 1e9 if sf_roles else None
     slice_overlap = overlap_sql("s.ts", "s.dur", low, high)
     slices = list(processor.query(f"""
         SELECT s.name, COUNT(*) calls, ROUND(SUM({slice_overlap}) / 1e6, 2) total_ms,
@@ -113,8 +153,8 @@ def collect(processor, window, trace_origin_ns):
             "frames": timeline.get("frames") or 0, "missed": timeline.get("missed") or 0,
             "late": timeline.get("late") or 0, "dropped": timeline.get("dropped") or 0,
             "mean_duration_ms": timeline.get("mean_duration_ms"),
-            "cpu_seconds": cpu.get("cpu_seconds") or 0,
-            "render_cpu_seconds": rt.get("cpu_seconds") or 0, "slices": measures}
+            "cpu_seconds": cpu, "render_cpu_seconds": rt, "cpu_roles": role_cpu,
+            "surfaceflinger_cpu_seconds": sf_cpu, "process_owner": upid, "slices": measures}
 
 
 def percentages(record):
@@ -130,9 +170,13 @@ def compare(records):
         frame_info = (f"appFrames={item['frames']:4} missed={pct['missed']:.1f}%"
                       if pct["missed"] is not None else "app FrameTimeline NOT_MEASURED")
         print(f"{item['label']:5} {item['seconds']:5.1f}s {frame_info}", end="")
-        print(f"  renderCpu={item['render_cpu_seconds']/item['seconds']:.2f}core "
-              f"totalCpu={item['cpu_seconds']/item['seconds']:.2f}core "
-              f"avgAppFrame={item['mean_duration_ms']}ms")
+        cpu = item["cpu_seconds"]
+        print(f"  totalCpu={cpu/item['seconds']:.2f}core" if cpu is not None else "  totalCpu=NOT_MEASURED", end="")
+        print(f" avgAppFrame={item['mean_duration_ms']}ms")
+        for role, value in sorted((item.get("cpu_roles") or {}).items()):
+            print(f"      CPU {role}: {value['cpu_ns']/1e9/item['seconds']:.3f}core ({value['threads']} trace threads)")
+        sf = item["surfaceflinger_cpu_seconds"]
+        print(f"      SurfaceFlinger separate: {sf/item['seconds']:.3f}core" if sf is not None else "      SurfaceFlinger separate: NOT_MEASURED")
         for key, value in sorted(item["slices"].items()):
             print(f"      {key}: {value['calls']} calls / {value['total_ms']}ms, "
                   f"mean={value['mean_ms']}ms")
@@ -140,6 +184,7 @@ def compare(records):
             base = percentages(off)["missed"]
             if base is not None:
                 print(f"      Δ app deadline misses vs OFF: {pct['missed']-base:+.1f} percentage points")
+    print("LIMIT: role CPU is clipped scheduler running time, not overlapping trace slice wall time or stack attribution.")
     print("LIMIT: app FrameTimeline is not individual 50fps video frame presentation. "
           "Compare decoder timestamps and SurfaceFlinger actual FrameTimeline separately.")
 
