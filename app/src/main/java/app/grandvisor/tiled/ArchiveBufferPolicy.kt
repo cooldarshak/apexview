@@ -9,11 +9,14 @@ import java.io.IOException
  * production lock. The future signals publication into the caller's separately owned cache;
  * it deliberately does not retain media bytes or outlive its last interested caller.
  */
-internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Unit)? = null) {
+internal class ArchiveSegmentSingleFlight(private val maxFlights:Int=32,
+                                          private val onRegistered: ((Int) -> Unit)? = null) {
+    init{require(maxFlights in 1..32)}
+    private data class Key(val generation:Long,val number:Int)
     private class Flight(val owner: app.grandvisor.OptionalGroupReceipt?,
                          val finished: CompletableFuture<Unit> = CompletableFuture(), var users: Int = 0)
     private val lock = Any()
-    private val flights = mutableMapOf<Int, Flight>()
+    private val flights = mutableMapOf<Key, Flight>()
     private var closed = false
 
     /**
@@ -33,11 +36,15 @@ internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Un
         pending.forEach { it.finished.completeExceptionally(IOException("Archive session closed")) }
     }
 
-    fun run(number: Int, owner: app.grandvisor.OptionalGroupReceipt? = null, produce: () -> Unit) {
+    fun run(number: Int, owner: app.grandvisor.OptionalGroupReceipt? = null,generation:Long=0L, produce: () -> Unit) {
+        require(generation>=0)
+        val key=Key(generation,number)
         val (flight, producer) = synchronized(lock) {
             if (closed) throw IOException("Archive session closed")
-            val existing = flights[number]
-            val current = existing ?: Flight(owner).also { flights[number] = it }
+            val existing = flights[key]
+            if(existing==null&&flights.size>=maxFlights)
+                throw ArchiveVodMediaException("Archive producer inventory full",true)
+            val current = existing ?: Flight(owner).also { flights[key] = it }
             if (existing != null && existing.owner !== owner && (owner==null||owner.isPromoted()))
                 existing.owner?.promote()
             current.users++
@@ -51,7 +58,7 @@ internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Un
                 onRegistered?.invoke(number)
             } catch (failure: Throwable) {
                 if (producer) {
-                    synchronized(lock) { flights.remove(number, flight) }
+                    synchronized(lock) { flights.remove(key, flight) }
                     flight.finished.completeExceptionally(failure)
                 }
                 throw failure
@@ -63,7 +70,7 @@ internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Un
                 } catch (failure: Throwable) {
                     // Do not leave a failed/cancelled producer registered while other waiters
                     // unwind. A new foreground request can take ownership immediately.
-                    synchronized(lock) { flights.remove(number, flight) }
+                    synchronized(lock) { flights.remove(key, flight) }
                     flight.finished.completeExceptionally(failure)
                 }
             }
@@ -79,7 +86,7 @@ internal class ArchiveSegmentSingleFlight(private val onRegistered: ((Int) -> Un
             synchronized(lock) {
                 flight.users--
                 if (flight.users == 0) {
-                    flights.remove(number, flight)
+                    flights.remove(key, flight)
                     flight.owner?.seal()
                 }
             }

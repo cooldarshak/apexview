@@ -506,8 +506,8 @@ internal class HevcArchiveVodSession(
     private val production = ArchiveSegmentSingleFlight()
     private val delivery = ArchiveSegmentDelivery(
         cache = cache, cacheLock = cacheLock, production = production,
-        checkOpen = ::checkOpen, composeAndPublish = { number -> composeAndPublish(number, System.nanoTime(), null) },
-        composeAndPublishOwned = ::composeAndPublish,
+        checkOpen = ::checkOpen, composeAndPublish = { number -> composeAndPublish(number,System.nanoTime(),null,productionEpoch) },
+        generationOf={productionEpoch},composeAndPublishScoped=::composeAndPublish,
         onCancelledWarmupRecovery = { number ->
             android.util.Log.i("GrandVisorSingleDecoder",
                 "ARCHIVE_VOD_FOREGROUND_RECOVER segment=$number cause=CANCELLED_PREFETCH")
@@ -1320,8 +1320,8 @@ internal class HevcArchiveVodSession(
         }
     }
 
-    private fun composeAndPublish(number: Int, requestedAt: Long, receipt: app.grandvisor.OptionalGroupReceipt?) {
-        val epoch = synchronized(cacheLock) { checkOpen(); productionEpoch }
+    private fun composeAndPublish(number: Int, requestedAt: Long, receipt: app.grandvisor.OptionalGroupReceipt?,epoch:Long) {
+        synchronized(cacheLock) { checkOpen();if(epoch!=productionEpoch)throw ArchiveWarmupCancelledException() }
         require(number in groups.indices) { "Archive segment is outside the finite timeline" }
         val warm = Thread.currentThread().name == "GrandVisorVodWarm"
         val admission = if (warm) prefetchAdmission else foregroundAdmission

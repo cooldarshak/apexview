@@ -7373,3 +7373,20 @@ wire invalid/NaN tests, exact stale-handle retirement, and real Android
 JNI parity gate (three methods total in existing mandatory class).
 Physical recorded device and full Cast mixed-route effect parity remain
 pending; no native authority switch.
+
+### A2-18 next checkpoint — exact actual archive single-flight generation
+
+Reviewed real archive delivery and production/seek generation ownership.
+The existing map keyed in-flight producers solely by segment number,
+so new seek generation could join/promote the old same-number producer
+and wait for its stale result. Use exact (production epoch, segment)
+key and bound the registration inventory to 32. Capture epoch once at
+delivery admission, carry it to actual compose/publish, and fail a
+superseded delivery rather than silently capturing a newer epoch.
+Previously verified immutable cache entries remain valid for the same
+finite source; old active workers retain existing group-lane/admission
+ownership until actual exit and cannot publish stale work. New epoch
+does not join/promote old same-number producer. Added blocked old
+producer/new-generation regression, and 100 production wiring tests
+passed. Native scheduler execution integration and physical pressure
+proof remain open.

@@ -8,6 +8,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OptionalGroupReceiptTest {
+    @Test fun newSeekGenerationNeverJoinsOrPromotesOldSameNumberFlight(){
+        val flights=ArchiveSegmentSingleFlight()
+        val entered=java.util.concurrent.CountDownLatch(1)
+        val release=java.util.concurrent.CountDownLatch(1)
+        val old=app.grandvisor.OptionalGroupReceipt()
+        val executor=java.util.concurrent.Executors.newFixedThreadPool(2)
+        try{
+            val oldWork=executor.submit{flights.run(42,old,generation=1){entered.countDown();release.await()}}
+            assertTrue(entered.await(2,java.util.concurrent.TimeUnit.SECONDS))
+            val newWork=executor.submit<Boolean>{var ran=false
+                flights.run(42,generation=2){ran=true};ran}
+            assertTrue(newWork.get(2,java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse(old.isPromoted())
+            release.countDown();oldWork.get(2,java.util.concurrent.TimeUnit.SECONDS)
+        }finally{release.countDown();executor.shutdownNow();flights.close()}
+    }
+
     @Test fun explicitRetirementIsNotProofUntilOwnerSealedAndOnlyForCancellation() {
         val receipt = OptionalGroupReceipt()
         receipt.retire()

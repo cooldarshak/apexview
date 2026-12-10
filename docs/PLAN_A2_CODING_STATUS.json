@@ -78,7 +78,7 @@
     },
     "A2-18": {
       "coding": "PARTIAL",
-      "scope": "bounded safe Rust demand-first scheduler candidate with exact scoped keys, optional headroom/selected lanes, promotion, stable deadlines and actual-close reservation semantics; live scheduler/cache JNI integration and Kotlin parity/physical qualification pending"
+      "scope": "bounded Rust demand scheduler candidate plus actual Kotlin archive flight keys fenced by exact seek generation and bounded 32-flight inventory, scoped publication cannot adopt newer epoch; native scheduler execution/cache JNI parity and physical close/pressure still pending"
     },
     "A2-19": {
       "coding": "IMPLEMENTED",
