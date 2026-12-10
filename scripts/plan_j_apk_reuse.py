@@ -135,8 +135,15 @@ def original_build(repo, run_id):
 
 def original_environment(repo, job):
     # Only extract the non-secret build timestamp and public Cast receiver ID.
-    log = subprocess.check_output(["gh", "api", f"repos/{repo}/actions/jobs/{job}/logs"],
-                                  text=True, timeout=120)
+    command = ["gh", "api", f"repos/{repo}/actions/jobs/{job}/logs"]
+    response = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    # Recent gh versions reject ANSI escapes even when stdout is captured.
+    # Retry only this known CLI incompatibility; raw logs never reach a terminal.
+    if response.returncode and "response contains terminal escape sequences" in response.stderr:
+        response = subprocess.run(command + ["--allow-escape-sequences"],
+                                  capture_output=True, text=True, timeout=120)
+    require(response.returncode == 0, "unable to retrieve original build environment")
+    log = response.stdout
     def field(name):
         values = set(re.findall(r"(?m)^\S+Z +"+name+r": ([^\r\n]*)$", log))
         require(len(values) == 1, "missing/ambiguous original environment: " + name)

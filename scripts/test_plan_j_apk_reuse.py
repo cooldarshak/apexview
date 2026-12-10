@@ -106,6 +106,22 @@ class IndependentApkReuseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"unsafe"):
                 r.asset_hashes(apk)
 
+    def test_new_gh_log_escape_guard_retries_only_known_error(self):
+        log = "\n".join("2026-12-10T05:10:59Z   "+line for line in (
+            "PITWALL_MINIFIED_NATIVE_PROOF: 1", "PITWALL_ENABLE_HUD_SWAPPY: 1",
+            "PITWALL_BUILT_AT: Dec 10, 05:10", "PITWALL_CAST_RECEIVER_ID: "))
+        denied = subprocess.CompletedProcess([],1,"","the response contains terminal escape sequences")
+        good = subprocess.CompletedProcess([],0,log,"")
+        with patch.dict(os.environ,{"PITWALL_CAST_RECEIVER_ID":""}), patch.object(
+                r.subprocess,"run",side_effect=[denied,good]) as run:
+            self.assertEqual(r.original_environment("owner/repo",123),"Dec 10, 05:10")
+            self.assertIn("--allow-escape-sequences",run.call_args.args[0])
+            self.assertTrue(run.call_args.kwargs["capture_output"])
+        with patch.object(r.subprocess,"run",return_value=subprocess.CompletedProcess([],1,"","HTTP 404")) as run:
+            with self.assertRaisesRegex(ValueError,"unable to retrieve"):
+                r.original_environment("owner/repo",123)
+            self.assertEqual(run.call_count,1)
+
     def test_workflow_keeps_release_gate_on_fresh_device_evidence(self):
         build = r.reuse.job_text(WF,"build")
         self.assertIn('Independent APK reuse - compile only changed instrumentation',build)
