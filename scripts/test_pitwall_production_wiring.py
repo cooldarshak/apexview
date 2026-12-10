@@ -1466,6 +1466,38 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("composedArchiveFillingBuffer && frozenFinitePosition == null",rolling)
         self.assertIn("Selected programme playback failed",rolling)
 
+    def test_a2_retained_finite_descriptor_rolling_handoff_stages_exact_owners(self):
+        app=contents("app/src/main/java/app/grandvisor/AppState.kt")
+        rolling=app.split("private fun startRollingArchiveSingleDecoderComposition(",1)[1].split("private fun startTvLiveCompositionIfEligible(",1)[0]
+        self.assertIn("if(needsDeferredModeRestore() && previousFiniteHost == null)",rolling)
+        self.assertIn("selectedTiles.filter{deferredSourceScopes.containsKey(it.feed)}.associateWith{it.feed}",rolling)
+        self.assertIn("tile.feed!==owner || !ownsDeferredSource(tile)",rolling)
+        self.assertIn("feed.sourceStream===deferredFiniteOwners.getValue(tile).sourceStream",rolling)
+        self.assertIn("feed.windowStartMs()==origin",rolling)
+        preflight=rolling.split("preflight = {",1)[1].split("releaseSources = {",1)[0]
+        self.assertIn("newFeed(owner.sourceStream,target,startWithVideo=false",preflight)
+        self.assertIn("configureStagedPlaybackOwner(candidate,{stagedFiniteOrdinary[tile]=it})",preflight)
+        self.assertIn("it.player.playWhenReady=false",preflight)
+        self.assertIn("it.setAudible(false)",preflight)
+        self.assertIn("awaitPreparedTimelines(stagedFiniteOrdinary.values.toList()",preflight)
+        self.assertIn("if(programme===audioMaster.feed)",preflight)
+        self.assertNotIn("tile.feed=feed",preflight)
+        self.assertNotIn("materializeDeferredSource",preflight)
+        release=rolling.split("releaseSources = {",1)[1].split("replaceHost = {",1)[0]
+        self.assertIn("stagedFiniteOriginsReady()",release)
+        self.assertIn("releaseResults.any { !it } || remaining != 0",release)
+        transfer=rolling.split("replaceHost = {",1)[1].split("restoreSources =",1)[0]
+        self.assertIn("rollingReleaseStarted && observedActiveVideoDecoders == 0",transfer)
+        self.assertLess(transfer.index("stagedFiniteOrdinary.values.forEach{it.seekFromControls(target)}"),transfer.index("Deferred finite source timelines changed before owner transfer"))
+        self.assertLess(transfer.index("Deferred finite source timelines changed before owner transfer"),transfer.index("stagedFiniteOrdinary.forEach{(tile,feed)->tile.feed=feed}"))
+        self.assertLess(transfer.index("tile.feed=feed"),transfer.index("sourceIdentity=selectedTiles.map{it.id to it.feed}"))
+        self.assertLess(transfer.index("sourceIdentity=selectedTiles.map{it.id to it.feed}"),transfer.index("finiteTransitionRetired = true"))
+        self.assertLess(transfer.index("finiteTransitionRetired = true"),transfer.index("retirePlaybackOwners(deferredFiniteOwners.values"))
+        self.assertIn("if(tile in stagedFiniteOrdinary)",transfer)
+        self.assertLess(transfer.index("retirePlaybackOwners(deferredFiniteOwners.values"),transfer.index("host.feed.installPreparedProtectedPlayback"))
+        self.assertIn("if((!rollingReleaseStarted&&!replacedHost) || ownsFiniteFallback())",rolling)
+        self.assertIn("retirePlaybackOwners(stagedFiniteOrdinary.values.filter{it !in installed}",rolling)
+
     def test_plan_r_rolling_to_finite_preflight_retains_exact_programme(self):
         app=contents("app/src/main/java/app/grandvisor/AppState.kt")
         finite=app.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]

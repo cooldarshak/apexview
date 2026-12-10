@@ -5954,10 +5954,6 @@ class AppState(
 
     /** Validate authorised archive media completely before changing any source decoder. */
     private fun startRollingArchiveSingleDecoderComposition(contentId: Long, attempt: Int = 0) {
-        if(needsDeferredModeRestore()) {
-            restoreDeferredOrdinaryRoute("rolling playback"){startRollingArchiveSingleDecoderComposition(contentId,attempt)}
-            return
-        }
         logStitchingEngine(NativeStitchingSelection.Path.PROTECTED)
         val selectedTiles = tiles.filter { it.contentId == contentId }
         val previousLayout = layoutMode
@@ -6012,6 +6008,17 @@ class AppState(
                 !externalDisplayActive && !externalDisplayRequested &&
                 !replayClipRunning && !replayClipRequested
         }
+        if(needsDeferredModeRestore() && previousFiniteHost == null) {
+            restoreDeferredOrdinaryRoute("rolling playback"){startRollingArchiveSingleDecoderComposition(contentId,attempt)}
+            return
+        }
+        // A retained finite scene may have descriptor-only ordinary sources.
+        // Their exact authorized replacements belong to this transaction until
+        // the validated synchronous handoff; never materialize a selected descriptor.
+        val deferredFiniteOwners = if(previousFiniteHost!=null)
+            selectedTiles.filter{deferredSourceScopes.containsKey(it.feed)}.associateWith{it.feed}
+            else emptyMap()
+        val stagedFiniteOrdinary = linkedMapOf<Tile,FeedPlayer>()
         val previousFiniteFeed = previousFiniteHost?.feed
         val previousFiniteSession = previousFiniteFeed?.archiveSceneSession
         val previousProgrammeFeed = previousProgramme?.feed
@@ -6044,7 +6051,8 @@ class AppState(
                 if(!warmedProgramme)return null
                 return app.grandvisor.tiled.GrowingHlsHandoffClock.reference(
                     audioMaster.feed.sourceStream.profileLabel,
-                    previousFiniteSession?.archiveStartTimeMs,audioMaster.feed.windowStartMs())
+                    previousFiniteSession?.archiveStartTimeMs,
+                    (stagedFiniteOrdinary[audioMaster]?:audioMaster.feed).windowStartMs())
             }
             val player = audioMaster.feed.player
             val timeline = player.currentTimeline
@@ -6092,7 +6100,7 @@ class AppState(
         val startup = ArchiveCompositionStartup(stage = { stage, elapsed ->
             android.util.Log.i("GrandVisorSingleDecoder", "F1_STARTUP_STAGE path=ROLLING content=$contentId generation=$diagnosticGeneration stage=$stage elapsedMs=$elapsed")
         })
-        val sourceIdentity = selectedTiles.map { it.id to it.feed }
+        var sourceIdentity = selectedTiles.map { it.id to it.feed }
         fun validateSelection() {
             if (playbackWork.capture !== capture || qualityRestartPending ||
                 tiles.map { it.id to it.feed } != sourceIdentity ||
@@ -6100,6 +6108,18 @@ class AppState(
                 throw kotlinx.coroutines.CancellationException("Rolling selection superseded")
             if (previousFiniteHost != null && !finiteTransitionRetired && !ownsFiniteFallback())
                 throw kotlinx.coroutines.CancellationException("Retained finite programme superseded")
+            if(!finiteTransitionRetired && deferredFiniteOwners.any{(tile,owner)->
+                    tile.feed!==owner || !ownsDeferredSource(tile)})
+                throw kotlinx.coroutines.CancellationException("Deferred finite source authorization superseded")
+        }
+        fun stagedFiniteOriginsReady():Boolean {
+            val origin=previousFiniteSession?.archiveStartTimeMs
+            return deferredFiniteOwners.isEmpty() || origin!=null && origin>0L &&
+                stagedFiniteOrdinary.keys==deferredFiniteOwners.keys &&
+                stagedFiniteOrdinary.all{(tile,feed)->
+                    feed.sourceStream===deferredFiniteOwners.getValue(tile).sourceStream &&
+                        feed.playerOrNull?.playerError==null && feed.windowStartMs()==origin
+                }
         }
         fun validateGrowingClock() {
             if(retainGrowingFinite&&!finiteTransitionRetired&&growingReference()==null)
@@ -6188,7 +6208,10 @@ class AppState(
             if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
             // The coordinator invokes rollback even if the final advancing
             // clock check failed before the decoder release actually began.
-            if(!rollingReleaseStarted&&!replacedHost){
+            if((!rollingReleaseStarted&&!replacedHost) || ownsFiniteFallback()){
+                // Old finite media remains installed until the actual owner
+                // transfer. Recover its decoder role if release had begun;
+                // do not require a cold descriptor restore on this rollback.
                 retainRollingFallback()
                 return
             }
@@ -6236,17 +6259,38 @@ class AppState(
                 startup.start(
                     preflight = {
                         validateSelection()
+                        if(deferredFiniteOwners.isNotEmpty()) {
+                            val target=preflightClock().currentPosition.coerceAtLeast(0L)
+                            deferredFiniteOwners.forEach{(tile,owner)->
+                                validateSelection()
+                                val candidate=newFeed(owner.sourceStream,target,startWithVideo=false,
+                                    preferFastStart=contentId in knownArchiveContentIds)
+                                configureStagedPlaybackOwner(candidate,{stagedFiniteOrdinary[tile]=it}) {
+                                    it.player.playWhenReady=false
+                                    it.setAudible(false)
+                                    it.setProtectedCompositionVideoRole(false,1,1)
+                                }
+                            }
+                            val ready=awaitPreparedTimelines(stagedFiniteOrdinary.values.toList(),8_000L,{
+                                try{validateSelection();true}catch(_:kotlinx.coroutines.CancellationException){false}
+                            },"Retained finite ordinary sources")
+                            validateSelection()
+                            if(!ready||!stagedFiniteOriginsReady())
+                                throw IOException("Deferred finite source timelines differ; previous finite scene retained")
+                        }
                         if(retainGrowingFinite){
                             check(ownsFiniteFallback() && audioMaster===previousProgramme &&
                                 audioMaster.feed===previousProgrammeFeed)
                             warmedProgramme=true
-                            audioMaster.feed.warmParkedArchiveProgramme(preflightClock().currentPosition.coerceAtLeast(0L))
+                            val programme=stagedFiniteOrdinary[audioMaster]?:audioMaster.feed
+                            if(programme===audioMaster.feed)
+                                audioMaster.feed.warmParkedArchiveProgramme(preflightClock().currentPosition.coerceAtLeast(0L))
                             // Wait on actual Media3 timeline availability, not a fabricated
                             // manifest origin or a new video decoder. Previous scene plays.
                             val originReady=kotlinx.coroutines.withTimeoutOrNull(8_000L){
-                                while(audioMaster.feed.windowStartMs()==null){
+                                while(programme.windowStartMs()==null){
                                     validateSelection()
-                                    audioMaster.feed.problem?.let{throw IOException("HLS programme timeline unavailable: $it")}
+                                    programme.problem?.let{throw IOException("HLS programme timeline unavailable: $it")}
                                     kotlinx.coroutines.delay(25L)
                                 }
                                 true
@@ -6362,6 +6406,8 @@ class AppState(
                     releaseSources = {
                         validateSelection()
                         validateGrowingClock()
+                        if(!stagedFiniteOriginsReady())
+                            throw IOException("Deferred finite source timelines changed before decoder release")
                         // Freeze at the real ownership boundary, not at the
                         // start of a potentially slow network/validation phase.
                         // Never hand off if the advancing source has outrun
@@ -6406,8 +6452,28 @@ class AppState(
                             // Restore original players at the frozen programme
                             // clock with all video roles disabled.
                             validateGrowingClock()
+                            if(!stagedFiniteOriginsReady())
+                                throw IOException("Deferred finite source timelines changed during decoder release")
+                            // Seek the staged ordinary owners while still silent. No
+                            // selected descriptor is touched if this preparation fails.
+                            stagedFiniteOrdinary.values.forEach{it.seekFromControls(target)}
+                            validateSelection()
+                            if(!stagedFiniteOriginsReady())
+                                throw IOException("Deferred finite source timelines changed before owner transfer")
+                            // The non-suspending boundary transfers every verified
+                            // replacement before mutating the old finite media source.
+                            // From this point rollback owns ordinary sources, not the old atlas.
+                            stagedFiniteOrdinary.forEach{(tile,feed)->tile.feed=feed}
+                            sourceIdentity=selectedTiles.map{it.id to it.feed}
+                            finiteTransitionRetired = true
+                            retirePlaybackOwners(deferredFiniteOwners.values,{it.release()}){error->
+                                android.util.Log.w("PitwallPlayback","ROLLING_DESCRIPTOR_RELEASE_FAILED type=${error.javaClass.simpleName}")
+                            }
                             selectedTiles.forEach { tile ->
-                                if(retainGrowingFinite&&warmedProgramme&&tile===audioMaster){
+                                if(tile in stagedFiniteOrdinary){
+                                    tile.feed.playerOrNull?.playWhenReady=false
+                                    tile.feed.setProtectedCompositionVideoRole(false,1,1)
+                                }else if(retainGrowingFinite&&warmedProgramme&&tile===audioMaster){
                                     // Reuse the actual prepared programme timeline; never
                                     // discard it and re-open HLS after decoder release.
                                     tile.feed.seekFromControls(target)
@@ -6423,7 +6489,6 @@ class AppState(
                             protectedCompositionAudioMaster = null
                             protectedCompositionBounds = emptyMap()
                             protectedRollingScene = null
-                            finiteTransitionRetired = true
                         }
                         if (host.audible) setAudio(audioMaster)
                         composedArchiveOriginMs = requireNotNull(lastSnapshot?.outputTiming).startUs / 1000L
@@ -6641,11 +6706,17 @@ class AppState(
             } finally {
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
+                // Detached candidates retire independently, even if a later
+                // ordinary programme re-park fails. Never retire installed owners.
+                val installed=tiles.map{it.feed}.toSet()
+                retirePlaybackOwners(stagedFiniteOrdinary.values.filter{it !in installed},{it.release()}){error->
+                    android.util.Log.w("PitwallPlayback","ROLLING_STAGED_RELEASE_FAILED type=${error.javaClass.simpleName}")
+                }
                 // A newer capture waits for this worker's retirement. Park only
                 // the exact original programme we warmed if the finite owner
                 // still holds the scene. Never stop a replacement's audio.
                 if(warmedProgramme&&!finiteTransitionRetired&&ownsFiniteFallback()&&
-                    audioMaster.feed===previousProgrammeFeed){
+                    audioMaster !in stagedFiniteOrdinary && audioMaster.feed===previousProgrammeFeed){
                     audioMaster.feed.setAudible(false)
                     audioMaster.feed.suspendForArchiveComposition()
                 }
