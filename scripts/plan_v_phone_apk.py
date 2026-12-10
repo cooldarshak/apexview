@@ -54,6 +54,7 @@ REQUIRED_CLASSES = {
     "app.grandvisor.LatestPreferenceSnapshotTest",
     "app.grandvisor.LiveTimingTest",
     "app.grandvisor.LiveTimingNegotiationTest",
+    "app.grandvisor.SharedPlayOfferTest",
     "app.grandvisor.MediaMemoryAccountingTest",
     "app.grandvisor.MediaRequestRoleTest",
     "app.grandvisor.NativeSeekCandidateTest",
