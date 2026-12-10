@@ -1,0 +1,108 @@
+package app.grandvisor
+
+import java.io.File
+import kotlin.random.Random
+
+private fun replay(lines:Sequence<String>):Int {
+    data class Trace(val handle:Long,var seq:Int=0,var closed:Boolean=false)
+    val traces=mutableMapOf<Long,Trace>()
+    var controls=0
+    val version=NativeSessionShadow.VERSION
+    try {
+        for(line in lines) {
+            if("A2_SHADOW_TRACE" in line && "UNQUALIFIED" in line)error("truncated trace")
+            val kind=listOf("A2_SELECTION_SHADOW","A2_SEEK_SHADOW","A2_CONTROL_SHADOW").firstOrNull{it in line}?:continue
+            val fields=line.substringAfter(kind).trim().split(' ').mapNotNull{
+                val p=it.split('=',limit=2);if(p.size==2)p[0] to p[1] else null
+            }.toMap()
+            check(fields["verdict"] !in setOf("UNQUALIFIED","UNAVAILABLE")){"unqualified live observation"}
+            if(kind=="A2_CONTROL_SHADOW"){
+                fun n(k:String)=fields.getValue(k).toInt()
+                check(NativeSessionShadow.nativeControlDecision(version,n("op"),n("first"),n("second"),n("flags"))==n("expected"))
+                controls++;continue
+            }
+            val id=fields.getValue("trace").toLong()
+            val close=fields["close"]
+            if(close!=null){
+                val trace=traces.getValue(id)
+                check(!trace.closed&&fields.getValue("events").toInt()==trace.seq)
+                if(close=="DEFERRED")continue
+                check(close=="CONFIRMED")
+                check(NativeSessionShadow.nativeClose(version,trace.handle)==1)
+                trace.closed=true
+                continue
+            }
+            val trace=traces.getOrPut(id){
+                check(traces.size<64)
+                Trace(NativeSessionShadow.nativeOpen(version).also{check(it>0)})
+            }
+            check(!trace.closed&&fields.getValue("seq").toInt()==++trace.seq)
+            val expected=fields.getValue("expected").split(',').map(String::toLong).toLongArray()
+            check(fields["verdict"]=="MATCH")
+            val out=LongArray(expected.size)
+            val op=fields.getValue("op").toInt();val arg=fields.getValue("arg").toLong()
+            val result=if(kind=="A2_SELECTION_SHADOW")
+                NativeSessionShadow.nativeCommand(version,trace.handle,op,arg,fields.getValue("request").toLong(),out)
+            else NativeSessionShadow.nativeSeekCommand(version,trace.handle,op,arg,out)
+            check(result==1&&out.contentEquals(expected)){"native replay differs at trace=$id seq=${trace.seq}"}
+        }
+        check(traces.isNotEmpty()&&traces.values.all{it.closed}){"missing exact terminal receipt"}
+        return traces.values.sumOf{it.seq}+controls
+    }finally{traces.values.filterNot{it.closed}.forEach{NativeSessionShadow.nativeRetireAfterDrain(version,it.handle)}}
+}
+
+fun main(args:Array<String>) {
+    if(args.isNotEmpty()){
+        val events=File(args.single()).useLines { replay(it) }
+        println("A2_SESSION_RECORDED_REPLAY_PASS events=$events scope=SCALAR_EFFECTS_NOT_PHYSICAL")
+        return
+    }
+    val lines=mutableListOf<String>()
+    val scheduler=SelectionTransitionCoordinator<Any,String>()
+    val old=Any();scheduler.publishInstalled(old)
+    // Start from a nonzero base epoch.
+    repeat(5){scheduler.cancel(scheduler.begin(old,"prelude"))}
+    check(scheduler.enableNativeShadow{lines+=it})
+    val seek=ControlSeekBatch()
+    seek.setObserver{op,arg,ret,pending,effect->check(scheduler.observeSeek(op,arg,ret,pending,effect))}
+    val random=Random(20261210)
+    val tokens=mutableListOf<Long>()
+    val owners=listOf(old,Any(),Any(),null)
+    repeat(2400){
+        when(random.nextInt(7)){
+            0->tokens+=scheduler.begin(scheduler.installed,"selection")
+            1->if(tokens.isNotEmpty())scheduler.accept(tokens.random(random))
+            2->if(tokens.isNotEmpty())scheduler.cancel(tokens.random(random))
+            3->scheduler.publishInstalled(owners.random(random))
+            4->seek.offer(random.nextLong(-100,500_000))
+            5->seek.take()
+            6->seek.clear()
+        }
+    }
+    scheduler.cancelPending();seek.clear();seek.setObserver(null);scheduler.disableNativeShadow()
+    check(lines.none{"UNQUALIFIED" in it})
+    val v=NativeSessionShadow.VERSION
+    fun control(op:Int,a:Int,b:Int,f:Int,decision:PlaybackControlEffectPolicy.Decision) {
+        val expected=decision.ordinal+1
+        check(NativeSessionShadow.nativeControlDecision(v,op,a,b,f)==expected)
+        lines+="A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$f expected=$expected verdict=MATCH"
+    }
+    for(f in 0..7)control(5,0,0,f,PlaybackControlEffectPolicy.castPrepare(f and 1!=0,f and 2!=0,f and 4!=0))
+    for(f in 0..15)control(4,0,0,f,PlaybackControlEffectPolicy.decoder(f and 1!=0,f and 2!=0,f and 4!=0,f and 8!=0))
+    for(f in 0..3)control(2,0,0,f,PlaybackControlEffectPolicy.audio(f and 1!=0,f and 2!=0))
+    for(a in 0..3)for(b in 0..3)for(f in 0..1)control(1,a,b,f,PlaybackControlEffectPolicy.quality(a,b,f!=0))
+    val replayed=replay(lines.asSequence())
+    check(replayed>2000)
+    println("A2_SESSION_HOST_JNI_PASS events=$replayed scope=ACTUAL_KOTLIN_NATIVE_SHADOW_SYNTHETIC_REORDER")
+    val owner=NativeSessionShadow.nativeSchedulerOpen(v,1)
+    check(owner>0)
+    fun admit(ep:Long,n:Int,opt:Boolean)=NativeSessionShadow.nativeSchedulerAdmit(v,owner,ep,n,opt,1,100,8).also{check(it>0)}
+    fun event(op:Int,t:Long,a:Long)=check(NativeSessionShadow.nativeSchedulerEvent(v,owner,op,t,a)==1)
+    val warm=admit(1,1,true);event(1,warm,2)
+    val demand=admit(1,2,false);event(1,demand,3)
+    val queued=admit(1,3,false);val newer=admit(2,2,false)
+    event(2,queued,0);event(2,warm,1);event(1,newer,4);event(2,demand,1);event(2,newer,1);event(3,0,0)
+    check(NativeSessionShadow.nativeSchedulerEvent(v,owner,1,warm,5)==0)
+    println("A2_SCHEDULER_HOST_JNI_PASS scope=GROUP_FORECAST_NO_WIRE_EFFECTS")
+
+}

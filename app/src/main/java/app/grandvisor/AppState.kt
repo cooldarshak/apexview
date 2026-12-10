@@ -185,7 +185,7 @@ class AppState(
             val result=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
                 catch(_:Exception){0}catch(_:LinkageError){0}
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
-                "A2_CONTROL_SHADOW op=$op verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY")
+                "A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$flags expected=$expected verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY")
             if(result!=expected)updateRustSelectionShadow(false)
         }
         // Native observation never controls Media3, Cast or preferences.

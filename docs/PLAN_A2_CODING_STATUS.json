@@ -69,12 +69,12 @@
       "scope": "Actual shared Kotlin/Rust audio/quality/speed/decoder/Cast pre-effects and latest seek, exact pending commentary joins and later mute retained; Kotlin native vectors passed; physical continuity pending"
     },
     "A2-16": {
-      "coding": "PARTIAL",
-      "scope": "Native selection reducer plus actual selection/seek/control JNI shadow including pending audio and Cast prepare pre-effect; generated parity, actual Android recording/complete mixed route effects pending"
+      "coding": "IMPLEMENTED",
+      "scope": "Actual Kotlin selection/seek/control JNI shadow with bounded safe sequence/expected-snapshot trace and exact replay of one process; host actual production JNI+Kotlin 2456 mixed synthetic reorder/seek/control events pass and scheduler JNI group test passes; device-recorded physical stream not yet available"
     },
     "A2-17": {
       "coding": "PARTIAL",
-      "scope": "versioned bounded native registry + primitive selection/seek/control snapshots, nonblocking admission, exact background close-on-contention and mismatch fallback; native authority candidate conditional on actual recorded parity"
+      "scope": "Versioned bounded native registry, primitive snapshots, nonblocking admission, exact background close-on-contention; actual 2456-event JNI parity/replay passes, recorded real device stream and physical parity required before orchestration authority (explicit conditional gate)"
     },
     "A2-18": {
       "coding": "PARTIAL",
