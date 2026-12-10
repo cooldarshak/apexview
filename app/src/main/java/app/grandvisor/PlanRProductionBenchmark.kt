@@ -1067,14 +1067,26 @@ internal object PlanRProductionBenchmark {
         fun guard(){
             if(a2 && SystemClock.elapsedRealtime()-run>=PlanA2AutomaticSchedule.TOTAL_MS)
                 throw Stopped("Plan A2 time budget exhausted")
-            if(stopRequested||!view.isShown||!app.settings.diagnosticLogging||!DiagnosticLogs.recording||
-                contentId==null||originalChannel==null||!app.planRScenarioRouteAllowed(contentId)||
-                app.playbackSpeed!=initialSpeed||configurationNow()!=configuration||app.settings.clearSceneSurfaceExperiment!=requestedClearSurface||app.playing!=expectedPlaying||
-                rendererExperiment&&(app.settings.planJSelection!=expectedRenderer||app.settings.planJRequestEpoch!=expectedRendererEpoch)||
-                Triple(app.layoutMode,app.mapMode,app.towerOpen)!=visual||
-                (!ownSeek&&app.benchmarkSeekDispatch!=seekDispatch)||
-                app.tiles.none{it.channel==originalChannel&&it.audible})
-                throw Stopped("User or playback route changed")
+            // Activity stop pauses playback and retires the viewer. Diagnose
+            // that first, rather than misreporting an automatic lifecycle
+            // pause as a feed/renderer failure. Never benchmark hidden video.
+            val foregroundReason=PlanA2ForegroundStop.reason(stopRequested,view.isShown,
+                view.windowVisibility==View.VISIBLE,
+                view.findViewTreeLifecycleOwner()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED),
+                app.playing==expectedPlaying)
+            if(foregroundReason!=null)throw Stopped(foregroundReason)
+            val stopReason=when {
+                !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Diagnostic logging stopped"
+                contentId==null||originalChannel==null||!app.planRScenarioRouteAllowed(contentId)->"Playback route changed"
+                app.playbackSpeed!=initialSpeed->"Playback speed changed"
+                configurationNow()!=configuration||app.settings.clearSceneSurfaceExperiment!=requestedClearSurface->"Playback configuration changed"
+                rendererExperiment&&(app.settings.planJSelection!=expectedRenderer||app.settings.planJRequestEpoch!=expectedRendererEpoch)->"Renderer request changed"
+                Triple(app.layoutMode,app.mapMode,app.towerOpen)!=visual->"Layout or overlays changed"
+                !ownSeek&&app.benchmarkSeekDispatch!=seekDispatch->"Unexpected seek"
+                app.tiles.none{it.channel==originalChannel&&it.audible}->"Audible feed changed"
+                else->null
+            }
+            if(stopReason!=null)throw Stopped(stopReason)
             val current=app.tiles.map{it.channel}.toSet()
             if(current!=expected&&current!=alternateSelection)throw Stopped("Feed selection changed")
             for(tile in app.tiles){

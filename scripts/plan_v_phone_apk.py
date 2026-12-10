@@ -68,6 +68,7 @@ REQUIRED_CLASSES = {
     "app.grandvisor.PerFeedQualityPolicyTest",
     "app.grandvisor.PlanA2QualificationTest",
     "app.grandvisor.PlanA2ActivationEvidenceTest",
+    "app.grandvisor.PlanA2ForegroundStopTest",
     "app.grandvisor.PlanA2AutomaticScheduleTest",
     "app.grandvisor.PlanA2SessionCoreParityTest",
     "app.grandvisor.PlanAActionTraceTest",
