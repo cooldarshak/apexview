@@ -1063,7 +1063,7 @@ internal object PlanRProductionBenchmark {
                 out.put(JSONObject().put("factor",name).put("result","NOT_RUN").put("reason",reason))}})
         if(a3)report.put("a3CandidateScope",JSONArray().put("Rust selection reducer authority")
             .put("Rust metadata index candidate").put("Rust archive lane authority")
-            .put("Separate Rust map marker and timing tower sprite-layer render pairs; circuit, timing inputs and tower row/raster ownership remain Kotlin/Android")
+            .put("Separate Rust map marker and timing tower sprite-layer render pairs; tower candidate may also exercise native rank/order. Circuit, timing inputs and tower row/raster ownership remain Kotlin/Android")
             .put("one audible foreground feed plus matched four-feed composition; 12-second screening windows")
             .put("no native player, Slint, wgpu/Vulkan, HTTP transport, protected/live or Cast qualification"))
         if(a3)report.put("a3CrossCuttingGates",JSONArray()
