@@ -32,7 +32,7 @@
     },
     "A3-07": {
       "coding": "PARTIAL",
-      "evidence": "ab1828ae, 781613cd, fb3de1b6+: opted-in compact local-map route fuses bound Rust position sampling and retained pose in one JNI call; NativeMapPoseCandidate.drawFused skips the Kotlin packet and second pose call, fallback remains guarded. All 4 Android ABIs compiled and every declared NativeHotPath symbol validated; selected JVM 49/49; wiring 26/26; host pose 1200 frames/19074 commands/0 px error and fused consumer adapter 1200/19074. Fused JNI not executed in APK/device; pixel/thermal/live route receipts pending."
+      "evidence": "ab1828ae, 781613cd, d2feddf7: opted-in compact local-map route fuses bound Rust position sampling and retained pose in one JNI call; NativeMapPoseCandidate.drawFused skips the Kotlin packet and second pose call, fallback remains guarded. All 4 Android ABI libraries compiled and every declared NativeHotPath symbol validated; selected JVM 49/49; wiring 26/26; host pose 1200 frames/19074 commands/0 px error and fused consumer adapter 1200/19074. Fused JNI not executed in APK/device; pixel/thermal/live route receipts pending."
     },
     "A3-08": {
       "coding": "PARTIAL",
