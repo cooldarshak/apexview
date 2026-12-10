@@ -19,13 +19,14 @@ internal class DefaultNetworkEpochReducer {
     @Synchronized fun observe(): Observation =
         Observation(Math.incrementExact(observationSequence).also { observationSequence = it }, state)
     @Synchronized fun unknown(): Snapshot = update(false, null)
+    // Android's absent-default sentinel must never be a known reusable epoch.
     @Synchronized fun observed(handle: Long?): Snapshot =
-        if (handle == null) update(false, null) else update(true, handle)
+        if (handle == null || handle == 0L) update(false, null) else update(true, handle)
     @Synchronized fun lost(handle: Long, actual: Long?): Snapshot {
         if (!state.known || state.handle != handle) return state
         // If the OS still reports the just-lost handle, neither its loss nor
         // continued validity is independently confirmed. Fail closed.
-        return if (actual == null || actual == handle) update(false, null) else update(true, actual)
+        return if (actual == null || actual == 0L || actual == handle) update(false, null) else update(true, actual)
     }
     private fun update(known: Boolean, handle: Long?): Snapshot {
         if (state.known != known || state.handle != handle)
@@ -50,21 +51,11 @@ internal object DefaultNetworkEpoch {
                 ?: return
             val observer = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    synchronized(lock) {
-                        val actual = read(service)
-                        if (actual == null) reducer.unknown()
-                        else if (actual == 0L) reducer.unknown()
-                        else reducer.observed(actual)
-                    }
+                    synchronized(lock) { reducer.observed(read(service)) }
                     MediaOriginRecovery.networkChanged(reducer.observe())
                 }
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    synchronized(lock) {
-                        val actual = read(service)
-                        if (actual == null) reducer.unknown()
-                        else if (actual == 0L) reducer.unknown()
-                        else reducer.observed(actual)
-                    }
+                    synchronized(lock) { reducer.observed(read(service)) }
                     MediaOriginRecovery.networkChanged(reducer.observe())
                 }
                 override fun onLost(network: Network) {
@@ -84,7 +75,7 @@ internal object DefaultNetworkEpoch {
         MediaOriginRecovery.networkChanged(reducer.observe())
     }
     private fun read(service: ConnectivityManager): Long? = runCatching {
-        service.activeNetwork?.networkHandle ?: 0L
+        service.activeNetwork?.networkHandle?.takeUnless { it == 0L }
     }.getOrNull()
     fun snapshot(): DefaultNetworkEpochReducer.Snapshot = reducer.snapshot()
     fun observe(): DefaultNetworkEpochReducer.Observation = reducer.observe()

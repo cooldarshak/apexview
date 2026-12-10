@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DefaultNetworkEpochTest {
+    @Test fun noDefaultAtStartupAndLaterObservationNeverBecomesKnown() {
+        val reducer=DefaultNetworkEpochReducer()
+        val initial=reducer.observe()
+        assertEquals(initial.snapshot,reducer.observed(0L))
+        assertEquals(initial.snapshot,reducer.observed(null))
+        val mobile=reducer.observed(42L)
+        val noDefault=reducer.observed(0L)
+        assertFalse(noDefault.known)
+        assertNull(noDefault.handle)
+        assertTrue(noDefault.generation>mobile.generation)
+        val observed=reducer.observe()
+        assertEquals(noDefault,observed.snapshot)
+        assertTrue(observed.sequence>initial.sequence)
+        assertEquals(noDefault,reducer.observed(null))
+        assertTrue(reducer.observed(42L).generation>noDefault.generation)
+    }
+
     @Test fun observationSequenceAndGenerationAreOneSnapshot() {
         val reducer=DefaultNetworkEpochReducer()
         reducer.observed(42)
@@ -25,8 +42,11 @@ class DefaultNetworkEpochTest {
         val first = reducer.observed(42)
         assertEquals(first, reducer.observed(42))
         val lost = reducer.lost(42, 0)
-        assertTrue(lost.known)
-        assertEquals(0L, lost.handle)
+        assertFalse(lost.known)
+        assertNull(lost.handle)
+        assertTrue(lost.generation > first.generation)
+        assertEquals(lost,reducer.observed(0L))
+        assertEquals(lost,reducer.observed(null))
         val again = reducer.observed(42)
         assertTrue(again.generation > first.generation)
         assertTrue(again.generation > lost.generation)
@@ -39,6 +59,7 @@ class DefaultNetworkEpochTest {
         val replacement = reducer.observed(2)
         assertEquals(replacement, reducer.lost(1, 2))
         assertEquals(replacement, reducer.lost(1, null))
+        assertEquals(replacement, reducer.lost(1, 0L))
     }
 
     @Test fun registrationAndReadFailureStayUnknownUntilObserved() {
