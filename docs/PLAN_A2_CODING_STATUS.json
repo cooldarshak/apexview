@@ -130,7 +130,7 @@
     },
     "A2-31": {
       "coding": "PARTIAL",
-      "scope": "audited receiver geometry and retained relay identity/reader accounting; local and CAF receiver compare exact draw dependencies before generating new mesh/JSON; local paused steady poll no redundant draw; CAF RAF/timing, actual route and producer/retired/disk qualification pending"
+      "scope": "Audited retained scene/relay identity and reader accounting; local and CAF retained geometry, CAF event-driven single pending RAF on video/scene/timing/seek/resize, bounded 250ms adoption/paused timing-expiry/stats fallback; fake RAF and receiver model tests passed; real browser/TV runtime and producer/retired/disk qualification pending"
     },
     "A2-32": {
       "coding": "IMPLEMENTED",

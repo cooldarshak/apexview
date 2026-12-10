@@ -14,8 +14,20 @@ export class ReceiverDrawGate {
   presented(frame,layout,width,height){this.last={frame,layout,width,height};}
 }
 
+/** At most one queued RAF; explicit events can wake a paused scene without
+ * keeping a 60 Hz loop alive. Cancel prevents a late callback after failure. */
+export class ReceiverFrameScheduler {
+  constructor(request,cancel,draw){this.requestFrame=request;this.cancelFrame=cancel;this.draw=draw;this.pending=null;this.generation=0;}
+  request(){
+    if(this.pending!==null)return;
+    const generation=this.generation;
+    this.pending=this.requestFrame(()=>{if(generation!==this.generation)return;this.pending=null;this.draw();});
+  }
+  cancel(){this.generation++;if(this.pending!==null)this.cancelFrame(this.pending);this.pending=null;}
+}
+
 /** CAF owns media playback and remote commands; this channel carries layout only. */
-export function attachCastScene(context, framework, video, onScene, onError) {
+export function attachCastScene(context, framework, video, onScene, onError, onTiming=()=>{}) {
   const manager=context.getPlayerManager();
   let playbackId='', contentId='', baked=false, statsSequence=0, lastStatsMs=-1, lastAdoptionProbeMs=-1;
   const timing=new ReceiverTimingState(), capabilities=new Map();
@@ -96,15 +108,15 @@ export function attachCastScene(context, framework, video, onScene, onError) {
             positionMs:position,running:!video.paused&&video.readyState>=3,speed});
         }
       }else if(data?.type==='timing'){
-        if(adopted()&&timing.accept(data,event.senderId,performance.now()))lastGoodTiming=performance.now();
+        if(adopted()&&timing.accept(data,event.senderId,performance.now())){lastGoodTiming=performance.now();onTiming();}
       }else if(data?.type==='scene'&&(!playbackId||data.playbackId===playbackId)&&!baked)
         onScene(validate(data.scene,false),false);
     } catch(error){report(error.message,event.senderId);}
   });
-  manager.addEventListener(framework.events.EventType.ERROR,()=>{timing.reset();report('Receiver media playback failed. Check HEVC support and the phone connection.');});
+  manager.addEventListener(framework.events.EventType.ERROR,()=>{timing.reset();onTiming();report('Receiver media playback failed. Check HEVC support and the phone connection.');});
   video.addEventListener?.('seeking',()=>{
     if(!timing.id||!adopted())return;
-    timing.seek();timingAck='';
+    timing.seek();timingAck='';onTiming();
     const now=performance.now();
     if(lastResync<0||now-lastResync>=250){
       lastResync=now;
@@ -114,6 +126,7 @@ export function attachCastScene(context, framework, video, onScene, onError) {
   context.start({mediaElement:video,customNamespaces:{[NAMESPACE]:framework.system.MessageType.JSON}});
   return {
     isAdopted:()=>{try{return adopted();}catch{return false;}},
+    hasTiming:()=>!!timing.id,
     timingSnapshot:now=>{
       if(!timing.id||!adopted()||video.readyState<2||video.seeking)return null;
       const current=timing.snapshot(now,video.currentTime*1000,!video.paused);

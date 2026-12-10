@@ -1,5 +1,5 @@
 import {quads,fitScene,packTriangles,sameSceneGeometry} from './receiver-model.mjs';
-import {attachCastScene,ReceiverDrawGate} from './cast-scene-controller.mjs';
+import {attachCastScene,ReceiverDrawGate,ReceiverFrameScheduler} from './cast-scene-controller.mjs';
 import {panelBounds,panelKey,paintTimingPanel} from './timing-receiver.mjs';
 import {OvertakePresentation} from './overtake-receiver.mjs';
 const video=document.querySelector('#video'),canvas=document.querySelector('#scene'),status=document.querySelector('#status');
@@ -106,11 +106,13 @@ let layoutRevision=0, uploadedLayout=-1,triangleCount=0,textureWidth=0,textureHe
 let fitKey=null,cachedFit=null;
 const drawGate=new ReceiverDrawGate();
 const hasVideoCallback=typeof video.requestVideoFrameCallback==='function';
+const scheduler=new ReceiverFrameScheduler(cb=>requestAnimationFrame(cb),id=>cancelAnimationFrame(id),render);
+function requestDraw(){if(!failed)scheduler.request();}
 function watchVideoFrame(epoch){
   if(!hasVideoCallback)return;
   videoCallback=video.requestVideoFrameCallback(()=>{
     if(epoch!==loadEpoch||failed)return;
-    frameSerial++;watchVideoFrame(epoch);
+    frameSerial++;requestDraw();watchVideoFrame(epoch);
   });
 }
 function resetFrameOwner(){
@@ -119,7 +121,10 @@ function resetFrameOwner(){
     video.cancelVideoFrameCallback(videoCallback);
   watchVideoFrame(loadEpoch);
 }
-video.addEventListener('loadeddata',()=>{loadReady=true;uploadedFrame=null;drawGate.invalidate();});
+video.addEventListener('loadeddata',()=>{loadReady=true;uploadedFrame=null;drawGate.invalidate();requestDraw();});
+for(const event of ['play','pause','playing','seeked','seeking','waiting','resize','ended','timeupdate'])
+  video.addEventListener(event,requestDraw);
+window.addEventListener('resize',requestDraw);
 const message=text=>{status.textContent=text;status.hidden=!text;};
 function shader(type,code){
   const s=gl.createShader(type);gl.shaderSource(s,code);gl.compileShader(s);
@@ -190,11 +195,10 @@ function render(){
       // polling must not depend on another picture being produced.
       if(!reported&&channel?.rendered(scene.sources)){reported=true;canvas.hidden=false;message('');}
       renderTiming(fit);
-    }catch(error){failed=true;canvas.hidden=true;hudPanels.forEach(hideHud);hideOvertakes();message(error.message);channel?.failed(error.message);}
+    }catch(error){failed=true;scheduler.cancel();canvas.hidden=true;hudPanels.forEach(hideHud);hideOvertakes();message(error.message);channel?.failed(error.message);}
   }else{hudPanels.forEach(hideHud);hideOvertakes();}
-  // Reuse the existing animation loop, including while video is waiting.
-  if(!failed)channel?.sampleStats(performance.now());
-  requestAnimationFrame(render);
+  // Older receivers without a video frame callback poll only while moving.
+  if(!hasVideoCallback&&scene&&loadReady&&video.readyState>=2&&!video.paused&&!video.ended)requestDraw();
 }
 const context=cast.framework.CastReceiverContext.getInstance();
 channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
@@ -204,6 +208,14 @@ channel=attachCastScene(context,cast.framework,video,(next,newLoad)=>{
   }
   scene=next;
   if(!reported)message('Loading video with the phone layout…');
-},message);
-canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failed=true;canvas.hidden=true;hudPanels.forEach(hideHud);hideOvertakes();message('TV graphics context was lost. Reconnect Cast.');channel.failed('TV graphics context was lost.');});
-render();
+  requestDraw();
+},message,requestDraw);
+// Independent bounded wake for CAF adoption, timing expiry while paused and
+// stats. No raster loop while an idle or paused receiver has no timing work.
+setInterval(()=>{
+  if(failed)return;
+  channel?.sampleStats(performance.now());
+  if(scene&&loadReady&&(!reported||channel?.hasTiming()&&(video.paused||video.readyState<3)))requestDraw();
+},250);
+canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failed=true;scheduler.cancel();canvas.hidden=true;hudPanels.forEach(hideHud);hideOvertakes();message('TV graphics context was lost. Reconnect Cast.');channel.failed('TV graphics context was lost.');});
+requestDraw();
