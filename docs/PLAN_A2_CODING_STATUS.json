@@ -46,7 +46,7 @@
     },
     "A2-10": {
       "coding": "PARTIAL",
-      "scope": "exact direct SurfaceHolder generation/period/seek first-frame receipt, callback and render timestamp distinct, no false pixel or motion qualification; actual physical marked frame and full end-to-end stage measurement pending"
+      "scope": "direct SurfaceHolder generation/period/seek receipt plus exact ordinary prepare dispatch/return and codec callback separate clocks including pre-tap warmed case; composed moving EGL metadata trace separate, physical marked scanout/gap and complete stage qualification pending"
     },
     "A2-11": {
       "coding": "PARTIAL",

@@ -133,6 +133,10 @@ internal class SelectionPresentationTrace(
             else -> PlanAActionTrace.End.MISSED
         })
         fun fromTap(ns: Long?): Any = ns?.let { (it - startNs) / 1_000_000.0 } ?: JSONObject.NULL
+        val direct=directFrame
+        val prepareStart=direct?.let{frame->frame.prepareDispatchNs?.takeIf{it<=frame.callbackNs}}
+        val prepareEnd=direct?.let{frame->frame.prepareReturnNs?.takeIf{
+            it<=frame.callbackNs&&prepareStart!=null&&it>=prepareStart}}
         return JSONObject().put("id", id).put("contentId", contentId).put("tapMonotonicNs", startNs)
             .put("requestedSources", org.json.JSONArray(requested.toList())).put("outcome", outcome)
             .put("nextUiFrameCallbackMs", fromTap(viewCallbackNs))
@@ -147,6 +151,10 @@ internal class SelectionPresentationTrace(
             .put("directOutputSeekSerial",directFrame?.seekSerial?:JSONObject.NULL)
             .put("directOutputFrameSerial",directFrame?.frameSerial?:JSONObject.NULL)
             .put("directOutputOwner",directFrame?.ownerId?:JSONObject.NULL)
+            .put("directPrepareDispatchRelativeToTapMs",fromTap(prepareStart))
+            .put("directPrepareReturnRelativeToTapMs",fromTap(prepareEnd))
+            .put("directPrepareToCodecCallbackMs",if(direct!=null&&prepareStart!=null)(direct.callbackNs-prepareStart)/1_000_000.0 else JSONObject.NULL)
+            .put("directPrepareBeforeTap",prepareStart?.let{it<startNs}?:JSONObject.NULL)
             .put("physicalPictureVerdict","UNKNOWN")
             .put("longestObservedEglGapMs", longestGapNs?.let { it / 1_000_000.0 } ?: JSONObject.NULL)
             .put("longestObservedEglGapWithinInteractionMs", clippedGapNs?.let { it / 1_000_000.0 } ?: JSONObject.NULL)
@@ -154,6 +162,6 @@ internal class SelectionPresentationTrace(
             .put("hasMovingRequestedEglEdge", firstMovingNs != null)
             .put("qualifiedEglFrames", observed)
             .put("actionStages",actionStages.receipt())
-            .put("scope", "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")
+            .put("scope",if(directFrame!=null)"DIRECT_CODEC_CALLBACK_NOT_PHYSICAL" else "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")
     }
 }

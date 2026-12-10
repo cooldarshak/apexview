@@ -11,6 +11,8 @@ internal data class DirectSelectionFrameReceipt(
     val seekSerial:Int,
     val renderedElapsedMs:Long,
     val callbackNs:Long,
+    val prepareDispatchNs:Long?=null,
+    val prepareReturnNs:Long?=null,
 ) {
     fun matches(tapElapsedMs:Long,tapNs:Long,label:String,generation:Long,seek:Int):Boolean =
         sourceLabel==label && frameSerial>0L && ownerId>0L &&

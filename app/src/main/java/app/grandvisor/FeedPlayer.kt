@@ -173,7 +173,7 @@ class FeedPlayer(
         val source = directSourcePreload?.take(originalMediaItem) ?: return false
         player.setMediaSource(source, positionMs.coerceAtLeast(0L))
         player.playWhenReady = false
-        player.prepare()
+        prepareOrdinarySource()
         return true
     }
 
@@ -334,7 +334,7 @@ class FeedPlayer(
             if(prior.composed!=null)player.setMediaSource(prior.composed,prior.positionMs)
             else if(prior.item!=null)player.setMediaItem(prior.item,prior.positionMs)
             else player.clearMediaItems()
-            if(prior.composed!=null||prior.item!=null)player.prepare()
+            if(prior.composed!=null)player.prepare() else if(prior.item!=null)prepareOrdinarySource()
             player.playWhenReady=prior.playWhenReady&&!remotePlaybackSuspended
         },stopUncertain={
             player.playWhenReady=false
@@ -505,7 +505,7 @@ class FeedPlayer(
         if (!remoteReplayStopped) return
         remoteReplayStopped = false
         if (!remotePlaybackSuspended && !parkedForArchive && player.mediaItemCount > 0 &&
-            player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.playbackState == Player.STATE_IDLE) prepareOrdinarySource()
     }
     private var videoSuppressedByProtectedComposition = false
 
@@ -637,6 +637,14 @@ class FeedPlayer(
         private set
     val activeVideoDecoderName: String? get() = decoder.takeIf { activeVideoDecoderCount > 0 && it.isNotBlank() }
     val hasRenderedFirstFrame: Boolean get() = firstFrameRendered
+    private var directPrepareDispatchNs:Long?=null
+    private var directPrepareReturnNs:Long?=null
+    private fun prepareOrdinarySource(){
+        directPrepareDispatchNs=if(DiagnosticLogs.recording)System.nanoTime()else null
+        directPrepareReturnNs=null
+        player.prepare()
+        if(directPrepareDispatchNs!=null)directPrepareReturnNs=System.nanoTime()
+    }
     private var directSelectionReceipt:DirectSelectionFrameReceipt?=null
     internal fun directSelectionFrame(tapElapsedMs:Long,tapNs:Long):DirectSelectionFrameReceipt? =
         directSelectionReceipt?.takeIf {
@@ -661,7 +669,7 @@ class FeedPlayer(
         if(!player.isCurrentMediaItemLive&&archiveVodSession==null)fit.fastStart=true
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
         player.setMediaSource(directSources().createMediaSource(originalMediaItem),positionMs.coerceAtLeast(0L))
-        player.prepare()
+        prepareOrdinarySource()
         player.playWhenReady=true
     }
     private var cachedHardwareDescription: Pair<String, String>? = null
@@ -1352,7 +1360,7 @@ class FeedPlayer(
                     planSOutputPath()=="DIRECT_SURFACE_VIEW") {
                     directSelectionReceipt=DirectSelectionFrameReceipt(sourceStream.profileLabel,
                         diagnosticId.toLong() and 0xffffffffL,planRFirstFrameSerial,directLifecycle.generation,
-                        seekSequence,renderTimeMs,System.nanoTime())
+                        seekSequence,renderTimeMs,System.nanoTime(),directPrepareDispatchNs,directPrepareReturnNs)
                 }
                 if (DiagnosticLogs.recording) {
                     android.os.Trace.beginSection("PitwallPlanS:CodecFirstFrame")
@@ -1566,7 +1574,7 @@ class FeedPlayer(
             playbackEvent("startup-created","createdMs=$createdAt prepareAtMs=$firstDirectPrepareMs")
             if (startMs == C.TIME_UNSET) player.setMediaItem(item) else player.setMediaItem(item, startMs)
             player.playWhenReady = true
-            player.prepare()
+            prepareOrdinarySource()
         } else {
             // Clear UI fixture only: no item, decoder, license or network request.
             buffering = false
@@ -2450,7 +2458,7 @@ class FeedPlayer(
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enableVideo || remotePlaybackSuspended)
                 .build()
             player.playWhenReady = playWhenReady && !remotePlaybackSuspended
-            player.prepare()
+            prepareOrdinarySource()
         } catch(failure:Throwable) {
             primaryFailure=failure
             // The previous composed owner cannot be claimed installed after

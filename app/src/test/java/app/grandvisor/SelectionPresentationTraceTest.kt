@@ -107,4 +107,15 @@ class SelectionPresentationTraceTest {
         assertFalse(unknown.getBoolean("hasMovingRequestedEglEdge"))
         assertTrue(unknown.isNull("longestObservedEglGapWithinInteractionMs"))
     }
+    @Test fun directPrepareSpanKeepsPreTapAndCallbackClocksSeparate(){
+        val trace=SelectionPresentationTrace(4,1,10_000_000L,setOf("main"),null,100)
+        val receipt=DirectSelectionFrameReceipt("main",1,2,3,4,120,30_000_000L,5_000_000L,7_000_000L)
+        assertTrue(trace.directRendered(receipt))
+        val report=trace.report("DIRECT_CODEC_FRAME_PIXEL_TIMING_UNVERIFIED")
+        assertEquals(-5.0,report.getDouble("directPrepareDispatchRelativeToTapMs"),0.0)
+        assertEquals(25.0,report.getDouble("directPrepareToCodecCallbackMs"),0.0)
+        assertTrue(report.getBoolean("directPrepareBeforeTap"))
+        assertEquals("DIRECT_CODEC_CALLBACK_NOT_PHYSICAL",report.getString("scope"))
+        assertEquals("UNKNOWN",report.getString("physicalPictureVerdict"))
+    }
 }

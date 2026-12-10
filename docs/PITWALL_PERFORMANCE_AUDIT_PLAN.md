@@ -7390,3 +7390,18 @@ does not join/promote old same-number producer. Added blocked old
 producer/new-generation regression, and 100 production wiring tests
 passed. Native scheduler execution integration and physical pressure
 proof remain open.
+
+### A2-10 next checkpoint — exact direct player prepare spans
+
+Reviewed actual ordinary player creation, preloaded MediaSource activation,
+ordinary restoration/rollback and direct first-frame callback. Capture
+precise monotonic prepare dispatch and return only when logs are enabled;
+associate them with the exact direct surface/seek/MediaPeriod first-frame
+receipt. Report relative-to-tap prepare timing, prepare-to-codec callback
+and explicit pre-tap preparation rather than fabricating a zero-duration
+warm step. Missing/unordered times remain null, and direct report scope
+now explicitly says codec callback, not EGL motion/physical pixels.
+Existing composed action trace and elapsed-realtime render timestamp
+remain separate. Added pre-tap span regression; 100 production wiring
+tests passed. Actual external marked motion and physical freeze still
+require device evidence.

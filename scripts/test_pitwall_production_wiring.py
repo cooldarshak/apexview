@@ -2009,7 +2009,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("val priorProtected = protectedLiveDashSource", restore)
         self.assertIn("val priorArchive = archiveVodSession", restore)
         self.assertLess(restore.index("player.setMediaItem("), restore.index("priorProtected?.release()"))
-        self.assertLess(restore.index("player.prepare()"), restore.index("priorArchive?.close()"))
+        self.assertLess(restore.index("prepareOrdinarySource()"), restore.index("priorArchive?.close()"))
+        ordinary=player.split("private fun prepareOrdinarySource()",1)[1].split("private var directSelectionReceipt",1)[0]
+        self.assertIn("player.prepare()",ordinary)
         release = player.split("    fun release() {", 1)[1].split(
             "    private fun explain(", 1)[0]
         self.assertLess(release.index("player.release()"), release.index("archive?.close()"))
