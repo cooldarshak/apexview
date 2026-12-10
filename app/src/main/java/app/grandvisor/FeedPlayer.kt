@@ -596,6 +596,13 @@ class FeedPlayer(
         private set
     val activeVideoDecoderName: String? get() = decoder.takeIf { activeVideoDecoderCount > 0 && it.isNotBlank() }
     val hasRenderedFirstFrame: Boolean get() = firstFrameRendered
+    private var directSelectionReceipt:DirectSelectionFrameReceipt?=null
+    internal fun directSelectionFrame(tapElapsedMs:Long,tapNs:Long):DirectSelectionFrameReceipt? =
+        directSelectionReceipt?.takeIf {
+            planSOutputPath()=="DIRECT_SURFACE_VIEW" && firstFrameRendered &&
+                it.matches(tapElapsedMs,tapNs,sourceStream.profileLabel,directLifecycle.generation,seekSequence)
+        }
+
     internal var planRFirstFrameSerial=0L
         private set
     internal var firstDirectPrepareMs = -1L
@@ -1297,6 +1304,15 @@ class FeedPlayer(
                 planRFirstFrameSerial++
                 planRFirstFrameAtMs = renderTimeMs
                 planRFirstFrameMediaPositionMs = eventTime.eventPlaybackPositionMs
+                if (DiagnosticLogs.recording && !outputCadence.composedSingle && archive==null &&
+                    protectedLiveDashSource==null && directLifecycle.tracksSurface &&
+                    !remotePlaybackSuspended && eventTime.mediaPeriodId!=null &&
+                    eventTime.mediaPeriodId==eventTime.currentMediaPeriodId &&
+                    planSOutputPath()=="DIRECT_SURFACE_VIEW") {
+                    directSelectionReceipt=DirectSelectionFrameReceipt(sourceStream.profileLabel,
+                        diagnosticId.toLong() and 0xffffffffL,planRFirstFrameSerial,directLifecycle.generation,
+                        seekSequence,renderTimeMs,System.nanoTime())
+                }
                 if (DiagnosticLogs.recording) {
                     android.os.Trace.beginSection("PitwallPlanS:CodecFirstFrame")
                     android.os.Trace.endSection()

@@ -4377,7 +4377,8 @@ class AppState(
             tiles.firstOrNull { it.contentId == contentId && it.channel == channel }?.feed?.sourceStream?.profileLabel
                 ?: channel.channelId?.let { "channel-$it" } ?: "default-channel"
         }.toSet()
-        val trace = SelectionPresentationTrace(++selectionTraceSerial, contentId, System.nanoTime(), labels, owner?.planSPresentation())
+        val trace = SelectionPresentationTrace(++selectionTraceSerial, contentId, System.nanoTime(), labels,
+            owner?.planSPresentation(),android.os.SystemClock.elapsedRealtime())
         selectionTrace = trace
         selectionCacheBaseline = finiteArchiveMetadataReuse.lookupTotals()
         observeSelectionOwner(owner,trace)
@@ -4398,8 +4399,13 @@ class AppState(
                     trace.observedMovement() -> "MOVING_REQUESTED_ATLAS"
                     channels.size == 1 && tiles.singleOrNull()?.let {
                         it.contentId == contentId && it.channel == channels.single() &&
-                            !singleDecoderSceneActive && it.feed.hasRenderedFirstFrame && it.feed.player.isPlaying
-                    } == true -> "DIRECT_PLAYING_PIXEL_TIMING_UNVERIFIED"
+                            !singleDecoderSceneActive && !protectedRollingSceneActive &&
+                            it.feed.hasRenderedFirstFrame && it.feed.playerOrNull?.isPlaying==true
+                    } == true -> {
+                        val receipt=tiles.single().feed.directSelectionFrame(checkNotNull(trace.tapElapsedMs),trace.startNs)
+                        if(receipt!=null && trace.directRendered(receipt))"DIRECT_CODEC_FRAME_PIXEL_TIMING_UNVERIFIED"
+                        else "DIRECT_PLAYING_PIXEL_TIMING_UNVERIFIED"
+                    }
                     System.nanoTime() - trace.startNs >= 60_000_000_000L -> "NO_QUALIFIED_FRAME_WITHIN_WINDOW"
                     else -> null
                 }

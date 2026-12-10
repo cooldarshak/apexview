@@ -40,6 +40,10 @@
       "coding": "PARTIAL",
       "scope": "async silent fresh candidate restoration for selection add/remove/batch/replace with exact owner, common timeline, cancellation and timeout before commit; other synchronous mode/seek/Cast/failure paths still require async transaction integration, no trial promotion"
     },
+    "A2-10": {
+      "coding": "PARTIAL",
+      "scope": "exact direct SurfaceHolder generation/period/seek first-frame receipt, callback and render timestamp distinct, no false pixel or motion qualification; actual physical marked frame and full end-to-end stage measurement pending"
+    },
     "A2-16": {
       "coding": "PARTIAL",
       "scope": "pure Rust selection reducer, shared parity against actual Kotlin, generated stale events and opt-in live selection-only JNI observer; actual recorded device events, complete seek/audio/quality/cast effects still pending"

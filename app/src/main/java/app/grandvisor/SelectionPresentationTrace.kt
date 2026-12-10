@@ -13,6 +13,7 @@ internal class SelectionPresentationTrace(
     val startNs: Long,
     private val requested: Set<String>,
     outgoing: SceneCodecTimestampCorrelation.Presented?,
+    val tapElapsedMs:Long?=null,
 ) {
     private val actionStages=PlanAActionTrace(id,-1,-1,-1,startNs)
     private var boundOwner:Any?=null
@@ -39,6 +40,14 @@ internal class SelectionPresentationTrace(
     private var firstMovingEpoch: Long? = null
     private var firstMovingPtsUs: Long? = null
     private var firstMovingAtlasGeneration: Long? = null
+    private var directFrame:DirectSelectionFrameReceipt?=null
+    @Synchronized fun directRendered(receipt:DirectSelectionFrameReceipt):Boolean {
+        val tap=tapElapsedMs?:return false
+        if(requested.size!=1 || receipt.sourceLabel !in requested || receipt.renderedElapsedMs<tap ||
+            receipt.callbackNs<startNs)return false
+        if(directFrame==null)directFrame=receipt
+        return true
+    }
     private var lastOutgoingNs = lastNs
     private var viewCallbackNs: Long? = null
     private var observed = 0L
@@ -132,6 +141,12 @@ internal class SelectionPresentationTrace(
             .put("firstMovingCodecEpoch",firstMovingEpoch ?: JSONObject.NULL)
             .put("firstMovingCodecPtsUs",firstMovingPtsUs ?: JSONObject.NULL)
             .put("firstMovingAtlasGeneration",firstMovingAtlasGeneration ?: JSONObject.NULL)
+            .put("firstRequestedDirectCodecCallbackMs",fromTap(directFrame?.callbackNs))
+            .put("firstRequestedDirectCodecRenderElapsedMs",directFrame?.renderedElapsedMs?.let{it-(tapElapsedMs?:it)}?:JSONObject.NULL)
+            .put("directOutputSurfaceGeneration",directFrame?.surfaceGeneration?:JSONObject.NULL)
+            .put("directOutputSeekSerial",directFrame?.seekSerial?:JSONObject.NULL)
+            .put("directOutputFrameSerial",directFrame?.frameSerial?:JSONObject.NULL)
+            .put("directOutputOwner",directFrame?.ownerId?:JSONObject.NULL)
             .put("physicalPictureVerdict","UNKNOWN")
             .put("longestObservedEglGapMs", longestGapNs?.let { it / 1_000_000.0 } ?: JSONObject.NULL)
             .put("longestObservedEglGapWithinInteractionMs", clippedGapNs?.let { it / 1_000_000.0 } ?: JSONObject.NULL)

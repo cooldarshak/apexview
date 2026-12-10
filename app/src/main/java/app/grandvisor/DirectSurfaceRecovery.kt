@@ -108,16 +108,27 @@ internal class DirectSurfaceRecovery {
  * the producer invalidates acknowledgement even before Surface.isValid flips. */
 internal class DirectSurfaceEpoch {
     private var startedAtMs: Long? = null
+    var generation:Long=0L
+        private set
     val available: Boolean get() = startedAtMs != null
     /** attach() may observe a valid holder before its initial created callback.
      * A duplicate callback is not a new producer and must not erase its acknowledgement. */
     fun created(nowMs: Long): Boolean {
         if (available) return false
         startedAtMs = nowMs
+        generation=Math.incrementExact(generation)
         return true
     }
-    fun destroyed() { startedAtMs = null }
-    fun rebind(nowMs: Long) { if (available) startedAtMs = nowMs }
+    fun destroyed() {
+        if(available)generation=Math.incrementExact(generation)
+        startedAtMs = null
+    }
+    fun rebind(nowMs: Long) {
+        if (available) {
+            startedAtMs = nowMs
+            generation=Math.incrementExact(generation)
+        }
+    }
     fun accepts(sameSurface: Boolean, renderTimeMs: Long): Boolean =
         sameSurface && startedAtMs?.let { renderTimeMs >= it } == true
 }

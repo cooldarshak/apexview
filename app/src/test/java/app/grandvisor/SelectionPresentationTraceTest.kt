@@ -39,6 +39,20 @@ class SelectionPresentationTraceTest {
         assertEquals("UNKNOWN",receipt.getString("physicalPictureVerdict"))
     }
 
+    @Test fun directCodecReceiptNeverClaimsMovingOrPhysicalPicture() {
+        val trace=SelectionPresentationTrace(1,42,100_000_000,setOf("main"),null,100)
+        val good=DirectSelectionFrameReceipt("main",1,2,3,4,110,112_000_000)
+        assertFalse(trace.directRendered(good.copy(sourceLabel="wrong")))
+        assertFalse(trace.directRendered(good.copy(renderedElapsedMs=99)))
+        assertTrue(trace.directRendered(good))
+        assertFalse(trace.observedMovement())
+        val result=trace.report("DIRECT_CODEC_FRAME_PIXEL_TIMING_UNVERIFIED")
+        assertEquals(12.0,result.getDouble("firstRequestedDirectCodecCallbackMs"),0.0)
+        assertEquals(10L,result.getLong("firstRequestedDirectCodecRenderElapsedMs"))
+        assertEquals("UNKNOWN",result.getString("physicalPictureVerdict"))
+        assertTrue(result.isNull("firstMovingRequestedAtlasEglMs"))
+    }
+
     @Test fun ownerBindingIsExactAndCannotBeRebound(){
         val trace=SelectionPresentationTrace(1,42,System.nanoTime(),setOf("main"),null)
         val owner=Any()

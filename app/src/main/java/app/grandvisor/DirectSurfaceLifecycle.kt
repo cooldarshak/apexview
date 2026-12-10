@@ -12,6 +12,7 @@ internal class DirectSurfaceLifecycle {
     private var holder: SurfaceHolder? = null
     private var callback: SurfaceHolder.Callback? = null
     private val epoch = DirectSurfaceEpoch()
+    val generation get()=epoch.generation
     val tracksSurface get() = holder != null
     val surface get() = if (epoch.available) holder?.surface?.takeIf { it.isValid } else null
     val recovery = DirectSurfaceRecovery()
