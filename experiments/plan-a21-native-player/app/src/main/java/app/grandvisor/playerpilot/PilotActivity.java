@@ -35,7 +35,7 @@ import org.json.JSONObject;
 /** Isolated, video-only, bundled synthetic fixture. No network or production playback access. */
 @UnstableApi
 public final class PilotActivity extends Activity {
-    static { System.loadLibrary("grandvisor_player_pilot"); }
+
     private static native long[] nativePlay(int fd, long length, Surface surface, String codec, String logPath);
     private PilotJournal journal;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -43,6 +43,7 @@ public final class PilotActivity extends Activity {
     private boolean started;
     private Surface surface;
     private TextView status;
+    private volatile String activeArm="Preparing";
     private android.widget.Button shareReport;
     private volatile Observation current;
     private static final String TAG = "GrandVisorPlayerPilot";
@@ -59,16 +60,32 @@ public final class PilotActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        journal=new PilotJournal(this);
-        // A fresh run is explicit from the launcher; preserve prior report until
-        // this point. The watchdog lives outside the worker and UI threads.
         boolean resumeRequested=getIntent().getBooleanExtra("resume",false);
-        JSONObject previous=resumeRequested?journal.readPrevious():null;
-        if(resumeRequested&&previous==null){finish();return;}
-        if(!resumeRequested)journal.events().delete();
-        journal.stage("WAITING_FOR_SURFACE",15_000);
-        try { journal.snapshot(previous!=null?previous:new JSONObject().put("result","IN_PROGRESS").put("stage","WAITING_FOR_SURFACE").put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)); }
-        catch(Exception ignored){}
+        JSONObject previous=null, identity=null;
+        try {
+            if(resumeRequested){
+                identity=PilotIdentity.read(this);
+                File old=new File(getFilesDir(),"pilot-run");
+                if(old.isDirectory())previous=new PilotJournal(this).readPrevious();
+                if(!PilotResume.eligible(previous,identity)){
+                    android.widget.Toast.makeText(this,"Cannot resume previous report. Run new benchmark.",android.widget.Toast.LENGTH_LONG).show();
+                    finish();return;
+                }
+            }
+            PilotArchive.rotate(getFilesDir());
+            journal=new PilotJournal(this);
+            journal.snapshot(PilotIdentity.base().put("result","IN_PROGRESS").put("arms",new JSONArray()));
+            if(identity==null)identity=PilotIdentity.read(this);
+            identity.put("result","IN_PROGRESS").put("stage","WAITING_FOR_SURFACE").put("arms",new JSONArray());
+            journal.snapshot(identity);
+            journal.stage("WAITING_FOR_SURFACE",15_000);
+        }catch(Exception failure){
+            if(journal!=null)journal.abort("SETUP_FAILED: "+failure.getClass().getSimpleName());
+            android.widget.Toast.makeText(this,"Pilot setup failed: "+failure.getClass().getSimpleName(),android.widget.Toast.LENGTH_LONG).show();
+            finish();return;
+        }
+        final JSONObject prior=previous;
+        final JSONObject initialIdentity=identity;
         new Thread(()->{
             while(!journal.finished){
                 if(journal.stopIfExpired(SystemClock.elapsedRealtime())){
@@ -101,7 +118,6 @@ public final class PilotActivity extends Activity {
         });
         chrome.addView(stop,new android.widget.LinearLayout.LayoutParams(-2,-2));
         root.addView(chrome,new FrameLayout.LayoutParams(-1,-2));
-        setContentView(root);
         video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override public void onSurfaceTextureAvailable(SurfaceTexture texture,int width,int height) {
                 if (started) return;
@@ -109,7 +125,7 @@ public final class PilotActivity extends Activity {
                 texture.setDefaultBufferSize(320,180);
                 surface = new Surface(texture);
                 final Surface output = surface;
-                new Thread(() -> campaign(output,previous), "a21-player-pilot").start();
+                new Thread(() -> campaign(output,prior,initialIdentity), "a21-player-pilot").start();
             }
             @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture,int w,int h) {}
             @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
@@ -119,6 +135,14 @@ public final class PilotActivity extends Activity {
             @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
                 Observation observation = current;
                 if (observation != null) observation.update(texture.getTimestamp());
+            }
+        });
+        PilotUi.install(this,root);
+        main.post(new Runnable(){
+            @Override public void run(){
+                if(destroyed||journal.finished)return;
+                status.setText(activeArm+" · "+journal.stage+" "+journal.nativePhase());
+                main.postDelayed(this,500);
             }
         });
     }
@@ -135,26 +159,14 @@ public final class PilotActivity extends Activity {
         try { return task.get(5,TimeUnit.SECONDS); }
         catch (java.util.concurrent.TimeoutException failure) { task.cancel(false); throw failure; }
     }
-    private void campaign(Surface output,JSONObject previous) {
+    private void campaign(Surface output,JSONObject previous,JSONObject identity) {
         boolean forceRetire=false;
-        boolean preservePrevious=previous!=null;
         JSONArray results = new JSONArray();
-        JSONObject report = new JSONObject();
+        JSONObject report = identity;
         try {
             journal.stage("FIXTURE_SETUP",20_000);
-            report.put("device",android.os.Build.FINGERPRINT)
-                .put("sdk",android.os.Build.VERSION.SDK_INT)
-                .put("abi",android.os.Build.SUPPORTED_ABIS[0])
-                .put("apkSha256",hashApk())
-                .put("sourceSha",BuildConfig.SOURCE_SHA)
-                .put("processPid",android.os.Process.myPid())
-                .put("scope","SYNTHETIC_AVC_AND_HEVC_VIDEO_ONLY_TEXTURE_UPDATE")
-                .put("physicalPresentation","UNVERIFIED").put("promotion","NONE");
-            if(previous!=null&&!PilotResume.sameIdentity(previous,report)){
-                preservePrevious=true;
-                throw new IllegalStateException("Resume identity mismatch; previous report preserved");
-            }
-            preservePrevious=false;
+            report.put("processPid",android.os.Process.myPid());
+            System.loadLibrary("grandvisor_player_pilot");
             JSONArray resumedPairs=new JSONArray();
             report.put("resumedPairs",resumedPairs);
             JSONArray unavailable = new JSONArray();
@@ -201,7 +213,8 @@ public final class PilotActivity extends Activity {
                 journal.snapshot(report);
                 if (destroyed || !output.isValid()) throw new IllegalStateException("Surface unavailable");
                 Thread.sleep(300); // settle callbacks from previously released decoder
-                onMain(() -> { status.setText("Arm "+(results.length()+1)+" of 12 · "+(nativeArm?"B: Rust NDK":"A: Media3")+" · "+fixtureName); return null; });
+                activeArm="Arm "+(results.length()+1)+" of 12 · "+(nativeArm?"B: Rust NDK":"A: Media3")+" · "+fixtureName;
+                onMain(() -> { status.setText(activeArm); return null; });
                 Observation observation = new Observation();
                 current = observation;
                 long cpuStart=android.os.Process.getElapsedCpuTime();
@@ -254,11 +267,6 @@ public final class PilotActivity extends Activity {
             try { report.put("result","INCOMPLETE").put("reason",failure.toString()); } catch (Exception ignored) {}
         } finally {
             try {
-                if(preservePrevious){
-                    journal.abort("RESUME_IDENTITY_MISMATCH");
-                    android.os.Process.killProcess(android.os.Process.myPid());
-                    return;
-                }
                 report.put("arms",results);
                 journal.snapshot(report);
                 if(forceRetire){journal.abort("CAMPAIGN_FAILED_RETIRE_WORKER");android.os.Process.killProcess(android.os.Process.myPid());return;}
@@ -328,16 +336,6 @@ public final class PilotActivity extends Activity {
                     return counters.renderedOutputBufferCount;
                 }));
         } finally { journal.stage("MEDIA3_RELEASE",10_000); onMain(() -> { player.release(); return null; }); }
-    }
-    private String hashApk() throws Exception {
-        MessageDigest digest=MessageDigest.getInstance("SHA-256");
-        try(InputStream in=new java.io.FileInputStream(getApplicationInfo().sourceDir)){
-            byte[] bytes=new byte[65536];int n;
-            while((n=in.read(bytes))!=-1)digest.update(bytes,0,n);
-        }
-        StringBuilder text=new StringBuilder();
-        for(byte b:digest.digest())text.append(String.format("%02x",b&255));
-        return text.toString();
     }
     private int thermal() {
         android.os.PowerManager power=getSystemService(android.os.PowerManager.class);

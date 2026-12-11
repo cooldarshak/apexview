@@ -18,7 +18,8 @@ final class PilotJournal {
     volatile boolean finished;
     private long nativeOuterDeadline;
     private long nativeOffset;
-    private String nativePhase="";
+    private volatile String nativePhase="";
+    String nativePhase(){return nativePhase;}
     private String lastSnapshot = "{}";
     PilotJournal(Context context) {
         directory = new File(context.getFilesDir(), "pilot-run");

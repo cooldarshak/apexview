@@ -27,7 +27,7 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
       grep -E 'Java_app_grandvisor_playerpilot_PilotActivity_nativePlay$'
   done
 )
-"${gradle_cmd[@]}" --no-daemon --max-workers=1 :app:testDebugUnitTest :app:compileDebugJavaWithJavac
+"${gradle_cmd[@]}" --no-daemon --max-workers=1 :app:testDebugUnitTest :app:compileDebugJavaWithJavac :app:lintDebug
 if [[ "$mode" == "--package" ]]; then
   "${gradle_cmd[@]}" --no-daemon --max-workers=1 :app:assembleDebug
   apk=app/build/outputs/apk/debug/app-debug.apk

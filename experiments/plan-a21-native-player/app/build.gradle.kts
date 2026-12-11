@@ -6,12 +6,19 @@ android {
     namespace = "app.grandvisor.playerpilot"
     compileSdk = 37
     buildFeatures { buildConfig = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty("robolectric.dependency.repo.url","https://maven-central.storage-download.googleapis.com/maven2")
+            it.systemProperty("robolectric.dependency.repo.id","googleMavenCentralMirror")
+        }
+    }
     defaultConfig {
         applicationId = "app.grandvisor.playerpilot"
         minSdk = 31
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
         buildConfigField("String","SOURCE_SHA","\""+sourceSha.get()+"\"")
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
     }
@@ -27,5 +34,6 @@ dependencies {
 dependencies { implementation("androidx.exifinterface:exifinterface:1.3.7") }
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("org.json:json:20240303")
 }
