@@ -12,3 +12,6 @@ Confirmed preflight no common 1080p HEVC, direct fallback, 60s transition timeou
 
 ## Pilot
 No pilot process logs are present in supplied build 1180 attachments. Standalone synthetic worker now runs in dedicated own-app process; launcher stays outside, watchdog can terminate its own worker on deadline and preserve atomic partial report. Rust records native extractor/codec stages independent of Java continuation. No production player switch.
+
+## Renderer factor direction
+The audit's shorthand “offscreen tower rows +11.28pp” is directionally ambiguous. Actual A2RendererPair.ROW_OFFSCREEN is reference index 0 (rowOffscreen=true) versus candidate index 3 (false, a2-hwui-no-row-offscreen). Disabling the per-row layer was slower on this measured workload, so retaining the existing layer is the conservative decision; do not promote no-offscreen on this result. Instancing is compared over atlas enabled (1→2), while atlas is 0→1. Neither demonstrates combined benefit against original reference without a separate matched pair.
