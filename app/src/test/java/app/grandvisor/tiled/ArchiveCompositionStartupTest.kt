@@ -8,6 +8,16 @@ import org.junit.Test
 import java.io.IOException
 
 class ArchiveCompositionStartupTest {
+    @Test fun supersessionRetainsOnlyExactVisibleSoleIncumbentBeforeHandoff() {
+        assertTrue(retainIncumbentDuringSupersession(true,true,1,1,false,false))
+        assertFalse(retainIncumbentDuringSupersession(false,true,1,1,false,false))
+        assertFalse(retainIncumbentDuringSupersession(true,false,1,1,false,false))
+        assertFalse(retainIncumbentDuringSupersession(true,true,0,1,false,false))
+        assertFalse(retainIncumbentDuringSupersession(true,true,1,2,false,false))
+        assertFalse(retainIncumbentDuringSupersession(true,true,1,1,true,false))
+        assertFalse(retainIncumbentDuringSupersession(true,true,1,1,false,true))
+    }
+
     @Test fun frozenClockRequiresExactCurrentGroupWithoutPreviousForecastFallback() {
         val checked=mutableListOf<Long>()
         fun retain(position:Long):Boolean {

@@ -7418,9 +7418,13 @@ class AppState(
     private fun canRetainFiniteHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null):Boolean{
         if(canRetainRollingHost(contentId,streams,changedTile))return true
         val host=protectedCompositionHost?:return false
+        val atlas=clearSceneBinding?.atlas
+        val retainsExactIncumbent=app.grandvisor.tiled.retainIncumbentDuringSupersession(
+            atlas!=null && isInstalledClearSceneOwner(host.feed,atlas) && host.feed.archiveSceneSession!=null,
+            host.feed.hasRenderedFirstFrame,host.feed.activeVideoDecoderCount,observedActiveVideoDecoders,
+            compositionHandoffOwner!=null,compositionReleaseGateOwner!=null)
         return settings.decoderMode==DecoderMode.SINGLE&&singleDecoderSceneActive&&
-            host.contentId==contentId&&host.feed.archiveSceneSession!=null&&host.feed.hasRenderedFirstFrame&&
-            !archiveCompositionStarting&&compositionHandoffOwner==null&&
+            host.contentId==contentId&&retainsExactIncumbent&&
             !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
             !replayClipRunning&&!replayClipRequested&&
             (changedTile==null||changedTile!==host&&!changedTile.audible)&&
@@ -7585,7 +7589,7 @@ class AppState(
             // A superseding TV offer has already replaced the original feed;
             // it must not revive that retired owner.
             val directPreview = if (preparingSingle && !keepFiniteHost &&
-                !archiveCompositionStarting && compositionHandoffOwner == null &&
+                compositionHandoffOwner == null && compositionReleaseGateOwner == null &&
                 !castingActive && !castBusy && !castPlaybackHandedOff &&
                 !externalDisplayActive && !externalDisplayRequested &&
                 !replayClipRunning && !replayClipRequested &&

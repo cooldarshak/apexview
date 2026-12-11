@@ -6,6 +6,15 @@ internal fun deferColdArchiveFallback(nativeRequested: Boolean,
                                       replacing: Boolean, casting: Boolean, rendered: Boolean, visibleSurvivor: Boolean = false): Boolean =
     nativeRequested && !replacing && !casting && !rendered && !visibleSurvivor
 
+/** Superseding network/preflight is safe while the exact old video
+ * owner still holds the sole decoder. Once handoff or release starts, the
+ * existing retirement/rollback transaction must finish instead. */
+internal fun retainIncumbentDuringSupersession(
+    exactInstalledOwner:Boolean, rendered:Boolean, ownerDecoders:Int, totalDecoders:Int,
+    handoffStarted:Boolean, releaseStarted:Boolean,
+):Boolean = exactInstalledOwner && rendered && ownerDecoders == 1 && totalDecoders == 1 &&
+    !handoffStarted && !releaseStarted
+
 /** A visible, advancing fallback can cover one current-segment warmup.
  * Cold starts and existing composition/Cast owners never do speculative work.
  * The final frozen playhead is still authoritative. */
