@@ -497,6 +497,9 @@ fun main(args:Array<String>) {
         divergent.prune(50,retained,none)
         check(divergent.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=true,prunedAt=50)==true)
         check(divergent.lookup(1,"missing","wifi",true,false,true,retained,none,candidate=true,prunedAt=50)==false)
+        divergent.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=false,prunedAt=50)
+        check(divergent.lookup(1,"manifest","wifi",true,false,true,retained,none,candidate=true,prunedAt=50)==null)
+        println("A3_METADATA_SHADOW_MISMATCH_HOST_JNI_PASS candidate_authority=EXACT shadow_disagreement=RETIRED")
     }
     // Reproduce the real scope-rejected access-order corner case: Kotlin
     // does not touch a payload after native rejects its network scope.

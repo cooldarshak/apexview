@@ -30,8 +30,13 @@ class PlanA2NativeSessionShadowAndroidTest {
             index.prune(1,none,none)
             index.put(1,"manifest","wifi",100,10,false,retained,none)
             index.prune(50,retained,none)
-            assertNull(index.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=true,prunedAt=50))
-            // A divergent model is retired rather than consulted again.
+            // The accepted native candidate owns membership; the historical
+            // Kotlin hit hint must not override an exact native hit or miss.
+            assertEquals(true,index.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=true,prunedAt=50))
+            assertEquals(false,index.lookup(1,"missing","wifi",true,false,true,retained,none,candidate=true,prunedAt=50))
+            // Explicit shadow diagnostics still qualify against the reference.
+            // A genuine shadow disagreement retires the exact native model.
+            index.lookup(1,"manifest","wifi",true,false,false,retained,none,candidate=false,prunedAt=50)
             assertNull(index.lookup(1,"manifest","wifi",true,false,true,retained,none,candidate=true,prunedAt=50))
         }
     }

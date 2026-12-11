@@ -10,6 +10,10 @@ import org.junit.Assert.assertTrue
 /** JNI regression on the same Android TLS gate; no synthetic performance
  * claim. Repeated failed native opens must never exhaust the 12 slots. */
 internal object NativePlanRTransportRegression {
+    // A confirmed socket failure now has its own non-capacity wire status.
+    // Keep timeout and unknown I/O distinct; local runtime, trust rejection,
+    // cancellation (except the explicit QUIC case) and capacity are not accepted.
+    private fun ordinaryFailure(code:Long)=code == -10L||code == -3L||code == -2L
     fun verify() {
         val port=ServerSocket(0,1,InetAddress.getByName("127.0.0.1")).use{it.localPort}
         val packet=ByteArrayOutputStream().also{bytes->
@@ -27,7 +31,7 @@ internal object NativePlanRTransportRegression {
                 if(mode!=3)repeat(13){
                     val code=NativePlanRHttp.open(mode,packet,false,0L,-1L)
                     if(code>0L)NativePlanRHttp.close(code)
-                    assertTrue("Expected ordinary connection failure, mode=$mode code=$code",code == -3L||code == -2L)
+                    assertTrue("Expected ordinary connection failure, mode=$mode code=$code",ordinaryFailure(code))
                 }
                 // QUIC may have no server. Interrupt the initiating JNI thread
                 // after send has been polled; cancellation must release it.
@@ -38,7 +42,7 @@ internal object NativePlanRTransportRegression {
                     try{
                         val code=NativePlanRHttp.open(mode,packet,false,0L,-1L)
                         if(code>0L)NativePlanRHttp.close(code)
-                        assertTrue("QUIC failure/cancellation code=$code",code == -6L||code == -3L||code == -2L)
+                        assertTrue("QUIC failure/cancellation code=$code",code == -6L||ordinaryFailure(code))
                     }finally{
                         canceller.interrupt()
                         // Clear any test-owned interrupt, then ensure the
@@ -65,7 +69,7 @@ internal object NativePlanRTransportRegression {
             assertTrue(NativePlanRMediaSource.prepare(1))
             val last=NativePlanRHttp.open(1,packet,false,0L,-1L)
             if(last>0L)NativePlanRHttp.close(last)
-            assertTrue("Capacity must still be available, code=$last",last == -3L||last == -2L)
+            assertTrue("Capacity must still be available, code=$last",ordinaryFailure(last))
         }finally{NativePlanRMediaSource.retire();packet.fill(0)}
     }
 }
