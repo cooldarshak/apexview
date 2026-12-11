@@ -223,12 +223,15 @@ public final class PilotActivity extends Activity {
             for (int i=0;i<pairs.length();i++) complete &= "MATCHED_SCREEN_ONLY".equals(pairs.getJSONObject(i).optString("status"));
             report.put("result",complete?"COMPLETE_SCREEN_ONLY":"INCOMPLETE_OR_UNQUALIFIED");
         } catch (Throwable failure) {
-            forceRetire=failure instanceof java.util.concurrent.TimeoutException;
+            forceRetire=true;
             try { report.put("result","INCOMPLETE").put("reason",failure.toString()); } catch (Exception ignored) {}
         } finally {
             try {
                 report.put("arms",results);
-                if(forceRetire){journal.snapshot(report);journal.abort("MAIN_DISPATCH_TIMEOUT");android.os.Process.killProcess(android.os.Process.myPid());return;}
+                journal.snapshot(report);
+                if(forceRetire){journal.abort("CAMPAIGN_FAILED_RETIRE_WORKER");android.os.Process.killProcess(android.os.Process.myPid());return;}
+                journal.stage("SURFACE_RELEASE",10_000);
+                output.release();
                 journal.complete(report);
                 String json=report.toString(2);
                 try(FileOutputStream file=openFileOutput("player-pilot.json",MODE_PRIVATE)) { file.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
@@ -246,7 +249,6 @@ public final class PilotActivity extends Activity {
                     shareReport.setEnabled(true);
                 });
             } catch (Exception failure) { Log.e(TAG,"Report failure",failure); }
-            output.release();
         }
     }
     private void media3(File fixture,Surface output,String codec,String expectedMime,JSONObject row) throws Exception {

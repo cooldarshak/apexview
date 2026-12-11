@@ -56,6 +56,7 @@ final class PilotJournal {
         event(reason+" stage="+stage);
         try {
             JSONObject partial=new JSONObject(lastSnapshot);
+            if(partial.has("reason"))partial.put("priorReason",partial.optString("reason"));
             partial.put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage);
             write(partial.toString());
         }catch(Exception ignored){}
