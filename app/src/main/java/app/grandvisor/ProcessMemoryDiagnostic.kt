@@ -84,7 +84,7 @@ internal object ProcessMemoryDiagnostic {
     /** Packed payload is already included in native heap/PSS. Do not add it
      * again or report it as a measured total process saving. */
     fun compactTimingFields(values: LongArray?): String {
-        if(values?.size==20)return compactTimingSplitFields(values)
+        if(values?.size==20||values?.size==24)return compactTimingSplitFields(values)
         if (values == null || values.size !in setOf(3, 6, 9) || values.any { it < 0 } ||
             values[1] > 64L * 1024 * 1024 || values[0] > values[2] ||
             values[0] > values[1] / 8 || values[2] > values[1] / 4 ||
@@ -113,7 +113,14 @@ internal object ProcessMemoryDiagnostic {
         val unavailable="nativeCompactTiming=UNAVAILABLE"
         val cap=64L*1024*1024
         if((0..15).any{v[it]<0} || listOf(1,4,7,10,14).any{v[it]>cap})return unavailable
-        val payload=v[1]+v[4]+v[7]+v[10]+v[14]
+        val coordinateWindows=if(v.size==24){
+            val count=v[20];val bytes=v[21];val samples=v[22];val spans=v[23]
+            if(count<0||bytes !in 0L..cap||samples<0||spans<0||count>spans||spans>samples||
+                spans>cap/12||(spans==0L&&bytes!=0L)||(spans>0&&bytes!=spans*12&&bytes!=spans*24)||
+                (count==0L)!=(spans==0L)||spans>count*1024)return unavailable
+            " nativeCompactCoordinateWindowOwners=$count nativeCompactCoordinateWindowIndexBytes=$bytes nativeCompactCoordinateWindowLogicalSamples=$samples nativeCompactCoordinateWindowSpans=$spans"
+        }else " nativeCompactCoordinateWindowIndexBytes=UNAVAILABLE"
+        val payload=v[1]+v[4]+v[7]+v[10]+v[14]+(if(v.size==24)v[21] else 0L)
         if(payload>cap || v[0]>v[2] || v[0]>v[1]/8 || v[2]>v[1]/4 || v[0]*8+v[2]*4!=v[1])return unavailable
         if(v[3]>v[5] || v[3]>v[4]/8 || v[5]>v[4]/4 || v[4]-v[5]*4<v[3]*8 || (v[4]-v[5]*4)%8!=0L)return unavailable
         if(v[6]>v[8] || v[8]>v[7]*2 || v[7]>v[8]*2 || (v[6]==0L)!=(v[7]==0L))return unavailable
@@ -137,7 +144,7 @@ internal object ProcessMemoryDiagnostic {
             "nativeCompactCoordinateOwners=${v[3]} nativeCompactCoordinateBytes=${v[4]} nativeCompactCoordinateSamples=${v[5]} " +
             "nativeCompactTelemetryOwners=${v[6]} nativeCompactTelemetryBytes=${v[7]} nativeCompactTelemetrySamples=${v[8]} " +
             "nativeCompactSnapshotDeltaOwners=${v[13]} nativeCompactSnapshotDeltaBytes=${v[14]} nativeCompactSnapshotDeltaRows=${v[15]} nativeCompactRegistryPayloadBytes=$payload" +
-            positions+floors+" nativeTimingBindingScope=VECTOR_CAPACITY_NOT_TOTAL_HEAP"
+            positions+floors+coordinateWindows+" nativeTimingBindingScope=VECTOR_CAPACITY_NOT_TOTAL_HEAP"
     }
 
     fun circuitFields(values:LongArray?):String {

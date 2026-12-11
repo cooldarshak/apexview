@@ -65,6 +65,16 @@ class ProcessMemoryDiagnosticTest {
         v[10]=47
         assertEquals("nativeCompactTiming=UNAVAILABLE",ProcessMemoryDiagnostic.compactTimingFields(v))
     }
+    @Test fun coordinateWindowChargesOnlySharedIndexAndRejectsInconsistentSpans(){
+        val v=longArrayOf(1,28,5,1,28,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,48,5,2)
+        val text=ProcessMemoryDiagnostic.compactTimingFields(v)
+        assertTrue(text.contains("nativeCompactCoordinateBytes=28"))
+        assertTrue(text.contains("nativeCompactCoordinateWindowIndexBytes=48"))
+        assertTrue(text.contains("nativeCompactCoordinateWindowLogicalSamples=5"))
+        assertTrue(text.contains("nativeCompactRegistryPayloadBytes=104"))
+        v[21]=47
+        assertEquals("nativeCompactTiming=UNAVAILABLE",ProcessMemoryDiagnostic.compactTimingFields(v))
+    }
     @Test fun packedTelemetryIsNotDoubleCountedWithCoordinatesOrTimestamps() {
         val valid = longArrayOf(1, 264, 64, 1, 264, 64, 2, 104, 128)
         assertTrue(ProcessMemoryDiagnostic.compactTimingFields(valid).contains("nativeCompactTelemetryBytes=104"))

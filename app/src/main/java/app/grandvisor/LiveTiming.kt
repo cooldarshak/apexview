@@ -480,15 +480,30 @@ class SpeedLog internal constructor(
     }
 }
 
-class SpeedBuilder {
-    private var t = LongArray(4096)
-    private var v = ShortArray(4096)
-    private var gearTimes = LongArray(4096)
-    private var gears = ShortArray(4096)
+class SpeedBuilder(nativeRolling:Boolean=false) {
+    private var rolling=if(nativeRolling)RollingLiveTelemetry()else null
+    internal fun forceJvm(){
+        val owner=rolling?:return
+        size=owner.speedCount;gearSize=owner.gearCount
+        t=LongArray(maxOf(4096,size));v=ShortArray(t.size)
+        gearTimes=LongArray(maxOf(4096,gearSize));gears=ShortArray(gearTimes.size)
+        owner.copyTo(t,v,gearTimes,gears)
+        rolling=null
+    }
+    private var t = LongArray(if(nativeRolling)0 else 4096)
+    private var v = ShortArray(if(nativeRolling)0 else 4096)
+    private var gearTimes = LongArray(if(nativeRolling)0 else 4096)
+    private var gears = ShortArray(if(nativeRolling)0 else 4096)
     private var size = 0
     private var gearSize = 0
 
     fun add(time: Long, kmh: Int?, gear: Int? = null) {
+        rolling?.let{
+            if(it.append(time,kmh,gear)){size=it.speedCount;gearSize=it.gearCount;return}
+            // An already appended channel is skipped by the exact increasing
+            // timestamp rule when replaying this one record on JVM fallback.
+            forceJvm()
+        }
         if (kmh != null && (size == 0 || time > t[size - 1])) {
             if (size == t.size) {
                 t = t.copyOf(size * 2)
@@ -510,10 +525,18 @@ class SpeedBuilder {
     // Live publishes every two seconds while appending samples. Retain the
     // original bounded prefix view instead of hashing/copying the growing
     // histories at every refresh. Append never changes a published prefix.
-    fun build() = SpeedLog(t, v, size, gears, gearTimes, gearSize)
+    fun build(nativeAllowed:Boolean=true):SpeedLog{
+        if(!nativeAllowed)forceJvm()
+        rolling?.let{
+            it.snapshot()?.let{return it}
+            forceJvm()
+        }
+        return SpeedLog(t,v,size,gears,gearTimes,gearSize)
+    }
 
     // Completed archive publication alone compacts and interns histories.
     internal fun build(pool: SpeedTimestampPool): SpeedLog {
+        forceJvm()
         val speedTime = pool.freezeTimeline(t, size)
         val gearTime = pool.freezeTimeline(gearTimes, gearSize)
         return SpeedLog(speedTime, pool.freezeTelemetry(v, size, 9), size,
@@ -522,6 +545,7 @@ class SpeedBuilder {
     }
 
     internal fun retireArchiveBacking() {
+        rolling=null
         t = LongArray(0); v = ShortArray(0)
         gearTimes = LongArray(0); gears = ShortArray(0)
         size = 0; gearSize = 0
@@ -2498,8 +2522,30 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         val streamStart: Long? = null,
     )
 
-    internal fun parsePositions(stream: String): Map<String, TrackBuilder> =
-        parsePositionsDetailed(stream).tracks
+    /** Same bounded production JNI decoder for archive and live records.
+     * A declined record is passed untouched to the platform JSON parser. */
+    internal class NativePositionRecordDecoder {
+        private val words=LongArray(app.grandvisor.tiled.NativeHotPath.REPLAY_POSITION_WORDS)
+        private val keys=arrayOfNulls<String>(1000)
+        data class Receipt(val samples:Int,val latest:Long)
+        fun apply(decoded:String,tracks:MutableMap<String,TrackBuilder>,liveRolling:Boolean):Receipt? {
+            if(!app.grandvisor.tiled.NativeHotPath.replayPositions(decoded,words))return null
+            val samples=words[0].toInt();val rows=words[1].toInt()
+            if(samples<0||rows !in 0..((words.size-3)/4))return null
+            for(row in 0 until rows){
+                val at=3+row*4
+                val n=words[at+1].toInt()
+                val key=keys[n]?:n.toString().also{keys[n]=it}
+                tracks.getOrPut(key){TrackBuilder(liveRolling)}.add(words[at],
+                    Float.fromBits(words[at+2].toInt()),Float.fromBits(words[at+3].toInt()))
+            }
+            return Receipt(samples,words[2])
+        }
+    }
+
+    internal fun parsePositions(stream: String,liveRolling:Boolean=false): Map<String, TrackBuilder> =
+        if(liveRolling)parsePositionLines(stream.lineSequence(),liveRolling=true).tracks
+        else parsePositionsDetailed(stream).tracks
 
     internal fun parsePositionsDetailed(stream: String): PositionParseReport =
         parsePositionLines(stream.lineSequence())
@@ -2508,6 +2554,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         lines: Sequence<String>,
         checkActive: () -> Unit = {},
         checkpoint: ((String) -> Unit)? = null,
+        liveRolling:Boolean=false,
         onProgress: ((Map<String, TrackBuilder>) -> Unit)? = null,
     ): PositionParseReport {
         val starts = ArrayList<Long>(START_SAMPLES)
@@ -2517,8 +2564,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         var malformedRecords = 0
         var positionSamples = 0
         var nativeRecords = 0
-        val nativeScratch = if (nativeRequested()) LongArray(app.grandvisor.tiled.NativeHotPath.REPLAY_POSITION_WORDS) else null
-        val driverKeys = if (nativeScratch != null) arrayOfNulls<String>(1000) else null
+        val nativeDecoder=if(nativeRequested())NativePositionRecordDecoder()else null
         ArchiveInflater().use { inflater ->
             lines.forEach { raw ->
                 checkActive()
@@ -2535,25 +2581,14 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     malformedRecords++
                     return@forEach
                 }
-                if (nativeScratch != null && app.grandvisor.tiled.NativeHotPath.replayPositions(decoded, nativeScratch)) {
-                    val sampleCount = nativeScratch[0].toInt()
-                    val rowCount = nativeScratch[1].toInt()
-                    val latest = nativeScratch[2]
-                    if (starts.size < START_SAMPLES && latest != Long.MIN_VALUE) {
-                        runCatching { latest - offsetMs(line) }.getOrNull()?.let(starts::add)
-                    }
+                val receipt=nativeDecoder?.apply(decoded,tracks,liveRolling)
+                if(receipt!=null){
+                    if(starts.size<START_SAMPLES&&receipt.latest!=Long.MIN_VALUE)
+                        runCatching{receipt.latest-offsetMs(line)}.getOrNull()?.let(starts::add)
                     nativeRecords++
                     decodedRecords++
-                    positionSamples += sampleCount
-                    val keys = requireNotNull(driverKeys)
-                    for (row in 0 until rowCount) {
-                        val at = 3 + row * 4
-                        val n = nativeScratch[at + 1].toInt()
-                        val key = keys[n] ?: n.toString().also { keys[n] = it }
-                        tracks.getOrPut(key) { TrackBuilder() }.add(nativeScratch[at],
-                            Float.fromBits(nativeScratch[at + 2].toInt()), Float.fromBits(nativeScratch[at + 3].toInt()))
-                    }
-                    if (decodedRecords == 1 || decodedRecords % 32 == 0) onProgress?.invoke(tracks)
+                    positionSamples+=receipt.samples
+                    if(decodedRecords==1||decodedRecords%32==0)onProgress?.invoke(tracks)
                     return@forEach
                 }
                 val json = try {
@@ -2570,11 +2605,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 if (starts.size < START_SAMPLES) positionStart(line, samples)?.let(starts::add)
                 decodedRecords++
                 positionSamples += samples.length()
-                addPositions(json, tracks)
+                addPositions(json, tracks, liveRolling)
                 if (decodedRecords == 1 || decodedRecords % 32 == 0) onProgress?.invoke(tracks)
             }
         }
-        if (nativeScratch != null) checkpoint?.invoke("position decoder nativeRecords=$nativeRecords referenceRecords=${decodedRecords-nativeRecords}")
+        if (nativeDecoder != null) checkpoint?.invoke("position decoder nativeRecords=$nativeRecords referenceRecords=${decodedRecords-nativeRecords}")
         return PositionParseReport(tracks, inputRecords, decodedRecords, malformedRecords, positionSamples,
             starts.sorted().let { it.getOrNull(it.size / 2) })
     }
@@ -2613,7 +2648,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
     }
 
     /** One decoded CarData message: channel 2 is speed (km/h), channel 3 is gear. */
-    internal fun addCarData(json: JSONObject, cars: MutableMap<String, SpeedBuilder>) {
+    internal fun addCarData(json: JSONObject, cars: MutableMap<String, SpeedBuilder>,liveRolling:Boolean=false) {
         val entries = json.optJSONArray("Entries") ?: return
         for (i in 0 until entries.length()) {
             val entry = entries.optJSONObject(i) ?: continue
@@ -2624,14 +2659,14 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 if (channels != null) {
                     val kmh = channels.optInt("2", -1).takeIf { it in 0..500 }
                     val gear = channels.optInt("3", -1).takeIf { it in 0..8 }
-                    if (kmh != null || gear != null) cars.getOrPut(number) { SpeedBuilder() }.add(time, kmh, gear)
+                    if (kmh != null || gear != null) cars.getOrPut(number) { SpeedBuilder(liveRolling) }.add(time, kmh, gear)
                 }
             }
         }
     }
 
     /** One decoded Position message (archive line or live update) onto the cars' tracks. */
-    internal fun addPositions(json: JSONObject, tracks: MutableMap<String, TrackBuilder>) {
+    internal fun addPositions(json: JSONObject, tracks: MutableMap<String, TrackBuilder>,liveRolling:Boolean=false) {
         val samples = json.optJSONArray("Position") ?: return
         for (i in 0 until samples.length()) {
             val sample = samples.getJSONObject(i)
@@ -2640,7 +2675,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             entries.keys().forEach { number ->
                 val e = entries.getJSONObject(number)
                 if (e.optString("Status") == "OffTrack") return@forEach
-                tracks.getOrPut(number) { TrackBuilder() }
+                tracks.getOrPut(number) { TrackBuilder(liveRolling) }
                     .add(time, e.optDouble("X").toFloat(), e.optDouble("Y").toFloat())
             }
         }
@@ -2896,7 +2931,18 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
 }
 
 /** Grows one car's samples, then freezes them into a [DriverTrack]. */
-class TrackBuilder {
+class TrackBuilder(nativeRolling:Boolean=false) {
+    private var rolling=if(nativeRolling)RollingLivePositions()else null
+    private fun timeAt(i:Int)=rolling?.timeAt(i)?:t[i]
+    private fun xAt(i:Int)=rolling?.xAt(i)?:x[i]
+    private fun yAt(i:Int)=rolling?.yAt(i)?:y[i]
+    internal fun forceJvm(){
+        val owner=rolling?:return
+        val capacity=maxOf(4096,size)
+        t=LongArray(capacity);x=FloatArray(capacity);y=FloatArray(capacity)
+        owner.copyTo(t,x,y)
+        rolling=null
+    }
     // One append-only combined live/backfill backing, not a complete new
     // history every two-second publication. Previously published prefixes
     // are immutable; replacing the backfill creates a new backing.
@@ -2905,15 +2951,20 @@ class TrackBuilder {
     private var mergedEarlierSize = -1
     private var mergedPrefix = 0
     private var mergedLiveSize = 0
-    private var t = LongArray(4096)
-    private var x = FloatArray(4096)
-    private var y = FloatArray(4096)
+    private var t = LongArray(if(nativeRolling)0 else 4096)
+    private var x = FloatArray(if(nativeRolling)0 else 4096)
+    private var y = FloatArray(if(nativeRolling)0 else 4096)
     var size = 0
         private set
 
     fun add(time: Long, px: Float, py: Float) {
         // Samples can repeat or arrive slightly out of order; keep time increasing.
-        if (size > 0 && time <= t[size - 1]) return
+        if(size>0&&time<=timeAt(size-1))return
+        rolling?.let{
+            if(it.append(time,px,py)){size++;return}
+            // Native block admission rejected. Reconstruct exactly once.
+            forceJvm()
+        }
         if (size == t.size || size == x.size || size == y.size) {
             t = t.copyOf(size * 2)
             x = x.copyOf(size * 2)
@@ -2925,23 +2976,30 @@ class TrackBuilder {
         size++
     }
 
-    fun build() = DriverTrack(t, x, y, size)
+    fun build():DriverTrack {
+        rolling?.let{
+            it.snapshot()?.let{return it}
+            forceJvm()
+        }
+        return DriverTrack(t,x,y,size)
+    }
 
     internal fun hasPositionAt(utcMs: Long): Boolean {
-        if (size == 0 || utcMs < t[0] || utcMs > t[size - 1]) return false
+        if (size == 0 || utcMs < timeAt(0) || utcMs > timeAt(size - 1)) return false
         var lo = 0
         var hi = size - 1
         while (hi - lo > 1) {
             val mid = (lo + hi) ushr 1
-            if (t[mid] <= utcMs) lo = mid else hi = mid
+            if (timeAt(mid) <= utcMs) lo = mid else hi = mid
         }
-        return t[hi] - t[lo] <= 5_000L
+        return timeAt(hi) - timeAt(lo) <= 5_000L
     }
 
     /** Exact bounded immutable window: one predecessor and successor for
      * interpolation. Only the selected extent is copied/packed, never the
      * full growing parser backing. Rust compact storage falls back losslessly. */
     internal fun previewWindow(from: Long, until: Long, pool: SpeedTimestampPool): DriverTrack? {
+        forceJvm() // completed replay preview never uses the live rolling owner
         if (size == 0 || t[size - 1] < from) return null
         val range = historyWindowRange(size, from, until) { t[it] } ?: return null
         val end = (range.last + 2).coerceAtMost(size)
@@ -2953,6 +3011,7 @@ class TrackBuilder {
     /** Called only after the archive producer has joined. Previously published
      * prefixes retain their own backing until their last reader releases it. */
     internal fun finishArchive(pool: SpeedTimestampPool = SpeedTimestampPool()): DriverTrack {
+        forceJvm()
         // Same exact timestamp series can occur for several drivers in one
         // archive record. Never share on hash/length alone or with mutable
         // live prefixes. Native coordinates are packed only when exact; all
@@ -2971,29 +3030,37 @@ class TrackBuilder {
     /** Completed archive parser only, after outline extraction. Old previews
      * retain their immutable arrays; resetting references does not mutate them. */
     internal fun retireArchiveBacking() {
+        rolling=null
         t = LongArray(0); x = FloatArray(0); y = FloatArray(0); size = 0
         merged = null; mergedEarlier = null; mergedEarlierSize = -1; mergedPrefix = 0; mergedLiveSize = 0
     }
 
     /** As [build], with [earlier]'s samples from before these in front: the archive's part of a live session. */
-    fun build(earlier: TrackBuilder?): DriverTrack {
+    fun build(earlier: TrackBuilder?, nativeAllowed:Boolean=true): DriverTrack {
+        if(!nativeAllowed){forceJvm();earlier?.forceJvm()}
         if (earlier == null) {
             merged = null; mergedEarlier = null; mergedEarlierSize = -1
             return build()
         }
-        val first = if (size > 0) t[0] else Long.MAX_VALUE
+        val first = if (size > 0) timeAt(0) else Long.MAX_VALUE
         // Binary search the exact nonoverlapping archive prefix.
         var low = 0
         var high = earlier.size
         while (low < high) {
             val mid = low + (high - low) / 2
-            if (earlier.t[mid] < first) low = mid + 1 else high = mid
+            if (earlier.timeAt(mid) < first) low = mid + 1 else high = mid
         }
         val k = low
         if (k == 0) {
             merged = null; mergedEarlier = null; mergedEarlierSize = -1
             return build()
         }
+        val nativeLive=rolling
+        val nativeEarlier=earlier.rolling
+        if(nativeLive!=null&&nativeEarlier!=null)
+            nativeLive.snapshotWithPrefix(nativeEarlier,k)?.let{return it}
+        // A mixed/unsupported roster retains the exact old JVM merge owner.
+        forceJvm();earlier.forceJvm()
         val n = Math.addExact(k, size)
         var backing = merged
         if (backing == null || mergedEarlier !== earlier || mergedEarlierSize != earlier.size ||
@@ -3035,17 +3102,17 @@ class TrackBuilder {
         var travelled = 0f
         for (i in start + 1 until size) {
             if ((i - start) % 1024 == 0) checkActive()
-            if (t[i] - t[i - 1] > 2_000) return null
-            travelled += hypot(x[i] - x[i - 1], y[i] - y[i - 1])
+            if (timeAt(i) - timeAt(i-1) > 2_000) return null
+            travelled += hypot(xAt(i) - xAt(i-1), yAt(i) - yAt(i-1))
             if (travelled > 120_000) return null
-            if (travelled > 20_000 && hypot(x[i] - x[start], y[i] - y[start]) < 300f) {
+            if (travelled > 20_000 && hypot(xAt(i) - xAt(start), yAt(i) - yAt(start)) < 300f) {
                 val points = FloatArray((i - start + 1) * 2)
                 for (k in start..i) {
                     if ((k - start) % 1024 == 0) checkActive()
-                    points[(k - start) * 2] = x[k]
-                    points[(k - start) * 2 + 1] = y[k]
+                    points[(k - start) * 2] = xAt(k)
+                    points[(k - start) * 2 + 1] = yAt(k)
                 }
-                return points to (t[i] - t[start])
+                return points to (timeAt(i)-timeAt(start))
             }
         }
         return null

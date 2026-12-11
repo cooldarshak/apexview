@@ -340,15 +340,28 @@ public final class NativeHotPath {
         private final long handle;
         private final ByteBuffer data;
         private final int count;
+        private final CompactCoordinates[] parents;
+        private final int[] starts,ends;
         private CompactCoordinates(long handle, ByteBuffer raw, int count) {
             this.handle = handle;
             this.data = raw.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
             this.count = count;
+            this.parents=null; this.starts=null; this.ends=null;
+        }
+        private CompactCoordinates(long handle,CompactCoordinates[] parents,int[] starts,int[] ends,int count) {
+            this.handle=handle;this.data=null;this.count=count;
+            this.parents=parents;this.starts=starts;this.ends=ends;
         }
         public long handle() { return handle; }
         public int count() { return count; }
         private float at(int index, int axis) {
             if (index < 0 || index >= count) throw new IndexOutOfBoundsException();
+            if(parents!=null){
+                int low=0,high=ends.length;
+                while(low<high){int mid=(low+high)>>>1;if(ends[mid]<=index)low=mid+1;else high=mid;}
+                try{return parents[low].at(starts[low]+index-(low==0?0:ends[low-1]),axis);}
+                finally{Reference.reachabilityFence(this);}
+            }
             int start = (index / 256) * (8 + 256 * 4);
             int offset = start + 8 + (index % 256) * 4 + axis * 2;
             try { return (float) (data.getInt(start + axis * 4) + Short.toUnsignedInt(data.getShort(offset))); }
@@ -358,7 +371,11 @@ public final class NativeHotPath {
         public float yAt(int index) { return at(index, 1); }
     }
     public static CompactCoordinates compactCoordinates(float[] xs, float[] ys, int count) {
-        if (count < 64 || count > xs.length || count > ys.length || !available()) return null;
+        return count<64?null:compactCoordinatesBlock(xs,ys,count);
+    }
+    /** Exact rolling tail, irrespective of archive packet threshold. */
+    public static CompactCoordinates compactCoordinatesBlock(float[] xs,float[] ys,int count){
+        if (count <= 0 || count > xs.length || count > ys.length || !available()) return null;
         long[] token = new long[1];
         boolean registered = false;
         try {
@@ -379,6 +396,36 @@ public final class NativeHotPath {
         }
     }
     private static native ByteBuffer nativeCreateCompactCoordinates(float[] xs,float[] ys,int count,long[] token);
+    public static CompactCoordinates compactCoordinateWindow(CompactCoordinates[] source,int[] first,int[] lengths){
+        int n=source.length;
+        if(n==0||n>1024||first.length!=n||lengths.length!=n||!available())return null;
+        CompactCoordinates[] parents=source.clone();
+        int[] starts=first.clone(),ends=new int[n];
+        long[] handles=new long[n];
+        int total=0;
+        long handle=0;
+        boolean registered=false;
+        try{
+            for(int i=0;i<n;i++){
+                CompactCoordinates parent=parents[i];
+                int length=lengths[i];
+                if(parent==null||parent.data==null||starts[i]<0||length<=0||length>parent.count-starts[i])return null;
+                total=Math.addExact(total,length);ends[i]=total;handles[i]=parent.handle;
+            }
+            handle=nativeCreateCompactCoordinateWindow(handles,starts,lengths);
+            if(handle<=0)return null;
+            CompactCoordinates owner=new CompactCoordinates(handle,parents,starts,ends,total);
+            ensureCompactReaper();
+            compactRefs.add(new CompactRef(owner,handle,parents));
+            registered=true;
+            return owner;
+        }catch(LinkageError|RuntimeException unavailable){return null;}
+        finally{
+            if(!registered&&handle>0)try{nativeReleaseCompactTimes(handle);}catch(LinkageError|RuntimeException ignored){}
+            Reference.reachabilityFence(parents);
+        }
+    }
+    private static native long nativeCreateCompactCoordinateWindow(long[] parents,int[] starts,int[] lengths);
 
     public static final class CompactTelemetry {
         private final ByteBuffer data;
@@ -399,7 +446,10 @@ public final class NativeHotPath {
         }
     }
     public static CompactTelemetry compactTelemetry(short[] source, int count, int bits) {
-        if (count < 64 || count > source.length || (bits != 4 && bits != 9 && bits != 16) || !available()) return null;
+        return count<64?null:compactTelemetryBlock(source,count,bits);
+    }
+    public static CompactTelemetry compactTelemetryBlock(short[] source,int count,int bits){
+        if (count <= 0 || count > source.length || (bits != 4 && bits != 9 && bits != 16) || !available()) return null;
         long[] token = new long[1];
         boolean registered = false;
         try {
@@ -464,9 +514,10 @@ public final class NativeHotPath {
 
     public static long[] compactTimingSnapshot() {
         if (!available()) return null;
-        long[] out = new long[20];
+        long[] out = new long[24];
         try { if(nativeCompactTimingSnapshot(out)==1)return out;
             // Older signed fallback APKs expose only the legacy aggregate.
+            out=new long[20];if(nativeCompactTimingSnapshot(out)==1)return out;
             out=new long[9];return nativeCompactTimingSnapshot(out)==1?out:null; }
         catch (LinkageError | RuntimeException unavailable) { return null; }
     }

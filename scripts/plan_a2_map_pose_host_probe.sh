@@ -42,7 +42,7 @@ sed -n '/^\/\/ A native generation owns the rank cache;/,/^pub extern .* fn Java
 if [[ -n "${A3_LIVE_TIMING_APP_CLASSES:-}" ]]; then
     cp "$native/src/replay_positions.rs" "$work/src/"
     printf 'mod replay_positions;\nuse jni::sys::jboolean;\n' >> "$work/src/lib.rs"
-    for symbol in nativeReplayTowerSimple nativeMiniSectorDelta nativeTowerLifecycle nativeLapStateTransition nativeReplayComplexFields nativeRetirementState; do
+    for symbol in nativeReplayPositions nativeReplayTowerSimple nativeMiniSectorDelta nativeTowerLifecycle nativeLapStateTransition nativeReplayComplexFields nativeRetirementState; do
         printf '#[no_mangle]\n' >> "$work/src/lib.rs"
         sed -n "/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_$symbol(/,/^}/p" "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
     done

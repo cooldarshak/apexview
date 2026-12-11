@@ -56,10 +56,11 @@ class LiveTimingFeed(
     private val saved: SavedOutline?,
     private val nativeRequested: () -> Boolean = { false },
 ) {
-    private val archive = LiveTimingArchive(token, userAgent)
+    private val archive = LiveTimingArchive(token, userAgent, nativeRequested)
 
     // Everything received, guarded by `this`.
     private val tracks = mutableMapOf<String, TrackBuilder>()
+    private val nativePositionDecoder by lazy { LiveTimingArchive.NativePositionRecordDecoder() }
     private val speeds = mutableMapOf<String, SpeedBuilder>()
     private val driverList = JSONObject()
     private val overtakeHints = OvertakeHintLog()
@@ -189,10 +190,13 @@ class LiveTimingFeed(
         if (seen == 1 || seen % 500 == 0) Log.i(TAG, "$topic x$seen, ${tracks.size} cars tracked")
         val start = streamStart ?: (utc - HEAD_START_MS).also { streamStart = it }
         when (topic) {
-            "Position.z" -> runCatching { JSONObject(inflater.decode(data.toString())) }.getOrNull()
-                ?.let { archive.addPositions(it, tracks) }
+            "Position.z" -> runCatching { inflater.decode(data.toString()) }.getOrNull()?.let { decoded ->
+                val requested=nativeRequested()
+                if(!requested||nativePositionDecoder.apply(decoded,tracks,true)==null)
+                    runCatching{JSONObject(decoded)}.getOrNull()?.let{archive.addPositions(it,tracks,requested)}
+            }
             "CarData.z" -> runCatching { JSONObject(inflater.decode(data.toString())) }.getOrNull()
-                ?.let { archive.addCarData(it, speeds) }
+                ?.let { archive.addCarData(it, speeds, nativeRequested()) }
             "DriverList" -> (data as? JSONObject)?.let { merge(driverList, it) }
             "SessionInfo" -> (data as? JSONObject)?.let { info ->
                 info.optString("Type").takeIf { it.isNotEmpty() }?.let { sessionType = it }
@@ -287,7 +291,7 @@ class LiveTimingFeed(
             try {
                 val positions = archive.fetchStream(path + "Position.z.jsonStream")
                 val archiveStart = archive.streamStart(archive.fetchStream(path + "Heartbeat.jsonStream"), positions)
-                val cars = archive.parsePositions(positions)
+                val cars = archive.parsePositions(positions,nativeRequested())
                 fun past(file: String) = runCatching { rebaseStream(archive.fetchStream(path + file), archiveStart, joined - HEAD_START_MS, joined) }
                     .onFailure { Log.w(TAG, "archive $file: ${it.message}") }.getOrNull()
                 val timing = past("TimingData.jsonStream")
@@ -445,8 +449,8 @@ class LiveTimingFeed(
         val captureStarted = android.os.SystemClock.elapsedRealtime()
         val (built, builtSpeeds) = synchronized(this) {
             (tracks.keys + pastTracks.keys).associateWith { number ->
-                tracks[number]?.build(pastTracks[number]) ?: pastTracks.getValue(number).build()
-            } to speeds.mapValues { it.value.build() }
+                tracks[number]?.build(pastTracks[number],native) ?: pastTracks.getValue(number).build(null,native)
+            } to speeds.mapValues { it.value.build(native) }
         }
         val drivers = synchronized(this) { archive.parseDrivers(driverList) }
         val includeRestrictions = overtakesEnabled()

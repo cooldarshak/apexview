@@ -82,6 +82,7 @@ fun main(){
     circuitProjectionProbe(projection)
     towerOrderProbe()
     boundFloorProbe()
+    coordinateWindowProbe()
     castPredictionProbe()
 }
 
@@ -199,6 +200,28 @@ private fun towerOrderProbe(){
     println("A3_TOWER_ORDER_HOST_JNI_PASS stable_ties=EXACT reuse=EXACT generation=ISOLATED duplicate=REJECTED alias=REJECTED retired=REJECTED capacity=RETIRES kotlin_state_words=0")
 }
 
+private fun coordinateWindowProbe(){
+    val x=floatArrayOf(1f,2f,3f,4f)
+    val y=floatArrayOf(-3f,-4f,-5f,-6f)
+    val a=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactCoordinatesBlock(x,y,4))
+    val b=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactCoordinatesBlock(floatArrayOf(5f,6f),floatArrayOf(-7f,-8f),2))
+    val points=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactCoordinateWindow(arrayOf(a,b),intArrayOf(1,0),intArrayOf(3,2)))
+    val times=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimesBlock(longArrayOf(100,200,300,400,500),5))
+    val binding=checkNotNull(app.grandvisor.tiled.NativeHotPath.bindPositionSampler(longArrayOf(times.handle()),longArrayOf(points.handle()),intArrayOf(5),arrayOf(times,points)))
+    try{
+        val state=longArrayOf(-1,Long.MIN_VALUE,0)
+        val xy=FloatArray(2);val active=IntArray(1)
+        check(binding.sample(350,state,xy,active)&&active[0]==1)
+        check(xy.contentEquals(floatArrayOf(4.5f,-6.5f)))
+        for(i in 0 until 5){check(points.xAt(i)==2f+i&&points.yAt(i)==-4f-i)}
+        val memory=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimingSnapshot())
+        check(memory.size==24&&memory[20]>=1&&memory[21]>=24&&memory[22]>=5&&memory[23]>=2)
+        check(app.grandvisor.tiled.NativeHotPath.compactCoordinateWindow(arrayOf(points),intArrayOf(0),intArrayOf(1))==null)
+        check(app.grandvisor.tiled.NativeHotPath.compactCoordinateWindow(arrayOf(a),intArrayOf(3),intArrayOf(2))==null)
+        println("A3_COORDINATE_WINDOW_HOST_JNI_PASS exact=5 shared_spans=2 bound_interpolation=EXACT invalid=REJECTED ledger=INDEX_ONLY")
+    }finally{binding.close()}
+}
+
 private fun boundFloorProbe(){
     val a=longArrayOf(100L,200L,200L,1000L)
     val b=longArrayOf(Long.MAX_VALUE-4,Long.MAX_VALUE)
@@ -214,14 +237,14 @@ private fun boundFloorProbe(){
     val histories=listOf(a,longArrayOf(),b)
     try {
         val memory=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimingSnapshot())
-        check(memory.size==20&&memory[1]==memory[0]*8+memory[2]*4)
+        check(memory.size==24&&memory[1]==memory[0]*8+memory[2]*4)
         check(memory[7]>=128&&memory[8]>=64)
         check(memory[9]>=1&&memory[10]>=2*12&&memory[11]>=6&&memory[12]>=2)
         check(memory[13]>=1&&memory[14]>0&&memory[15]>=64)
         check(memory[18]>=1&&memory[19]>0)
-        check(memory[1]+memory[4]+memory[7]+memory[10]+memory[14]<=64L*1024*1024)
+        check(memory[1]+memory[4]+memory[7]+memory[10]+memory[14]+memory[21]<=64L*1024*1024)
         java.lang.ref.Reference.reachabilityFence(arrayOf(window,telemetry,delta))
-        println("A3_COMPACT_TIMING_LEDGER_HOST_JNI_PASS schema=20 shared_window_index=SEPARATE dense_telemetry=EXACT snapshot_delta=SEPARATE floor_binding=CHARGED")
+        println("A3_COMPACT_TIMING_LEDGER_HOST_JNI_PASS schema=24 shared_window_index=SEPARATE dense_telemetry=EXACT snapshot_delta=SEPARATE floor_binding=CHARGED")
         for(now in listOf(Long.MIN_VALUE,0L,100L,101L,200L,201L,1000L,Long.MAX_VALUE-4,Long.MAX_VALUE-1,Long.MAX_VALUE,200L,0L)){
             indices.fill(Int.MAX_VALUE) // output is not a cursor input
             check(sampler.sample(now,indices,validity))

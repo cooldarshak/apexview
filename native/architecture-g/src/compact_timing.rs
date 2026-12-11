@@ -410,6 +410,67 @@ impl CompactTimeWindow {
     }
 }
 
+/// Immutable coordinate windows share the exact packed native blocks.
+pub struct CompactCoordinateSpan {
+    owner: Arc<CompactCoordinates>,
+    first: usize,
+    end: usize,
+}
+pub struct CompactCoordinateWindow {
+    spans: Box<[CompactCoordinateSpan]>,
+    count: usize,
+}
+impl CompactCoordinateWindow {
+    pub fn from_spans(source: impl IntoIterator<Item = (Arc<CompactCoordinates>, usize, usize)>,
+                      count: usize) -> Option<Self> {
+        if count == 0 || count > CompactTimeWindow::MAX_SPANS { return None; }
+        let mut spans = Vec::new();
+        spans.try_reserve_exact(count).ok()?;
+        let mut size = 0usize;
+        for (owner, first, length) in source {
+            if length == 0 || spans.len() >= count || first.checked_add(length)? > owner.len() { return None; }
+            size = size.checked_add(length)?;
+            if size > MAX_HISTORY { return None; }
+            spans.push(CompactCoordinateSpan { owner, first, end: size });
+        }
+        if spans.len() != count { return None; }
+        Some(Self { spans: spans.into_boxed_slice(), count: size })
+    }
+    pub fn len(&self) -> usize { self.count }
+    pub fn index_bytes(&self) -> usize { std::mem::size_of_val(self.spans.as_ref()) }
+    pub fn span_count(&self) -> usize { self.spans.len() }
+    pub fn at(&self, index: usize) -> Option<(f32,f32)> {
+        if index >= self.count { return None; }
+        let slot = self.spans.partition_point(|span| span.end <= index);
+        let span = self.spans.get(slot)?;
+        let start = if slot == 0 { 0 } else { self.spans[slot-1].end };
+        span.owner.at(span.first + index - start)
+    }
+}
+#[cfg(test)]
+mod coordinate_window_tests {
+    use super::*;
+    #[test]
+    fn exact_coordinate_windows_share_direct_blocks_and_reject_bad_extent() {
+        let points = Arc::new(CompactCoordinates::from_reader(4, |first,x,y| {
+            for i in 0..x.len() { x[i] = (first+i) as f32; y[i] = -100.0-(first+i) as f32; }
+            Some(())
+        }).unwrap());
+        let window = CompactCoordinateWindow::from_spans([(points.clone(),1,2),(points.clone(),0,1)],2).unwrap();
+        assert_eq!(window.len(),3);
+        assert_eq!(window.span_count(),2);
+        assert_eq!(window.index_bytes(),2*std::mem::size_of::<CompactCoordinateSpan>());
+        assert_eq!(window.at(0),Some((1.0,-101.0)));
+        assert_eq!(window.at(1),Some((2.0,-102.0)));
+        assert_eq!(window.at(2),Some((0.0,-100.0)));
+        assert_eq!(window.at(3),None);
+        assert_eq!(Arc::strong_count(&points),3);
+        assert!(CompactCoordinateWindow::from_spans([(points.clone(),4,1)],1).is_none());
+        drop(points);
+        assert_eq!(window.at(1),Some((2.0,-102.0)));
+    }
+}
+
 #[cfg(test)]
 mod timestamp_window_tests {
     use super::*;

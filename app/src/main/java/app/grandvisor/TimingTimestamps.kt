@@ -81,6 +81,10 @@ internal class TimingCoordinates private constructor(
         }
         fun packed(x: FloatArray, y: FloatArray, count: Int): TimingCoordinates? =
             NativeHotPath.compactCoordinates(x, y, count)?.let { TimingCoordinates(null, null, it, count) }
+        fun packedBlock(x:FloatArray,y:FloatArray,count:Int):TimingCoordinates? =
+            NativeHotPath.compactCoordinatesBlock(x,y,count)?.let { TimingCoordinates(null,null,it,count) }
+        fun packedWindow(owners:Array<NativeHotPath.CompactCoordinates>,starts:IntArray,lengths:IntArray,count:Int):TimingCoordinates? =
+            NativeHotPath.compactCoordinateWindow(owners,starts,lengths)?.let { TimingCoordinates(null,null,it,count) }
     }
 }
 
@@ -90,11 +94,20 @@ internal class TimingTelemetry private constructor(
     val array: ShortArray?,
     val native: NativeHotPath.CompactTelemetry?,
     val count: Int,
+    private val blocks:Array<TimingTelemetry>?=null,
+    private val ends:IntArray?=null,
 ) {
     operator fun get(index: Int): Int {
         require(index in 0 until count)
+        blocks?.let{parts->
+            val limits=checkNotNull(ends)
+            var low=0;var high=limits.size
+            while(low<high){val mid=(low+high) ushr 1;if(limits[mid]<=index)low=mid+1 else high=mid}
+            return parts[low][index-if(low==0)0 else limits[low-1]]
+        }
         return native?.at(index) ?: requireNotNull(array)[index].toInt()
     }
+    internal val nativeBacked:Boolean get()=native!=null||blocks!=null
     companion object {
         fun jvm(source: ShortArray, count: Int): TimingTelemetry {
             require(count in 0..source.size)
@@ -102,5 +115,15 @@ internal class TimingTelemetry private constructor(
         }
         fun packed(source: ShortArray, count: Int, bits: Int): TimingTelemetry? =
             NativeHotPath.compactTelemetry(source, count, bits)?.let { TimingTelemetry(null, it, count) }
+        fun packedBlock(source:ShortArray,count:Int,bits:Int):TimingTelemetry? =
+            NativeHotPath.compactTelemetryBlock(source,count,bits)?.let{TimingTelemetry(null,it,count)}
+        fun shareNativeBlocks(blocks:List<TimingTelemetry>):TimingTelemetry {
+            if(blocks.isEmpty())return jvm(ShortArray(0),0)
+            if(blocks.size==1)return blocks.single()
+            check(blocks.all{it.native!=null})
+            var count=0
+            val ends=IntArray(blocks.size){i->Math.addExact(count,blocks[i].count).also{count=it}}
+            return TimingTelemetry(null,null,count,blocks.toTypedArray(),ends)
+        }
     }
 }

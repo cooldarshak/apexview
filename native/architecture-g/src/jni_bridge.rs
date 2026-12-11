@@ -695,7 +695,7 @@ use crate::hot_path::{self,PositionCursor,MAX_DRIVERS,MAX_HISTORY};
 // Archive timestamp ownership is independent of media/DRM leases. A bounded
 // native registry owns immutable packets; a JVM reference-queue owner retires
 // the packet only after its last shared timing reader is unreachable.
-use crate::compact_timing::{CompactTimes, CompactCoordinates, CompactTelemetry, CompactSnapshotDeltas, CompactTimeWindow};
+use crate::compact_timing::{CompactTimes, CompactCoordinates, CompactTelemetry, CompactSnapshotDeltas, CompactTimeWindow, CompactCoordinateWindow};
 use std::collections::HashMap;
 use std::sync::Arc;
 const COMPACT_TIMING_LIMIT: usize = 64 * 1024 * 1024;
@@ -705,13 +705,14 @@ struct CompactTimingRegistry {
     entries: HashMap<i64, Arc<CompactTimes>>,
     windows: HashMap<i64, Arc<CompactTimeWindow>>,
     positions: HashMap<i64, Arc<CompactCoordinates>>,
+    position_windows: HashMap<i64, Arc<CompactCoordinateWindow>>,
     telemetry: HashMap<i64, Arc<CompactTelemetry>>,
     snapshot_deltas: HashMap<i64, Arc<CompactSnapshotDeltas>>,
 }
 static COMPACT_TIMING: OnceLock<Mutex<CompactTimingRegistry>> = OnceLock::new();
 fn compact_registry() -> &'static Mutex<CompactTimingRegistry> {
     COMPACT_TIMING.get_or_init(|| Mutex::new(CompactTimingRegistry {
-        serial: 0, bytes: 0, entries: HashMap::new(), windows: HashMap::new(), positions: HashMap::new(), telemetry: HashMap::new(), snapshot_deltas: HashMap::new(),
+        serial: 0, bytes: 0, entries: HashMap::new(), windows: HashMap::new(), positions: HashMap::new(), position_windows: HashMap::new(), telemetry: HashMap::new(), snapshot_deltas: HashMap::new(),
     }))
 }
 enum CompactHistory {
@@ -801,8 +802,54 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompa
     }));
     match result { Ok(Some(buffer)) => buffer, _ => std::ptr::null_mut() }
 }
-fn compact_coordinates(handle: i64) -> Option<Arc<CompactCoordinates>> {
-    compact_registry().lock().ok()?.positions.get(&handle).cloned()
+enum CompactCoordinateHistory {
+    Direct(Arc<CompactCoordinates>),
+    Window(Arc<CompactCoordinateWindow>),
+}
+impl CompactCoordinateHistory {
+    fn len(&self)->usize { match self { Self::Direct(p)=>p.len(),Self::Window(p)=>p.len() } }
+    fn at(&self,index:usize)->Option<(f32,f32)> { match self { Self::Direct(p)=>p.at(index),Self::Window(p)=>p.at(index) } }
+}
+fn compact_coordinates_from(registry:&CompactTimingRegistry,handle:i64)->Option<CompactCoordinateHistory>{
+    if let Some(packet)=registry.positions.get(&handle){Some(CompactCoordinateHistory::Direct(packet.clone()))}
+    else{Some(CompactCoordinateHistory::Window(registry.position_windows.get(&handle)?.clone()))}
+}
+fn compact_coordinates(handle: i64) -> Option<CompactCoordinateHistory> {
+    compact_coordinates_from(&*compact_registry().lock().ok()?,handle)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompactCoordinateWindow(
+    env: JNIEnv<'_>, _class: JClass<'_>, parents: JLongArray<'_>,
+    starts: JIntArray<'_>, lengths: JIntArray<'_>,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| -> Option<jlong> {
+        let n=usize::try_from(env.get_array_length(&parents).ok()?).ok()?;
+        if n==0||n>CompactTimeWindow::MAX_SPANS||
+            env.get_array_length(&starts).ok()? as usize!=n||
+            env.get_array_length(&lengths).ok()? as usize!=n{return None;}
+        let mut handles=[0i64;CompactTimeWindow::MAX_SPANS];
+        let mut offsets=[0i32;CompactTimeWindow::MAX_SPANS];
+        let mut counts=[0i32;CompactTimeWindow::MAX_SPANS];
+        env.get_long_array_region(&parents,0,&mut handles[..n]).ok()?;
+        env.get_int_array_region(&starts,0,&mut offsets[..n]).ok()?;
+        env.get_int_array_region(&lengths,0,&mut counts[..n]).ok()?;
+        let mut registry=compact_registry().lock().ok()?;
+        let mut spans=Vec::new();
+        spans.try_reserve_exact(n).ok()?;
+        for i in 0..n{
+            spans.push((registry.positions.get(&handles[i])?.clone(),
+                usize::try_from(offsets[i]).ok()?,usize::try_from(counts[i]).ok()?));
+        }
+        let window=Arc::new(CompactCoordinateWindow::from_spans(spans,n)?);
+        let total=registry.bytes.checked_add(window.index_bytes())?;
+        if total>COMPACT_TIMING_LIMIT{return None;}
+        let handle=registry.serial.checked_add(1)?;
+        registry.position_windows.try_reserve(1).ok()?;
+        registry.position_windows.insert(handle,window);
+        registry.serial=handle;
+        registry.bytes=total;
+        Some(handle)
+    })).ok().flatten().unwrap_or(0)
 }
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateCompactCoordinates(
@@ -909,8 +956,8 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCompactTimi
 ) -> jint {
     let result = catch_unwind(AssertUnwindSafe(|| -> Option<()> {
         let n=env.get_array_length(&out).ok()?;
-        if n!=9&&n!=20{return None;}
-        let mut words=[0i64;20];
+        if n!=9&&n!=20&&n!=24{return None;}
+        let mut words=[0i64;24];
         {
             let registry=compact_registry().lock().ok()?;
             let samples=registry.entries.values().try_fold(0usize,|total,p|total.checked_add(p.len()))?;
@@ -924,7 +971,14 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCompactTimi
             let window_spans=registry.windows.values().try_fold(0usize,|total,p|total.checked_add(p.span_count()))?;
             let delta_bytes=registry.snapshot_deltas.values().try_fold(0usize,|total,p|total.checked_add(p.bytes().len()))?;
             let delta_rows=registry.snapshot_deltas.values().try_fold(0usize,|total,p|total.checked_add(p.len()))?;
-            if time_bytes.checked_add(position_bytes)?.checked_add(telemetry_bytes)?.checked_add(window_bytes)?.checked_add(delta_bytes)?!=registry.bytes{return None;}
+            let point_window_bytes=registry.position_windows.values().try_fold(0usize,|total,p|total.checked_add(p.index_bytes()))?;
+            let point_window_samples=registry.position_windows.values().try_fold(0usize,|total,p|total.checked_add(p.len()))?;
+            let point_window_spans=registry.position_windows.values().try_fold(0usize,|total,p|total.checked_add(p.span_count()))?;
+            if n<24&&!registry.position_windows.is_empty(){return None;}
+            if time_bytes.checked_add(position_bytes)?.checked_add(telemetry_bytes)?.checked_add(window_bytes)?.checked_add(delta_bytes)?.checked_add(point_window_bytes)?!=registry.bytes{return None;}
+            for(i,value)in [registry.position_windows.len(),point_window_bytes,point_window_samples,point_window_spans].into_iter().enumerate(){
+                words[20+i]=i64::try_from(value).ok()?;
+            }
             let packed=[registry.entries.len(),time_bytes,samples,registry.positions.len(),position_bytes,position_samples,
                 registry.telemetry.len(),telemetry_bytes,telemetry_samples,registry.windows.len(),window_bytes,window_samples,window_spans,
                 registry.snapshot_deltas.len(),delta_bytes,delta_rows];
@@ -935,7 +989,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCompactTimi
                 words[8]=words[8].checked_add(words[15].checked_mul(CompactSnapshotDeltas::FIELDS as i64)?)?;
             }
         }
-        if n==20{
+        if n>=20{
             // Separately measured binding-owned vectors, not duplicate timing
             // payload and not an estimate of allocator/registry/PSS overhead.
             let position_snapshot=(||->Option<(i64,i64)>{
@@ -978,6 +1032,8 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReleaseComp
                 registry.bytes = registry.bytes.saturating_sub(window.index_bytes());
             } else if let Some(packet) = registry.positions.remove(&token) {
                 registry.bytes = registry.bytes.saturating_sub(packet.bytes().len());
+            } else if let Some(window) = registry.position_windows.remove(&token) {
+                registry.bytes = registry.bytes.saturating_sub(window.index_bytes());
             } else if let Some(packet) = registry.telemetry.remove(&token) {
                 registry.bytes = registry.bytes.saturating_sub(packet.bytes().len());
             } else if let Some(packet) = registry.snapshot_deltas.remove(&token) {
@@ -1075,7 +1131,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSamplePosit
 // so compact registry accounting remains authoritative.
 struct BoundDriver {
     times: CompactHistory,
-    points: Arc<CompactCoordinates>,
+    points: CompactCoordinateHistory,
     time_cache: [(usize,i64);6],
     point_cache: [(usize,(f32,f32));2],
     time_next:usize,
@@ -1132,7 +1188,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeBindPositio
                 let time=if let Some(packet)=registry.entries.get(&t[i]){
                     CompactHistory::Direct(packet.clone())
                 }else{CompactHistory::Window(registry.windows.get(&t[i])?.clone())};
-                let point=registry.positions.get(&p[i])?.clone();
+                let point=compact_coordinates_from(&registry,p[i])?;
                 if count>MAX_HISTORY || time.len()!=count || point.len()!=count{return None;}
                 drivers.push(BoundDriver{times:time,points:point,time_cache:[(usize::MAX,0);6],
                     point_cache:[(usize::MAX,(0.0,0.0));2],time_next:0,point_next:0,prediction_cursors:None});

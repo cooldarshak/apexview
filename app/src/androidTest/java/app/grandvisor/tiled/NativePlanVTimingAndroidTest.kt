@@ -28,6 +28,37 @@ class NativePlanVTimingAndroidTest {
         assertEquals(2080L, owner.consumedRecords)
     }
 
+    @Test fun retainedLiveCoordinateWindowsUseActualPackedBlocksAndFallbackExactly() {
+        val earlier=TrackBuilder(true)
+        val live=TrackBuilder(true)
+        for(i in 0 until 2070)earlier.add(i*100L,i.toFloat(),-i.toFloat()-1f)
+        for(i in 2068 until 2080)live.add(i*100L,i.toFloat(),-i.toFloat()-1f)
+        val first=live.build(earlier)
+        assertEquals(2080,first.n)
+        assertTrue(first.timeline.handle>0&&first.coordinates.handle>0)
+        val binding=checkNotNull(NativeHotPath.bindPositionSampler(
+            longArrayOf(first.timeline.handle),longArrayOf(first.coordinates.handle),intArrayOf(first.n),arrayOf(first)))
+        val state=longArrayOf(-1,Long.MIN_VALUE,0);val xy=FloatArray(2);val active=IntArray(1)
+        try {
+            for(time in listOf(0L,204_750L,206_850L,207_900L,0L)){
+                assertTrue(binding.sample(time,state,xy,active))
+                assertEquals(1,active[0])
+                val expected=checkNotNull(first.at(time))
+                assertArrayEquals(floatArrayOf(expected.first,expected.second),xy,0f)
+            }
+        } finally { binding.close() }
+        live.add(208_000L,2080f,-2080f)
+        val next=live.build(earlier)
+        assertTrue(next.coordinates.handle>0)
+        assertSame(next,live.build(earlier))
+        assertNull(first.at(208_000L))
+        live.add(208_100L,2080.25f,-2081f)
+        val fallback=live.build(earlier)
+        assertEquals(0L,fallback.coordinates.handle)
+        assertEquals(2080.25f to -2081f,fallback.at(208_100L))
+        assertNull(next.at(208_100L))
+    }
+
     @Test fun floorWindowRetainsDuplicateAndMaxTimestampBoundaries() {
         val base=1_800_000_000_000L
         val raw=longArrayOf(base,base+1,base+1,base+4)
