@@ -97,7 +97,8 @@ public final class PilotActivity extends Activity {
     private <T> T onMain(java.util.concurrent.Callable<T> work) throws Exception {
         FutureTask<T> task = new FutureTask<>(work);
         if (!main.post(task)) throw new IllegalStateException("UI dispatcher unavailable");
-        return task.get(5,TimeUnit.SECONDS);
+        try { return task.get(5,TimeUnit.SECONDS); }
+        catch (java.util.concurrent.TimeoutException failure) { task.cancel(false); throw failure; }
     }
     private void campaign(Surface output) {
         JSONArray results = new JSONArray();
@@ -110,6 +111,7 @@ public final class PilotActivity extends Activity {
             report.put("unavailableFixtures",unavailable);
             for (String fixtureName : new String[]{"single-feed-motion.mp4","synthetic-hevc-50fps.mp4"}) {
             String expectedMime = fixtureName.equals("single-feed-motion.mp4") ? "video/avc" : "video/hevc";
+            int expectedFrames = expectedMime.equals("video/avc") ? 40 : 200;
             String codec = hardwareCodec(expectedMime);
             if (codec == null) { unavailable.put(expectedMime); continue; }
             File fixture = new File(getCacheDir(),fixtureName);
@@ -137,7 +139,9 @@ public final class PilotActivity extends Activity {
                 long cpuStart=android.os.Process.getElapsedCpuTime();
                 JSONObject row=new JSONObject().put("arm",nativeArm?"B_RUST_NDK":"A_MEDIA3")
                     .put("fixture",fixtureName).put("fixtureSha256",sha.toString())
-                    .put("mime",expectedMime).put("codecRequested",codec);
+                    .put("mime",expectedMime).put("codecRequested",codec)
+                    .put("expectedFrames",expectedFrames).put("thermalStart",thermal())
+                    .put("pssBeforeKiB",pss());
                 try {
                     if (nativeArm) {
                         // ParcelFileDescriptor supplies an owned descriptive handle; native does not close it.
@@ -149,9 +153,13 @@ public final class PilotActivity extends Activity {
                         if (nativeResult==null || nativeResult.length!=4 || nativeResult[0]!=0)
                             throw new IllegalStateException("Native arm failed: "+java.util.Arrays.toString(nativeResult));
                         row.put("firstReleaseRequestMs",nativeResult[1]).put("nativeReleasedFrames",nativeResult[2])
-                            .put("nativeElapsedMs",nativeResult[3]);
+                            .put("nativeElapsedMs",nativeResult[3]).put("codecActual",codec)
+                            .put("decodedOutputCount",nativeResult[2]);
                     } else media3(fixture,output,codec,expectedMime,row);
-                    row.put("result",observation.first>=0&&observation.frames>0?"OBSERVED":"NO_TEXTURE_UPDATE");
+                    row.put("result",observation.first>=0 && observation.frames >= expectedFrames*9/10 &&
+                        row.optLong("decodedOutputCount",-1)>=expectedFrames*9/10 &&
+                        codec.equals(row.optString("codecActual"))
+                        ? "OBSERVED" : "UNVERIFIED_TEXTURE_OR_CODEC");
                 } catch (Exception failure) {
                     row.put("result","FAILED").put("reason",failure.getClass().getSimpleName()+": "+failure.getMessage());
                     throw failure; // do not start a new decoder after any unconfirmed failure/retirement
@@ -159,12 +167,17 @@ public final class PilotActivity extends Activity {
                     current=null;
                     row.put("firstTextureUpdateMs",observation.first).put("textureUpdates",observation.frames)
                         .put("processCpuMs",android.os.Process.getElapsedCpuTime()-cpuStart)
-                        .put("elapsedMs",SystemClock.elapsedRealtime()-observation.start);
+                        .put("elapsedMs",SystemClock.elapsedRealtime()-observation.start)
+                        .put("thermalEnd",thermal()).put("pssAfterKiB",pss());
                     results.put(row);
                 }
             }
             }
-            report.put("result",unavailable.length()==0?"COMPLETE_SCREEN_ONLY":"INCOMPLETE_HARDWARE_UNAVAILABLE");
+            JSONArray pairs=compare(results);
+            report.put("pairs",pairs);
+            boolean complete=unavailable.length()==0 && pairs.length()==6;
+            for (int i=0;i<pairs.length();i++) complete &= "MATCHED_SCREEN_ONLY".equals(pairs.getJSONObject(i).optString("status"));
+            report.put("result",complete?"COMPLETE_SCREEN_ONLY":"INCOMPLETE_OR_UNQUALIFIED");
         } catch (Throwable failure) {
             try { report.put("result","INCOMPLETE").put("reason",failure.toString()); } catch (Exception ignored) {}
         } finally {
@@ -182,6 +195,7 @@ public final class PilotActivity extends Activity {
         CountDownLatch completed=new CountDownLatch(1);
         PlaybackException[] error={null};
         long[] first={-1};
+        String[] actualCodec={null};
         long start=SystemClock.elapsedRealtime();
         ExoPlayer player=onMain(() -> {
             DefaultRenderersFactory factory=new DefaultRenderersFactory(this).setMediaCodecSelector((mime,secure,tunnel) -> {
@@ -192,6 +206,11 @@ public final class PilotActivity extends Activity {
             });
             ExoPlayer p=new ExoPlayer.Builder(this,factory).build();
             try {
+                p.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
+                    @Override public void onVideoDecoderInitialized(EventTime time,String decoderName,long initializedTimestampMs,long initializationDurationMs) {
+                        actualCodec[0]=decoderName;
+                    }
+                });
                 p.addListener(new Player.Listener() {
                     @Override public void onRenderedFirstFrame() { if(first[0]<0)first[0]=SystemClock.elapsedRealtime()-start; }
                     @Override public void onPlaybackStateChanged(int state) { if(state==Player.STATE_ENDED)completed.countDown(); }
@@ -206,8 +225,52 @@ public final class PilotActivity extends Activity {
         try {
             if (!completed.await(15,TimeUnit.SECONDS)) throw new IllegalStateException("Media3 completion timeout");
             if (error[0]!=null) throw error[0];
-            row.put("firstRenderedCallbackMs",first[0]);
+            row.put("firstRenderedCallbackMs",first[0])
+                .put("codecActual",actualCodec[0])
+                .put("decodedOutputCount",onMain(() -> {
+                    var counters=player.getVideoDecoderCounters();
+                    if(counters==null)return -1;
+                    counters.ensureUpdated();
+                    return counters.renderedOutputBufferCount;
+                }));
         } finally { onMain(() -> { player.release(); return null; }); }
+    }
+    private int thermal() {
+        android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
+        return power==null?-1:power.getCurrentThermalStatus();
+    }
+    private static int pss() {
+        android.os.Debug.MemoryInfo memory=new android.os.Debug.MemoryInfo();
+        android.os.Debug.getMemoryInfo(memory);
+        return memory.getTotalPss();
+    }
+    /** Balanced consecutive pairs only; never claim a score for unmatched,
+     * failed, under-rendered or thermally changed arms. */
+    static JSONArray compare(JSONArray rows) throws Exception {
+        JSONArray result=new JSONArray();
+        for(int i=0;i+1<rows.length();i+=2) {
+            JSONObject left=rows.getJSONObject(i), right=rows.getJSONObject(i+1);
+            JSONObject a="A_MEDIA3".equals(left.optString("arm"))?left:right;
+            JSONObject b=a==left?right:left;
+            boolean qualified="A_MEDIA3".equals(a.optString("arm")) &&
+                "B_RUST_NDK".equals(b.optString("arm")) &&
+                "OBSERVED".equals(a.optString("result")) && "OBSERVED".equals(b.optString("result")) &&
+                a.getString("fixtureSha256").equals(b.getString("fixtureSha256")) &&
+                a.getString("codecActual").equals(b.getString("codecActual")) &&
+                a.optInt("thermalStart",-1)>=0 &&
+                a.optInt("thermalStart") == a.optInt("thermalEnd") &&
+                a.optInt("thermalStart") == b.optInt("thermalStart") &&
+                b.optInt("thermalStart") == b.optInt("thermalEnd") &&
+                a.optLong("elapsedMs")>0 && b.optLong("elapsedMs")>0;
+            JSONObject pair=new JSONObject().put("fixture",left.optString("fixture"))
+                .put("status",qualified?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
+                .put("physicalPresentation","UNVERIFIED");
+            if(qualified)pair.put("firstTextureUpdateDeltaMs",b.getLong("firstTextureUpdateMs")-a.getLong("firstTextureUpdateMs"))
+                .put("cpuPercentagePointDelta",100d*b.getLong("processCpuMs")/b.getLong("elapsedMs")-
+                    100d*a.getLong("processCpuMs")/a.getLong("elapsedMs"));
+            result.put(pair);
+        }
+        return result;
     }
     @Override public void onDestroy() {
         destroyed=true;
