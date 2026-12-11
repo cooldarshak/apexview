@@ -165,7 +165,8 @@ class PlanA2AutomaticScheduleTest {
         assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(row("MAP_FUSED_DRAW" to 1,"MAP_LEGACY_PACKET_DRAW" to 1),fused,true))
         val metadata=PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD
         assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(row("INDEX_CANDIDATE_HIT" to 1),metadata,true))
-        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(row("INDEX_CANDIDATE_HIT" to 1,"METADATA_NATIVE_PAYLOAD_READ" to 1),metadata,true))
+        assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(row("INDEX_CANDIDATE_HIT" to 1,"METADATA_NATIVE_PAYLOAD_READ" to 1),metadata,true))
+        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(row("INDEX_CANDIDATE_HIT" to 1,"METADATA_NATIVE_PAYLOAD_READ" to 1,"METADATA_NATIVE_MUTATION_APPLIED" to 1),metadata,true))
         assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(row("INDEX_CANDIDATE_HIT" to 1,"METADATA_NATIVE_PAYLOAD_READ" to 1,"METADATA_PAYLOAD_FALLBACK" to 1),metadata,true))
     }
 

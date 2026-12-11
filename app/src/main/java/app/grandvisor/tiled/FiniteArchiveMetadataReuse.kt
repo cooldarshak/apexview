@@ -160,6 +160,43 @@ internal class FiniteArchiveMetadataReuse(
         if(indexShadow==null&&playlists.isEmpty()&&inits.isEmpty())indexShadow=indexFactory()
         return indexShadow
     }
+    /** Native mutation authority; Kotlin keeps only actual validated payload
+     * ownership and checks exact retired payload identity and hard caps. */
+    private fun ownedMutation(operation:(MetadataIndexShadow)->MetadataIndexShadow.Mutation?,
+                              eligibleRetirement:(Any)->Boolean={true},requiredNextAfter:Long?=null):Boolean {
+        if(indexMode()!=IndexMode.CANDIDATE)return false
+        val index=indexObserver()?.takeIf{it.ownedMutations}?:return false
+        val result=operation(index)
+        val retired=result?.retired.orEmpty()
+        val lists=retired.filterIsInstance<PlaylistKey>()
+        val init=retired.filterIsInstance<InitKey>()
+        fun fail():Boolean{
+            index.close();if(indexShadow===index)indexShadow=null
+            count(Lookup.INDEX_CANDIDATE_FALLBACK);return false
+        }
+        if(result==null||lists.size+init.size!=retired.size||lists.any{!playlists.containsKey(it)}||
+            init.any{!inits.containsKey(it)}||retired.any{!eligibleRetirement(it)}||
+            playlists.size+inits.size-retired.size!=result.survivors||
+            requiredNextAfter!=null&&result.nextExpiry<=requiredNextAfter)return fail()
+        val removedWeight=lists.sumOf{key->playlists.entries.first{it.key==key}.value.weight}
+        if(playlists.size-lists.size>24||playlistWeight-removedWeight>MAX_PLAYLIST_WEIGHT||inits.size-init.size>8)return fail()
+        lists.forEach{retirePlaylist(checkNotNull(playlists.remove(it)))}
+        init.forEach{retireInit(checkNotNull(inits.remove(it)))}
+        nextMetadataExpiry=result.nextExpiry
+        accountMetadata()
+        app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.METADATA_NATIVE_MUTATION_APPLIED)
+        return true
+    }
+    private fun unusedWarm(key:Any):Boolean=when(key){
+        is PlaylistKey->playlists.entries.firstOrNull{it.key==key}?.value?.unusedWarmup==true
+        is InitKey->inits.entries.firstOrNull{it.key==key}?.value?.unusedWarmup==true
+        else->false
+    }
+    private fun expiredMetadata(key:Any,now:Long):Boolean=when(key){
+        is PlaylistKey->playlists.entries.firstOrNull{it.key==key}?.value?.expires?.let{it<=now}==true
+        is InitKey->inits.entries.firstOrNull{it.key==key}?.value?.expires?.let{it<=now}==true
+        else->false
+    }
     private enum class Lookup {
         PLAYLIST_HIT, PLAYLIST_MISS, INIT_HIT, INIT_MISS,
         FRAGMENT_HIT, FRAGMENT_MISS, FRAGMENT_PRESSURE_DENIED, STALE_SCOPE,
@@ -189,6 +226,7 @@ internal class FiniteArchiveMetadataReuse(
 
     /** Explicit diagnostic stale-input case. Preserve consumed/ordinary entries, media tickets and playback epochs. */
     @Synchronized fun discardUnusedPickerWarmups() {
+        if(ownedMutation({it.discardOwned()},::unusedWarm))return
         val lists=playlists.entries.iterator()
         while(lists.hasNext()){
             val entry=lists.next().value
@@ -355,7 +393,7 @@ internal class FiniteArchiveMetadataReuse(
         }
         val prunedAt=prune()
         val entry=selectIndexed(1,key,networkScope,requireNetworkScope,speculative,prunedAt){
-            playlists[key]?.takeIf { !requireNetworkScope || (networkScope != null && it.rawScope == networkScope) }
+            playlists[key]?.takeIf { it.expires>prunedAt && (!requireNetworkScope || (networkScope != null && it.rawScope == networkScope)) }
         }
         count(if (entry == null) Lookup.PLAYLIST_MISS else Lookup.PLAYLIST_HIT)
         if (!speculative && entry?.unusedWarmup == true) {
@@ -378,7 +416,7 @@ internal class FiniteArchiveMetadataReuse(
             return null
         }
         val prunedAt=prune()
-        val entry=selectIndexed(2,key,null,false,speculative,prunedAt){inits[key]}
+        val entry=selectIndexed(2,key,null,false,speculative,prunedAt){inits[key]?.takeIf{it.expires>prunedAt}}
         count(if (entry == null) Lookup.INIT_MISS else Lookup.INIT_HIT)
         if (!speculative && entry?.unusedWarmup == true) {
             entry.unusedWarmup=false;count(Lookup.WARMED_INIT_USED)
@@ -484,6 +522,7 @@ internal class FiniteArchiveMetadataReuse(
         if(changed)accountFragments()
         var metadataChanged=false
         if(now>=nextMetadataExpiry){
+            if(ownedMutation({it.pruneOwned(now)},{expiredMetadata(it,now)},now))return now
             nextMetadataExpiry=Long.MAX_VALUE
             val lists=playlists.entries.iterator()
             while(lists.hasNext()){
@@ -536,15 +575,17 @@ internal class FiniteArchiveMetadataReuse(
         safeRaw?.let{chargePayload(it,1)}
         playlistWeight+=weight
         nextMetadataExpiry=minOf(nextMetadataExpiry,expires)
-        while(playlists.size>24||playlistWeight>MAX_PLAYLIST_WEIGHT){
-            val i=playlists.entries.iterator()
-            val old=i.next().value
-            retirePlaylist(old)
-            i.remove()
+        val owned=ownedMutation({it.putOwned(1,key,rawScope,expires,weight,warmup)})
+        if(!owned){
+            while(playlists.size>24||playlistWeight>MAX_PLAYLIST_WEIGHT){
+                val i=playlists.entries.iterator()
+                val old=i.next().value
+                retirePlaylist(old);i.remove()
+            }
+            accountMetadata()
+            indexObserver()?.put(1,key,rawScope,expires,weight,warmup,playlists.keys,inits.keys)
         }
-        accountMetadata()
         if (warmup) count(Lookup.WARMED_PLAYLIST_STORED)
-        indexObserver()?.put(1,key,rawScope,expires,weight,warmup,playlists.keys,inits.keys)
         return true
     }
     @Synchronized private fun rememberInit(epoch:Long,key:InitKey,bytes:ByteArray,ttl:Long,warmup:Boolean,proof:DirectInitProof?=null,
@@ -563,13 +604,16 @@ internal class FiniteArchiveMetadataReuse(
         initBytes+=payload.size
         chargePayload(payload,1)
         nextMetadataExpiry=minOf(nextMetadataExpiry,expires)
-        while(inits.size>8){
-            val i=inits.entries.iterator();val old=i.next().value
-            retireInit(old);i.remove()
+        val owned=ownedMutation({it.putOwned(2,key,networkScope,expires,1,warmup)})
+        if(!owned){
+            while(inits.size>8){
+                val i=inits.entries.iterator();val old=i.next().value
+                retireInit(old);i.remove()
+            }
+            accountMetadata()
+            indexObserver()?.put(2,key,networkScope,expires,1,warmup,playlists.keys,inits.keys)
         }
-        accountMetadata()
         if (warmup) count(Lookup.WARMED_INIT_STORED)
-        indexObserver()?.put(2,key,networkScope,expires,1,warmup,playlists.keys,inits.keys)
         return true
     }
     companion object {

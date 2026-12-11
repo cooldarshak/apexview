@@ -20,7 +20,7 @@ internal object NetworkRetryBudget {
      * socket request count. Retry eligibility is kept separate for A2-03. */
     enum class Failure {
         ORIGIN_ADMISSION_DEADLINE, ORIGIN_ADMISSION_CAPACITY, ORIGIN_SPECULATIVE_DEFERRED,
-        NATIVE_ADMISSION, NATIVE_RUNTIME, NATIVE_REJECTED, ADMISSION_CANCELLED, CANCELLED, HTTP_RESPONSE,
+        NATIVE_ADMISSION, NATIVE_RUNTIME, NATIVE_REJECTED, NATIVE_TRANSPORT_IO, NATIVE_IO_UNKNOWN, ADMISSION_CANCELLED, CANCELLED, HTTP_RESPONSE,
         PARSER, LOCAL_RESOURCE, DNS, CONNECT, SOCKET_TIMEOUT, OTHER
     }
 
@@ -43,6 +43,8 @@ internal object NetworkRetryBudget {
         if(chain.any{it is NativeMediaAdmissionException})return Failure.NATIVE_ADMISSION
         if(chain.any{it is NativeMediaRuntimeException})return Failure.NATIVE_RUNTIME
         if(chain.any{it is NativeMediaRejectedException})return Failure.NATIVE_REJECTED
+        if(chain.any{it is NativeMediaTransportIOException})return Failure.NATIVE_TRANSPORT_IO
+        if(chain.any{it is NativeMediaUnknownIOException})return Failure.NATIVE_IO_UNKNOWN
         return when {
             chain.any{it is UnknownHostException}->Failure.DNS
             chain.any{it is ConnectException}->Failure.CONNECT
@@ -53,12 +55,12 @@ internal object NetworkRetryBudget {
 
     fun isTransportFailure(error:Throwable):Boolean = isTransportFailure(classify(error))
     fun isTransportFailure(failure:Failure):Boolean = when(failure){
-        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT->true
+        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT,Failure.NATIVE_TRANSPORT_IO->true
         else->false
     }
 
     fun isTransient(error: Throwable): Boolean = when(classify(error)){
-        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT,
+        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT,Failure.NATIVE_TRANSPORT_IO,
         Failure.ORIGIN_ADMISSION_DEADLINE,Failure.ORIGIN_ADMISSION_CAPACITY->true
         // Legacy speculative recovery ConnectException was retryable; explicit
         // CDN overload was an InterruptedIOException. Preserve both contracts.

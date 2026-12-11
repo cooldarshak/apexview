@@ -19,6 +19,7 @@ public final class NativeSessionShadow {
     public static native int nativeSchedulerEvent(int version,long handle,int op,long ticket,long argument);
     public static native long nativeMetadataIndexOpen(int version);
     public static native int nativeMetadataIndexCommand(int version,long handle,int op,int kind,long key,long scope,long at,long weight,int flags,long[] keys);
+    public static native int nativeMetadataIndexMutate(int version,long handle,int op,int kind,long key,long scope,long at,long weight,int flags,long[] out);
     public static native int nativeMetadataIndexClose(int version,long handle);
     public static native long nativeLaneOpen(int version,int maxWaiters);
     public static native int nativeLaneEvent(int version,long handle,int op,long ticket);

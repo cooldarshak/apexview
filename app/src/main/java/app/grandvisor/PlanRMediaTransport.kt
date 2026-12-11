@@ -316,6 +316,8 @@ internal object PlanRMediaTransport {
                 NetworkRetryBudget.Failure.NATIVE_ADMISSION->"NATIVE_ADMISSION"
                 NetworkRetryBudget.Failure.NATIVE_RUNTIME->"NATIVE_RUNTIME"
                 NetworkRetryBudget.Failure.NATIVE_REJECTED->"NATIVE_REJECTED"
+                NetworkRetryBudget.Failure.NATIVE_TRANSPORT_IO->"NATIVE_TRANSPORT_IO"
+                NetworkRetryBudget.Failure.NATIVE_IO_UNKNOWN->"NATIVE_IO_UNKNOWN"
                 else->"OTHER"
             }
         }

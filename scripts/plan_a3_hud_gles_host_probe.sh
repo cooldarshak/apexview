@@ -45,6 +45,8 @@ public final class Probe {
             check(NativeHotPath.hudGlDrawPoses(owner,64,64,pose,1)==-1);
             int[] pixels=new int[16];Arrays.fill(pixels,0xffff0000);
             check(NativeHotPath.hudGlUploadTexture(owner,101,4,4,pixels));
+            long[] firstMemory=NativeHotPath.hudGlMemorySnapshot();
+            check(firstMemory!=null&&firstMemory[0]==1&&firstMemory[1]==1&&firstMemory[2]==64&&firstMemory[3]>0&&firstMemory[4]==196608);
             packet.putLong(0,101);packet.putInt(8,4);packet.putInt(12,4);
             packet.putFloat(16,4);packet.putFloat(20,4);packet.putFloat(24,1);packet.putFloat(28,1);
             packet.putFloat(32,0);packet.putFloat(36,0);packet.putFloat(40,0);
@@ -77,9 +79,13 @@ public final class Probe {
             check(Arrays.equals(oldUpload,image()));
             System.out.println("A3_HUD_GLYPH_UPLOAD_HOST_JNI_PASS pixels=16384 premultiplied=EXACT kotlin_pixel_conversion_loops=0");
             check(NativeHotPath.hudGlTrim(owner));
+            long[] trimmed=NativeHotPath.hudGlMemorySnapshot();
+            check(trimmed!=null&&trimmed[0]==1&&trimmed[1]==0&&trimmed[2]==0&&trimmed[3]==firstMemory[3]);
             pose.putFloat(0,20);
             check(NativeHotPath.hudGlDrawPoses(owner,64,64,pose,1)==-1);
             check(NativeHotPath.destroyHudGl(owner));owner=0;
+            check(Arrays.equals(NativeHotPath.hudGlMemorySnapshot(),new long[5]));
+            System.out.println("A3_HUD_MEMORY_HOST_JNI_PASS resident_texture_bytes=EXACT VBO_LOGICAL=196608 trim=ZERO_TEXTURES retirement=ZERO_OWNERS");
             System.out.println("A3_HUD_GLES_HOST_JNI_PASS pixels=16384 parity=EXACT retained=ACTIVE invalid=REJECTED trim=RETIRED scope=SYNTHETIC_HOST_EGL_NOT_ANDROID_DISPLAY");
         }finally{
             if(owner>0)check(NativeHotPath.destroyHudGl(owner));

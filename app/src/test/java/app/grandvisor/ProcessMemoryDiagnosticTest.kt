@@ -39,6 +39,17 @@ class ProcessMemoryDiagnosticTest {
         assertEquals("nativeCircuitOwner=UNAVAILABLE",ProcessMemoryDiagnostic.circuitFields(longArrayOf(33,72)))
         assertEquals("nativeCircuitOwner=UNAVAILABLE",ProcessMemoryDiagnostic.circuitFields(longArrayOf(0,72)))
     }
+    @Test fun nativeHudOwnershipSeparatesResidentTexturesFromGeometryAndVbo(){
+        val v=longArrayOf(1,1,64,262144,196608)
+        val fields=ProcessMemoryDiagnostic.nativeHudFields(v)
+        assertTrue(fields.contains("nativeHudTexturePayloadBytes=64"))
+        assertTrue(fields.contains("nativeHudVboExtentBytes=196608"))
+        v[1]=0;v[2]=0
+        assertTrue(ProcessMemoryDiagnostic.nativeHudFields(v).contains("nativeHudOwners=1"))
+        v[4]=0
+        assertEquals("nativeHudMemory=UNAVAILABLE",ProcessMemoryDiagnostic.nativeHudFields(v))
+        assertTrue(ProcessMemoryDiagnostic.nativeHudFields(LongArray(5)).contains("nativeHudOwners=0"))
+    }
     @Test fun splitCompactTimingLedgerCountsSharedWindowsAndDenseTelemetryWithoutDoubleCharge(){
         val v=longArrayOf(2,28,3,1,264,64,1,128,64,1,48,3,2,1,45,10,1,256,2,512)
         val actual=ProcessMemoryDiagnostic.compactTimingFields(v)

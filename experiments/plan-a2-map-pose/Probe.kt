@@ -4,7 +4,7 @@ package app.grandvisor
 // OverlayMotionCar interface. Actual adapter, damping and JNI are compiled
 // directly from their production source, not reimplemented here.
 internal enum class LapState { UNKNOWN }
-internal class TrackGeometry(val outline:FloatArray)
+internal class TrackGeometry(val outline:FloatArray){fun retainedNativeCircuit():app.grandvisor.tiled.NativeHotPath.CircuitGeometry?=null}
 internal interface OverlayMotionCar { val number:String; val x:Float; val y:Float; val state:LapState }
 internal class OverlayDrawCar(override val number:String):OverlayMotionCar {
     override var x=0f

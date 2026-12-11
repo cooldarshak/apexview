@@ -536,6 +536,7 @@ fun main(args:Array<String>) {
     println("A2_LANE_CANDIDATE_HOST_JNI_PASS scope=BOUNDED_FIFO_CANCELLATION_AND_CLOSE")
     probeArchiveLaneOwner()
     probeDemandPolicy()
+    probeOwnedMetadataMutation()
 
 }
 
@@ -560,4 +561,22 @@ private fun probeDemandPolicy(){
         check(session.counts.get(PlanA2ActivationEvidence.Event.LANE_FALLBACK.ordinal)==0L)
         println("A3_ARCHIVE_DEMAND_HOST_JNI_PASS vectors=4000 native_accepted=4000 reference_policy=PARITY_ONLY_TEST scope=ELIGIBLE_OPTIONAL_WARM_LIMIT")
     }finally{PlanA2ActivationEvidence.end(session);app.grandvisor.tiled.ArchiveLaneCandidate.enabled=prior}
+}
+
+private fun probeOwnedMetadataMutation(){
+    val start=android.util.Log.events.size
+    app.grandvisor.tiled.MetadataIndexShadow().use{index->
+        check(index.ownedMutations)
+        val a=checkNotNull(index.putOwned(1,"a","wifi",100,8000,true));check(a.retired.isEmpty()&&a.survivors==1&&a.nextExpiry==100L)
+        val b=checkNotNull(index.putOwned(2,"b",null,200,1,false));check(b.survivors==2&&b.nextExpiry==100L)
+        val c=checkNotNull(index.putOwned(1,"c","wifi",300,8000,false));check(c.retired==listOf("a")&&c.survivors==2&&c.nextExpiry==200L)
+        check(index.lookup(1,"a","wifi",true,false,false,emptySet<String>(),emptySet<String>(),candidate=true,prunedAt=50)==false)
+        check(index.lookup(1,"c","wifi",true,false,false,emptySet<String>(),emptySet<String>(),candidate=true,prunedAt=50)==true)
+        val d=checkNotNull(index.pruneOwned(200));check(d.retired==listOf("b")&&d.nextExpiry==300L)
+        val e=checkNotNull(index.discardOwned());check(e.retired.isEmpty()&&e.survivors==1)
+        val f=checkNotNull(index.pruneOwned(300));check(f.retired==listOf("c")&&f.survivors==0&&f.nextExpiry==Long.MAX_VALUE)
+    }
+    val trace=android.util.Log.events.drop(start).filter{"A2_MODEL_TRACE" in it}
+    check(replayModels(trace.asSequence())==trace.size)
+    println("A3_METADATA_MUTATION_HOST_JNI_PASS eviction=EXACT prune=EXACT scope=OPAQUE_KEYS trace=REPLAYED kotlin_membership_inputs=0")
 }

@@ -25,6 +25,8 @@ internal class NativeMediaAdmissionException(val code:Long):IOException(
 /** Local native invariant/runtime failure is not an outage or a retryable request failure. */
 internal class NativeMediaRuntimeException(val code:Long):IOException("Native media runtime failure")
 internal class NativeMediaRejectedException:IOException("Native media response rejected")
+internal class NativeMediaTransportIOException:IOException("Confirmed native transport I/O failure")
+internal class NativeMediaUnknownIOException:IOException("Unclassified native request I/O failure")
 
 /** Explicit diagnostic alternative; root set is the Android system CA store.
  * No user CA, trust bypass, external proxy bypass, licence or API requests. */
@@ -83,10 +85,11 @@ internal class NativePlanRMediaSource(
         if(Thread.currentThread().isInterrupted)throw InterruptedIOException("Native media request cancelled")
     }
     private fun failure(code:Long):IOException{
-        onFailure(when(code){-2L->"TIMEOUT";-3L->"TRANSPORT_IO";-4L->"SESSION_CAPACITY";-7L->"CLIENT_OR_PROTOCOL_MISMATCH";-6L->"CANCELLED";-8L->"RUNTIME_PANIC";-9L->"RUNTIME_FAILURE";else->"RESPONSE_REJECTED"})
+        onFailure(when(code){-2L->"TIMEOUT";-3L->"IO_UNKNOWN";-4L->"SESSION_CAPACITY";-7L->"CLIENT_OR_PROTOCOL_MISMATCH";-6L->"CANCELLED";-8L->"RUNTIME_PANIC";-9L->"RUNTIME_FAILURE";-10L->"CONFIRMED_TRANSPORT_IO";else->"RESPONSE_REJECTED"})
         return when(code){
             -2L->SocketTimeoutException("Native media timeout")
-            -3L->IOException("Native media transport unavailable")
+            -3L->NativeMediaUnknownIOException()
+            -10L->NativeMediaTransportIOException()
             -4L,-7L->NativeMediaAdmissionException(code)
             -6L->InterruptedIOException("Native media request cancelled")
             -8L,-9L->NativeMediaRuntimeException(code)

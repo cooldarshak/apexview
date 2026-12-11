@@ -2598,6 +2598,16 @@ pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeMetadataInd
     })).unwrap_or(0)
 }
 #[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeMetadataIndexMutate(
+    env:JNIEnv<'_>,_class:JClass<'_>,version:jint,handle:jlong,op:jint,kind:jint,key:jlong,scope:jlong,
+    at:jlong,weight:jlong,flags:jint,out:JLongArray<'_>)->jint{
+    catch_unwind(AssertUnwindSafe(||{
+        if version!=1||env.get_array_length(&out).ok()!=Some(35){return 0;}
+        let Some(receipt)=a2_metadata_index().mutate(handle,op,kind,key,scope,at,weight,flags)else{return 0;};
+        i32::from(env.set_long_array_region(&out,0,&receipt).is_ok())
+    })).unwrap_or(0)
+}
+#[no_mangle]
 pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeMetadataIndexClose(
     _env:JNIEnv<'_>,_class:JClass<'_>,version:jint,h:jlong)->jint{
     catch_unwind(AssertUnwindSafe(||i32::from(version==1&&a2_metadata_index().close(h)))).unwrap_or(0)

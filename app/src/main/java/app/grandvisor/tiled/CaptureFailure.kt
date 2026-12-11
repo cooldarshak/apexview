@@ -36,8 +36,10 @@ internal data class CaptureFailure(val reason: String, val retryable: Boolean) {
             causes.filterIsInstance<app.grandvisor.NativeMediaAdmissionException>().firstOrNull()?.let{
                 return CaptureFailure("F1 media native admission declined",false)
             }
-            if(causes.any{it is app.grandvisor.NativeMediaRuntimeException || it is app.grandvisor.NativeMediaRejectedException})
-                return CaptureFailure("F1 media native response or runtime rejected",false)
+            if(causes.any{it is app.grandvisor.NativeMediaRuntimeException || it is app.grandvisor.NativeMediaRejectedException || it is app.grandvisor.NativeMediaUnknownIOException})
+                return CaptureFailure("F1 media native response, runtime or unclassified I/O rejected",false)
+            if(causes.any{it is app.grandvisor.NativeMediaTransportIOException})
+                return CaptureFailure("F1 media confirmed native transport I/O",true)
             return when (error) {
             is ArchivePlaylistPending -> CaptureFailure(error.message.orEmpty(), true)
             // Future.get() in the per-feed archive fetch lane throws TimeoutException,

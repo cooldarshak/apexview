@@ -71,6 +71,8 @@ class OverlaySpriteRendererAndroidTest {
                 try{
                     assertEquals(-1,app.grandvisor.tiled.NativeHotPath.hudGlDrawPoses(owner,64,64,poses,1))
                     assertTrue(app.grandvisor.tiled.NativeHotPath.hudGlUploadTexture(owner,101L,4,4,IntArray(16){0xffff0000.toInt()}))
+                    val memory=checkNotNull(app.grandvisor.tiled.NativeHotPath.hudGlMemorySnapshot())
+                    assertTrue(memory[0]>=1&&memory[2]>=64&&memory[4]>=196608)
                     packet.putLong(0,101L);packet.putInt(8,4);packet.putInt(12,4)
                     packet.putFloat(16,4f);packet.putFloat(20,4f)
                     packet.putFloat(24,1f);packet.putFloat(28,1f);packet.putFloat(32,0f)

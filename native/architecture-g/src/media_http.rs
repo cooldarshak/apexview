@@ -26,6 +26,7 @@ const CLIENT_MISSING:i64=-7;
 const PANIC:i64=-8;
 // Local runtime/registry failure, never evidence of upstream transport.
 const RUNTIME_FAILURE:i64=-9;
+const CONFIRMED_TRANSPORT_IO:i64=-10;
 const ADMISSION_WAIT:Duration=Duration::from_millis(1500);
 type Result<T>=std::result::Result<T,i64>;
 
@@ -89,7 +90,19 @@ fn runtime()->Result<&'static tokio::runtime::Runtime>{
     RUNTIME.get_or_init(||tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2).enable_all().build().ok()).as_ref().ok_or(RUNTIME_FAILURE)
 }
-fn request_error(e:reqwest::Error)->i64{if e.is_timeout(){TIMEOUT}else{IO}}
+fn known_transport_source(mut cause:&(dyn std::error::Error+'static))->bool{
+    use std::io::ErrorKind::*;
+    for _ in 0..16{
+        if let Some(io)=cause.downcast_ref::<std::io::Error>(){
+            if matches!(io.kind(),ConnectionRefused|ConnectionReset|ConnectionAborted|NotConnected|BrokenPipe|TimedOut|NetworkUnreachable|HostUnreachable){return true;}
+        }
+        let Some(next)=cause.source()else{break;};cause=next;
+    }
+    false
+}
+fn request_error(e:reqwest::Error)->i64{
+    if e.is_timeout(){TIMEOUT}else if known_transport_source(&e){CONFIRMED_TRANSPORT_IO}else{IO}
+}
 // The Java media loader's interrupt is observed while the real async I/O
 // future is outstanding, rather than waiting for the entire socket timeout.
 // The callback runs only on the initiating JNI thread; Tokio workers own
@@ -137,6 +150,9 @@ pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
     if !(1..=512).contains(&count){return Err(INVALID);}
     let metrics=Arc::new(ClientMetrics::default());
     let mut builder=Client::builder().https_only(true).no_proxy()
+        // The application recovery owner controls retries. Do not silently
+        // multiply a single authorized media attempt inside this provider.
+        .retry(reqwest::retry::never())
         .connector_layer(CountConnector(metrics.clone()))
         .redirect(reqwest::redirect::Policy::custom(|attempt|{
             if attempt.previous().len()>=5||attempt.previous().first().is_none_or(|first|!origin(first,attempt.url())){
@@ -161,7 +177,7 @@ pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
     };
     let rt=runtime()?;
     let _guard=rt.enter();
-    let client=builder.build().map_err(request_error)?;
+    let client=builder.build().map_err(|_|RUNTIME_FAILURE)?;
     state().lock().map_err(|_|RUNTIME_FAILURE)?.client=Some((mode,hash,client,metrics));
     SLOT_READY.notify_all();Ok(())
 }
@@ -396,6 +412,19 @@ mod admission_tests {
         thread.join().unwrap();
         owner.retire(|_|panic!("double disposal"));
         assert!(owner.body.lock().unwrap().is_none());
+    }
+    #[test]
+    fn typed_transport_errors_are_distinct_from_unknown_or_tls_like_invalid_data(){
+        use std::io::{Error,ErrorKind};
+        for kind in [ErrorKind::ConnectionRefused,ErrorKind::ConnectionReset,ErrorKind::ConnectionAborted,
+            ErrorKind::NotConnected,ErrorKind::BrokenPipe,ErrorKind::TimedOut,ErrorKind::NetworkUnreachable,ErrorKind::HostUnreachable]{
+            assert!(known_transport_source(&Error::from(kind)));
+        }
+        for kind in [ErrorKind::InvalidData,ErrorKind::PermissionDenied,ErrorKind::Other,ErrorKind::InvalidInput,ErrorKind::NotFound]{
+            assert!(!known_transport_source(&Error::from(kind)));
+        }
+        assert_ne!(CONFIRMED_TRANSPORT_IO,IO);
+        assert_ne!(CONFIRMED_TRANSPORT_IO,RUNTIME_FAILURE);
     }
     #[test]
     fn missing_provider_is_not_session_capacity_or_network_failure() {

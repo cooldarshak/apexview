@@ -280,6 +280,17 @@ class TrackGeometry(val outline: FloatArray) {
     // session published new geometry. Other consumers still get the exact
     // retained reference index lazily when they actually request it.
     private val vertexIndex by lazy { OverlayVertexIndex(outline) }
+    // Replay producers prepare the native structural owner on their existing
+    // worker before publication; a Compose render thread then only borrows it.
+    @Volatile private var preparedNativeCircuit:app.grandvisor.tiled.NativeHotPath.CircuitGeometry?=null
+    @Volatile private var nativePreparationAttempted=false
+    internal fun retainedNativeCircuit()=preparedNativeCircuit
+    internal fun prepareNativeCircuit(){
+        if(!nativePreparationAttempted&&outline.size>=8){
+            nativePreparationAttempted=true
+            preparedNativeCircuit=NativeCircuitOwners.acquire(this)
+        }
+    }
     val length: Float by lazy { if(n>1)along[n-1]+dist(n-1,0) else 0f }
 
     /**
@@ -950,9 +961,10 @@ internal class TimingPreviewEpochs {
 internal class ReplayPreviewGeometryCache {
     private var latest: TrackGeometry? = null
 
-    @Synchronized fun get(outline: FloatArray): TrackGeometry {
-        latest?.takeIf { it.outline === outline }?.let { return it }
-        return TrackGeometry(outline).also { latest = it }
+    @Synchronized fun get(outline: FloatArray,nativeRequested:Boolean=false): TrackGeometry {
+        val current=latest?.takeIf { it.outline === outline } ?: TrackGeometry(outline).also { latest = it }
+        if(nativeRequested)current.prepareNativeCircuit()
+        return current
     }
 }
 
@@ -1183,7 +1195,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         states = snapshot.states, outline = snapshot.outline,
                         hasStartFinish = false, corners = emptyList(), startUtcMs = snapshot.startUtcMs,
                         circuitKey = ref.circuitKey, laps = snapshot.laps, radioBase = BASE + path,
-                        geometry = previewGeometry.get(snapshot.outline),
+                        geometry = previewGeometry.get(snapshot.outline,nativeRequested()),
                     ).apply {
                         archivePartial = true
                         publicationStage = ReplayTimingStage.TOPICS
@@ -1209,7 +1221,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     positionClock.complete(cachedMap.startUtc)
                     // Publish the independently restored map before waiting for
                     // DriverList/heartbeat/network tower history.
-                    val cachedGeometry = withContext(Dispatchers.Default) { previewGeometry.get(cachedMap.outline) }
+                    val cachedGeometry = withContext(Dispatchers.Default) { previewGeometry.get(cachedMap.outline,nativeRequested()) }
                     withContext(Dispatchers.Main.immediate) {
                         val preview = SessionTiming(type, cachedMap.drivers, cachedMap.tracks,
                             cachedMap.states, cachedMap.outline, cachedMap.hasStartFinish,
@@ -1815,7 +1827,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         restored?.let { preview ->
             // The worker owns the expensive geometry index. Recheck both the lease and clock
             // on the UI thread, since a seek or clock correction can retire either panel.
-            val geometry = TrackGeometry(preview.outline)
+            val geometry = withContext(Dispatchers.Default){TrackGeometry(preview.outline).also{if(nativeRequested())it.prepareNativeCircuit()}}
             val queuedAt = android.os.SystemClock.elapsedRealtime()
             var enteredMainAt = 0L
             var coveredMap = false
@@ -1863,7 +1875,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         var outline = core.outline
         // Publish the traced map immediately. Optional external circuit lookup may provide a
         // better outline/corner labels, but it must not hold up a usable map or timing tower.
-        val coreGeometry = TrackGeometry(core.outline)
+        val coreGeometry = withContext(Dispatchers.Default){TrackGeometry(core.outline).also{if(nativeRequested())it.prepareNativeCircuit()}}
         val partialCore = core.partial(coreGeometry)
         val readyAt = android.os.SystemClock.elapsedRealtime()
         var enteredMainAt = 0L
@@ -1907,7 +1919,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         progress("Circuit metadata ${if (circuit == null) "unavailable" else "loaded"} · ${android.os.SystemClock.elapsedRealtime() - circuitStarted}ms")
         val corners = circuit?.corners.orEmpty()
         if (outline.size < 8 && (circuit?.outline?.size ?: 0) >= 8) outline = circuit!!.outline
-        val finalGeometry = if (outline === core.outline) coreGeometry else TrackGeometry(outline)
+        val finalGeometry = if (outline === core.outline) coreGeometry else withContext(Dispatchers.Default){
+            TrackGeometry(outline).also{if(nativeRequested())it.prepareNativeCircuit()}
+        }
         if (circuit != null && (corners.isNotEmpty() || outline !== core.outline)) {
             publish(
                 SessionTiming(

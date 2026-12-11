@@ -99,6 +99,7 @@ class NativePlanVTimingAndroidTest {
         val scope=cache.scope("fixture","account","entitlement")
         val key=FiniteArchiveMetadataReuse.InitKey("fixture",0,4)
         val bytes=byteArrayOf(1,2,3,4)
+        val evidence=PlanA2ActivationEvidence.begin()
         try{
             assertTrue(scope.rememberInit(key,bytes,1000))
             assertEquals(4L,cache.payloadOwnership()["nativeLeaseBytes"])
@@ -107,11 +108,15 @@ class NativePlanVTimingAndroidTest {
             hit.fill(0)
             assertArrayEquals(bytes,scope.initialization(key))
             assertEquals(2L,cache.lookupTotals()["NATIVE_METADATA_PAYLOAD_READ"])
+            for(i in 1..8)assertTrue(scope.rememberInit(key.copy(offset=i*4L),bytes,1000))
+            assertNull(scope.initialization(key))
+            assertEquals(32L,cache.payloadOwnership()["nativeLeaseBytes"])
+            assertEquals(9L,evidence.counts.get(PlanA2ActivationEvidence.Event.METADATA_NATIVE_MUTATION_APPLIED.ordinal))
             cache.constrainMedia(true)
             assertEquals(0L,cache.payloadOwnership()["logicalBytes"])
             assertNull(scope.initialization(key))
             assertEquals(0L,cache.lookupTotals()["NATIVE_METADATA_PAYLOAD_RETIRE_FAILED"])
-        }finally{cache.clear()}
+        }finally{try{cache.clear()}finally{PlanA2ActivationEvidence.end(evidence)}}
     }
 
     private fun verifyCastPrediction(){

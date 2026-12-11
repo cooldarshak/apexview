@@ -889,6 +889,28 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlMetric
     .flatten()
     .map_or(0, |_| 1)
 }
+/// Off-frame process inventory. It does not touch GL or wait on a rendering
+/// owner. Logical texture/VBO extents are not measured vendor GPU PSS.
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlMemorySnapshot(
+    env:JNIEnv<'_>,_class:JClass<'_>,out:JLongArray<'_>)->jint{
+    catch_unwind(AssertUnwindSafe(||->Option<()>{
+        if env.get_array_length(&out).ok()?!=5{return None;}
+        let table=owners().try_lock().ok()?;
+        let mut words=[0i64;5];words[0]=table.len() as i64;
+        for renderer in table.values(){
+            words[1]=words[1].checked_add(renderer.textures.len() as i64)?;
+            words[2]=words[2].checked_add(renderer.bytes as i64)?;
+            let cpu=renderer.sprites.capacity().checked_mul(std::mem::size_of::<Sprite>())?
+                .checked_add(renderer.ids.capacity().checked_mul(std::mem::size_of::<i64>())?)?
+                .checked_add(renderer.vertices.capacity().checked_mul(std::mem::size_of::<[f32;VERTEX_FLOATS]>())?)?;
+            words[3]=words[3].checked_add(i64::try_from(cpu).ok()?)?;
+            words[4]=words[4].checked_add((MAX_PLACEMENTS*VERTEX_BYTES) as i64)?;
+        }
+        drop(table);
+        env.set_long_array_region(&out,0,&words).ok()?;Some(())
+    })).ok().flatten().map_or(0,|_|1)
+}
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDestroy(
     _env: JNIEnv<'_>,

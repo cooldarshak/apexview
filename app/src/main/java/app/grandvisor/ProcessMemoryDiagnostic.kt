@@ -52,6 +52,7 @@ internal object ProcessMemoryDiagnostic {
             MediaMemoryAccounting.process.diagnosticFields() + OverlayRasterOwnership.fields() + OverlayGpuAdmission.fields()+HudWorkerAdmission.fields() + " hudRawSurfaceOwners=${HudRawSurfaceAdmission.count()} " +
             compactTimingFields(app.grandvisor.tiled.NativeHotPath.compactTimingSnapshot()) + " " +
             circuitFields(app.grandvisor.tiled.NativeHotPath.circuitOwnerSnapshot()) + " " +
+            nativeHudFields(app.grandvisor.tiled.NativeHotPath.hudGlMemorySnapshot()) + " " +
             DmaBufFdInventory.sample().fields() + " " + replayDiskFields(context.cacheDir)
     }
 
@@ -143,6 +144,13 @@ internal object ProcessMemoryDiagnostic {
         if(values==null||values.size!=2||values[0] !in 0L..32L||values[1] !in 0L..(8L*1024*1024)||
             (values[0]==0L)!=(values[1]==0L)||values[1]<8*values[0])return "nativeCircuitOwner=UNAVAILABLE"
         return "nativeCircuitOwners=${values[0]} nativeCircuitPayloadBytes=${values[1]} nativeCircuitScope=REGISTERED_VERTEX_INDEX_PAYLOAD"
+    }
+    fun nativeHudFields(values:LongArray?):String {
+        if(values==null||values.size!=5||values.any{it<0L}||values[0]>4||values[1]>values[0]*128||
+            values[2]>values[0]*4L*1024*1024||values[2]%4!=0L||
+            (values[1]==0L)!=(values[2]==0L)||values[3]>values[0]*1024L*1024||
+            (values[0]==0L)!=(values[3]==0L)||values[4]!=values[0]*196_608L)return "nativeHudMemory=UNAVAILABLE"
+        return "nativeHudOwners=${values[0]} nativeHudResidentTextures=${values[1]} nativeHudTexturePayloadBytes=${values[2]} nativeHudCpuGeometryVectorBytes=${values[3]} nativeHudVboExtentBytes=${values[4]} nativeHudMemoryScope=LOGICAL_REGISTERED_EXTENTS_NOT_GPU_PSS"
     }
     fun engineFields(values: LongArray?): String {
         if (values == null || values.size !in setOf(9, 10, 12) || values.any { it < 0L } ||

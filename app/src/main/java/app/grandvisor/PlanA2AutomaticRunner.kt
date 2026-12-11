@@ -257,7 +257,7 @@ internal object PlanA2AutomaticRunner {
             PlanA2AutomaticSchedule.Factor.METADATA_INDEX ->
                 any("INDEX_CANDIDATE_HIT","INDEX_CANDIDATE_MISS") to any("INDEX_CANDIDATE_FALLBACK")
             PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD ->
-                (any("INDEX_CANDIDATE_HIT")&&any("METADATA_NATIVE_PAYLOAD_READ")) to
+                (any("INDEX_CANDIDATE_HIT")&&any("METADATA_NATIVE_PAYLOAD_READ")&&any("METADATA_NATIVE_MUTATION_APPLIED")) to
                     any("INDEX_CANDIDATE_FALLBACK","METADATA_PAYLOAD_FALLBACK")
             PlanA2AutomaticSchedule.Factor.NATIVE_LANE -> any("LANE_APPLIED") to any("LANE_FALLBACK")
             PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY -> any("DESCRIPTOR_CREATED") to false

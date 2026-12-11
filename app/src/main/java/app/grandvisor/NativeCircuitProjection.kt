@@ -8,6 +8,7 @@ import app.grandvisor.tiled.NativeHotPath
 internal object NativeCircuitOwners {
     private val owners=java.util.WeakHashMap<TrackGeometry,java.lang.ref.WeakReference<NativeHotPath.CircuitGeometry>>()
     @Synchronized fun acquire(geometry:TrackGeometry):NativeHotPath.CircuitGeometry? {
+        geometry.retainedNativeCircuit()?.let{return it}
         owners[geometry]?.get()?.let{return it}
         return try{NativeHotPath.createCircuitGeometry(geometry.outline)?.also{owners[geometry]=java.lang.ref.WeakReference(it)}}
         catch(_:OutOfMemoryError){null}

@@ -617,6 +617,12 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return false; }
     }
     private static native int nativeHudGlTrim(long owner);
+    public static long[] hudGlMemorySnapshot(){
+        if(!available())return null;
+        long[] out=new long[5];try{return nativeHudGlMemorySnapshot(out)==1?out:null;}
+        catch(LinkageError|RuntimeException unavailable){return null;}
+    }
+    private static native int nativeHudGlMemorySnapshot(long[] out);
     public static boolean hudGlMetrics(long owner,long[] output) {
         if (!available() || owner<=0 || output.length!=5) return false;
         try { return nativeHudGlMetrics(owner,output)==1; }

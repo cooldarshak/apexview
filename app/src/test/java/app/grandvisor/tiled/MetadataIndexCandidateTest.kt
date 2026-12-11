@@ -42,6 +42,62 @@ class MetadataIndexCandidateTest {
             return 1
         }
     }
+    private class OwnedBackend:MetadataIndexShadow.Backend {
+        val entries=LinkedHashMap<Long,Long>()
+        var ownedPuts=0
+        var ownedPrunes=0
+        var legacyPuts=0
+        var reject=false
+        override val supportsOwnedMutations=true
+        override fun open()=1L
+        override fun close(handle:Long):Boolean{entries.clear();return true}
+        override fun command(handle:Long,op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,ids:LongArray):Int=when(op){
+            3->1
+            1->{legacyPuts++;1}
+            6->if(entries[key]?.let{it>at}==true)2 else 3
+            else->error("unexpected command $op")
+        }
+        override fun mutate(handle:Long,op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,out:LongArray):Boolean{
+            if(reject){out.fill(0);out[0]=1;out[1]=0;out[2]=Long.MAX_VALUE;out[3]=999999;return true}
+            val before=entries.keys.toSet()
+            when(op){
+                7->{ownedPuts++;entries.remove(key);entries[key]=at;while(entries.size>8)entries.remove(entries.keys.first())}
+                8->{ownedPrunes++;entries.entries.removeAll{it.value<=at}}
+                else->error("unexpected mutation $op")
+            }
+            val removed=before-entries.keys
+            out.fill(0);out[0]=removed.size.toLong();out[1]=entries.size.toLong();out[2]=entries.values.minOrNull()?:Long.MAX_VALUE
+            removed.forEachIndexed{i,id->out[3+i]=id};return true
+        }
+    }
+    @Test fun ownedNativeMutationReceiptsRetireExactPayloadWithoutLegacyEviction(){
+        var now=100L
+        val backend=OwnedBackend()
+        val cache=FiniteArchiveMetadataReuse(indexMode={FiniteArchiveMetadataReuse.IndexMode.CANDIDATE},
+            indexFactory={MetadataIndexShadow(backend)},nowMs={now})
+        val scope=cache.scope("ua","auth","entitlement")
+        val keys=(0L..8L).map{FiniteArchiveMetadataReuse.InitKey("fixture",it,1)}
+        for(key in keys)assertTrue(scope.rememberInit(key,byteArrayOf(1),100))
+        assertEquals(9,backend.ownedPuts);assertEquals(0,backend.legacyPuts)
+        assertNull(scope.initialization(keys.first()));assertArrayEquals(byteArrayOf(1),scope.initialization(keys.last()))
+        assertEquals(8L,cache.payloadOwnership()["logicalBytes"])
+        now=200
+        assertNull(scope.initialization(keys.last()));assertEquals(1,backend.ownedPrunes)
+        assertEquals(0L,cache.payloadOwnership()["logicalBytes"])
+        assertEquals(0L,cache.lookupTotals()["INDEX_CANDIDATE_FALLBACK"])
+        cache.clear()
+    }
+    @Test fun malformedNativeMutationReceiptRetiresModelAndPreservesValidatedFallbackPayload(){
+        val backend=OwnedBackend().apply{reject=true}
+        val cache=FiniteArchiveMetadataReuse(indexMode={FiniteArchiveMetadataReuse.IndexMode.CANDIDATE},
+            indexFactory={MetadataIndexShadow(backend)},nowMs={100})
+        val scope=cache.scope("ua","auth","entitlement")
+        val key=FiniteArchiveMetadataReuse.InitKey("fixture",0,1)
+        assertTrue(scope.rememberInit(key,byteArrayOf(9),100))
+        assertArrayEquals(byteArrayOf(9),scope.initialization(key))
+        assertTrue(cache.lookupTotals().getValue("INDEX_CANDIDATE_FALLBACK")>=1)
+        cache.clear()
+    }
     private class Fixture {
         var now=100L
         var mode=FiniteArchiveMetadataReuse.IndexMode.CANDIDATE

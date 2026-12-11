@@ -10,6 +10,8 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
     internal interface Backend {
         fun open():Long
         fun command(handle:Long,op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,ids:LongArray):Int
+        val supportsOwnedMutations:Boolean get()=false
+        fun mutate(handle:Long,op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,out:LongArray):Boolean=false
         fun close(handle:Long):Boolean
     }
     private object JniBackend:Backend {
@@ -20,6 +22,14 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
             app.grandvisor.PlanA2ActivationEvidence.boundaryFinish(app.grandvisor.PlanA2ActivationEvidence.BoundaryOp.INDEX_JNI,
                 start,result in 1..3,56L+ids.size*8L,4L)
             return result
+        }
+        override val supportsOwnedMutations=true
+        override fun mutate(handle:Long,op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,out:LongArray):Boolean{
+            val start=app.grandvisor.PlanA2ActivationEvidence.boundaryStart()
+            val accepted=NativeSessionShadow.nativeMetadataIndexMutate(NativeSessionShadow.VERSION,handle,op,kind,key,scope,at,weight,flags,out)==1
+            app.grandvisor.PlanA2ActivationEvidence.boundaryFinish(app.grandvisor.PlanA2ActivationEvidence.BoundaryOp.INDEX_MUTATION_JNI,
+                start,accepted,56L,out.size*8L)
+            return accepted
         }
         override fun close(handle:Long)=NativeSessionShadow.nativeMetadataIndexClose(NativeSessionShadow.VERSION,handle)==1
     }
@@ -40,6 +50,39 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
         val id=keys.getOrPut(key){++serial}
         command(1,kind,id,scopeId(scope),expires,weight.toLong(),if(warm)1 else 0,1,playlists,inits)
     }
+    data class Mutation(val retired:List<Any>,val survivors:Int,val nextExpiry:Long)
+    val ownedMutations get()=handle>0&&backend.supportsOwnedMutations
+    private val mutationOut=LongArray(35)
+    fun putOwned(kind:Int,key:Any,scope:Any?,expires:Long,weight:Int,warm:Boolean):Mutation? {
+        if(!ownedMutations)return null
+        val id=keys.getOrPut(key){++serial}
+        return mutate(7,kind,id,scopeId(scope),expires,weight.toLong(),if(warm)1 else 0)
+    }
+    fun pruneOwned(now:Long):Mutation? = if(ownedMutations)mutate(8,0,0,0,now,0,0)else null
+    fun discardOwned():Mutation? = if(ownedMutations)mutate(9,0,0,0,0,0,0)else null
+    private fun mutate(op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int):Mutation? {
+        if(!ownedMutations)return null
+        if(++events>4096){trace.invalidate();note("UNQUALIFIED_EVENT_CAP",op);close();return null}
+        val accepted=try{backend.mutate(handle,op,kind,key,scope,at,weight,flags,mutationOut)}
+            catch(_:Exception){false}catch(_:LinkageError){false}
+        val removed=mutationOut[0];val survivors=mutationOut[1];val expires=mutationOut[2]
+        val ids=if(accepted&&removed in 0L..32L)mutationOut.copyOfRange(3,3+removed.toInt())else LongArray(0)
+        val mapped=if(accepted)ids.asSequence().mapNotNull{id->keys.entries.firstOrNull{it.value==id}?.key}.toList()else emptyList()
+        if(!accepted||removed !in 0L..32L||survivors !in 0L..32L||expires<=0||
+            mapped.size!=removed.toInt()||mapped.distinct().size!=mapped.size||keys.size-removed.toInt()!=survivors.toInt()||
+            (survivors==0L)!=(expires==Long.MAX_VALUE)||op==7&&key in ids){
+            trace.invalidate();note("UNQUALIFIED_OWNED_MUTATION",op);close();return null
+        }
+        mapped.forEach{keys.remove(it)}
+        // Replay uses the equivalent legacy mutation with the exact committed
+        // native survivor IDs. This is diagnostic serialization, not a Kotlin
+        // cache eviction decision or per-lookup membership reconstruction.
+        val legacy=when(op){7->1;8->3;else->4}
+        trace.record("INDEX","op=$legacy kind=$kind key=$key scope=$scope at=$at weight=$weight flags=$flags expected=1 actual=1 keys=${keys.values.joinToString(",").ifEmpty{"-"}}",true)
+        note("OWNED_MUTATION",op)
+        return Mutation(mapped,survivors.toInt(),expires)
+    }
+
     /** The native membership index owns candidate hit/miss decisions. Kotlin
      * still owns payload bytes and verifies network/auth scope before use.
      * Null means the index is unavailable or unqualified; use the Kotlin map. */
