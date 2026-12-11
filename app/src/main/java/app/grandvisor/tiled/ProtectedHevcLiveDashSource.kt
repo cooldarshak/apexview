@@ -445,7 +445,8 @@ internal object ProtectedHevcComposedDashPackageBuilder {
 @OptIn(UnstableApi::class)
 internal class ProtectedDashResourceStore(
     private val maxBytes: Long = ProtectedOutputHistoryPolicy.MAX_RETAINED_BYTES + 4L * 1024 * 1024,
-    private val maxReaders: Int = 8
+    private val maxReaders: Int = 8,
+    private val retireLease: (FragmentReadLease) -> Unit = { it.close() },
 ) {
     init { require(maxBytes > 0 && maxReaders > 0) }
     private class Resource(val heap: ByteArray?, val native: FragmentReadLease?) {
@@ -453,7 +454,7 @@ internal class ProtectedDashResourceStore(
         val size get() = heap?.size ?: requireNotNull(native).size
         val identity: Any get() = heap ?: requireNotNull(native)
         val backing: Any get() = heap ?: requireNotNull(native).storageIdentity
-        fun dispose() { heap?.fill(0); native?.close() }
+        fun dispose(retireLease:(FragmentReadLease)->Unit) { heap?.fill(0); native?.let(retireLease) }
         var users = 0
         var retired = false
     }
@@ -462,6 +463,7 @@ internal class ProtectedDashResourceStore(
     private val pinned = mutableSetOf<Resource>()
     private var pinnedBytes = 0L
     private var readerCount = 0
+    private var retirementUnconfirmed = false
 
     class Lease internal constructor(
         private val heap: ByteArray?,
@@ -491,7 +493,8 @@ internal class ProtectedDashResourceStore(
     }
 
     data class Snapshot(val currentBytes: Long, val retiredReadBytes: Long, val retiredResources: Int,
-                        val uniqueHeapBytes: Long, val uniqueNativeLogicalBytes: Long)
+                        val uniqueHeapBytes: Long, val uniqueNativeLogicalBytes: Long,
+                        val retirementUnconfirmed:Boolean)
     @Synchronized fun snapshot(): Snapshot {
         val seen = java.util.IdentityHashMap<Any, Boolean>()
         var heap = 0L
@@ -502,7 +505,7 @@ internal class ProtectedDashResourceStore(
             if (resource.native?.nativeBacked == true) native += resource.size else heap += resource.size
         }
         return Snapshot(current.values.sumOf { it.size.toLong() }, retired.sumOf { it.size.toLong() },
-            retired.size, heap, native)
+            retired.size, heap, native, retirementUnconfirmed)
     }
 
     private fun recordMemory() {
@@ -512,6 +515,7 @@ internal class ProtectedDashResourceStore(
             exclusive.sumOf { it.size.toLong() }, exclusive.filter { it.users > 0 }.sumOf { it.size.toLong() })
     }
     @Synchronized fun replace(next: ProtectedHevcComposedDashPackageBuilder.Package) {
+        check(!retirementUnconfirmed) { "Previous DASH owner retirement is unconfirmed" }
         // The publisher transfers detached, uniquely owned arrays. Reject aliasing
         // before changing the active map; otherwise retiring one name could erase
         // the bytes a different name or in-flight reader still owns.
@@ -549,8 +553,14 @@ internal class ProtectedDashResourceStore(
         val nextSet = nextResources.values.toSet()
         nextSet.forEach { if (it.retired) { retired.remove(it); it.retired = false } }
         current = nextResources
+        // Ownership is committed at this point. A failed retirement must not
+        // throw back into the publisher and cause it to wipe the new map.
+        // Keep exact unconfirmed owners charged and stop subsequent swaps.
         previous.values.filterNot { it in nextSet }.forEach(::retire)
-        redundant.forEach { it.close() }
+        redundant.forEach { lease ->
+            val resource=Resource(null,lease).also { it.retired=true }
+            disposeRetired(resource)
+        }
         recordMemory()
     }
 
@@ -568,8 +578,7 @@ internal class ProtectedDashResourceStore(
                 if (--resource.users == 0) {
                     pinned.remove(resource); pinnedBytes -= resource.size
                     if (resource.retired) {
-                        retired.remove(resource)
-                        resource.dispose()
+                        disposeRetired(resource)
                     }
                 }
                 recordMemory()
@@ -582,12 +591,27 @@ internal class ProtectedDashResourceStore(
         current = emptyMap()
         previous.values.forEach(::retire)
         recordMemory()
+        check(!retirementUnconfirmed) { "DASH owner retirement is unconfirmed" }
+    }
+
+    private fun disposeRetired(resource:Resource) {
+        retired.add(resource)
+        try {
+            resource.dispose(retireLease)
+            retired.remove(resource)
+        } catch (_: RuntimeException) {
+            retirementUnconfirmed=true
+            android.util.Log.e("GrandVisorSingleDecoder","DASH_RESOURCE_RETIREMENT_UNCONFIRMED")
+        } catch (_: LinkageError) {
+            retirementUnconfirmed=true
+            android.util.Log.e("GrandVisorSingleDecoder","DASH_RESOURCE_RETIREMENT_UNCONFIRMED")
+        }
     }
 
     private fun retire(resource: Resource) {
         check(!resource.retired) { "Protected DASH resource retired twice" }
         resource.retired = true
-        if (resource.users == 0) resource.dispose()
+        if (resource.users == 0) disposeRetired(resource)
         else retired.add(resource)
     }
 }
@@ -658,7 +682,7 @@ internal class ProtectedHevcLiveDashSource(private val clearOutput: Boolean = fa
             android.util.Log.i("GrandVisorSingleDecoder", "PROTECTED_DASH_RESOURCE_BYTES " +
                 "currentBytes=${retained.currentBytes} retiredReadBytes=${retained.retiredReadBytes} " +
                 "retiredResources=${retained.retiredResources} uniqueHeapBytes=${retained.uniqueHeapBytes} " +
-                "uniqueNativeLogicalBytes=${retained.uniqueNativeLogicalBytes} media3DeliveredBytesTotal=${media3DeliveredBytes.get()}")
+                "uniqueNativeLogicalBytes=${retained.uniqueNativeLogicalBytes} retirementUnconfirmed=${retained.retirementUnconfirmed} media3DeliveredBytesTotal=${media3DeliveredBytes.get()}")
         } finally {
             if (!transferred) {
                 pending?.nativeResources?.values?.forEach { it.close() }

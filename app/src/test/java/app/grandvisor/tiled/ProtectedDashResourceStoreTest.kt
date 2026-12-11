@@ -102,6 +102,27 @@ class ProtectedDashResourceStoreTest {
         store.close()
     }
 
+    @Test fun postCommitRetirementFailureNeverInvalidatesNewPublication() {
+        val old=HeapFragmentLease.take(byteArrayOf(1,2,3))
+        val next=byteArrayOf(8,9)
+        val store=ProtectedDashResourceStore(retireLease={ lease ->
+            if(lease===old) throw IllegalStateException("injected retirement failure")
+            lease.close()
+        })
+        store.replace(pkg().copy(sharedHeapResources=mapOf("old" to old)))
+        store.replace(pkg("next" to next))
+        assertTrue(store.snapshot().retirementUnconfirmed)
+        assertEquals(3L,store.snapshot().retiredReadBytes)
+        assertEquals(2L,store.snapshot().currentBytes)
+        store.acquire("next")!!.use { assertArrayEquals(byteArrayOf(8,9),it.bytes) }
+        assertThrows(IllegalStateException::class.java) { store.replace(pkg("third" to byteArrayOf(7))) }
+        store.acquire("next")!!.use { assertArrayEquals(byteArrayOf(8,9),it.bytes) }
+        assertThrows(IllegalStateException::class.java) { store.close() }
+        assertArrayEquals(ByteArray(2),next)
+        // Test alone owns the injected failed lease; release it explicitly.
+        old.close()
+    }
+
     @Test fun retainedFragmentIsReusedAcrossWindowsAndPinnedUntilReadEnds() {
         val bytes = byteArrayOf(3,4,5)
         val history = HeapFragmentLease.take(bytes)
