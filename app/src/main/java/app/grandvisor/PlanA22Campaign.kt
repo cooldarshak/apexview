@@ -23,6 +23,8 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             first.map{it.copy(repetition=2)}
     }
 
+    val measurementLeadMs get()=if(this==COMPLETE)2_000L else 5_000L
+
     fun timelineOrder():List<Boolean> = (0 until continuityRepetitions).flatMap{
         if(it%2==0)listOf(false,true) else listOf(true,false)
     }
@@ -131,7 +133,7 @@ internal object PlanA22BaselineRunner {
             visuals(Triple(visual.first,if(flags.first)MapMode.TRACK else MapMode.OFF,flags.second),"A22_$name")
             seek(anchor,"A22_BASELINE_ANCHOR_$name")
             val row=org.json.JSONObject().put("name",name).put("feeds",count)
-                .put("targetMeasurementStartMs",anchor+(app.playbackSpeed*5000f).toLong())
+                .put("targetMeasurementStartMs",anchor+(app.playbackSpeed*mode.measurementLeadMs).toLong())
             rows.put(row)
             row.put("result",observe(PlanRScenarioSchedule.Cell(count,PlanRScenarioSchedule.Overlay(name,flags.first,flags.second)),row,false))
         }

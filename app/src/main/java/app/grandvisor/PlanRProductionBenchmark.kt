@@ -865,6 +865,7 @@ internal object PlanRProductionBenchmark {
             .put("windowStartMonoNs",beginMonoNs).put("windowEndMonoNs",endMonoNs)
             .put("cpuMs",cpuEnd-cpuBegin)
             .put("cpuObservationMs",ended-begin)
+            .put("processCpuPercent",100.0*(cpuEnd-cpuBegin)/(ended-begin).coerceAtLeast(1L))
             .put("cpuMeasurementScope","STEADY_PLAYBACK_BOUNDARY")
             .put("inventoryIntervalCpuMs",last.cpu-first.cpu)
             .put("energyStatus",powerStatus(system))
@@ -1809,6 +1810,7 @@ internal object PlanRProductionBenchmark {
                     visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
                     report.put("mapGeometry",app.planA22MapGeometry(::guard))
                     report.put("plannedContinuityArms",a22.timelineOrder().size)
+                        .put("measurementLeadMs",a22.measurementLeadMs)
                     report.put("plannedBaselineWindows",if(a22==PlanA22CampaignMode.QUICK)0 else 6)
 
                 }
@@ -1854,6 +1856,7 @@ internal object PlanRProductionBenchmark {
                             if(receipts.length()!=previousCount)PlanA22Zip.checkpoint(context,report)
                         }
                     }},budgetMs=budgetMs,reserveMs=if(a22!=null)30_000L else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
+                    measurementLeadMs=a22?.measurementLeadMs?:5_000L,
                     beforePair={index->
                         when {
                             a22==PlanA22CampaignMode.COMPLETE&&index in listOf(3,7,11)->{
@@ -1881,7 +1884,15 @@ internal object PlanRProductionBenchmark {
                     val continuity=report.optJSONArray("continuity")?:JSONArray()
                     val continuityComplete=continuity.length()==a22.timelineOrder().size&&
                         (0 until continuity.length()).all{continuity.optJSONObject(it)?.optString("result")=="OBSERVED_INTERNAL_ONLY"}
-                    result=if(continuityComplete)pairResult else "PARTIAL: continuity unavailable; "+pairResult
+                    val baseline=report.optJSONArray("baselineWindows")?:JSONArray()
+                    val expectedWindows=report.optInt("plannedBaselineWindows")
+                    val baselineComplete=baseline.length()==expectedWindows&&
+                        (0 until baseline.length()).all{baseline.optJSONObject(it)?.optString("result")=="OBSERVED"}
+                    result=when {
+                        !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
+                        !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
+                        else->pairResult
+                    }
                 }
             }
             else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,

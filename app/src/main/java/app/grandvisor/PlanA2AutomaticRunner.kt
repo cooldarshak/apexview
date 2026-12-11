@@ -93,7 +93,7 @@ internal object PlanA2AutomaticRunner {
         seek:suspend(Long,String)->Unit,coldSingle:suspend(Long,String)->Unit,
         observe:suspend(PlanRScenarioSchedule.Cell,JSONObject,Boolean)->String,
         publish:suspend(Int,JSONObject)->Unit,budgetMs:Long=PlanA2AutomaticSchedule.TOTAL_MS,
-        reserveMs:Long=PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,beforePair:suspend(Int)->Boolean={true}):Boolean {
+        reserveMs:Long=PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,measurementLeadMs:Long=5_000L,beforePair:suspend(Int)->Boolean={true}):Boolean {
         var budgetExhausted=false
         pairLoop@ for((index,pair) in pairs.withIndex()){
             if(!beforePair(index))return false
@@ -124,7 +124,7 @@ internal object PlanA2AutomaticRunner {
                     val tower=if(pair.factor.overlayOnly)true else original.third
                     row.put("map",map.name).put("tower",tower).put("layout",original.first.name)
                     visuals(Triple(original.first,map,tower),"A2_VISUALS_$id")
-                    if(!pair.factor.overlayOnly)seek(anchor,"A2_ANCHOR_$id")
+                    if(measurementLeadMs==5_000L||!pair.factor.overlayOnly)seek(anchor,"A2_ANCHOR_$id")
                     if(pair.factor.metadataCandidate){
                         guard()
                         if(!app.planA2ResetIdleMetadata(app.tiles.single().contentId)){
@@ -176,7 +176,7 @@ internal object PlanA2AutomaticRunner {
                     if(stableRendition==null){result="RENDITION_NOT_STABLE_PRE_WINDOW";continue}
                     row.put("stableRenditionPreWindow",stableRendition.first)
                         .put("renditionStablePreWindowMs",stableRendition.second)
-                    row.put("targetMeasurementStartMs",anchor+(app.playbackSpeed*5_000f).toLong())
+                    row.put("targetMeasurementStartMs",anchor+(app.playbackSpeed*measurementLeadMs).toLong())
                     val rendererArm=pair.factor.rendererPair?.let{if(candidate)it.candidate else it.reference}
                     rendererArm?.let{row.put("rendererArm",it).put("rendererStart",app.settings.planJRuntimeStatus)}
                     val proof=rendererArm?.let{OverlayRendererProofWindows.begin()}
