@@ -142,6 +142,7 @@ public final class PilotActivity extends Activity {
                 .put("sdk",android.os.Build.VERSION.SDK_INT)
                 .put("abi",android.os.Build.SUPPORTED_ABIS[0])
                 .put("apkSha256",hashApk())
+                .put("sourceSha",BuildConfig.SOURCE_SHA)
                 .put("processPid",android.os.Process.myPid())
                 .put("scope","SYNTHETIC_AVC_AND_HEVC_VIDEO_ONLY_TEXTURE_UPDATE")
                 .put("physicalPresentation","UNVERIFIED").put("promotion","NONE");

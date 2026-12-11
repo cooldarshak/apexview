@@ -1,13 +1,18 @@
 plugins { id("com.android.application") }
+val sourceSha = providers.environmentVariable("GITHUB_SHA").orElse(
+    providers.exec { commandLine("git","rev-parse","HEAD") }.standardOutput.asText.map { it.trim() }
+)
 android {
     namespace = "app.grandvisor.playerpilot"
     compileSdk = 37
+    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "app.grandvisor.playerpilot"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
+        buildConfigField("String","SOURCE_SHA","\""+sourceSha.get()+"\"")
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
     }
     sourceSets.getByName("main").assets.srcDir("../../../app/src/androidTest/assets")

@@ -36,6 +36,9 @@ public final class PilotLauncherActivity extends Activity {
         File report=new File(getFilesDir(),"pilot-run/player-pilot-summary.json");
         status.setText(report.isFile()?"Previous benchmark report available (complete or interrupted).":"Ready for synthetic Media3 / Rust comparison.");
     }
+    private static void entry(ZipOutputStream zip,String name,String text) throws java.io.IOException {
+        zip.putNextEntry(new ZipEntry(name));zip.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request!=EXPORT||result!=RESULT_OK||data==null||data.getData()==null)return;
@@ -43,6 +46,19 @@ public final class PilotLauncherActivity extends Activity {
             try(OutputStream out=getContentResolver().openOutputStream(data.getData());
                 ZipOutputStream zip=new ZipOutputStream(out)){
                 File directory=new File(getFilesDir(),"pilot-run");
+                File summary=new File(directory,"player-pilot-summary.json");
+                if(summary.isFile()){
+                    try(InputStream in=new android.util.AtomicFile(summary).openRead()){
+                        org.json.JSONObject report=new org.json.JSONObject(new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+                        entry(zip,"player-pilot-arms.json",report.optJSONArray("arms")==null?"[]":report.getJSONArray("arms").toString(2));
+                        entry(zip,"player-pilot-device.json",new org.json.JSONObject()
+                            .put("device",report.opt("device")).put("sdk",report.opt("sdk")).put("abi",report.opt("abi")).toString(2));
+                        entry(zip,"player-pilot-build.json",new org.json.JSONObject()
+                            .put("sourceSha",report.opt("sourceSha")).put("apkSha256",report.opt("apkSha256")).toString(2));
+                        if(!"COMPLETE_SCREEN_ONLY".equals(report.optString("result")))
+                            entry(zip,"player-pilot-partial.json",report.toString(2));
+                    }
+                }
                 for(String name:new String[]{"player-pilot-summary.json","player-pilot-events.log"}){
                     File file=new File(directory,name);
                     if(!file.isFile())continue;
