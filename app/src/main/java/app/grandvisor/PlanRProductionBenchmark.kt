@@ -1595,6 +1595,8 @@ internal object PlanRProductionBenchmark {
                 val identityVerified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true &&
                     BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))
                 val comparisonRows=PlanA2AutomaticRunner.comparisons(rows,a2Pairs,networkStable,identityVerified)
+                if(a22!=null)report.put("coverage",a22.coverage(report,rows))
+                    .put("measurementElapsedMs",SystemClock.elapsedRealtime()-run)
                 if(a3)report.put("rerunRecommendedPairs",JSONArray((0 until comparisonRows.length()).mapNotNull{i->
                     comparisonRows.optJSONObject(i)?.takeIf{it.optString("status") !in setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")}?.optString("pair")
                 }))

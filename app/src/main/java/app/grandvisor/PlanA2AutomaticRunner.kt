@@ -438,6 +438,12 @@ internal object PlanA2AutomaticRunner {
                 aScope!=null&&aScope==bScope&&countsA!=null&&countsB!=null&&
                 relevant.all{countsA.optLong(it)==0L}&&relevant.any{countsB.optLong(it)>0L}&&
                 countsA.optLong(fallback)==0L&&countsB.optLong(fallback)==0L
+            fun thermalStates(row:JSONObject):Set<Int> {
+                val samples=row.optJSONArray("systemSamples")?:return emptySet()
+                return (0 until samples.length()).mapNotNull{
+                    samples.optJSONObject(it)?.optInt("thermalStatus",-1)
+                }.toSet()
+            }
             val qualificationReason=when {
                 qualified->null
                 a==null||b==null->"MISSING_ARM"
@@ -445,6 +451,7 @@ internal object PlanA2AutomaticRunner {
                 !networkStable->"NETWORK_CHANGED_OR_UNVERIFIED"
                 !identityVerified->"ARTIFACT_IDENTITY_UNVERIFIED"
                 displayMismatch(a)!=null||displayMismatch(b)!=null->"DISPLAY_SCOPE_UNVERIFIED"
+                thermalStates(a).size!=1||thermalStates(a)!=thermalStates(b)->"THERMAL_SCOPE_UNMATCHED"
                 aScope==null||bScope==null||aScope!=bScope->"PLAYBACK_WINDOW_SCOPE_UNMATCHED"
                 else->"ACTIVATION_OR_TRANSITION_EVIDENCE_UNVERIFIED"
             }

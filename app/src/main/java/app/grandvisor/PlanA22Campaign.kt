@@ -28,6 +28,24 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
     fun timelineOrder():List<Boolean> = (0 until continuityRepetitions).flatMap{
         if(it%2==0)listOf(false,true) else listOf(true,false)
     }
+    fun coverage(report: org.json.JSONObject, rows: org.json.JSONArray): org.json.JSONObject {
+        val attempts = (0 until rows.length()).mapNotNull(rows::optJSONObject)
+        val continuity = report.optJSONArray("continuity") ?: org.json.JSONArray()
+        val baseline = report.optJSONArray("baselineWindows") ?: org.json.JSONArray()
+        return org.json.JSONObject()
+            .put("startedArms", attempts.count { it.optBoolean("started") })
+            .put("measuredArms", attempts.count { it.optLong("cpuObservationMs") > 0 })
+            .put("budgetSkippedArms", attempts.count { it.optString("result") == "NOT_RUN_BUDGET" })
+            .put("continuityPlanned", timelineOrder().size)
+            .put("continuityObserved", (0 until continuity.length()).count {
+                continuity.optJSONObject(it)?.optString("result") == "OBSERVED_INTERNAL_ONLY"
+            })
+            .put("hudWindowsPlanned", if (this == QUICK) 0 else 6)
+            .put("hudWindowsObserved", (0 until baseline.length()).count {
+                baseline.optJSONObject(it)?.optString("result") == "OBSERVED"
+            })
+    }
+
     companion object {
         val selectionCounts = listOf(4,2,4,8,4,1,2,4,5,1)
     }
