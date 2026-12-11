@@ -535,6 +535,9 @@ class FeedPlayer(
         private set
     private var activeAudioDecoders = 0
     internal val observedAudioDecoderCount get()=activeAudioDecoders
+    internal var audioDecoderLifecycleEvents = 0L
+        private set
+    internal val videoDecoderLifecycleEvents get()=decoderReleaseRevision.value
     private val memoryLoads = Media3LoadLedger()
     private var memoryOwnerRetired = false
     private var trimAfterSeek = false
@@ -1239,10 +1242,12 @@ class FeedPlayer(
             override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
                                                    initializedTimestampMs: Long, initializationDurationMs: Long) {
                 activeAudioDecoders++
+                audioDecoderLifecycleEvents++
                 updateMemoryOwner()
             }
             override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
                 activeAudioDecoders = (activeAudioDecoders - 1).coerceAtLeast(0)
+                audioDecoderLifecycleEvents++
                 trimInactivePool()
                 updateMemoryOwner()
             }

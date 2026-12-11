@@ -5771,27 +5771,27 @@ class AppState(
                                 session.startupStage("HANDOFF_LEASE_CONFIRMED")
                                 session.startupStage("INCUMBENT_RUNNING_UNTIL_COMPATIBLE_INSTALL")
                             } else {
-                            val freezeStarted = android.os.SystemClock.elapsedRealtime()
-                            session.startupStage("HANDOFF_LEASE_CONFIRMED")
-                            clearHandoff.freezeClock()
-                            programmeClockFeed.player.playWhenReady = false
-                            host.feed.playerOrNull?.playWhenReady = false
-                            // The active Media3 clock may cross a fragment boundary
-                            // between the last main-loop observation and pause.
-                            // Re-pin only already validated cached media at the
-                            // exact frozen playhead. Failure restores the incumbent;
-                            // never download or jump while it is frozen.
-                            val frozenPosition=app.grandvisor.tiled.frozenArchiveHandoffPosition(
-                                programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
-                                session::tryRetainCachedHandoffAt)
-                                ?:throw IOException("Frozen handoff crossed an unprepared fragment; current presentation retained")
-                            validateSelection()
-                            check(session.hasRetainedHandoffAt(frozenPosition)) { "Exact frozen handoff lease expired" }
-                            preparedHandoffPosition = frozenPosition
-                            android.util.Log.i("GrandVisorSingleDecoder",
-                                "ARCHIVE_HANDOFF_FROZEN_PREPARE elapsedMs=${android.os.SystemClock.elapsedRealtime() - freezeStarted} " +
-                                    "movingPrepareMs=${freezeStarted - prepareStarted} attempts=$attempts " +
-                                    "frozenDeltaMs=${frozenPosition-target} proof=EXACT_FROZEN_RETAINED_LEASE")
+                                val freezeStarted = android.os.SystemClock.elapsedRealtime()
+                                session.startupStage("HANDOFF_LEASE_CONFIRMED")
+                                clearHandoff.freezeClock()
+                                programmeClockFeed.player.playWhenReady = false
+                                host.feed.playerOrNull?.playWhenReady = false
+                                // The active Media3 clock may cross a fragment boundary
+                                // between the last main-loop observation and pause.
+                                // Re-pin only already validated cached media at the
+                                // exact frozen playhead. Failure restores the incumbent;
+                                // never download or jump while it is frozen.
+                                val frozenPosition=app.grandvisor.tiled.frozenArchiveHandoffPosition(
+                                    programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
+                                    session::tryRetainCachedHandoffAt)
+                                    ?:throw IOException("Frozen handoff crossed an unprepared fragment; current presentation retained")
+                                validateSelection()
+                                check(session.hasRetainedHandoffAt(frozenPosition)) { "Exact frozen handoff lease expired" }
+                                preparedHandoffPosition = frozenPosition
+                                android.util.Log.i("GrandVisorSingleDecoder",
+                                    "ARCHIVE_HANDOFF_FROZEN_PREPARE elapsedMs=${android.os.SystemClock.elapsedRealtime() - freezeStarted} " +
+                                        "movingPrepareMs=${freezeStarted - prepareStarted} attempts=$attempts " +
+                                        "frozenDeltaMs=${frozenPosition-target} proof=EXACT_FROZEN_RETAINED_LEASE")
                             }
                             }
                         }
@@ -5872,7 +5872,7 @@ class AppState(
                         // Stopped originals perform no downloads and cannot move its clock.
                         selected.forEach {
                             if (!retainCompatibleHostDecoder || it !== host) it.feed.suspendForArchiveComposition()
-                            it.feed.setAudible(false)
+                            if (!retainCompatibleHostDecoder || it !== host) it.feed.setAudible(false)
                         }
                         if (settings.nativeRustStitching && !castingActive && !castPlaybackHandedOff)
                             session.configureNativeClear(context)
@@ -12121,6 +12121,12 @@ class AppState(
             .put("finiteReplayMetadataPayloadOwnership", JSONObject(finiteArchiveMetadataReuse.payloadOwnership()))
             .put("archiveSessionCacheTotals", owner?.archiveSceneSession?.let { JSONObject(it.cacheEvidence()) } ?: JSONObject.NULL)
             .put("archiveStartupTimeline", owner?.archiveSceneSession?.let { JSONObject(it.startupTimelineEvidence()) } ?: JSONObject.NULL)
+            .put("decoderLifecycle",owner?.let {
+                JSONObject().put("scope","CURRENT_OWNER_CALLBACK_TOTALS")
+                    .put("videoEvents",it.videoDecoderLifecycleEvents)
+                    .put("audioEvents",it.audioDecoderLifecycleEvents)
+                    .put("activeAudioDecoders",it.observedAudioDecoderCount)
+            }?:JSONObject.NULL)
             .put("exactClearCertificateLifetimeTotals", JSONObject(app.grandvisor.tiled.ClearCompositionCertificates.process.lookupTotals()))
         return fields
             .put("presentationPath", if (castingActive || castPlaybackHandedOff) "REMOTE" else owner?.planSOutputPath() ?: "UNATTACHED")
