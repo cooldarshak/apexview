@@ -5698,7 +5698,7 @@ class AppState(
                             val target = traceActionStage(PlanAActionTrace.Stage.LEASE) {
                             var readyPosition: Long? = null
                             var lastPreparedTarget: Long? = null
-                            while (attempts < 3 && readyPosition == null) {
+                            while (attempts < 4 && readyPosition == null) {
                                 validateSelection()
                                 val target = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
                                 if (session.tryRetainCachedHandoffAt(target)) {
@@ -6091,7 +6091,7 @@ class AppState(
                 // An unsupported rolling feed count must not first destroy
                 // a working finite host; the rolling admission reports it.
                 startRollingArchiveSingleDecoderComposition(contentId, attempt)
-            }else if (retryableFailure && deferredSceneFailureToken?.let(selectionTransitions::isPending)!=true &&
+            }else if (retryableFailure && !PlanRBenchmarkRequest.running && deferredSceneFailureToken?.let(selectionTransitions::isPending)!=true &&
                 compositionDiagnosticOwner.isOwner(startupRollbackGeneration?:diagnosticGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
                 val recoveryGeneration=startupRollbackGeneration?:diagnosticGeneration
@@ -12168,6 +12168,72 @@ class AppState(
         else->"Playback route changed"
     }
 
+    internal var planA23ReplayProbePreparing by mutableStateOf(false)
+        private set
+
+    /** Explicit video-only experiment on the exact already authorized,
+     * installed clear composition. No streaming/DRM route is redirected. */
+    internal fun startPlanA23ReplayProbe(){
+        val host=singleDecoderScenePlayer
+        val session=host?.archiveSceneSession
+        val codec=host?.activeVideoDecoderName
+        val content=tiles.firstOrNull()?.contentId
+        fun admitted()=BuildConfig.DEBUG&&host!=null&&session!=null&&codec!=null&&content!=null&&
+            singleDecoderScenePlayer===host&&host.archiveSceneSession===session&&
+            host.activeVideoDecoderHardware=="hardware YES"&&observedActiveVideoDecoders==1&&
+            tiles.size>=2&&tiles.all{it.contentId==content&&it.feed.sourceStream.licenseUrl==null}&&
+            planRScenarioRouteAllowed(content)&&!busy&&!planRPreparationActive&&!benchmarkSeekPending&&
+            !PlanRBenchmarkRequest.running&&!PlanJBenchmarkRequest.running
+        fun toast(text:String){android.widget.Toast.makeText(context,text,android.widget.Toast.LENGTH_LONG).show()}
+        if(planA23ReplayProbePreparing||!admitted()){
+            toast("Start an ordinary clear composed replay with two or more feeds first.");return
+        }
+        val exactHost=checkNotNull(host);val exactSession=checkNotNull(session)
+        val exactCodec=checkNotNull(codec)
+        val selected=tiles.map{it.id to it.feed}
+        val token=java.util.UUID.randomUUID().toString()
+        val sample=java.io.File(context.cacheDir,"a23-$token.fmp4")
+        planA23ReplayProbePreparing=true
+        layoutSheetOpen=false
+        scope.launch {
+            var launched=false
+            try{
+                val position=exactHost.player.currentPosition.coerceAtLeast(0L)
+                val number=exactSession.segmentAt(position*1000L)
+                kotlinx.coroutines.withTimeout(20_000L){
+                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO){
+                        // Only the video initialization and one exact verified
+                        // clear group. No audio, cookies, tokens or source URLs.
+                        exactSession.initializationLease().use{init->
+                            exactSession.segmentLease(number).use{media->
+                                require(init.size.toLong()+media.size in 1L..32_000_000L){"Replay sample exceeds probe budget"}
+                                sample.outputStream().use{out->
+                                    init.writeTo(out,0,init.size);media.writeTo(out,0,media.size)
+                                }
+                            }
+                        }
+                    }
+                }
+                check(admitted()&&tiles.map{it.id to it.feed}==selected){"Replay changed before probe"}
+                exactHost.setProtectedCompositionVideoRole(false,1,1)
+                check(exactHost.awaitVideoDecoderRelease(3_000L)&&observedActiveVideoDecoders==0){"Main decoder retirement unconfirmed"}
+                check(tiles.map{it.id to it.feed}==selected){"Replay changed during retirement"}
+                stopAll()
+                PlanA23ReplayProbeReturn.pendingToken=token
+                context.startActivity(android.content.Intent(context,PlanA23ReplayProbeActivity::class.java)
+                    .putExtra("token",token).putExtra("codec",exactCodec)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                launched=true
+            }catch(error:Exception){
+                if(tiles.map{it.id to it.feed}==selected)stopAll()
+                toast("Replay player comparison could not start: "+error.javaClass.simpleName)
+            }finally{
+                if(!launched){sample.delete();PlanA23ReplayProbeReturn.pendingToken=null}
+                planA23ReplayProbePreparing=false
+            }
+        }
+    }
+
     internal suspend fun planRScenarioChannels(contentId:Long):List<Channel> =
         channelsOf(contentId)
 
@@ -12224,10 +12290,18 @@ class AppState(
         val freed=tiles.filter{it.channel !in final}
         if(freed.any{it.audible})return A22RapidDispatch(false,preparing,false)
         // Seek via the normal coalescing path while preparation really exists.
-        if(preparing)seekTo(seekMs)
         applyPickedFeedBatch(contentId,freed,final.filter{it !in current},false,
             traceSelection(contentId,final,"A22_RAPID_SUPERSESSION"))
-        return A22RapidDispatch(true,preparing,preparing)
+        // Batch commit deliberately cancels stale seeks belonging to the old
+        // selection. Dispatch the seek against the latest admitted owner.
+        val seekDeadline=android.os.SystemClock.elapsedRealtime()+5_000L
+        while(eligible()&&tiles.map{it.channel}.toSet()!=final.toSet()&&android.os.SystemClock.elapsedRealtime()<seekDeadline){
+            guard();kotlinx.coroutines.delay(25L)
+        }
+        guard()
+        val issued=eligible()&&tiles.map{it.channel}.toSet()==final.toSet()
+        if(issued)seekTo(seekMs)
+        return A22RapidDispatch(true,preparing,issued)
     }
 
     /** Explicit diagnostic through the real picker dispatcher, not the

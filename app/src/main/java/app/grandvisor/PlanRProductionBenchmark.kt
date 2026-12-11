@@ -154,6 +154,7 @@ internal object PlanRProductionBenchmark {
         val overlaySpeed=app.playbackSpeed.takeIf { overlay!=null && it in listOf(1f,1.5f) }
         PlanRBenchmarkRequest.overlayComparisonSpeed=overlaySpeed
         val reason=when{
+            app.planA23ReplayProbePreparing->"Wait for the replay player comparison"
             a22==null&&(!app.settings.diagnosticLogging||!DiagnosticLogs.recording)->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
             a22==null && (overlay?.observerFeeds!=null||overlay?.rendererPair!=null||a3) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustSelectionCandidateEnabled||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.rustArchiveLaneCandidateEnabled||app.settings.descriptorOnlyClearTrial||app.settings.archiveTimelinePreflightExperiment)->
@@ -1709,13 +1710,22 @@ internal object PlanRProductionBenchmark {
             if(progressive)profile=PlanRProductionProfile.STANDARD
             status=(when{a22!=null->"Plan A2.2 unified campaign ";a3->"Plan A3 focused Rust candidate screen ";a2->"Plan A2 Rust screening ";overlay!=null->"Overlay CPU ";picker->"Ordinary picker ";progressive->"Progressive actions ";deviceWindows->"Matched device windows ";else->"Scenario matrix "})+result+
                 (if(progressive)" · evidence "+report.optString("internalEvidenceVerdict","UNVERIFIED")+"; physical unverified" else "")+
-                if(restored)"" else " · current selection retained"
+                if(a22!=null)"" else if(restored)"" else " · current selection retained"
+            if(a22!=null)withContext(NonCancellable+Dispatchers.Main.immediate){
+                val owned=contentId!=null&&app.tiles.isNotEmpty()&&app.tiles.all{it.contentId==contentId}&&
+                    app.tiles.any{it===origin&&it.audible}&&!app.castingActive&&!app.castPlaybackHandedOff
+                val stopped=owned&&runCatching{app.stopAll();app.tiles.isEmpty()}.getOrDefault(false)
+                report.put("terminalDisposition",if(stopped)"OWNED_REPLAY_STOPPED" else "REPLAY_ALREADY_STOPPED_OR_OWNERSHIP_CHANGED")
+            }
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
             withContext(NonCancellable+Dispatchers.IO){
                 val saved=runCatching{save(context,run,report,if(a22!=null)"-a22-summary" else if(a3)"-a3-summary" else if(a2)"-a2-summary" else "")}.isSuccess
                 android.util.Log.i("PitwallPlanR","PLAN_R_SCENARIO_REPORT run=$run saved=$saved")
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
                 if(a22!=null&&resumeAdmitted)runCatching{PlanA22Zip.checkpoint(context,report);PlanA22Zip.save(context,run,report)}.onFailure{android.util.Log.w("PitwallPlanR","A22 ZIP export failed: ${it.javaClass.simpleName}")}
+            }
+            if(a22!=null)withContext(NonCancellable+Dispatchers.Main.immediate){
+                android.widget.Toast.makeText(context,"GrandVisor benchmark: "+result,android.widget.Toast.LENGTH_LONG).show()
             }
         }
         var cancellation:CancellationException?=null
@@ -1768,10 +1778,16 @@ internal object PlanRProductionBenchmark {
                     .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature))
                 val receipts=if(prior==null)JSONArray()else{
                     if(!PlanA22Resume.matches(prior,report)){
-                        result="PARTIAL: Resume identity or replay scope does not match; previous checkpoint preserved"
-                        return
-                    }
-                    PlanA22Resume.validReceipts(prior,a2Pairs)
+                        report.put("resumeMismatchKeys",JSONArray(PlanA22Resume.mismatchKeys(prior,report)))
+                        // No qualified pair can be lost. Restart independent
+                        // tests rather than reject an empty checkpoint forever.
+                        if((prior.optJSONArray("sealedPairReceipts")?.length()?:0)>0){
+                            result="PARTIAL: Resume identity or replay scope does not match; previous checkpoint preserved"
+                            return
+                        }
+                        report.put("resumeDisposition","FRESH_SCREEN_NO_QUALIFIED_PRIOR_PAIRS")
+                        JSONArray()
+                    }else PlanA22Resume.validReceipts(prior,a2Pairs)
                 }
                 resumeAdmitted=true
                 report.put("sealedPairReceipts",receipts)
@@ -1787,18 +1803,33 @@ internal object PlanRProductionBenchmark {
             if(automatic){
                 if(a22!=null){
                     withContext(Dispatchers.IO){PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS"))}
-                    val failure=PlanA22ContinuityRunner.run(a22,app,channels,anchor,originalVisual,report,actions,
-                        ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect) { index ->
+                    visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
+                    report.put("mapGeometry",app.planA22MapGeometry(::guard))
+                    report.put("plannedContinuityArms",a22.timelineOrder().size)
+                    report.put("plannedBaselineWindows",if(a22==PlanA22CampaignMode.QUICK)0 else 6)
+
+                }
+                if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
+                var continuityStarted=false
+                var baselineStarted=false
+                var phaseFailure:String?=null
+                suspend fun continuitySlice(indices:List<Int>):Boolean {
+                    val mode=a22?:return true
+                    phaseFailure=PlanA22ContinuityRunner.run(mode,app,channels,anchor,originalVisual,report,actions,
+                        ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,indices) { index ->
                         withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report);save(context,run,report,"-a22-checkpoint-$index")}
                     }
-                    if(failure!=null){result="PARTIAL: "+failure;return}
-                    val baselineFailure=PlanA22BaselineRunner.run(a22,app,channels,anchor,
+                    return phaseFailure==null
+                }
+                suspend fun baselineSlice():Boolean {
+                    val mode=a22?:return true
+                    baselineStarted=true
+                    phaseFailure=PlanA22BaselineRunner.run(mode,app,channels,anchor,
                         Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
                         observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
                             PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true)})
-                    if(baselineFailure!=null){result="PARTIAL: "+baselineFailure;return}
+                    return phaseFailure==null
                 }
-                if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
                 val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
                     ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
                     observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
@@ -1817,11 +1848,32 @@ internal object PlanRProductionBenchmark {
                             if(pair!=null)PlanA22Resume.seal(report.getJSONArray("sealedPairReceipts"),rows,pair,run,stable,verified)
                             PlanA22Zip.checkpoint(context,report)
                         }
-                    }},budgetMs=budgetMs)
+                    }},budgetMs=budgetMs,reserveMs=if(a22!=null)30_000L else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
+                    beforePair={index->
+                        when {
+                            a22==PlanA22CampaignMode.COMPLETE&&index==5->{continuityStarted=true;continuitySlice(listOf(0,1))}
+                            a22==PlanA22CampaignMode.COMPLETE&&index==10->baselineSlice()
+                            else->true
+                        }
+                    })
                 if(!finished){
-                    result="PARTIAL: "+PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
+                    result="PARTIAL: "+(phaseFailure?:PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs))
                     return
                 } else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
+                if(a22!=null){
+                    // Measurement pairs precede repeated continuity actions:
+                    // earlier campaigns starved all 30 arms on one failure.
+                    val pairResult=result
+                    result="PARTIAL: continuity or HUD screening not finished"
+                    if(!baselineStarted&&!baselineSlice()){result="PARTIAL: "+phaseFailure;return}
+                    if(!continuitySlice(a22.timelineOrder().indices.drop(if(continuityStarted)2 else 0))){
+                        result="PARTIAL: "+phaseFailure;return
+                    }
+                    val continuity=report.optJSONArray("continuity")?:JSONArray()
+                    val continuityComplete=continuity.length()==a22.timelineOrder().size&&
+                        (0 until continuity.length()).all{continuity.optJSONObject(it)?.optString("result")=="OBSERVED_INTERNAL_ONLY"}
+                    result=if(continuityComplete)pairResult else "PARTIAL: continuity unavailable; "+pairResult
+                }
             }
             else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,
@@ -1856,8 +1908,11 @@ internal object PlanRProductionBenchmark {
                 rows,reported,actions,::guard,::select,::coldSelect,{target->coldSingle(target)},::seek,::networkFault,::qualityTransition)
             else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,::resume,::qualityTransition,{visual})
-            if(a22!=null&&expected!=originalChannels.toSet()){
-                selectOutcome(originalChannels,"A22_RESTORE_ORIGINAL_SELECTION")?.let{result="PARTIAL: "+it;return}
+            if(a22!=null){
+                // The requested terminal behavior is to return to the catalogue.
+                // Report restoration truthfully rather than seek/rebuild an
+                // original scene that is about to be retired.
+                return
             }
             visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
             seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")

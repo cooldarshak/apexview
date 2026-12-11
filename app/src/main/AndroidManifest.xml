@@ -67,6 +67,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".PlanA23ReplayProbeActivity" android:exported="false" android:process=":a23_player_probe" android:screenOrientation="landscape" />
+
         <!-- Local receiver. Protected media uses the TV installation's own F1 authorization. -->
         <activity
             android:name=".cast.local.PitwallReceiverActivity"

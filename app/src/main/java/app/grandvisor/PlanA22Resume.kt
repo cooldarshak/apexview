@@ -7,12 +7,17 @@ import org.json.JSONObject
  * activation, or incomplete window. Different runs remain separate evidence. */
 internal object PlanA22Resume {
     private val qualified=setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")
+    fun mismatchKeys(saved:JSONObject,current:JSONObject):List<String> {
+        val a=saved.optJSONObject("resumeScope")?:return listOf("savedScope")
+        val b=current.optJSONObject("resumeScope")?:return listOf("currentScope")
+        return (a.keys().asSequence().toSet()+b.keys().asSequence().toSet()).filter{key->
+            a.isNull(key)||b.isNull(key)||a.opt(key).toString()!=b.opt(key).toString()
+        }.sorted()
+    }
     fun matches(saved:JSONObject,current:JSONObject):Boolean {
-        val a=saved.optJSONObject("resumeScope")?:return false
+        if(saved.optJSONObject("resumeScope")==null)return false
         val b=current.optJSONObject("resumeScope")?:return false
-        return a.length()==b.length()&&a.keys().asSequence().all{key->
-            !a.isNull(key)&&!b.isNull(key)&&a.get(key).toString()==b.get(key).toString()
-        }&&b.optString("apkSha256").matches(Regex("[a-f0-9]{64}"))&&
+        return mismatchKeys(saved,current).isEmpty()&&b.optString("apkSha256").matches(Regex("[a-f0-9]{64}"))&&
             b.optString("sourceSha").matches(Regex("[a-f0-9]{40}"))&&b.optString("networkKey").isNotEmpty()
     }
     fun validReceipts(saved:JSONObject,pairs:List<PlanA2AutomaticSchedule.Pairing>):JSONArray {

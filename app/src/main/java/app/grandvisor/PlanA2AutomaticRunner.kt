@@ -92,11 +92,13 @@ internal object PlanA2AutomaticRunner {
         select:suspend(List<Channel>,String)->String?,visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
         seek:suspend(Long,String)->Unit,coldSingle:suspend(Long,String)->Unit,
         observe:suspend(PlanRScenarioSchedule.Cell,JSONObject,Boolean)->String,
-        publish:suspend(Int,JSONObject)->Unit,budgetMs:Long=PlanA2AutomaticSchedule.TOTAL_MS):Boolean {
+        publish:suspend(Int,JSONObject)->Unit,budgetMs:Long=PlanA2AutomaticSchedule.TOTAL_MS,
+        reserveMs:Long=PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,beforePair:suspend(Int)->Boolean={true}):Boolean {
         var budgetExhausted=false
-        pairLoop@ for(pair in pairs){
+        pairLoop@ for((index,pair) in pairs.withIndex()){
+            if(!beforePair(index))return false
             val enoughTime=SystemClock.elapsedRealtime()-run+PlanA2AutomaticSchedule.MIN_PAIR_TIME_MS<
-                budgetMs-PlanA2AutomaticSchedule.RESTORE_RESERVE_MS
+                budgetMs-reserveMs
             if(!enoughTime)budgetExhausted=true
             for(candidate in pair.arms()){
                 val id=pair.armId(candidate)
@@ -345,7 +347,7 @@ internal object PlanA2AutomaticRunner {
     }
 
     internal fun selectionCandidateBaseline(factor:PlanA2AutomaticSchedule.Factor,count:Int):Int =
-        if(factor in setOf(PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY)&&count>1)2 else 1
+        if(factor.overlayOnly)count else if(factor in setOf(PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY)&&count>1)2 else 1
 
     /** Conservative pair report: an observed event is not owner-level
      * activation, and unmatched routes/renditions never receive a score. */

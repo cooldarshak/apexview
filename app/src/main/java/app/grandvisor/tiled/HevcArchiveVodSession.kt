@@ -426,7 +426,7 @@ internal class HevcArchiveVodSession(
             }
         }
     }
-    /** Predict at most two groups forward using measured production cost.
+    /** Predict at most four groups forward using measured production cost.
      * A future group is never allowed to authorize freezing the current clock. */
     internal fun predictedHandoffPositionMs(clock: ArchiveStartupClock): Long {
         if (!clock.advancing || !clock.speed.isFinite() || clock.speed <= 0f) return clock.positionMs
@@ -435,13 +435,13 @@ internal class HevcArchiveVodSession(
         return synchronized(cacheLock) {
             if (closed || cache.contains(current)) return@synchronized clock.positionMs
             val next = groups.getOrNull(current + 1) ?: return@synchronized clock.positionMs
-            val estimatedAdvanceUs = (startupProbeProducerMs.coerceIn(0L, 12_000L) * clock.speed * 1000.0).toLong()
-            val forecast = segmentAt(positionUs + estimatedAdvanceUs).coerceIn(current, minOf(groups.lastIndex, current + 2))
+            val estimatedAdvanceUs = (startupProbeProducerMs.coerceIn(0L, 24_000L) * clock.speed * 1000.0).toLong()
+            val forecast = segmentAt(positionUs + estimatedAdvanceUs).coerceIn(current, minOf(groups.lastIndex, current + 4))
             // Prefer an already-ready imminent group over another download.
             val candidate = if (cache.contains(current + 1)) current + 1 else forecast
             if (app.grandvisor.DiagnosticLogs.recording) shadowForecast.estimateMs()?.let { estimate ->
                 val shadow = segmentAt(positionUs + (estimate * clock.speed * 1000.0).toLong())
-                    .coerceIn(current, minOf(groups.lastIndex, current + 2))
+                    .coerceIn(current, minOf(groups.lastIndex, current + 4))
                 android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_HANDOFF_FORECAST_SHADOW current=$current actualCandidate=$candidate shadowCandidate=$shadow observedMaxMs=$estimate scope=DIAGNOSTIC_ONLY")
             }
             if (candidate > current) (groups[candidate].startUs + 999L) / 1000L else clock.positionMs
@@ -968,7 +968,7 @@ internal class HevcArchiveVodSession(
                     // Feed measured catch-up cost into the next moving-target forecast.
                     // A cache hit must never train the network/producer estimate.
                     startupProbeProducerMs = ((System.nanoTime() - started) / 1_000_000L)
-                        .coerceIn(1L, 12_000L)
+                        .coerceIn(1L, 24_000L)
                     if (app.grandvisor.DiagnosticLogs.recording) shadowForecast.observe(startupProbeProducerMs)
                 }
                 if (retainForDecoder && owners.get() == 1 && !baseReleased.get()) {

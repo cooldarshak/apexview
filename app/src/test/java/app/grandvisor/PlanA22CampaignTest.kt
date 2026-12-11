@@ -5,6 +5,7 @@ import org.junit.Test
 
 class PlanA22CampaignTest {
     @Test fun completeHasAllRequestedUniquePairs() {
+        assertEquals(20*60_000L,PlanA22CampaignMode.COMPLETE.budgetMs)
         val pairs=PlanA22CampaignMode.COMPLETE.pairs(123)
         assertEquals(15,pairs.size)
         assertEquals(15,pairs.map{it.id}.distinct().size)

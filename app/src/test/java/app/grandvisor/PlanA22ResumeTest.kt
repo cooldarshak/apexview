@@ -17,4 +17,9 @@ class PlanA22ResumeTest {
         val invalid=scope().apply{getJSONObject("resumeScope").put("apkSha256",JSONObject.NULL)}
         assertFalse(PlanA22Resume.matches(invalid,invalid))
     }
+    @Test fun mismatchReportsOnlyFieldNames() {
+        val changed=scope().apply{getJSONObject("resumeScope").put("networkKey","different").put("extra","private")}
+        assertEquals(listOf("extra","networkKey"),PlanA22Resume.mismatchKeys(scope(),changed))
+        assertTrue(PlanA22Resume.mismatchKeys(scope(),scope()).isEmpty())
+    }
 }

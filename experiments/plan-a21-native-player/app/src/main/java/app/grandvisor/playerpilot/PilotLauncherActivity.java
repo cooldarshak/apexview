@@ -79,6 +79,13 @@ public final class PilotLauncherActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==23){
+            String outcome=result==RESULT_OK&&data!=null?data.getStringExtra("benchmarkResult"):null;
+            String message="COMPLETE_SCREEN_ONLY".equals(outcome)?"Player pilot benchmark complete":
+                outcome!=null?"Player pilot finished; some comparisons unqualified":"Player pilot benchmark failed or was interrupted";
+            android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_LONG).show();
+            refresh(message+" · ");return;
+        }
         if(request!=EXPORT||result!=RESULT_OK||data==null||data.getData()==null)return;
         exporting=true;refreshGeneration++;
         run.setEnabled(false);resume.setEnabled(false);export.setEnabled(false);

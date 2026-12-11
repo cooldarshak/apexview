@@ -283,6 +283,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         if (!ownsController()) return
+        PlanA23ReplayProbeReturn.notifyIfPending(this)
         app.onResumed()
         if (!ownsController()) return
         if (!displayInteractive()) app.pauseForBackground()

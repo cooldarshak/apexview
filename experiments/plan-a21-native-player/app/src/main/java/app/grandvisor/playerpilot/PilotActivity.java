@@ -278,17 +278,10 @@ public final class PilotActivity extends Activity {
                 Log.i(TAG,json);
                 main.post(() -> {
                     if(destroyed)return;
-                    status.setText("Pilot finished: "+report.optString("result"));
-                    shareReport.setOnClickListener(view -> {
-                        android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_SEND);
-                        intent.setType("text/plain");
-                        intent.putExtra(android.content.Intent.EXTRA_SUBJECT,"GrandVisor A2.1 player pilot");
-                        intent.putExtra(android.content.Intent.EXTRA_TEXT,json);
-                        startActivity(android.content.Intent.createChooser(intent,"Export benchmark report"));
-                    });
-                    shareReport.setEnabled(true);
+                    setResult(RESULT_OK,new android.content.Intent().putExtra("benchmarkResult",report.optString("result")));
+                    finish();
                 });
-            } catch (Exception failure) { Log.e(TAG,"Report failure",failure); }
+            } catch (Exception failure) { Log.e(TAG,"Report failure",failure); journal.abort("REPORT_FAILURE"); android.os.Process.killProcess(android.os.Process.myPid()); }
         }
     }
     private void media3(File fixture,Surface output,String codec,String expectedMime,JSONObject row) throws Exception {

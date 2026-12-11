@@ -312,4 +312,8 @@ class PlanA2AutomaticScheduleTest {
         assertTrue("adaptive rendition changes must invalidate the pair",
             compare(stableControl,adaptedCandidate).isNull("cpuPercentagePointDelta"))
     }
+    @Test fun rendererOnlyDoesNotRebuildSelectionBetweenArms() {
+        for(factor in PlanA2AutomaticSchedule.Factor.entries.filter{it.overlayOnly})
+            assertEquals(4,PlanA2AutomaticRunner.selectionCandidateBaseline(factor,4))
+    }
 }

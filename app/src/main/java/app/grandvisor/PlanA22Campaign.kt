@@ -3,7 +3,7 @@ package app.grandvisor
 /** One-click campaign inventory; never counts an unsupported test as a pass. */
 internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val continuityRepetitions:Int) {
     QUICK("Quick",10*60_000L,1),
-    COMPLETE("Complete",60*60_000L,3),
+    COMPLETE("Complete",20*60_000L,3),
     EXTENDED("Extended",120*60_000L,3);
 
     fun pairs(seed:Long):List<PlanA2AutomaticSchedule.Pairing> {
@@ -36,13 +36,15 @@ internal object PlanA22ContinuityRunner {
         guard:()->Unit,configure:suspend(PlanA2AutomaticSchedule.Factor?,Boolean)->Unit,
         select:suspend(List<Channel>,String)->String?,
         visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
-        seek:suspend(Long,String)->Unit,rapid:suspend(List<Channel>,List<Channel>,Long,String)->String?,checkpoint:suspend(Int)->Unit):String? {
+        seek:suspend(Long,String)->Unit,rapid:suspend(List<Channel>,List<Channel>,Long,String)->String?,
+        indices:List<Int> = mode.timelineOrder().indices.toList(),checkpoint:suspend(Int)->Unit):String? {
         configure(null,false)
         visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-        report.put("mapGeometry",app.planA22MapGeometry(guard))
+        if(!report.has("mapGeometry"))report.put("mapGeometry",app.planA22MapGeometry(guard))
         val continuity=report.getJSONArray("continuity")
         val incompatibleCounts=mutableSetOf<Int>()
-        for((index,candidate) in mode.timelineOrder().withIndex()){
+        for(index in indices){
+            val candidate=mode.timelineOrder()[index]
             configure(null,false)
             select(channels.take(1),"A22_RESET_$index")?.let{return it}
             seek(anchor,"A22_ANCHOR_$index")
@@ -84,7 +86,9 @@ internal object PlanA22ContinuityRunner {
                 if(failed==null)failed=select(channels.take(1),"A22_RAPID_RESTORE_ONE_$index")
                 arm.put("rapidSupersession",report.optJSONObject("lastRapidDispatch")?:org.json.JSONObject.NULL)
             }
-            arm.put("result",failed?:if(unsupported.length()>0)"PARTIAL_UNSUPPORTED_COUNT" else "OBSERVED_INTERNAL_ONLY")
+            arm.put("result",failed?:if(unsupported.length()>0)"PARTIAL_UNSUPPORTED_COUNT"
+                else if(!arm.optJSONObject("rapidSupersession").let{it?.optBoolean("seekDispatchObserved")==true})"PARTIAL_RAPID_SEEK_UNVERIFIED"
+                else "OBSERVED_INTERNAL_ONLY")
                 .put("unsupportedCounts",unsupported).put("actionEnd",actions.length())
 
             checkpoint(index)

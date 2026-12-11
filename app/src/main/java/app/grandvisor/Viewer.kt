@@ -2979,7 +2979,11 @@ private fun LayoutSheet(app: AppState) {
                         PlanRProductionBenchmark.resumeA22(app,prior)
                     }
                 }
-                PlayerSecondaryButton("Run complete Plan A2.2 automatic benchmark"){PlanRProductionBenchmark.startA22(app)}
+                PlayerSecondaryButton("Run complete Plan A2.2 automatic benchmark (20 min)"){PlanRProductionBenchmark.startA22(app)}
+                if(BuildConfig.DEBUG){
+                Text("Experimental actual clear replay player A/B: select two or more clear feeds first. Playback stops for the isolated video-only comparison.",style=Type.footnote)
+                PlayerSecondaryButton("Compare Media3 and Rust NDK replay sample"){app.startPlanA23ReplayProbe()}
+                }
                 PlayerSecondaryButton("Run quick Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.QUICK)}
                 PlayerSecondaryButton("Run extended Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.EXTENDED)}
             }

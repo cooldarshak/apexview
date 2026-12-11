@@ -57,6 +57,9 @@ static NEXT_ARENA_ID: AtomicUsize = AtomicUsize::new(1);
 mod jni_bridge;
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
+mod player_probe;
+#[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 mod hud_jni;
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
