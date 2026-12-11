@@ -22,4 +22,13 @@ class PlanA22ResumeTest {
         assertEquals(listOf("extra","networkKey"),PlanA22Resume.mismatchKeys(scope(),changed))
         assertTrue(PlanA22Resume.mismatchKeys(scope(),scope()).isEmpty())
     }
+    @Test fun persistedIntegralPlaybackSpeedMatchesLiveFloat() {
+        val live=scope().apply{getJSONObject("resumeScope").put("speed",1f)}
+        val persisted=JSONObject(live.toString()).apply{getJSONObject("resumeScope").put("speed",1)}
+        assertTrue(PlanA22Resume.matches(persisted,live))
+        persisted.getJSONObject("resumeScope").put("speed",1.5)
+        assertEquals(listOf("speed"),PlanA22Resume.mismatchKeys(persisted,live))
+        persisted.getJSONObject("resumeScope").put("speed","1")
+        assertFalse(PlanA22Resume.matches(persisted,live))
+    }
 }

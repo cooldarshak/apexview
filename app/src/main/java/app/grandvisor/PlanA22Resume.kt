@@ -7,11 +7,21 @@ import org.json.JSONObject
  * activation, or incomplete window. Different runs remain separate evidence. */
 internal object PlanA22Resume {
     private val qualified=setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")
+    // Android JSON serializes integral Float/Double values as integers.
+    // A live 1.0f speed and its persisted 1 must be the same scope,
+    // while strings, nulls and genuinely different numbers stay distinct.
+    private fun sameValue(a:Any?,b:Any?):Boolean=when{
+        a is Number&&b is Number->runCatching{a.toString().toBigDecimal().compareTo(b.toString().toBigDecimal())==0}.getOrDefault(false)
+        a is JSONArray&&b is JSONArray->a.length()==b.length()&&(0 until a.length()).all{sameValue(a.opt(it),b.opt(it))}
+        a is JSONObject&&b is JSONObject->a.keys().asSequence().toSet()==b.keys().asSequence().toSet()&&
+            a.keys().asSequence().all{sameValue(a.opt(it),b.opt(it))}
+        else->a==b
+    }
     fun mismatchKeys(saved:JSONObject,current:JSONObject):List<String> {
         val a=saved.optJSONObject("resumeScope")?:return listOf("savedScope")
         val b=current.optJSONObject("resumeScope")?:return listOf("currentScope")
         return (a.keys().asSequence().toSet()+b.keys().asSequence().toSet()).filter{key->
-            a.isNull(key)||b.isNull(key)||a.opt(key).toString()!=b.opt(key).toString()
+            a.isNull(key)||b.isNull(key)||!sameValue(a.opt(key),b.opt(key))
         }.sorted()
     }
     fun matches(saved:JSONObject,current:JSONObject):Boolean {
