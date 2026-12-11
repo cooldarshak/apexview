@@ -173,7 +173,7 @@
     "promotion": "NONE"
   },
   "pilot1181Repair": {
-    "status": "LOCAL_VERIFICATION_PASS",
+    "status": "CI_PASS",
     "implementation": "cd8da81127a09ba1c2148e18a883e352a9a4ce9b",
     "pilotVersion": "0.3",
     "evidence": "docs/evidence/plan-a2-2-2026-12-11/pilot-1181-repair.md",
@@ -186,10 +186,23 @@
       "signature": "V2_VERIFIED"
     },
     "physical": "PENDING",
-    "ci": "DISPATCHED_PENDING",
+    "ci": "GREEN_FIRST_ATTEMPT",
     "build": 1182,
     "runId": 48776370360,
     "sourceSha": "808e8641b64ec3296ccd5bdd0376eee4b608c922",
-    "url": "https://github.com/cooldarshak/apexview/actions/runs/48776370360"
+    "url": "https://github.com/cooldarshak/apexview/actions/runs/48776370360",
+    "conclusion": "success",
+    "pilotArtifact": 16519087176
+  },
+  "continuity1182Followup": {
+    "status": "IN_PROGRESS_FINAL_REGRESSION",
+    "evidence": "docs/evidence/plan-a2-2-2026-12-11/build1182-continuity-followup.md",
+    "sourceReported": "2d8581675748b94ab3ce8023ee489f10b8c5dd74",
+    "actions": 46,
+    "ready": 41,
+    "recoverableEightFeedFailures": 5,
+    "comparisonArmsAttempted": 0,
+    "physical": "PENDING",
+    "ci": "NOT_DISPATCHED"
   }
 }
