@@ -20,3 +20,7 @@ dependencies {
     implementation("androidx.annotation:annotation-experimental:1.4.1")
 }
 dependencies { implementation("androidx.exifinterface:exifinterface:1.3.7") }
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}
