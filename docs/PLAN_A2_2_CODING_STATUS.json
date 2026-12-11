@@ -128,7 +128,7 @@
   },
   "physical": "PENDING",
   "promotion": "NONE",
-  "ci": "DISPATCHED_PENDING",
+  "ci": "GREEN_FIRST_ATTEMPT",
   "implementationHead": "520d2d45e94dad6f09acf1ea659baf7af7da4ba2",
   "verification": {
     "focusedJvm": "PASS (continuity, native windows, diagnostics, no-copy lease, tower, exact resume and Media3 source reuse)",
@@ -158,6 +158,18 @@
     "build": 1181,
     "sourceSha": "2d8581675748b94ab3ce8023ee489f10b8c5dd74",
     "url": "https://github.com/cooldarshak/apexview/actions/runs/48770291874",
-    "triggerAfterAllAvailableTests": "PASS"
+    "triggerAfterAllAvailableTests": "PASS",
+    "conclusion": "success",
+    "allFiveApplicableJobs": "PASS",
+    "mainArtifact": {
+      "id": 16517542957,
+      "name": "pitwall-plan-u-v-phone-candidate-NOT-RELEASE"
+    },
+    "pilotArtifact": {
+      "id": 16516396734,
+      "name": "grandvisor-a21-player-pilot-NOT-PRODUCTION"
+    },
+    "physical": "PENDING",
+    "promotion": "NONE"
   }
 }
