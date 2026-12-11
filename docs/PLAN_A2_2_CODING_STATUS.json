@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "approved": true,
+  "branch": "native-rust",
+  "baseline": "b671dbc7555fcf7b3a9a971f210d1188e0f91980",
+  "plan": "GRANDVISOR_PLAN_A2_2_POST_1180_2026-12-11.md",
+  "items": {
+    "A2.2-01": {
+      "coding": "PLANNED"
+    },
+    "A2.2-02": {
+      "coding": "PLANNED"
+    },
+    "A2.2-03": {
+      "coding": "PLANNED"
+    },
+    "A2.2-04": {
+      "coding": "PLANNED"
+    },
+    "A2.2-05": {
+      "coding": "PLANNED"
+    },
+    "A2.2-06": {
+      "coding": "PLANNED"
+    },
+    "A2.2-07": {
+      "coding": "PLANNED"
+    },
+    "A2.2-08": {
+      "coding": "PLANNED"
+    },
+    "A2.2-09": {
+      "coding": "PLANNED"
+    },
+    "A2.2-10": {
+      "coding": "PLANNED"
+    },
+    "A2.2-11": {
+      "coding": "PLANNED"
+    },
+    "A2.2-12": {
+      "coding": "PLANNED"
+    },
+    "A2.2-13": {
+      "coding": "PLANNED"
+    },
+    "A2.2-14": {
+      "coding": "PLANNED"
+    },
+    "A2.2-15": {
+      "coding": "PLANNED"
+    },
+    "A2.2-16": {
+      "coding": "PLANNED"
+    },
+    "A2.2-17": {
+      "coding": "PLANNED"
+    },
+    "A2.2-18": {
+      "coding": "PLANNED"
+    },
+    "A2.2-19": {
+      "coding": "PLANNED"
+    },
+    "A2.2-20": {
+      "coding": "PLANNED"
+    },
+    "A2.2-21": {
+      "coding": "PLANNED"
+    },
+    "A2.2-22": {
+      "coding": "PLANNED"
+    },
+    "A2.2-23": {
+      "coding": "PLANNED"
+    },
+    "A2.2-24": {
+      "coding": "PLANNED"
+    },
+    "A2.2-25": {
+      "coding": "PLANNED"
+    },
+    "A2.2-26": {
+      "coding": "PLANNED"
+    },
+    "A2.2-27": {
+      "coding": "PLANNED"
+    },
+    "A2.2-28": {
+      "coding": "CONDITIONAL"
+    },
+    "A2.2-29": {
+      "coding": "PLANNED"
+    },
+    "A2.2-30": {
+      "coding": "PHYSICAL_GATE"
+    }
+  },
+  "physical": "PENDING",
+  "promotion": "NONE",
+  "ci": "NOT_DISPATCHED"
+}
