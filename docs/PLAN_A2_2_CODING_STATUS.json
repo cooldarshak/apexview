@@ -128,7 +128,7 @@
   },
   "physical": "PENDING",
   "promotion": "NONE",
-  "ci": "READY_TO_DISPATCH_ONE_CANDIDATE",
+  "ci": "DISPATCHED_PENDING",
   "implementationHead": "520d2d45e94dad6f09acf1ea659baf7af7da4ba2",
   "verification": {
     "focusedJvm": "PASS (continuity, native windows, diagnostics, no-copy lease, tower, exact resume and Media3 source reuse)",
@@ -152,5 +152,12 @@
       "A2.2-30"
     ]
   },
-  "verificationReceipt": "docs/evidence/plan-a2-2-2026-12-11/final-local-verification.json"
+  "verificationReceipt": "docs/evidence/plan-a2-2-2026-12-11/final-local-verification.json",
+  "ciDispatch": {
+    "runId": 48770291874,
+    "build": 1181,
+    "sourceSha": "2d8581675748b94ab3ce8023ee489f10b8c5dd74",
+    "url": "https://github.com/cooldarshak/apexview/actions/runs/48770291874",
+    "triggerAfterAllAvailableTests": "PASS"
+  }
 }
