@@ -1,0 +1,250 @@
+//! Isolated synthetic video-only diagnostic; not linked into GrandVisor.
+#[cfg(target_os = "android")]
+mod android {
+    use jni::{
+        objects::{JClass, JObject, JString},
+        sys::{jint, jlong, jlongArray},
+        JNIEnv,
+    };
+    use std::{
+        ffi::{c_char, c_int, c_long, c_void, CStr, CString},
+        ptr,
+        time::{Duration, Instant},
+    };
+    type Handle = *mut c_void;
+    #[repr(C)]
+    #[derive(Default)]
+    struct Info {
+        offset: i32,
+        size: i32,
+        pts: i64,
+        flags: u32,
+    }
+    #[link(name = "mediandk")]
+    extern "C" {
+        fn AMediaExtractor_new() -> Handle;
+        fn AMediaExtractor_delete(h: Handle) -> i32;
+        fn AMediaExtractor_setDataSourceFd(h: Handle, fd: c_int, offset: i64, size: i64) -> i32;
+        fn AMediaExtractor_getTrackCount(h: Handle) -> usize;
+        fn AMediaExtractor_getTrackFormat(h: Handle, i: usize) -> Handle;
+        fn AMediaExtractor_selectTrack(h: Handle, i: usize) -> i32;
+        fn AMediaExtractor_readSampleData(h: Handle, buf: *mut u8, size: usize) -> isize;
+        fn AMediaExtractor_getSampleFlags(h: Handle) -> u32;
+        fn AMediaExtractor_getSampleTime(h: Handle) -> i64;
+        fn AMediaExtractor_advance(h: Handle) -> bool;
+        fn AMediaFormat_delete(h: Handle) -> i32;
+        fn AMediaFormat_getString(h: Handle, key: *const c_char, out: *mut *const c_char) -> bool;
+        fn AMediaCodec_createCodecByName(name: *const c_char) -> Handle;
+        fn AMediaCodec_configure(
+            h: Handle,
+            format: Handle,
+            window: Handle,
+            crypto: Handle,
+            flags: u32,
+        ) -> i32;
+        fn AMediaCodec_start(h: Handle) -> i32;
+        fn AMediaCodec_stop(h: Handle) -> i32;
+        fn AMediaCodec_delete(h: Handle) -> i32;
+        fn AMediaCodec_dequeueInputBuffer(h: Handle, timeout: i64) -> isize;
+        fn AMediaCodec_getInputBuffer(h: Handle, i: usize, size: *mut usize) -> *mut u8;
+        fn AMediaCodec_queueInputBuffer(
+            h: Handle,
+            i: usize,
+            offset: c_long,
+            size: usize,
+            pts: u64,
+            flags: u32,
+        ) -> i32;
+        fn AMediaCodec_dequeueOutputBuffer(h: Handle, info: *mut Info, timeout: i64) -> isize;
+        fn AMediaCodec_releaseOutputBuffer(h: Handle, i: usize, render: bool) -> i32;
+    }
+    #[link(name = "android")]
+    extern "C" {
+        fn ANativeWindow_fromSurface(
+            env: *mut jni::sys::JNIEnv,
+            surface: jni::sys::jobject,
+        ) -> Handle;
+        fn ANativeWindow_release(h: Handle);
+    }
+    struct Extractor(Handle);
+    impl Drop for Extractor {
+        fn drop(&mut self) {
+            unsafe {
+                AMediaExtractor_delete(self.0);
+            }
+        }
+    }
+    struct Format(Handle);
+    impl Drop for Format {
+        fn drop(&mut self) {
+            unsafe {
+                AMediaFormat_delete(self.0);
+            }
+        }
+    }
+    struct Window(Handle);
+    impl Drop for Window {
+        fn drop(&mut self) {
+            unsafe {
+                ANativeWindow_release(self.0);
+            }
+        }
+    }
+    struct Codec(Handle, bool);
+    impl Drop for Codec {
+        fn drop(&mut self) {
+            unsafe {
+                if self.1 {
+                    AMediaCodec_stop(self.0);
+                }
+                AMediaCodec_delete(self.0);
+            }
+        }
+    }
+
+    // Only the bundled fixture is supplied by the isolated app. Refuse other
+    // track layouts, encrypted samples, out-of-range PTS and oversized input.
+    unsafe fn run(fd: i32, length: i64, window: &Window, name: &CStr) -> Result<[i64; 4], i64> {
+        let started = Instant::now();
+        if fd < 0 || !(1..=2_000_000).contains(&length) {
+            return Err(-1);
+        }
+        let raw = AMediaExtractor_new();
+        if raw.is_null() {
+            return Err(-2);
+        }
+        let ex = Extractor(raw);
+        if AMediaExtractor_setDataSourceFd(ex.0, fd, 0, length) != 0
+            || AMediaExtractor_getTrackCount(ex.0) != 1
+        {
+            return Err(-3);
+        }
+        let raw = AMediaExtractor_getTrackFormat(ex.0, 0);
+        if raw.is_null() {
+            return Err(-4);
+        }
+        let format = Format(raw);
+        let mut mime = ptr::null();
+        if !AMediaFormat_getString(format.0, c"mime".as_ptr(), &mut mime)
+            || mime.is_null()
+            || CStr::from_ptr(mime) != c"video/avc"
+        {
+            return Err(-5);
+        }
+        if AMediaExtractor_selectTrack(ex.0, 0) != 0 {
+            return Err(-6);
+        }
+        let raw = AMediaCodec_createCodecByName(name.as_ptr());
+        if raw.is_null() {
+            return Err(-7);
+        }
+        let mut codec = Codec(raw, false);
+        if AMediaCodec_configure(codec.0, format.0, window.0, ptr::null_mut(), 0) != 0
+            || AMediaCodec_start(codec.0) != 0
+        {
+            return Err(-8);
+        }
+        codec.1 = true;
+        let mut input_done = false;
+        let mut frames = 0i64;
+        let mut first = -1i64;
+        let mut clock: Option<(Instant, i64)> = None;
+        while started.elapsed() < Duration::from_secs(15) {
+            if !input_done {
+                let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
+                if index >= 0 {
+                    let mut cap = 0;
+                    let buf = AMediaCodec_getInputBuffer(codec.0, index as usize, &mut cap);
+                    if buf.is_null() || cap == 0 {
+                        return Err(-9);
+                    }
+                    let pts = AMediaExtractor_getSampleTime(ex.0);
+                    let (size, time, flags) = if pts < 0 {
+                        input_done = true;
+                        (0, 0, 4)
+                    } else {
+                        if pts > 10_000_000 || AMediaExtractor_getSampleFlags(ex.0) & 2 != 0 {
+                            return Err(-10);
+                        }
+                        let read = AMediaExtractor_readSampleData(ex.0, buf, cap);
+                        if read < 0 || read as usize > cap {
+                            return Err(-11);
+                        }
+                        AMediaExtractor_advance(ex.0);
+                        (read as usize, pts as u64, 0)
+                    };
+                    if AMediaCodec_queueInputBuffer(codec.0, index as usize, 0, size, time, flags)
+                        != 0
+                    {
+                        return Err(-12);
+                    }
+                } else if index != -1 {
+                    return Err(-13);
+                }
+            }
+            let mut info = Info::default();
+            let output = AMediaCodec_dequeueOutputBuffer(codec.0, &mut info, 2_000);
+            if output >= 0 {
+                let render = info.size > 0 && info.flags & 2 == 0;
+                if render {
+                    let (base, pts0) = *clock.get_or_insert_with(|| (Instant::now(), info.pts));
+                    let delta = info.pts.saturating_sub(pts0);
+                    if !(0..=10_000_000).contains(&delta) {
+                        return Err(-14);
+                    }
+                    let due = Duration::from_micros(delta as u64);
+                    if let Some(wait) = due.checked_sub(base.elapsed()) {
+                        std::thread::sleep(wait);
+                    }
+                    if first < 0 {
+                        first = started.elapsed().as_millis() as i64;
+                    }
+                    frames += 1;
+                }
+                if AMediaCodec_releaseOutputBuffer(codec.0, output as usize, render) != 0 {
+                    return Err(-15);
+                }
+                if info.flags & 4 != 0 {
+                    // Require confirmed synchronous codec stop before next arm.
+                    let stopped = AMediaCodec_stop(codec.0);
+                    codec.1 = false;
+                    if stopped != 0 {
+                        return Err(-16);
+                    }
+                    drop(codec);
+                    return Ok([0, first, frames, started.elapsed().as_millis() as i64]);
+                }
+            } else if ![-1, -2, -3].contains(&output) {
+                return Err(-17);
+            }
+        }
+        Err(-18)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_playerpilot_PilotActivity_nativePlay(
+        mut env: JNIEnv,
+        _class: JClass,
+        fd: jint,
+        length: jlong,
+        surface: JObject,
+        codec: JString,
+    ) -> jlongArray {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
+            let name = CString::new(name).map_err(|_| -19i64)?;
+            let raw = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
+            if raw.is_null() {
+                return Err(-20);
+            }
+            let window = Window(raw);
+            unsafe { run(fd, length, &window, &name) }
+        }))
+        .unwrap_or(Err(-21));
+        let values = result.unwrap_or_else(|code| [code, -1, 0, -1]);
+        match env.new_long_array(4) {
+            Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
+            _ => ptr::null_mut(),
+        }
+    }
+}

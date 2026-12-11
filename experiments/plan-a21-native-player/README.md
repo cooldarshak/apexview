@@ -1,0 +1,5 @@
+# A2.1 isolated player A/B pilot
+
+Not linked into GrandVisor. No network permission or streaming inputs. Uses the existing 4-second synthetic AVC video-only fixture from app instrumentation. Sequential Media3 A / Rust NDK B / B / A / A / B, same requested advertised hardware AVC codec and TextureView, one decoder at a time. Both arms report texture updates, elapsed and process CPU; native release requests vs Media3 callbacks remain distinct. This is a screening fixture, *not* full product, actual display, HEVC, audio, streaming or DRM parity.
+
+Build native ABI libraries in native/out with cargo-ndk, then assembleDebug in this standalone Gradle project (same AGP/Media3 version as GrandVisor). Install the isolated pilot APK; launch app.grandvisor.playerpilot/.PilotActivity, keep foreground until report finished. Export via adb shell run-as app.grandvisor.playerpilot cat files/player-pilot.json. No production defaults change. Any arm failure stops the campaign; do not interpret incomplete observations as improved performance.
