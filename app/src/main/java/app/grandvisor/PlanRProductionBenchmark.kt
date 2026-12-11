@@ -51,6 +51,7 @@ internal object PlanRProductionBenchmark {
     private var a2Suite=false
     private var a3Suite=false
     private var a3Target:PlanA2AutomaticSchedule.Factor?=null
+    private var a3TargetCount=4
     internal val automaticProfileComparison get()=running&&!observeOnly&&!scenariosOnly
 
     fun selectManual(app:AppState,value:PlanRProductionProfile){
@@ -135,10 +136,11 @@ internal object PlanRProductionBenchmark {
     fun startOverlayComparison(app:AppState,config:PlanVOverlayConfig)=startScenarios(app,false,overlay=config)
     fun startPickerComparison(app:AppState)=startScenarios(app,false,picker=true)
     fun startA2(app:AppState)=startScenarios(app,false,a2=true)
-    fun startA3(app:AppState,target:PlanA2AutomaticSchedule.Factor?=null)=startScenarios(app,false,a3=true,a3Pair=target)
+    fun startA3(app:AppState,target:PlanA2AutomaticSchedule.Factor?=null,count:Int=4)=
+        startScenarios(app,false,a3=true,a3Pair=target,a3Count=count)
     private fun startScenarios(app:AppState,progressive:Boolean,deviceWindows:Boolean=false,
                                overlay:PlanVOverlayConfig?=null,picker:Boolean=false,a2:Boolean=false,a3:Boolean=false,
-                               a3Pair:PlanA2AutomaticSchedule.Factor?=null){
+                               a3Pair:PlanA2AutomaticSchedule.Factor?=null,a3Count:Int=4){
         if(running)return
         val overlaySpeed=app.playbackSpeed.takeIf { overlay!=null && it in listOf(1f,1.5f) }
         PlanRBenchmarkRequest.overlayComparisonSpeed=overlaySpeed
@@ -161,7 +163,7 @@ internal object PlanRProductionBenchmark {
         if(reason!=null){PlanRBenchmarkRequest.overlayComparisonSpeed=null;status=reason;return}
         disable();stopRequested=false;running=true
         observeOnly=false;observeWithTrace=false;scenariosOnly=true;progressiveScenarios=progressive;deviceWindowsOnly=deviceWindows
-        overlaySuite=overlay;pickerSuite=picker;a2Suite=a2;a3Suite=a3;a3Target=a3Pair
+        overlaySuite=overlay;pickerSuite=picker;a2Suite=a2;a3Suite=a3;a3Target=a3Pair;a3TargetCount=a3Count
         if(progressive)profile=PlanRProductionProfile.PROGRESSIVE_NATIVE
         status=when{a3->"Preparing focused Plan A3 Rust candidate screen";a2->"Preparing automatic Plan A2 Rust screening";progressive->"Preparing automatic progressive Rust playback test"
             deviceWindows->"Preparing matched device windows"
@@ -1028,6 +1030,7 @@ internal object PlanRProductionBenchmark {
         val a2=a2Suite
         val a3=a3Suite
         val a3Pair=a3Target
+        val a3Count=a3TargetCount
         val automatic=a2||a3
         val rendererExperiment=overlaySuite?.rendererPair!=null||automatic
         val rendererOwner=Any()
@@ -1075,19 +1078,20 @@ internal object PlanRProductionBenchmark {
             .put("physicalVisualVerdict","UNVERIFIED")
             .put("physicalGateManifest",PlanAPhysicalGateMatrix.report())
             .put("physicalPresentation","NOT_MEASURED").put("startupPercentileQualified",false)
-        var a2Pairs=when{a2->PlanA2AutomaticSchedule.pairs(4,run);a3->PlanA2AutomaticSchedule.focusedA3Pairs(4,run,a3Pair);else->emptyList()}
+        var a2Pairs=when{a2->PlanA2AutomaticSchedule.pairs(4,run);a3->PlanA2AutomaticSchedule.focusedA3Pairs(a3Count,run,a3Pair);else->emptyList()}
         if(automatic)report.put("budgetMs",PlanA2AutomaticSchedule.TOTAL_MS)
             .put("measurementScope","SHORT_MATCHED_SCREEN_NOT_QUALIFICATION_OR_PROMOTION")
             .put("originalTransientFlags",originalA2Flags.json())
             .put("excluded",JSONArray().also{out->PlanA2AutomaticSchedule.excluded.forEach{(name,reason)->
                 out.put(JSONObject().put("factor",name).put("result","NOT_RUN").put("reason",reason))}})
         if(a3)report.put("targetPairFactor",a3Pair?.name?:JSONObject.NULL)
+            .put("targetPairCount",if(a3Pair==null)JSONObject.NULL else a3Count)
             .put("campaignScope",if(a3Pair==null)"FULL_FOCUSED_SCREEN" else "TWO_ARM_TARGETED_SCREEN_NOT_FULL_CAMPAIGN")
             .put("scheduledPairs",JSONArray(a2Pairs.map{it.id}))
         if(a3)report.put("a3CandidateScope",JSONArray().put("Rust selection reducer authority")
             .put("Rust metadata index and eligible native payload lease").put("Rust archive lane authority")
             .put("Fused native map pose and separate Rust map/tower sprite-layer pairs. Map GLES arm requires compact retained-pose activation and tower arm requires retained rank authority; timing inputs, structural path submission, tower row/raster ownership remain Android")
-            .put("one audible foreground feed plus matched four-feed composition; 12-second screening windows")
+            .put("one audible foreground feed, matched requested feed count; 12-second screening windows")
             .put("no native player, Slint, wgpu/Vulkan, HTTP transport, protected/live or Cast qualification"))
         if(a3)report.put("a3CrossCuttingGates",JSONArray()
             .put(JSONObject().put("gate","A3-38").put("status","PARTIAL").put("reason","Matched candidate owner receipt is recorded per arm; final responsibility manifest remains a source-review gate"))
@@ -1718,7 +1722,7 @@ internal object PlanRProductionBenchmark {
                         else->"NOT_EXERCISED"
                     })
             }
-            overlaySuite=null;pickerSuite=false;a2Suite=false;a3Suite=false;a3Target=null;PlanRBenchmarkRequest.overlayComparisonSpeed=null
+            overlaySuite=null;pickerSuite=false;a2Suite=false;a3Suite=false;a3Target=null;a3TargetCount=4;PlanRBenchmarkRequest.overlayComparisonSpeed=null
             running=false;stopRequested=false;scenariosOnly=false;progressiveScenarios=false;deviceWindowsOnly=false
             if(progressive)profile=PlanRProductionProfile.STANDARD
             status=(when{a3->"Plan A3 focused Rust candidate screen ";a2->"Plan A2 Rust screening ";overlay!=null->"Overlay CPU ";picker->"Ordinary picker ";progressive->"Progressive actions ";deviceWindows->"Matched device windows ";else->"Scenario matrix "})+result+

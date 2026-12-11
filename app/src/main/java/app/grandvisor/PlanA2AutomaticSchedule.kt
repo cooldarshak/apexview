@@ -52,10 +52,19 @@ internal object PlanA2AutomaticSchedule {
     }
     val focusedA3Factors=listOf(Factor.SELECTION_CANDIDATE,Factor.A3_METADATA_PAYLOAD,Factor.NATIVE_LANE,
         Factor.A3_FUSED_MAP_POSE,Factor.A3_RUST_RETAINED_HUD,Factor.A3_RUST_RETAINED_TOWER)
+    /** Prior A2 failures and unverified arms may be repeated in isolation,
+     * without broad reruns or changing the six-pair A3 screen. */
+    val residualA2Pairs = listOf(
+        Factor.DESCRIPTOR_ONLY to 4, Factor.DESCRIPTOR_ONLY to 8,
+        Factor.ATLAS to 4, Factor.INSTANCING to 4, Factor.ROW_OFFSCREEN to 4,
+        Factor.SELECTION_SHADOW to 1, Factor.MAP_POSE to 1,
+        Factor.SCHEDULER_SHADOW to 8)
     fun focusedA3Pairs(count:Int,seed:Long,target:Factor?=null):List<Pairing> {
         require(count in PlanRScenarioSchedule.counts)
         val rng=java.util.Random(seed)
-        require(target==null||target in focusedA3Factors)
+        require(target==null||target in focusedA3Factors || (target to count) in residualA2Pairs)
+        if(target!=null && target !in focusedA3Factors)
+            return listOf(Pairing(target,count,rng.nextBoolean()))
         // Generate the same seeded order before filtering, so a targeted
         // pair is an exact two-arm schedule, never a lone candidate rerun.
         return focusedA3Factors.map{factor->Pairing(factor,

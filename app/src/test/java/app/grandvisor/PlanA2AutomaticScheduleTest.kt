@@ -55,6 +55,16 @@ class PlanA2AutomaticScheduleTest {
         assertEquals(pairs,PlanA2AutomaticSchedule.focusedA3Pairs(4,12L))
     }
 
+    @Test fun residualA2CanBeScreenedWithoutRepeatingFullA3() {
+        for ((factor,count) in PlanA2AutomaticSchedule.residualA2Pairs) {
+            val pair=PlanA2AutomaticSchedule.focusedA3Pairs(count,42L,factor).single()
+            assertEquals(factor,pair.factor)
+            assertEquals(count,pair.count)
+            assertEquals(setOf(false,true),pair.arms().toSet())
+        }
+        assertEquals(6,PlanA2AutomaticSchedule.focusedA3Pairs(4,42L).size)
+    }
+
     @Test fun shortWindowObservationStillRequiresRendering() {
         val minimum=PlanA2AutomaticSchedule.WINDOW_MS-1_000L
         assertNull(PlanRBenchmarkQualification.playbackStatus(12_000,12_000,250,minimum))

@@ -2977,6 +2977,12 @@ private fun LayoutSheet(app: AppState) {
                             PlanA2AutomaticSchedule.focusedA3Factors.forEachIndexed{index,factor->
                                 PlayerSecondaryButton("Confirm A3 · ${choices[index]}"){PlanRProductionBenchmark.startA3(app,factor)}
                             }
+                            Text("A2.1 remaining A2 confirmation pairs (only the selected two arms)",style=Type.footnote)
+                            PlanA2AutomaticSchedule.residualA2Pairs.forEach { (factor,count) ->
+                                PlayerSecondaryButton("Confirm A2 · ${factor.name.replace('_',' ')} · $count feeds") {
+                                    PlanRProductionBenchmark.startA3(app,factor,count)
+                                }
+                            }
                         }
                         // The focused Plan S run must be available from the active
                         // player, not just the main Settings screen.
