@@ -1192,7 +1192,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             // previous Compose/RenderNode publication is suspended. Latest
             // complete preview wins; an older map cannot replace a newer one.
             val positionPreviewEpochs = TimingPreviewEpochs()
-            suspend fun publishTopics() {
+            suspend fun publishTopics(): Boolean {
                 val drivers = driverTask.await()
                 val initialStart = heartbeatTask.await()
                 val snapshot = withContext(Dispatchers.Main.immediate) {
@@ -1231,11 +1231,12 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         previewTowerClockUtc = snapshot.towerClockUtc
                     }
                 }
-                withContext(Dispatchers.Main.immediate) {
+                return withContext(Dispatchers.Main.immediate) {
                     if (previewEpochs.isCurrent(snapshot.epoch)) {
                         onPartial(preview)
                     } else {
                         checkpoint("publish-overlays", "dropped outdated preview epoch=${snapshot.epoch}")
+                        false
                     }
                 }
             }
@@ -1281,11 +1282,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         // can publish again after the current handoff completes.
                         val positionPreviewPending = java.util.concurrent.atomic.AtomicBoolean(false)
                         suspend fun publishTracks(snapshot: Map<String, DriverTrack>, outline: FloatArray,
-                                                  start: Long, previewEpoch: Long,seekEpoch:Long) {
-                            withContext(Dispatchers.Main.immediate) {
+                                                  start: Long, previewEpoch: Long,seekEpoch:Long): Boolean {
+                            return withContext(Dispatchers.Main.immediate) {
                                 if (positionsIndexed || !positionPreviewEpochs.isCurrent(previewEpoch) || previewGeneration()!=seekEpoch) {
                                     checkpoint("map-position-preview", "discarded stale preview epoch=$previewEpoch")
-                                    return@withContext
+                                    return@withContext false
                                 }
                                 val target = targetUtc(start)
                                 // A seek may occur while a worker builds the preview.
@@ -1295,7 +1296,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                     partialTracks = snapshot
                                     partialOutline = outline
                                     publishTopics()
-                                }
+                                } else false
                             }
                         }
                         open(topic).bufferedReader().use { reader ->
@@ -1311,8 +1312,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                 var lastPreviewAt = -1_000L
                                 var previewOutline = existingOutline
                                 var lastTraceAt = -1_000L
-                                var publishedThrough: Long? = existingPreview.values.filter { it.hasPositionAt(targetUtc(initialStart)) }.minOfOrNull { it.endMs }
-                                var lastPreview = existingPreview
+                                val acceptedPreview = AcceptedTimingPreview(
+                                    existingPreview.values.filter { it.hasPositionAt(targetUtc(initialStart)) }.minOfOrNull { it.endMs }
+                                        ?.let { it to existingPreview })
                                 val thread = android.os.Process.myTid()
                                 val previousPriority = android.os.Process.getThreadPriority(thread)
                                 var background = false
@@ -1321,9 +1323,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                         val now = android.os.SystemClock.elapsedRealtime()
                                         val seekEpoch=previewGeneration()
                                         val target = targetUtc(initialStart)
-                                        val coveredAhead = publishedThrough?.let {
-                                            target >= it - 120_000 && target <= it - 10_000 &&
-                                                lastPreview.values.any { track -> track.hasPositionAt(target) }
+                                        val coveredAhead = acceptedPreview.current()?.let { (through, tracks) ->
+                                            target >= through - 120_000 && target <= through - 10_000 &&
+                                                tracks.values.any { track -> track.hasPositionAt(target) }
                                         } == true
                                         // An exhausted preview is foreground work again. Do not
                                         // leave the only producer able to refill it at background priority.
@@ -1354,13 +1356,14 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                         val outline = previewOutline
                                         if (positionPreviewPending.compareAndSet(false, true)) {
                                             lastPreviewAt = now
-                                            publishedThrough = covering.minOf { it.endMs }
-                                            lastPreview = snapshot
-                                            report("position preview targetUtcMs=$target cars=${covering.size} throughUtcMs=$publishedThrough")
+                                            val proposedThrough = covering.minOf { it.endMs }
+                                            report("position preview targetUtcMs=$target cars=${covering.size} throughUtcMs=$proposedThrough")
                                             val previewEpoch = positionPreviewEpochs.next()
                                             launch {
-                                                try { publishTracks(snapshot, outline, initialStart, previewEpoch,seekEpoch) }
-                                                finally { positionPreviewPending.set(false) }
+                                                try {
+                                                    acceptedPreview.acknowledge(proposedThrough to snapshot,
+                                                        publishTracks(snapshot, outline, initialStart, previewEpoch,seekEpoch))
+                                                } finally { positionPreviewPending.set(false) }
                                             }
                                         }
                                     }
@@ -1435,12 +1438,14 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                             val current = targetUtc(initialStart)
                                             val covering = snapshot.values.filter { it.hasPositionAt(current) }
                                             if (covering.isEmpty() || previewGeneration()!=seekEpoch) continue
-                                            preview = snapshot
-                                            coveredThrough = covering.minOf { it.endMs }
-                                            report("indexed position preview targetUtcMs=$current cars=${covering.size} throughUtcMs=$coveredThrough spoolThroughMs=${index.throughMs}")
-                                            publishTracks(snapshot, previewOutline, initialStart, positionPreviewEpochs.next(),seekEpoch)
-                                            indexedPreview = snapshot
-                                            indexedOutline = previewOutline
+                                            val proposedThrough = covering.minOf { it.endMs }
+                                            report("indexed position preview targetUtcMs=$current cars=${covering.size} throughUtcMs=$proposedThrough spoolThroughMs=${index.throughMs}")
+                                            if (publishTracks(snapshot, previewOutline, initialStart, positionPreviewEpochs.next(),seekEpoch)) {
+                                                preview = snapshot
+                                                coveredThrough = proposedThrough
+                                                indexedPreview = snapshot
+                                                indexedOutline = previewOutline
+                                            }
                                         } finally {
                                             parsed.tracks.values.forEach { it.retireArchiveBacking() }
                                         }
@@ -1608,8 +1613,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                         val accumulator = StateHistoryAccumulator(nativeRequested())
                         val laps = traceStage("tower-history") { report ->
                             val job = kotlin.coroutines.coroutineContext
-                            var publishedThrough: Long? = null
-                            var publishedFrom: Long? = null
+                            val acceptedTowerRange = AcceptedTimingPreview<LongRange>()
                             var previewRange = 0L..0L
                             val towerPreviewPending = java.util.concurrent.atomic.AtomicBoolean(false)
                             val threadId = android.os.Process.myTid()
@@ -1630,8 +1634,9 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                         val target = targetUtc(initialStart)
                                         val from = (target - 90_000L).coerceAtLeast(0L)
                                         val until = minOf(through, target + 120_000L)
-                                        val coversTarget = publishedFrom?.let { target >= it } == true &&
-                                            publishedThrough?.let { target <= it } == true
+                                        val published = acceptedTowerRange.current()
+                                        val publishedThrough = published?.last
+                                        val coversTarget = published?.contains(target) == true
                                         val coveredAhead = coversTarget &&
                                             publishedThrough?.let { target <= it - 10_000L } == true
                                         if (background != coveredAhead) {
@@ -1646,8 +1651,6 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                             val laps = buildLaps()
                                             if (laps.values.any { it.hasRankAt(target) }) {
                                                 if (towerPreviewPending.compareAndSet(false, true)) {
-                                                    publishedFrom = from
-                                                    publishedThrough = until
                                                     val state = accumulator.finishWindow(from, until)
                                                     val snapshot = if (nativeRequested()) {
                                                         val pool = SpeedTimestampPool(true)
@@ -1665,7 +1668,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                                                             towerThroughUtc = until
                                                             towerFromUtc = from
                                                             partialHistory = snapshot
-                                                            publishTopics()
+                                                            acceptedTowerRange.acknowledge(from..until, publishTopics())
                                                         } finally { towerPreviewPending.set(false) }
                                                     }
                                                 }
