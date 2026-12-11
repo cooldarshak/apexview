@@ -56,7 +56,7 @@
     },
     "A3-13": {
       "coding": "CONDITIONAL",
-      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
+      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md. A2.1 continued existing GLES candidate and verified copy reduction; no isolated residual vector/GPU cost meets the alternative-backend trigger."
     },
     "A3-14": {
       "coding": "IMPLEMENTED",
@@ -99,8 +99,8 @@
       "evidence": "Epoch-scoped startup timeline exported per atlas owner with first actual monotonic receipts for prepare, required prefix/parent availability, dispatch, first read, codec release request and rendered callback. Negative missing/reordered/stale epochs stay unknown, physical presentation UNVERIFIED. Pure timeline tests and integrated JVM/instrumentation compilation pass; native player challenger conditional. Applicable stage instrumentation coding complete; no media-player challenger before residual attribution. Correct decoded picture and physical scanout remain unknown until actual comparison."
     },
     "A3-24": {
-      "coding": "CONDITIONAL",
-      "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
+      "coding": "ISOLATED_PILOT_IMPLEMENTED",
+      "evidence": "A2.1 owner explicitly authorized a synthetic clear-only native player pilot. Seven upstream projects screened; same advertised and actual hardware codec Media3 vs Rust NDK on identical AVC and HEVC fixtures; matched balanced sequential arms, four ABI links, strict isolated Clippy and JVM comparison tests. Separate diagnostic APK in the single candidate dispatch. Actual Android execution and all production streaming/audio/caption/adaptive/DRM parity remain pending; no Media3 replacement or production promotion."
     },
     "A3-25": {
       "coding": "CONDITIONAL",
@@ -196,5 +196,6 @@
     }
   },
   "progressPolicy": "Report exact coding checkpoint dispositions, not estimated Rust percentage. IMPLEMENTED denotes completed applicable code/available verification; actual CI/packaged/physical results remain separate. CONDITIONAL, PHYSICAL_GATE and REVIEW_GATE are separately reported, not coding work. No build dispatch until all applicable coding and available tests complete.",
-  "verificationInfrastructure": "PASS exact coding source b3cc9edebfa7733a8b65147c1a7a5b00cc3a5c78: full JVM 2029/2029 (387 classes, zero failures/errors/skips), Android instrumentation source compile, lintDebug zero errors (236 warnings, 10 hints), macrobenchmark debug/benchmark and app benchmark compile; Gradle 14m24s. Python 655/655 across 91 modules; Android12 guard inventory 20/20, receiver/layout/overtake/package/JS syntax checks; Rust 190/190 plus Android-only authorized transport host 6/6; all four Android ABI link/export checks; actual Kotlin/JNI session/cache/lane/workers/maps/tower/live/telemetry/Cast and synthetic EGL pixels/metrics. Local Android execution unavailable (no emulator or KVM). Fresh exact-source qualification workflow Build 1176 dispatched, run 48715935436, observed IN_PROGRESS; no CI result or physical qualification claimed. Build 1178 GREEN: exact source b5a909b89a6f488adde2aafca587a51b9d2f9cbb, workflow 48719466170, all four required jobs successful including signed candidate, API31 packaged instrumentation 31/31, verifier, signer/fixture/native identity, control footprint and timing seal. Ready for physical qualification only; artifact 16490267485 (NOT-RELEASE)."
+  "verificationInfrastructure": "PASS exact coding source b3cc9edebfa7733a8b65147c1a7a5b00cc3a5c78: full JVM 2029/2029 (387 classes, zero failures/errors/skips), Android instrumentation source compile, lintDebug zero errors (236 warnings, 10 hints), macrobenchmark debug/benchmark and app benchmark compile; Gradle 14m24s. Python 655/655 across 91 modules; Android12 guard inventory 20/20, receiver/layout/overtake/package/JS syntax checks; Rust 190/190 plus Android-only authorized transport host 6/6; all four Android ABI link/export checks; actual Kotlin/JNI session/cache/lane/workers/maps/tower/live/telemetry/Cast and synthetic EGL pixels/metrics. Local Android execution unavailable (no emulator or KVM). Fresh exact-source qualification workflow Build 1176 dispatched, run 48715935436, observed IN_PROGRESS; no CI result or physical qualification claimed. Build 1178 GREEN: exact source b5a909b89a6f488adde2aafca587a51b9d2f9cbb, workflow 48719466170, all four required jobs successful including signed candidate, API31 packaged instrumentation 31/31, verifier, signer/fixture/native identity, control footprint and timing seal. Ready for physical qualification only; artifact 16490267485 (NOT-RELEASE).",
+  "a21Continuation": "docs/PLAN_A2_1_CODING_STATUS.json"
 }
