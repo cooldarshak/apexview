@@ -530,6 +530,26 @@ fun mapMarginPx(density: androidx.compose.ui.unit.Density) = with(density) { MAP
 internal fun exteriorMapMargin(density: androidx.compose.ui.unit.Density, width: Float, height: Float, labelSp: Float): Float =
     minOf(minOf(width, height) * 0.30f, maxOf(mapMarginPx(density), with(density) { labelSp.sp.toPx() * 3.4f }))
 
+/** Keep the drawn circuit inside the viewport, not the transparent fitting margins.
+ * The panel itself stays screen-sized or smaller; the control centers are independently
+ * clamped by mapControlCenter. Null geometry retains the conservative panel fit.
+ */
+internal fun fitTrackPanelInside(
+    panel: Area, screen: Area, outline: FloatArray, density: androidx.compose.ui.unit.Density,
+    labelSp: Float, turn: Float,
+): Area {
+    val sized = Layouts.fitMapInside(panel, screen)
+    val track = MapFit.published(outline, sized.w, sized.h,
+        exteriorMapMargin(density, sized.w, sized.h, labelSp), turn)?.bounds(outline)
+        ?: return sized
+    return sized.copy(
+        x = panel.x.coerceIn(screen.x - track.left,
+            (screen.x + screen.w - track.right).coerceAtLeast(screen.x - track.left)),
+        y = panel.y.coerceIn(screen.y - track.top,
+            (screen.y + screen.h - track.bottom).coerceAtLeast(screen.y - track.top)),
+    )
+}
+
 /**
  * Whether the track map should expose its lock/move/resize controls. On touch devices they appear
  * while arranging (or in a floating workspace). On TV they remain available in docked layouts too,

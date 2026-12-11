@@ -9677,9 +9677,19 @@ class AppState(
         // over the timing tower, where unfolding found it.
         activeMapPanel.let { panel ->
             if (!panel.placed) return
-            panel.place(Layouts.fitMapInside(
-                Area(panel.x, panel.y, panel.w, panel.h), Area(0f, 0f, canvasW, canvasH),
-            ))
+            val area = Area(panel.x, panel.y, panel.w, panel.h)
+            val screen = Area(0f, 0f, canvasW, canvasH)
+            val outline = timing?.outline
+            // Track windows have transparent fitting margins. Keep the actual
+            // circuit reachable, including a previously saved edge placement.
+            // Reserved/docked and laptop panels retain their existing contract.
+            val freeTrack = mapMode == MapMode.TRACK && !laptopActive &&
+                (!mapReserve || trackLogoAnchored || combinedOverlaysFloating) &&
+                (!combinedOverlaysDocked || trackLogoAnchored || layoutMode == LayoutMode.TV)
+            panel.place(if (freeTrack && outline != null)
+                fitTrackPanelInside(area, screen, outline,
+                    androidx.compose.ui.unit.Density(context), mapLabelSizeSp, panel.rotation)
+            else Layouts.fitMapInside(area, screen))
         }
     }
 
@@ -9734,11 +9744,13 @@ class AppState(
 
     fun rotateMap(degrees: Float) {
         activeMapPanel.rotation = (activeMapPanel.rotation + degrees).mod(360f)
+        keepMapOnScreen()
         storeMapPanel()
     }
 
     fun resetMapRotation() {
         activeMapPanel.rotation = 0f
+        keepMapOnScreen()
         storeMapPanel()
     }
 
