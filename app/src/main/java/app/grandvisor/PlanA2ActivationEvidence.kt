@@ -32,34 +32,61 @@ internal object PlanA2ActivationEvidence {
     enum class BoundaryOp { MAP_FUSED_JNI, MAP_LEGACY_JNI, CIRCUIT_OUTLINE_JNI, TOWER_ORDER_JNI,
         SEEK_JNI, CONTROL_JNI, SELECTION_JNI, LANE_JNI, INDEX_JNI, METADATA_DIRECT_READ, METADATA_DIRECT_WRITE, HUD_GL_POSE_JNI, HUD_GL_FULL_JNI, HUD_GL_PRESENCE_JNI, HUD_GL_UPLOAD_JNI, TIMING_BOUND_FLOOR_JNI, ARCHIVE_DEMAND_JNI, CAST_PREDICTION_JNI, INDEX_MUTATION_JNI }
     internal data class BoundaryRow(val threadId:Long,val op:BoundaryOp,val calls:Long,val accepted:Long,
-        val inputBytes:Long,val outputBytes:Long,val wallNs:Long)
+        val inputBytes:Long,val outputBytes:Long,val wallNs:Long,val threadName:String,val linuxTid:Int?)
+    internal data class BoundarySnapshot(val rows:List<BoundaryRow>,val busyThreads:Set<Long>,val dropped:Long)
     private const val BOUNDARY_WORDS=5
+    private class BoundaryThread(val name:String,val linuxTid:Int?) {
+        val values=AtomicLongArray(BoundaryOp.entries.size*BOUNDARY_WORDS)
+        val revision=java.util.concurrent.atomic.AtomicLong()
+        /** One writer thread per row. Endpoint sampler never locks the writer. */
+        fun stable():LongArray? {
+            repeat(3){
+                val before=revision.get()
+                if(before and 1L==0L){
+                    val copy=LongArray(values.length()){values.get(it)}
+                    if(revision.get()==before)return copy
+                }
+            }
+            return null
+        }
+    }
     class Session internal constructor(internal val startMonoNs:Long) {
         internal val counts=AtomicLongArray(Event.entries.size)
         internal val metrics=AtomicLongArray(Metric.entries.size)
-        private val boundaryThreads=java.util.concurrent.ConcurrentHashMap<Long,AtomicLongArray>()
+        private val boundaryThreads=java.util.concurrent.ConcurrentHashMap<Long,BoundaryThread>()
         internal val droppedBoundaryCalls=java.util.concurrent.atomic.AtomicLong()
-        private fun thread(id:Long):AtomicLongArray? = boundaryThreads[id] ?: synchronized(boundaryThreads){
-            boundaryThreads[id]?:if(boundaryThreads.size>=32)null else
-                AtomicLongArray(BoundaryOp.entries.size*BOUNDARY_WORDS).also{boundaryThreads[id]=it}
+        private fun thread(id:Long):BoundaryThread? = boundaryThreads[id] ?: synchronized(boundaryThreads){
+            boundaryThreads[id]?:if(boundaryThreads.size>=32)null else {
+                val tid=try{android.os.Process.myTid().takeIf{it>0}}catch(_:RuntimeException){null}catch(_:LinkageError){null}
+                BoundaryThread(Thread.currentThread().name.take(80),tid).also{boundaryThreads[id]=it}
+            }
         }
         internal fun boundary(op:BoundaryOp,accepted:Boolean,input:Long,output:Long,elapsed:Long){
             val counter=thread(Thread.currentThread().id)?:run{droppedBoundaryCalls.incrementAndGet();return}
             val base=op.ordinal*BOUNDARY_WORDS
-            counter.incrementAndGet(base)
-            if(accepted)counter.incrementAndGet(base+1)
-            counter.addAndGet(base+2,input)
-            if(accepted)counter.addAndGet(base+3,output)
-            counter.addAndGet(base+4,elapsed)
+            counter.revision.incrementAndGet()
+            try{
+                counter.values.incrementAndGet(base)
+                if(accepted)counter.values.incrementAndGet(base+1)
+                counter.values.addAndGet(base+2,input)
+                if(accepted)counter.values.addAndGet(base+3,output)
+                counter.values.addAndGet(base+4,elapsed)
+            }finally{counter.revision.incrementAndGet()}
         }
-        internal fun boundaryRows():List<BoundaryRow> = boundaryThreads.entries.sortedBy{it.key}.flatMap{(thread,values)->
-            BoundaryOp.entries.mapNotNull{op->
-                val base=op.ordinal*BOUNDARY_WORDS
-                val calls=values.get(base)
-                if(calls==0L)null else BoundaryRow(thread,op,calls,values.get(base+1),
-                    values.get(base+2),values.get(base+3),values.get(base+4))
+        internal fun boundarySnapshot():BoundarySnapshot {
+            val rows=ArrayList<BoundaryRow>();val busy=HashSet<Long>()
+            for((thread,counter) in boundaryThreads.entries.sortedBy{it.key}){
+                val values=counter.stable()
+                if(values==null){busy+=thread;continue}
+                for(op in BoundaryOp.entries){
+                    val base=op.ordinal*BOUNDARY_WORDS
+                    val calls=values[base]
+                    if(calls>0)rows+=BoundaryRow(thread,op,calls,values[base+1],values[base+2],values[base+3],values[base+4],counter.name,counter.linuxTid)
+                }
             }
+            return BoundarySnapshot(rows,busy,droppedBoundaryCalls.get())
         }
+        internal fun boundaryRows():List<BoundaryRow> = boundarySnapshot().rows
     }
     private val active=AtomicReference<Session?>()
     fun begin():Session=Session(System.nanoTime()).also { check(active.compareAndSet(null,it)) }
@@ -78,18 +105,33 @@ internal object PlanA2ActivationEvidence {
         if(elapsed>=0)session.boundary(op,accepted,inputBytes,outputBytes,elapsed)
     }
     class Window internal constructor(internal val session:Session,internal val startMonoNs:Long,
-        internal val before:LongArray)
-    data class WindowResult(val startMonoNs:Long,val endMonoNs:Long,val counts:LongArray)
+        internal val before:LongArray,internal val boundaryBefore:BoundarySnapshot)
+    data class WindowResult(val startMonoNs:Long,val endMonoNs:Long,val counts:LongArray,
+        internal val boundaryRows:List<BoundaryRow>,internal val busyBoundaryThreads:Int,internal val droppedBoundaryCalls:Long)
     fun beginWindow():Window?{
         val session=active.get()?:return null
         val start=System.nanoTime()
-        return Window(session,start,LongArray(Event.entries.size){session.counts.get(it)})
+        return Window(session,start,LongArray(Event.entries.size){session.counts.get(it)},session.boundarySnapshot())
     }
     fun finishWindow(window:Window):WindowResult?{
         if(active.get()!==window.session)return null
         val counts=LongArray(Event.entries.size){window.session.counts.get(it)-window.before[it]}
+        val after=window.session.boundarySnapshot()
+        val busy=window.boundaryBefore.busyThreads+after.busyThreads
+        val before=window.boundaryBefore.rows.associateBy{it.threadId to it.op}
+        val deltas=after.rows.mapNotNull{row->
+            if(row.threadId in busy)return@mapNotNull null
+            val prior=before[row.threadId to row.op]
+            val calls=row.calls-(prior?.calls?:0L)
+            if(calls==0L)return@mapNotNull null
+            row.copy(calls=calls,accepted=row.accepted-(prior?.accepted?:0L),
+                inputBytes=row.inputBytes-(prior?.inputBytes?:0L),outputBytes=row.outputBytes-(prior?.outputBytes?:0L),
+                wallNs=row.wallNs-(prior?.wallNs?:0L))
+        }
+        val dropped=after.dropped-window.boundaryBefore.dropped
         val end=System.nanoTime()
-        return WindowResult(window.startMonoNs,end,counts).takeIf{counts.all{it>=0}}
+        if(counts.any{it<0}||dropped<0||deltas.any{it.calls<=0||it.accepted !in 0..it.calls||it.inputBytes<0||it.outputBytes<0||it.wallNs<0})return null
+        return WindowResult(window.startMonoNs,end,counts,deltas,busy.size,dropped)
     }
     fun end(session:Session) { active.compareAndSet(session,null) }
 }

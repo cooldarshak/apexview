@@ -56,6 +56,25 @@ class PlanA2ActivationEvidenceTest {
             assertEquals(1L,counts.getLong("LANE_FALLBACK"))
         } finally { e.end(arm) }
     }
+    @Test fun boundaryRateWindowExcludesPriorCompletedWorkAndKeepsDeclaredBytes(){
+        val e=PlanA2ActivationEvidence
+        val op=PlanA2ActivationEvidence.BoundaryOp.MAP_FUSED_JNI
+        val session=e.begin()
+        try{
+            e.boundaryFinish(op,e.boundaryStart(),true,30,40)
+            val window=checkNotNull(e.beginWindow())
+            e.boundaryFinish(op,e.boundaryStart(),true,60,80)
+            e.boundaryFinish(op,e.boundaryStart(),false,60,80)
+            val result=checkNotNull(e.finishWindow(window))
+            val row=result.boundaryRows.single()
+            assertEquals(2L,row.calls);assertEquals(1L,row.accepted)
+            assertEquals(120L,row.inputBytes);assertEquals(80L,row.outputBytes)
+            assertEquals(0,result.busyBoundaryThreads);assertEquals(0L,result.droppedBoundaryCalls)
+            val exported=result.json().getJSONArray("boundaryThreads").getJSONObject(0)
+            assertEquals(2L,exported.getLong("calls"));assertTrue(exported.getDouble("callsPerSecond")>0)
+            assertTrue(exported.has("threadName"));assertTrue(exported.has("linuxTid"))
+        }finally{e.end(session)}
+    }
     @Test fun boundaryClocksAndWindowCountsAreExactSessionScoped(){
         val e=PlanA2ActivationEvidence
         val op=PlanA2ActivationEvidence.BoundaryOp.MAP_FUSED_JNI
