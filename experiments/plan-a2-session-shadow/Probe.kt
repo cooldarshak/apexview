@@ -335,6 +335,7 @@ fun main(args:Array<String>) {
     val candidateSelection=SelectionTransitionCoordinator<Any,String>()
     candidateSelection.publishInstalled(old)
     check(candidateSelection.enableNativeCandidate{candidateLines+=it})
+    val referenceBefore=candidateSelection.referenceDecisions
     val candidateSeek=ControlSeekBatch()
     candidateSeek.setAuthority(candidateSelection::reduceSeek,candidateSelection::disableNativeShadow)
     val firstSelection=candidateSelection.begin(old,"first")
@@ -344,6 +345,8 @@ fun main(args:Array<String>) {
     check(candidateSelection.installed===old&&candidateSelection.pending==null)
     candidateSelection.publishInstalled(owners[1])
     check(candidateSelection.installed===owners[1])
+    check(candidateSelection.referenceDecisions==referenceBefore)
+    println("A3_SELECTION_AUTHORITY_HOST_JNI_PASS reference_commit_decisions=0 platform_owner_checks=RETAINED")
     check(candidateSeek.offer(1000));check(!candidateSeek.offer(2000))
     check(candidateSeek.take()==2000L)
     check(candidateSeek.offer(-10));check(candidateSeek.targetMs==0L);candidateSeek.clear()

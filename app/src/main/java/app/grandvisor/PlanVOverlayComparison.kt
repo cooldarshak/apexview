@@ -77,11 +77,21 @@ internal object PlanVOverlayComparison {
                 seek(anchor,"SEEK_${entry.id}")
                 entry.rendererArm?.let{row.put("rendererStart",app.settings.planJRuntimeStatus)}
                 val proofWindow=entry.rendererArm?.let{OverlayRendererProofWindows.begin()}
+                // Detailed A/A includes the actual opt-in native counters
+                // and thread endpoints; the lean arm does not activate them.
+                val aaNative=if(entry.observer==true)PlanA2ActivationEvidence.begin()else null
                 try {
                     result=observe(cell,row,detailed)
                 } finally {
-                    if(proofWindow!=null)row.put("rendererWindowEvidence",OverlayRendererProofWindows.finish(proofWindow,
-                        row.optLong("windowStartMonoNs",0L),row.optLong("windowEndMonoNs",0L)))
+                    try {
+                        if(proofWindow!=null)row.put("rendererWindowEvidence",OverlayRendererProofWindows.finish(proofWindow,
+                            row.optLong("windowStartMonoNs",0L),row.optLong("windowEndMonoNs",0L)))
+                    } finally {
+                        aaNative?.let{session->
+                            try{row.put("nativeActivation",PlanA2ActivationEvidence.snapshot(session))}
+                            finally{PlanA2ActivationEvidence.end(session)}
+                        }
+                    }
                 }
                 entry.rendererArm?.let{arm->
                     val end=app.settings.planJRuntimeStatus
@@ -110,7 +120,7 @@ internal object PlanVOverlayComparison {
         val out=JSONObject()
         for(key in listOf("cell","feeds","block","map","tower","result","playbackSpeed","detailedObserver",
             "durationMs","cpuMs","windowStartElapsedMs","windowEndElapsedMs","windowStartMonoNs","windowEndMonoNs","advancedMs","renderedBuffers","uniqueComposedFrameSubmissions","geometryVerdict",
-            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation","threadCpuEvidence","rendererArm","rendererStart","rendererEnd","rendererVerified","rendererWindowEvidence"))if(row.has(key))out.put(key,row.get(key))
+            "energyMwh","energyStatus","targetMeasurementStartMs","requestedWindowMs","mobileResilienceObservation","threadCpuEvidence","nativeActivationWindow","nativeBoundaryProbe","rendererArm","rendererStart","rendererEnd","rendererVerified","rendererWindowEvidence"))if(row.has(key))out.put(key,row.get(key))
         fun route(sample:JSONObject):String? {
             val sizes=sample.optJSONObject("sourceRenditions") ?: return null
             if(sizes.length()!=row.optInt("feeds") || sizes.keys().asSequence().any { sizes.isNull(it) })return null
@@ -219,7 +229,12 @@ internal object PlanVOverlayComparison {
         }
         return JSONObject().put("pairs",results).put("internalObserverMaxAbsCpuPercentagePoints",
             if(deltas.size==3)deltas.maxOf{abs(it)}else JSONObject.NULL)
-            .put("sampleScope","INTERNAL_OBSERVER_COST_NOT_PHYSICAL_NOISE_BAND").put("physicalPictureWitness","UNKNOWN")
+            .put("sampleScope","INTERNAL_OBSERVER_COST_NOT_PHYSICAL_NOISE_BAND")
+            .put("nativeDetailedProbeCompleteWindows",all.count{
+                it.optBoolean("detailedObserver")&&it.optJSONObject("nativeBoundaryProbe")
+                    ?.optString("status")=="COMPLETE_INSTRUMENTED_SUBWINDOW"
+            }).put("nativeProbeScope","DETAILED_ARM_ONLY_UNKNOWN_IF_UNAVAILABLE")
+            .put("physicalPictureWitness","UNKNOWN")
     }
 
     fun rendererQualified(status:String,arm:Int,needsTower:Boolean=false):Boolean {

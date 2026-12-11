@@ -470,7 +470,7 @@ private fun PlanVOverlayControls(app:AppState) {
     SettingRow("Run 10-minute overlay endurance",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(endurance,detailed))})
     var observerFeeds by remember { mutableStateOf(4) }
     SettingsDropdown("A2 observer feed count",listOf(1,4,8),observerFeeds,{it.toString()},{observerFeeds=it})
-    SettingRow("Compare diagnostic overhead (A2 A/A)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(observerFeeds=observerFeeds))})
+    SettingRow("Compare diagnostic overhead (A2/A3 A/A)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(observerFeeds=observerFeeds))})
     SettingsHint("Six matched 120-second replay windows with lean/detailed sampling in balanced order. Keep the same layout, map/tower, quality and network. Reports internal observer cost, not physical display qualification.")
     SettingRow("Compare shared vs separate HUD surfaces (A3)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(rendererFeeds=observerFeeds,rendererPair=A2RendererPair.SHARED_HUD_SURFACE))})
     SettingRow("Compare atlas only (A2)",onClick={PlanRProductionBenchmark.startOverlayComparison(app,PlanVOverlayConfig(rendererFeeds=observerFeeds,rendererPair=A2RendererPair.ATLAS))})

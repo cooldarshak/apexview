@@ -23,20 +23,20 @@ internal object NativeA3BoundaryReceipt {
         val out=JSONObject().put("scope","NATIVE_COMPLETED_CALLS_ENDPOINT_BRACKET_INSTRUMENTED_OPS_ONLY")
             .put("startMonoNs",start).put("endMonoNs",end)
             .put("allocationScope","OBSERVED_NATIVE_TEMP_VECTOR_BOX_CAPACITY_NOT_TOTAL_ALLOCATOR")
-            .put("lockScope","INSTRUMENTED_MUTEX_ACQUISITION_ELAPSED_INCLUDES_UNCONTENDED_COST")
+            .put("lockScope","INSTRUMENTED_MUTEX_TRY_LOCK_WOULD_BLOCK_AND_ACQUISITION_ELAPSED")
             .put("copyScope","SUCCESSFUL_JNI_ARRAY_REGION_TRANSFERS_AND_ACCEPTED_DIRECT_EXTENTS_NOT_GPU_COPY")
-        if(token<=0||end<=start||raw==null||raw.size!=74||raw[0]!=token||raw.any{it<0L})
+        if(token<=0||end<=start||raw==null||raw.size!=82||raw[0]!=token||raw.any{it<0L})
             return out.put("status","UNAVAILABLE")
         val rows=JSONArray()
         for((i,op) in operations.withIndex()){
-            val at=2+i*9
+            val at=2+i*10
             val calls=raw[at];val accepted=raw[at+1]
-            if(accepted>calls||calls==0L&&(1..8).any{raw[at+it]!=0L})
+            if(accepted>calls||raw[at+9]>raw[at+6]||calls==0L&&(1..9).any{raw[at+it]!=0L})
                 return out.put("status","UNAVAILABLE")
             rows.put(JSONObject().put("operation",op).put("calls",calls).put("accepted",accepted)
                 .put("jniCopiedInputBytes",raw[at+2]).put("jniCopiedOutputBytes",raw[at+3])
                 .put("directInputExtentBytes",raw[at+4]).put("directOutputExtentBytes",raw[at+5])
-                .put("instrumentedLockAcquisitions",raw[at+6]).put("lockAcquisitionElapsedNs",raw[at+7])
+                .put("instrumentedLockAcquisitions",raw[at+6]).put("observedContendedAcquisitions",raw[at+9]).put("lockAcquisitionElapsedNs",raw[at+7])
                 .put("observedNativeAllocationCapacityBytes",raw[at+8])
                 .put("callsPerSecond",calls*1_000_000_000.0/(end-start))
                 .put("jniCopiedBytesPerSecond",(raw[at+2].toDouble()+raw[at+3])*1_000_000_000.0/(end-start)))

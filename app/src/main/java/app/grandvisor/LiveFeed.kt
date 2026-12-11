@@ -60,7 +60,9 @@ class LiveTimingFeed(
 
     // Everything received, guarded by `this`.
     private val tracks = mutableMapOf<String, TrackBuilder>()
-    private val nativePositionDecoder by lazy { LiveTimingArchive.NativePositionRecordDecoder() }
+    private val nativePositionDecoderHolder=lazy{LiveTimingArchive.NativePositionRecordDecoder()}
+    private val nativePositionDecoder by nativePositionDecoderHolder
+    private var referencePositionRecords=0L
     private val speeds = mutableMapOf<String, SpeedBuilder>()
     private val driverList = JSONObject()
     private val overtakeHints = OvertakeHintLog()
@@ -193,7 +195,10 @@ class LiveTimingFeed(
             "Position.z" -> runCatching { inflater.decode(data.toString()) }.getOrNull()?.let { decoded ->
                 val requested=nativeRequested()
                 if(!requested||nativePositionDecoder.apply(decoded,tracks,true)==null)
-                    runCatching{JSONObject(decoded)}.getOrNull()?.let{archive.addPositions(it,tracks,requested)}
+                    runCatching{JSONObject(decoded)}.getOrNull()?.let{
+                        archive.addPositions(it,tracks,requested)
+                        referencePositionRecords++
+                    }
             }
             "CarData.z" -> runCatching { JSONObject(inflater.decode(data.toString())) }.getOrNull()
                 ?.let { archive.addCarData(it, speeds, nativeRequested()) }
@@ -529,6 +534,20 @@ class LiveTimingFeed(
             if (overtakesEnabled()) it.overtakeRestrictions = rulings.restrictions
             it.speeds = builtSpeeds
             it.positionsFromUtc = built.values.filter { track -> track.endMs > 0 }.minOfOrNull { track -> track.startMs }
+        }
+        if(DiagnosticLogs.recording){
+            val positionCounts=synchronized(this){
+                val decoder=if(nativePositionDecoderHolder.isInitialized())nativePositionDecoder else null
+                Triple(decoder?.acceptedRecords?:0L,decoder?.declinedRecords?:0L,referencePositionRecords)
+            }
+            val history=retainedLaps.takeIf{native}
+            Log.i(TAG,"A3_LIVE_TIMING_ACTIVE requested=${if(native)"RUST" else "JVM"} " +
+                "positionNativeLifetime=${positionCounts.first} positionDeclinedLifetime=${positionCounts.second} positionReferenceLifetime=${positionCounts.third} " +
+                "towerNativeCurrentRevision=${history?.nativeRecords?:0} towerReferenceOrInvalidCurrentRevision=${history?.let{it.consumedRecords-it.nativeRecords}?:0} " +
+                "towerNativeComplexRows=${history?.nativeComplexRows?:0} towerReferenceComplexRows=${history?.referenceComplexRows?:0} " +
+                "nativeCoordinateTracks=${built.values.count{it.timeline.handle>0&&it.coordinates.handle>0}} coordinateTracks=${built.size} " +
+                "nativeSpeedOwners=${builtSpeeds.values.count{it.speedValues.nativeBacked}} nativeGearOwners=${builtSpeeds.values.count{it.gearValues.nativeBacked}} telemetryDrivers=${builtSpeeds.size} " +
+                "scope=ACCEPTED_RECORD_AND_PUBLISHED_OWNER_RECEIPTS_NOT_PHYSICAL_DISPLAY")
         }
         Log.i(TAG, "LIVE_SNAPSHOT elapsedMs=${android.os.SystemClock.elapsedRealtime() - captureStarted} cars=${built.size} outline=${geometry.outline.size / 2}")
         return timing

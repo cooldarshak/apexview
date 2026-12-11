@@ -30,7 +30,7 @@ public final class NativeHotPath {
     }
     public static long[] finishA3BoundaryProbe(long token){
         if(token<=0)return null;
-        long[] out=new long[74];
+        long[] out=new long[82];
         try{return nativeA3BoundaryProbeFinish(token,out)==1?out:null;}
         catch(LinkageError|RuntimeException unavailable){return null;}
     }

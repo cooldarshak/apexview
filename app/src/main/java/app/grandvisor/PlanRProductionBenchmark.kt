@@ -732,8 +732,9 @@ internal object PlanRProductionBenchmark {
     /** Optional, endpoint-only thread CPU evidence. Lifecycle changes and
      * suspend invalidate foreground qualification; IO never runs on main. */
     private suspend fun observeOverlayWithCpu(app:AppState,view:View,context:Context,trial:PlanRProduction.Trial,
-            cell:PlanRScenarioSchedule.Cell,row:JSONObject,guard:()->Unit,windowMs:Long,lean:Boolean):String {
-        if(lean) {
+            cell:PlanRScenarioSchedule.Cell,row:JSONObject,guard:()->Unit,windowMs:Long,lean:Boolean,
+            threadEndpoints:Boolean=!lean):String {
+        if(!threadEndpoints) {
             row.put("threadCpuEvidence",JSONObject().put("status","NOT_REQUESTED").put("surfaceFlinger","UNKNOWN").put("gpu","UNKNOWN"))
             return observeScenarioWindow(app,context,trial,cell,row,guard,windowMs,lean)
         }
@@ -1501,7 +1502,7 @@ internal object PlanRProductionBenchmark {
                 val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,originalVisual,anchor,run,rows,actions,reported,
                     ::guard,::configureA2,::select,::visuals,::seek,::coldSingle,
                     observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
-                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed)},
+                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed)},
                     publish={index,row->withContext(NonCancellable+Dispatchers.IO){
                         save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
                             .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)

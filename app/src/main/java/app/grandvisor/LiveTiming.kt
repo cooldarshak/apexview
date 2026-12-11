@@ -2527,11 +2527,15 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
     internal class NativePositionRecordDecoder {
         private val words=LongArray(app.grandvisor.tiled.NativeHotPath.REPLAY_POSITION_WORDS)
         private val keys=arrayOfNulls<String>(1000)
+        var acceptedRecords=0L
+            private set
+        var declinedRecords=0L
+            private set
         data class Receipt(val samples:Int,val latest:Long)
         fun apply(decoded:String,tracks:MutableMap<String,TrackBuilder>,liveRolling:Boolean):Receipt? {
-            if(!app.grandvisor.tiled.NativeHotPath.replayPositions(decoded,words))return null
+            if(!app.grandvisor.tiled.NativeHotPath.replayPositions(decoded,words)){declinedRecords++;return null}
             val samples=words[0].toInt();val rows=words[1].toInt()
-            if(samples<0||rows !in 0..((words.size-3)/4))return null
+            if(samples<0||rows !in 0..((words.size-3)/4)){declinedRecords++;return null}
             for(row in 0 until rows){
                 val at=3+row*4
                 val n=words[at+1].toInt()
@@ -2539,6 +2543,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 tracks.getOrPut(key){TrackBuilder(liveRolling)}.add(words[at],
                     Float.fromBits(words[at+2].toInt()),Float.fromBits(words[at+3].toInt()))
             }
+            acceptedRecords++
             return Receipt(samples,words[2])
         }
     }

@@ -220,7 +220,7 @@ run_g0_gate() {
   local v_timing_report="${RUNNER_TEMP:?}/pitwall-v-timing-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
     app.grandvisor.tiled.NativePlanVTimingAndroidTest \
-    'OK (2 tests)' "$v_timing_report"; then
+    'OK (4 tests)' "$v_timing_report"; then
     failed_gates+=("NativePlanVTimingAndroidTest")
   fi
   cat "$v_timing_report" >> "$report"

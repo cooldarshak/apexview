@@ -83,6 +83,7 @@ REVIEWED_GUARDS = {
         ("if(Build.VERSION.SDK_INT>=34){ // acquire public child control", "API34 getSurfaceControl; API31-33 public immediate SurfacePackage transfer"),
         ("if(Build.VERSION.SDK_INT>=33){", "API33 public touchable region; API31-32 same-process pointer forwarding"),
     ],
+    "A3DeviceQualification.kt": [('put("sharedRawSurfaceApiEligible",Build.VERSION.SDK_INT>=34)', "Diagnostic-only advertised eligibility mirrors existing API34 combined raw admission; no new API call or lower-version route change")],
     "PlanJCombinedHud.kt": [("if(Build.VERSION.SDK_INT<34||roles.isEmpty()", "Atomic bounded combined SurfacePackage visibility API34; original inline fallback on API31-33")],
     "PlanJMapHost.kt": [("if(Build.VERSION.SDK_INT<34)return", "Independent map requires public atomic child visibility; preserve full inline map below API34")],
     "PlanJRenderScope.kt": [("if(android.os.Build.VERSION.SDK_INT<34 &&", "Older SurfacePackage attach cannot hide first frame; opaque docked tower only")],

@@ -90,7 +90,9 @@ class PlanVPhoneApkTest(unittest.TestCase):
 
     def test_named_instrumentation_manifest_requires_each_exact_status_once(self):
         selected=instrumentation.cases()
-        self.assertEqual(29,len(selected))
+        self.assertEqual(31,len(selected))
+        self.assertIn("app.grandvisor.tiled.NativePlanVTimingAndroidTest#retainedLiveTimingUsesActualNativeRecordsAndSharesSealedHistory",selected)
+        self.assertIn("app.grandvisor.tiled.NativePlanVTimingAndroidTest#retainedLiveCoordinateWindowsUseActualPackedBlocksAndFallbackExactly",selected)
         def report(rows,footer=None):
             footer=len(selected) if footer is None else footer
             out=[]
@@ -101,7 +103,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
                         f"INSTRUMENTATION_STATUS: test={method}",f"INSTRUMENTATION_STATUS_CODE: {code}"]
             out.append(f"OK ({footer} tests)")
             return "\n".join(out)
-        self.assertEqual(29,instrumentation.verify(report([(x,"0") for x in selected])))
+        self.assertEqual(31,instrumentation.verify(report([(x,"0") for x in selected])))
         invalid=(selected[:-1],selected+[selected[0]])
         for rows in invalid:
             with self.assertRaises(ValueError):instrumentation.verify(report([(x,"0") for x in rows]))

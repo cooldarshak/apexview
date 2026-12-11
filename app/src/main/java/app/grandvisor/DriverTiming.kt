@@ -627,6 +627,8 @@ object DriverTimingParser {
         private val drivers = mutableMapOf<String, Live>()
         private val decoder = SimpleTowerDecoder(nativeRequested)
         val nativeRecords: Int get() = decoder.accepted
+        val nativeComplexRows:Int get()=decoder.nativeComplexRows
+        val referenceComplexRows:Int get()=decoder.referenceComplexRows
         private val policy = RetirementStatusPolicy(nativeRequested)
         private val liveStates = LiveTimingArchive.RetainedLiveStates(streamStart, nativeRequested)
         fun states(): StateParse = liveStates.publish()

@@ -50,7 +50,7 @@ def expected_gates(mode, proof):
         return [gate("OverlayProductionComparisonAndroidTest",1,scope.upper(),family)]
     g0 = [gate("ArchitectureG0AndroidTest",4), gate("ArchitectureGAAndroidTest",2),
           gate("ArchitectureGBAndroidTest",15),
-          gate("NativePlanVTimingAndroidTest",2),gate("NativePlanVPrefixDigestAndroidTest",1),
+          gate("NativePlanVTimingAndroidTest",4),gate("NativePlanVPrefixDigestAndroidTest",1),
           gate("PlanA2NativeSessionShadowAndroidTest",6),gate("PlanA2SelectionShadowObserverAndroidTest",2)]
     sprite = gate("OverlaySpriteRendererAndroidTest",20)
     tls = gate("PitwallTlsAndroidTest",2)

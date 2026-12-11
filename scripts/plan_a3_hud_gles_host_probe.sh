@@ -91,8 +91,8 @@ public final class Probe {
             check(NativeHotPath.destroyHudGl(owner));owner=0;
             check(Arrays.equals(NativeHotPath.hudGlMemorySnapshot(),new long[5]));
             System.out.println("A3_HUD_MEMORY_HOST_JNI_PASS resident_texture_bytes=EXACT VBO_LOGICAL=196608 trim=ZERO_TEXTURES retirement=ZERO_OWNERS");
-            long[] receipt=NativeHotPath.finishA3BoundaryProbe(probe);check(receipt!=null&&receipt.length==74&&receipt[1]==0);
-            int full=2+4*9,poseAt=2+5*9,upload=2+6*9;
+            long[] receipt=NativeHotPath.finishA3BoundaryProbe(probe);check(receipt!=null&&receipt.length==82&&receipt[1]==0);
+            int full=2+4*10,poseAt=2+5*10,upload=2+6*10;
             check(receipt[full+1]==4&&receipt[full+2]==0&&receipt[full+4]==4*52);
             check(receipt[poseAt+1]==1&&receipt[poseAt+2]==0&&receipt[poseAt+4]==8);
             check(receipt[upload+1]==3&&receipt[upload+2]==192&&receipt[upload+8]>=384&&receipt[upload+6]==3);

@@ -11,6 +11,8 @@
     "app.grandvisor.scene.FiveSourceSceneRelayoutAndroidTest#retainedFourthSourceMovesAfterFiveWindowsBecomeOne",
     "app.grandvisor.scene.SurfaceDecoderSceneInstrumentationTest#oneDecoderSurfaceLayerMaintainsCameraIdentityAcrossLayoutReconfiguration",
     "app.grandvisor.tiled.ArchitectureG0AndroidTest#libraryLoadsAndRejectsInvalidBuffers",
+    "app.grandvisor.tiled.NativePlanVTimingAndroidTest#retainedLiveTimingUsesActualNativeRecordsAndSharesSealedHistory",
+    "app.grandvisor.tiled.NativePlanVTimingAndroidTest#retainedLiveCoordinateWindowsUseActualPackedBlocksAndFallbackExactly",
     "app.grandvisor.tiled.NativePlanVTimingAndroidTest#floorWindowRetainsDuplicateAndMaxTimestampBoundaries",
     "app.grandvisor.tiled.NativePlanVTimingAndroidTest#scopedPositionBindingMatchesMixedPathAcrossGapsAndSeeks",
     "app.grandvisor.tiled.NativePlanVPrefixDigestAndroidTest#nativeUnitOffersBinaryDigestNotBase64Certificate",

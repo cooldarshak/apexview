@@ -79,13 +79,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(!owner.observe(op,argument,installed,epoch,pending?.epoch,effect))retireFailed(owner)
     }
 
-    private fun decide(op:Int,argument:Long,actual:Installed?,expectedEpoch:Long,expectedPending:Long?,effect:Int):NativeSelectionResult? {
-        if(!candidate)return null
-        val owner=shadow?:return null
-        val result=owner.decide(op,argument,actual,expectedEpoch,expectedPending,effect)
-        if(result==null)retireFailed(owner)
-        return result
-    }
+    /** Actual reference commit decisions, not mandatory local owner fences.
+     * An accepted native transition must never increment this counter. */
+    internal var referenceDecisions=0L
+        private set
 
     @Volatile var installed: Installed? = null
         private set
@@ -102,7 +99,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(usedCandidate&&next==null&&owner!=null){
             if(native==null)retireFailed(owner) else mismatch(owner,"BEGIN_RECEIPT")
         }
-        val fallbackEpoch=if(next==null)Math.incrementExact(epoch) else next
+        val fallbackEpoch=if(next==null){
+            referenceDecisions++
+            Math.incrementExact(epoch)
+        }else next
         epoch = fallbackEpoch
         installed = actual
         pending = Pending(next?:fallbackEpoch, request)
@@ -124,7 +124,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(active&&!agreement&&owner!=null){
             if(valid==null)retireFailed(owner) else mismatch(owner,"ACCEPT_OWNER")
         }
-        val accepted=if(active&&agreement)expected&&valid?.effect==2 else expected
+        val accepted=if(active&&agreement)expected&&valid?.effect==2 else {referenceDecisions++;expected}
         if(accepted)pending = null
         if(!active)observe(2,token,if(accepted)2 else 5)
         return accepted
@@ -141,7 +141,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(active&&!agreement&&owner!=null){
             if(valid==null)retireFailed(owner) else mismatch(owner,"CANCEL_OWNER")
         }
-        val cancelled=if(active&&agreement)expected&&valid?.effect==3 else expected
+        val cancelled=if(active&&agreement)expected&&valid?.effect==3 else {referenceDecisions++;expected}
         if(cancelled)pending=null
         if(!active)observe(3,token,if(cancelled)3 else 5)
     }
@@ -154,10 +154,12 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val active=candidateActive()
         val owner=if(active)shadow else null
         val native=if(active)owner?.reduce(4,0L,actual) else null
-        if(active&&(native?.epoch!=epoch||native.pendingEpoch!=pending?.epoch)&&owner!=null){
+        val valid=native?.epoch==epoch&&native.pendingEpoch==pending?.epoch
+        if(active&&!valid&&owner!=null){
             if(native==null)retireFailed(owner) else mismatch(owner,"PUBLISH_RECEIPT")
         }
+        if(!active||!valid)referenceDecisions++
         installed = actual
-        if(!active||native?.epoch!=epoch)observe(4,0L,4)
+        if(!active||!valid)observe(4,0L,4)
     }
 }

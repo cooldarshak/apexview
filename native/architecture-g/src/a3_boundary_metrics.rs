@@ -1,21 +1,22 @@
 //! Opt-in bounded native boundary receipts. Endpoint only; completed calls
 //! publish local counters using try_lock so a diagnostic can never wait on
 //! another hot-path metric writer. Busy/dropped samples remain unknown.
-use std::sync::{Mutex, MutexGuard, LockResult, OnceLock};
+use std::sync::{Mutex, MutexGuard, LockResult, OnceLock, TryLockError};
 use std::sync::atomic::{AtomicU64,Ordering};
 use std::time::Instant;
 
 #[derive(Clone,Copy)]
 pub(crate) enum Op { MapFused, BoundFloor, TowerOrder, CastPrediction, HudFull, HudPose, HudUpload, HudPresence }
 pub(crate) const OPS:usize=8;
-pub(crate) const ROW_WORDS:usize=9;
+pub(crate) const ROW_WORDS:usize=10;
 // calls, accepted, JNI primitive read/write bytes, direct read/write bytes,
 // instrumented mutex acquisitions, elapsed lock acquisition ns, observed
-// native vector allocation capacity bytes. Not OS/GPU/allocator overhead.
+// native vector allocation capacity bytes, observed contended acquisitions. Not OS/GPU/allocator overhead.
 pub(crate) const WORDS:usize=2+OPS*ROW_WORDS;
 static ACTIVE:AtomicU64=AtomicU64::new(0);
 static NEXT:AtomicU64=AtomicU64::new(0);
 static DROPPED:AtomicU64=AtomicU64::new(0);
+#[cfg(test)] static TEST_CONTENDED:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 static ROWS:OnceLock<Mutex<[[u64;ROW_WORDS];OPS]>>=OnceLock::new();
 fn rows()->&'static Mutex<[[u64;ROW_WORDS];OPS]>{ROWS.get_or_init(||Mutex::new([[0;ROW_WORDS];OPS]))}
 pub(crate) fn begin()->Option<i64>{
@@ -52,7 +53,18 @@ impl Scope {
     pub(crate) fn alloc(&mut self,bytes:usize){self.add(8,bytes);}
     pub(crate) fn lock<'a,T>(&mut self,mutex:&'a Mutex<T>)->LockResult<MutexGuard<'a,T>>{
         if self.token==0{return mutex.lock();}
-        let start=Instant::now();let value=mutex.lock();
+        let start=Instant::now();
+        // Only diagnostic calls probe contention; production uses the
+        // original mutex.lock path. WouldBlock is an actual observation.
+        let value=match mutex.try_lock(){
+            Ok(guard)=>Ok(guard),
+            Err(TryLockError::WouldBlock)=>{
+                self.add(9,1);
+                #[cfg(test)] TEST_CONTENDED.store(true,Ordering::Release);
+                mutex.lock()
+            },
+            Err(TryLockError::Poisoned(error))=>Err(error),
+        };
         self.add(6,1);
         self.row[7]=self.row[7].saturating_add(start.elapsed().as_nanos().min(u64::MAX as u128) as u64);
         value
@@ -84,8 +96,24 @@ mod tests{
         let out=finish(token).unwrap();
         let at=2+ROW_WORDS;
         assert_eq!(&out[at..at+7],&[1,1,0,28,0,0,1]);
+        assert_eq!(out[at+9],0);
         let next=begin().unwrap();drop(late);
-        assert_eq!(finish(next).unwrap()[2],0);
+        let mutex=std::sync::Arc::new(Mutex::new(0));let guard=mutex.lock().unwrap();
+        let worker_mutex=mutex.clone();
+        TEST_CONTENDED.store(false,Ordering::Release);
+        let worker=std::thread::spawn(move||{
+            let mut scope=Scope::new(Op::TowerOrder);
+            let _guard=scope.lock(&worker_mutex).unwrap();scope.accept();
+        });
+        let deadline=Instant::now()+std::time::Duration::from_secs(2);
+        while !TEST_CONTENDED.load(Ordering::Acquire)&&Instant::now()<deadline{std::thread::yield_now();}
+        let observed=TEST_CONTENDED.load(Ordering::Acquire);
+        drop(guard);worker.join().unwrap();
+        assert!(observed);
+        let out=finish(next).unwrap();
+        assert_eq!(out[2],0);
+        let at=2+2*ROW_WORDS;
+        assert_eq!(out[at+6],1);assert_eq!(out[at+9],1);
         assert!(finish(token).is_none());
     }
 }
