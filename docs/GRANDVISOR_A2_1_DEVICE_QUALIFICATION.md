@@ -1,5 +1,7 @@
 # A2.1 device qualification — separate from coding and CI
 
+**A2.2 update:** for routine automated screening, the one-click campaign and separate pilot ZIP workflow in [A2.2 implementation dispositions](evidence/plan-a2-2-2026-12-11/implementation-dispositions.md) supersede the individual manual benchmark steps below. The manual physical qualification matrix remains applicable.
+
 Use the exact non-release candidate APK from the `native-rust` candidate Actions run; the isolated pilot is a second APK in that **same** run. Do not treat a green build, emulator callback, or texture-update count as physical moving-picture or audio proof. Keep authorized playback, normal device settings and the same available source rendition. Do not change DRM/security settings to qualify a route.
 
 ## 1. GrandVisor continuity and map regression
