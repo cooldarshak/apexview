@@ -133,7 +133,7 @@ class AppState(
     /** The A3 scalar owner is exercised only while an installed eligible clear
      * composition is current. Decoder/auth/protected/live/Cast routes stay on
      * their existing platform-owned transition path. */
-    private fun nativeSelectionCandidateEligible(): Boolean {
+    internal fun nativeSelectionCandidateEligible(): Boolean {
         val binding = clearSceneBinding ?: return false
         val host = singleDecoderScenePlayer ?: return false
         // The legacy protectedCompositionHost field is also the host of an

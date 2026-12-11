@@ -119,6 +119,8 @@ class A1ComposedRelayoutAndroidTest {
             var towerLeft=0f
             inst.runOnMainSync {
                 assertEquals(5,state.tiles.size)
+                assertTrue("Installed finite atlas must be eligible despite the shared composition host field",
+                    state.nativeSelectionCandidateEligible())
                 assertTrue(state.towerOpen && state.mapMode == MapMode.TRACK)
                 assertTrue("Timing column must reserve real video space",state.towerColumnActive)
                 towerLeft=state.towerSpot.x
@@ -138,6 +140,8 @@ class A1ComposedRelayoutAndroidTest {
                     state.observedActiveVideoDecoders==1
             }
             inst.runOnMainSync {
+                assertFalse("Direct survivor must not be eligible for finite-atlas authority",
+                    state.nativeSelectionCandidateEligible())
                 assertTrue(state.towerOpen)
                 assertEquals(MapMode.TRACK,state.mapMode)
                 assertTrue(survivor.hasLayoutSlot)
