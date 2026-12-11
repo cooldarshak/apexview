@@ -85,7 +85,7 @@
   },
   "physical": "PENDING",
   "promotion": "NONE",
-  "ciDispatch": "NONE",
+  "ciDispatch": "48745549836",
   "verificationReceipt": "docs/evidence/plan-a2-1-2026-12-11/final-local-verification.json",
   "codingProgress": {
     "applicableCompleted": 16,
@@ -93,5 +93,11 @@
     "percent": 100,
     "physical": "separate"
   },
-  "ci": "READY_NOT_DISPATCHED"
+  "ci": "MAIN_CANDIDATE_PASSED_PILOT_WRAPPER_PERMISSION_FAILED_REPAIR_LOCALLY_VERIFIED",
+  "ciRepair": {
+    "priorRun": 48745549836,
+    "mainCandidate": "PASS",
+    "pilot": "FAIL_EXIT_126_GRADLEW_MODE_0644",
+    "repair": "Invoke default checkout wrapper with bash; preserve executable override. Clean isolated package and tests pass using default wrapper; explicit non-executable wrapper regression added. App and Rust production source unchanged. Physical pending."
+  }
 }

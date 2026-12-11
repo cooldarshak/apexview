@@ -6,7 +6,13 @@ cd "$(dirname "$0")"
 mode="${1:---verify-only}"
 case "$mode" in --verify-only|--package) ;; *) echo "usage: $0 [--verify-only|--package]" >&2; exit 2;; esac
 root="$(git rev-parse --show-toplevel)"
-gradle_cmd="${GRADLE_COMMAND:-$root/gradlew}"
+# The repository intentionally tracks gradlew as 0644. Invoke it through
+# bash so a fresh checkout works without chmod; retain explicit overrides.
+if [[ -n "${GRADLE_COMMAND:-}" ]]; then
+  gradle_cmd=("$GRADLE_COMMAND")
+else
+  gradle_cmd=(bash "$root/gradlew")
+fi
 ndk="${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the installed pinned Android NDK}"
 nm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
 test -x "$nm"
@@ -21,9 +27,9 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
       grep -E 'Java_app_grandvisor_playerpilot_PilotActivity_nativePlay$'
   done
 )
-"$gradle_cmd" --no-daemon --max-workers=1 :app:testDebugUnitTest :app:compileDebugJavaWithJavac
+"${gradle_cmd[@]}" --no-daemon --max-workers=1 :app:testDebugUnitTest :app:compileDebugJavaWithJavac
 if [[ "$mode" == "--package" ]]; then
-  "$gradle_cmd" --no-daemon --max-workers=1 :app:assembleDebug
+  "${gradle_cmd[@]}" --no-daemon --max-workers=1 :app:assembleDebug
   apk=app/build/outputs/apk/debug/app-debug.apk
   test -s "$apk"
   python3 - "$apk" "$root" <<'PY'

@@ -2,6 +2,7 @@ import unittest
 import os
 import json
 import re
+import subprocess
 from xml.etree import ElementTree
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,46 @@ import plan_v_phone_instrumentation as instrumentation
 
 
 class PlanVPhoneApkTest(unittest.TestCase):
+    def test_pilot_uses_nonexecutable_checkout_wrapper_and_explicit_override(self):
+        source = Path(__file__).resolve().parents[1] / "experiments/plan-a21-native-player/verify-and-package.sh"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pilot = root / "pilot"
+            (pilot / "native").mkdir(parents=True)
+            script = pilot / "verify-and-package.sh"
+            script.write_bytes(source.read_bytes())
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            tools = root / "bin"
+            tools.mkdir()
+            cargo = tools / "cargo"
+            cargo.write_text('#!/bin/bash\nif [[ "$1" == ndk ]]; then\n'
+                             '  for abi in arm64-v8a armeabi-v7a x86 x86_64; do\n'
+                             '    mkdir -p "out/$abi"; echo test > "out/$abi/libgrandvisor_player_pilot.so"\n'
+                             '  done\nfi\n')
+            cargo.chmod(0o755)
+            ndk = root / "ndk"
+            nm = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+            nm.parent.mkdir(parents=True)
+            nm.write_text("#!/bin/bash\necho Java_app_grandvisor_playerpilot_PilotActivity_nativePlay\n")
+            nm.chmod(0o755)
+            wrapper = root / "gradlew"
+            wrapper.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$RECEIPT"\n')
+            wrapper.chmod(0o644)
+            receipt = root / "receipt"
+            env = dict(os.environ, ANDROID_NDK_HOME=str(ndk), RECEIPT=str(receipt),
+                       PATH=str(tools)+os.pathsep+os.environ["PATH"])
+            env.pop("GRADLE_COMMAND", None)
+            expected = ["--no-daemon", "--max-workers=1", ":app:testDebugUnitTest", ":app:compileDebugJavaWithJavac"]
+            subprocess.run(["bash", str(script), "--verify-only"], env=env, check=True, capture_output=True)
+            self.assertEqual(expected, receipt.read_text().splitlines())
+            override = tools / "explicit gradle"
+            override.write_bytes(wrapper.read_bytes())
+            override.chmod(0o755)
+            receipt.unlink()
+            env["GRADLE_COMMAND"] = str(override)
+            subprocess.run(["bash", str(script), "--verify-only"], env=env, check=True, capture_output=True)
+            self.assertEqual(expected, receipt.read_text().splitlines())
+
     def test_native_rust_dispatch_is_fresh_only_and_source_bound(self):
         sha="a"*40
         with TemporaryDirectory() as tmp:
