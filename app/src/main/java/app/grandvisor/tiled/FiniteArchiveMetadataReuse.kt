@@ -37,6 +37,7 @@ internal class FiniteArchiveMetadataReuse(
         internal fun consumedInitialization() { consumedInit.incrementAndGet() }
         fun consumedPlaylists(): Int = consumed.get()
         fun consumedInitializations():Int = consumedInit.get()
+        fun isCurrent():Boolean=owner.generation==epoch
     }
     data class DirectInitProof(val report:CmafBoxInspector.Report,val digest:String)
     private data class InitEntry(val bytes:MetadataPayload,val expires:Long,var unusedWarmup:Boolean=false,
@@ -217,10 +218,10 @@ internal class FiniteArchiveMetadataReuse(
         fragments.clear();fragmentBytes=0L;accountFragments()
     }
     private var auth:ByteArray?=null
-    private var generation=0L
+    @Volatile private var generation=0L
     private fun clearLocked(){
-        indexShadow?.close();indexShadow=null
         generation++
+        indexShadow?.close();indexShadow=null
         auth?.fill(0);auth=null
         playlists.values.forEach(::retirePlaylist);playlists.clear()
         inits.values.forEach(::retireInit);inits.clear()

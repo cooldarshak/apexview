@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FiniteArchiveMetadataReuseTest{
+    @Test fun warmReceiptCannotRemainCurrentAcrossAccountReplacementOrClear(){
+        val cache=FiniteArchiveMetadataReuse()
+        val (_,first)=cache.scope("agent","account1","entitlement").withWarmReceipt()
+        assertTrue(first.isCurrent())
+        cache.scope("agent","account1","entitlement")
+        assertTrue(first.isCurrent())
+        val (_,second)=cache.scope("agent","account2","entitlement").withWarmReceipt()
+        assertFalse(first.isCurrent());assertTrue(second.isCurrent())
+        cache.clear();assertFalse(second.isCurrent())
+    }
+
     @Test fun warmInitializationReceiptRequiresActualValidationAndExactNetworkAndGeneration() {
         val cache=FiniteArchiveMetadataReuse{100L}
         val scope=cache.scope("ua","token","entitlement")

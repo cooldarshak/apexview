@@ -324,7 +324,7 @@ impl Renderer {
             false
         }
     }
-    fn upload(&mut self, id: i64, w: i32, h: i32, pixels: &[i32]) -> Option<bool> {
+    fn upload(&mut self, id: i64, w: i32, h: i32, pixels: &[i32], premultiply:bool) -> Option<bool> {
         if !self.current()
             || id <= 0
             || w <= 0
@@ -360,12 +360,12 @@ impl Renderer {
         rgba.try_reserve_exact(need).ok()?;
         for p in pixels {
             let v = *p as u32;
-            rgba.extend_from_slice(&[
-                ((v >> 16) & 255) as u8,
-                ((v >> 8) & 255) as u8,
-                (v & 255) as u8,
-                ((v >> 24) & 255) as u8,
-            ]);
+            let alpha=(v>>24)&255;
+            let channel=|shift:u32|{
+                let value=(v>>shift)&255;
+                (if premultiply{(value*alpha+127)/255}else{value}) as u8
+            };
+            rgba.extend_from_slice(&[channel(16),channel(8),channel(0),alpha as u8]);
         }
         let mut name = 0;
         unsafe {
@@ -769,7 +769,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTextur
 }
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadTexture(
-    mut env: JNIEnv<'_>,
+    env: JNIEnv<'_>,
     _class: JClass<'_>,
     id: jlong,
     asset: jlong,
@@ -777,6 +777,15 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUpload
     height: jint,
     pixels: JIntArray<'_>,
 ) -> jint {
+    upload_texture(env,id,asset,width,height,pixels,false)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadUnpremultipliedTexture(
+    env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,asset:jlong,width:jint,height:jint,pixels:JIntArray<'_>,
+)->jint{
+    upload_texture(env,id,asset,width,height,pixels,true)
+}
+fn upload_texture(mut env:JNIEnv<'_>,id:jlong,asset:jlong,width:jint,height:jint,pixels:JIntArray<'_>,premultiply:bool)->jint{
     catch_unwind(AssertUnwindSafe(|| -> Option<bool> {
         let n = usize::try_from(env.get_array_length(&pixels).ok()?).ok()?;
         if n != usize::try_from(width)
@@ -792,7 +801,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUpload
             .lock()
             .ok()?
             .get_mut(&id)?
-            .upload(asset, width, height, &raw)
+            .upload(asset, width, height, &raw,premultiply)
     }))
     .ok()
     .flatten()

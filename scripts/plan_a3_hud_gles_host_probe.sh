@@ -63,6 +63,19 @@ public final class Probe {
             pose.putFloat(0,Float.NaN);
             check(NativeHotPath.hudGlDrawPoses(owner,64,64,pose,1)==-1);
             check(Arrays.equals(compact,image()));
+            int[] straight=new int[16];int[] premultiplied=new int[16];
+            for(int i=0;i<16;i++){
+                int a=i*17,r=255-i*9,g=i*15,b=127;
+                straight[i]=(a<<24)|(r<<16)|(g<<8)|b;
+                premultiplied[i]=(a<<24)|(((r*a+127)/255)<<16)|(((g*a+127)/255)<<8)|((b*a+127)/255);
+            }
+            check(NativeHotPath.hudGlUploadTexture(owner,102,4,4,premultiplied));
+            check(NativeHotPath.hudGlUploadUnpremultipliedTexture(owner,103,4,4,straight));
+            packet.putLong(0,102);check(NativeHotPath.hudGlDraw(owner,64,64,packet,1)==1);
+            byte[] oldUpload=image();
+            packet.putLong(0,103);check(NativeHotPath.hudGlDraw(owner,64,64,packet,1)==1);
+            check(Arrays.equals(oldUpload,image()));
+            System.out.println("A3_HUD_GLYPH_UPLOAD_HOST_JNI_PASS pixels=16384 premultiplied=EXACT kotlin_pixel_conversion_loops=0");
             check(NativeHotPath.hudGlTrim(owner));
             pose.putFloat(0,20);
             check(NativeHotPath.hudGlDrawPoses(owner,64,64,pose,1)==-1);

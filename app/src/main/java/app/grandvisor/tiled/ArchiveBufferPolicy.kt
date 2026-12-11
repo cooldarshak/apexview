@@ -634,6 +634,26 @@ internal object ArchiveBufferPolicy {
         return (mediaAllowance / demand.speed).toLong().coerceIn(1L, 5_000L)
     }
 
+    /** Candidate receives the exact existing platform observations; a valid
+     * native result is authoritative and never runs the reference policy. */
+    fun demandWarmLimit(op:Int,limit:Int,demand:NativeDemand?,nowMs:Long,localOnly:Boolean,
+                        cacheBytes:Long=0L,forecastBytes:Long?=null):Int {
+        if(ArchiveLaneCandidate.enabled&&app.grandvisor.DiagnosticLogs.recording&&demand!=null){
+            val start=app.grandvisor.PlanA2ActivationEvidence.boundaryStart()
+            val actual=try{app.grandvisor.NativeSessionShadow.nativeArchiveWarmLimit(app.grandvisor.NativeSessionShadow.VERSION,
+                op,limit,localOnly,demand.advancing,nowMs,demand.observedMs,demand.bufferedMs,demand.speed,
+                demand.qualifiedHighMs,demand.allocatorBytes,demand.softBudgetBytes,cacheBytes,forecastBytes?:-1L)}
+                catch(_:Exception){-1}catch(_:LinkageError){-1}
+            val accepted=actual in 0..limit
+            app.grandvisor.PlanA2ActivationEvidence.boundaryFinish(app.grandvisor.PlanA2ActivationEvidence.BoundaryOp.ARCHIVE_DEMAND_JNI,
+                start,accepted,82L,4L)
+            if(accepted)return actual
+            app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.LANE_FALLBACK)
+        }
+        return if(op==1)localWarmLimit(limit,demand,nowMs,localOnly)
+            else optionalWarmLimit(limit,demand,nowMs,localOnly,cacheBytes,forecastBytes)
+    }
+
     /** Optional only: a fresh, qualified high watermark already protects required
      * playback. Charge actual sample allocations, retained cache bytes and one
      * conservative upstream group forecast without imposing a hard player cap.

@@ -642,3 +642,36 @@ mod shadow_tests {
         assert!(channel.close(h));
     }
 }
+
+/// Eligibility-only warm demand policy over actual immutable clock/budget
+/// observations. This cannot admit a network request or change quality.
+/// Unknown/stale or unqualified observations keep the existing optional
+/// limit; the platform still enforces pressure, cache and request admission.
+pub fn warm_limit(op:i32,limit:i32,local:bool,advancing:bool,now:i64,observed:i64,
+    buffered:i64,speed:f32,high:i64,allocator:i64,budget:i64,cache:i64,forecast:i64)->Option<i32>{
+    if !(0..=2).contains(&limit)||!(1..=2).contains(&op){return None;}
+    if !local||!advancing||now<0||observed<0||buffered<0||!speed.is_finite()||!(0.5..=1.5).contains(&speed){return Some(limit);}
+    let elapsed=now.checked_sub(observed)?;
+    if !(0..=2000).contains(&elapsed){return Some(limit);}
+    let remaining=buffered.checked_sub((elapsed as f64*speed as f64).ceil() as i64)?;
+    if op==1{return Some(if remaining>=25_000{limit.min(1)}else{limit});}
+    if high<=0||remaining<high||allocator<0||budget<=0||cache<0||forecast<0{return Some(limit);}
+    let available=budget-allocator.min(budget);
+    Some(if cache>=available||forecast>available-cache{0}else{limit})
+}
+#[cfg(test)]
+mod warm_demand_tests {
+    use super::warm_limit;
+    #[test]
+    fn exact_qualified_fresh_clock_and_budget_boundaries(){
+        let f=|op,now,buffered,speed,cache,forecast|warm_limit(op,2,true,true,now,1000,buffered,speed,25_000,45,60,cache,forecast);
+        assert_eq!(f(1,3000,28_000,1.5,0,0),Some(1));
+        assert_eq!(f(1,3000,27_999,1.5,0,0),Some(2));
+        assert_eq!(f(1,3001,50_000,1.0,0,0),Some(2));
+        assert_eq!(f(2,2000,30_000,1.0,5,10),Some(2));
+        assert_eq!(f(2,2000,30_000,1.0,6,10),Some(0));
+        assert_eq!(f(2,2000,30_000,1.0,15,0),Some(0));
+        assert_eq!(f(2,2000,30_000,f32::NAN,15,0),Some(2));
+        assert_eq!(f(2,2000,30_000,1.0,15,-1),Some(2));
+    }
+}

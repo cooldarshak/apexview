@@ -22,6 +22,8 @@ public final class NativeSessionShadow {
     public static native int nativeMetadataIndexClose(int version,long handle);
     public static native long nativeLaneOpen(int version,int maxWaiters);
     public static native int nativeLaneEvent(int version,long handle,int op,long ticket);
+    public static native int nativeArchiveWarmLimit(int version,int op,int limit,boolean local,boolean advancing,
+        long now,long observed,long buffered,float speed,long high,long allocator,long budget,long cache,long forecast);
     public static native int nativeLaneRetire(int version,long handle);
     public static native int nativeClose(int version, long handle);
 }

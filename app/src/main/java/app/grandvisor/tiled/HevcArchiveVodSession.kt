@@ -1228,18 +1228,18 @@ internal class HevcArchiveVodSession(
                             "GC_ARCHIVE_PRESSURE_TRIM behindBytes=$freed foregroundUnchanged=true")
                     }
                     val observed = nativeBudgetObservation.sizes()
-                    val localLimit = ArchiveBufferPolicy.localWarmLimit(warmLimit, nativeDemand,
+                    val localLimit = ArchiveBufferPolicy.demandWarmLimit(1,warmLimit, nativeDemand,
                         android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
                     val memoryWarmLimit = if (constrained || !app.grandvisor.PlanRProduction.prefetch) 0 else
                         ArchiveBufferPolicy.memoryWarmLimit(localLimit, headroom, observed.input, observed.output)
-                    val budgetWarmLimit = ArchiveBufferPolicy.optionalWarmLimit(memoryWarmLimit, nativeDemand,
+                    val budgetWarmLimit = ArchiveBufferPolicy.demandWarmLimit(2,memoryWarmLimit, nativeDemand,
                         android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get(),
                         cache.memorySnapshot().unique, SpeculativeMemoryAdmission.charge(observed.input, observed.output))
                     if (memoryWarmLimit > 0 && budgetWarmLimit == 0)
                         android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_OPTIONAL_PREFETCH_SUPPRESSED reason=QUALIFIED_COMPRESSED_FORECAST foregroundUnchanged=true")
                     val next = ArchiveBufferPolicy.warmFollowing(number, groups.lastIndex, budgetWarmLimit)
                     for (candidate in next) {
-                        val currentLimit = ArchiveBufferPolicy.localWarmLimit(warmLimit, nativeDemand,
+                        val currentLimit = ArchiveBufferPolicy.demandWarmLimit(1,warmLimit, nativeDemand,
                             android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
                         if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit) break
                         if (!app.grandvisor.PlanRProduction.prefetch) break
@@ -1252,7 +1252,7 @@ internal class HevcArchiveVodSession(
                             currentSizes.input, currentSizes.output)) break
                         if (!cache.canSpeculate(candidate, currentSizes.output)) break
                         val estimate = SpeculativeMemoryAdmission.charge(currentSizes.input, currentSizes.output)
-                        if (ArchiveBufferPolicy.optionalWarmLimit(currentLimit, nativeDemand,
+                        if (ArchiveBufferPolicy.demandWarmLimit(2,currentLimit, nativeDemand,
                                 android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get(),
                                 cache.memorySnapshot().unique, estimate) == 0) break
                         val reservation = if (currentMemory != null && estimate != null) {

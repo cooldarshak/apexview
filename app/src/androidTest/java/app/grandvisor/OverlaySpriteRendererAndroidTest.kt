@@ -90,6 +90,14 @@ class OverlaySpriteRendererAndroidTest {
                     poses.putFloat(0,Float.NaN)
                     assertEquals(-1,app.grandvisor.tiled.NativeHotPath.hudGlDrawPoses(owner,64,64,poses,1))
                     assertArrayEquals(compact,image())
+                    val straight=IntArray(16){i->(i*17 shl 24) or ((255-i*9) shl 16) or (i*15 shl 8) or 127}
+                    val converted=IntArray(straight.size){NativeRetainedHudGl.premultiplyArgb(straight[it])}
+                    assertTrue(app.grandvisor.tiled.NativeHotPath.hudGlUploadTexture(owner,102L,4,4,converted))
+                    assertTrue(app.grandvisor.tiled.NativeHotPath.hudGlUploadUnpremultipliedTexture(owner,103L,4,4,straight))
+                    packet.putLong(0,102L);assertEquals(1,app.grandvisor.tiled.NativeHotPath.hudGlDraw(owner,64,64,packet,1))
+                    val oldUpload=image()
+                    packet.putLong(0,103L);assertEquals(1,app.grandvisor.tiled.NativeHotPath.hudGlDraw(owner,64,64,packet,1))
+                    assertArrayEquals(oldUpload,image())
                     assertTrue(app.grandvisor.tiled.NativeHotPath.hudGlTrim(owner))
                     poses.putFloat(0,20f)
                     assertEquals(-1,app.grandvisor.tiled.NativeHotPath.hudGlDrawPoses(owner,64,64,poses,1))

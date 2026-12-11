@@ -3220,6 +3220,7 @@ class AppState(
         val height:Int,val positionMs:Long,val epoch:Long,val trial:PlanRProduction.Trial?,val job:Job,
         val feedCount:Int,val outcome:java.util.concurrent.atomic.AtomicReference<PickerWarmOutcome>,
         val receipt:app.grandvisor.tiled.FiniteArchiveMetadataReuse.WarmReceipt,
+        val network:DefaultNetworkEpochReducer.Snapshot,
     )
     private data class PickerWarmConsumption(val epoch:Long,
         val receipt:app.grandvisor.tiled.FiniteArchiveMetadataReuse.WarmReceipt)
@@ -4608,7 +4609,8 @@ class AppState(
         }
         val existing = pickerMetadataWarm
         val trial = PlanRProduction.current
-        if (existing != null && PickerWarmSelectionPolicy.sameSourceWindow(existing.channel in sheet.selected,
+        if (existing != null && existing.receipt.isCurrent() && existing.network==DefaultNetworkEpoch.snapshot() &&
+            PickerWarmSelectionPolicy.sameSourceWindow(existing.channel in sheet.selected,
             sheet.contentId==existing.contentId,trial===existing.trial,existing.height,
             settings.videoQualityForFeed(existing.label).targetHeight.takeIf { it>0 }
                 ?:ComposedAutoQualityPolicy.finiteReplayBaseline(pickedCount(sheet)),
@@ -4648,6 +4650,8 @@ class AppState(
         if (ManifestProtocol.fromUrl(url) != ManifestProtocol.HLS || Uri.parse(url).scheme != "https") return result("NO_HTTPS_HLS")
         val authToken = api.ascendon ?: return result("NO_AUTH")
         val entitlement = api.entitlement ?: return result("NO_ENTITLEMENT")
+        DefaultNetworkEpoch.configure(context)
+        val networkEpoch=DefaultNetworkEpoch.snapshot().takeIf{it.known} ?: return result("NETWORK_EPOCH_UNKNOWN")
         val metadataScope = finiteArchiveMetadataReuse.scope(userAgent,authToken,entitlement)
         val (warmScope, warmReceipt) = metadataScope.withWarmReceipt()
         val quality = settings.videoQualityForFeed(stream.profileLabel)
@@ -4661,8 +4665,8 @@ class AppState(
         val job = scope.launch(kotlinx.coroutines.Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
             pickerWarmupLane.withLock {
                 val network = PlanSProgressiveNetwork.observe(context)
-                if (!network.validated || !pickerWarmStillOwned(epoch) ||
-                    PlanRProduction.current !== trial) return@withLock result("NETWORK_OR_SELECTION_CHANGED")
+                if (!network.validated || !pickerWarmStillOwned(epoch) || !warmReceipt.isCurrent() ||
+                    DefaultNetworkEpoch.snapshot()!=networkEpoch || PlanRProduction.current !== trial) return@withLock result("NETWORK_OR_SELECTION_CHANGED")
                 val headroom = app.grandvisor.tiled.NativeStitchingDeviceBudget.sample(context) ?: return@withLock result("MEMORY_UNKNOWN")
                 if (headroom.lowRam || headroom.lowMemory ||
                     app.grandvisor.tiled.NativeStitchingDeviceBudget.observePressure(headroom)) return@withLock result("MEMORY_PRESSURE")
@@ -4678,8 +4682,8 @@ class AppState(
                     try {
                         val warmed = kotlinx.coroutines.withTimeoutOrNull(2_500L) {
                             capture.warmMetadata(F1DashFeedCapture.Feed(stream.profileLabel,url,height),position,height) {
-                                pickerWarmStillOwned(epoch) && PlanRProduction.current === trial &&
-                                    PlanSProgressiveNetwork.observe(context) == network
+                                pickerWarmStillOwned(epoch) && warmReceipt.isCurrent() && DefaultNetworkEpoch.snapshot()==networkEpoch &&
+                                    PlanRProduction.current === trial && PlanSProgressiveNetwork.observe(context) == network
                             }
                         }
                         val outcome = when(warmed) { true -> PickerWarmOutcome.STORED; false -> PickerWarmOutcome.DECLINED; null -> PickerWarmOutcome.TIMEOUT }
@@ -4704,7 +4708,7 @@ class AppState(
         }
         pickerWarmupJob=job
         pickerMetadataWarm=PickerMetadataWarm(sheet.contentId,candidate,stream.profileLabel,url,height,position,epoch,trial,job,
-            pickedCount(sheet),outcomeReceipt,warmReceipt)
+            pickedCount(sheet),outcomeReceipt,warmReceipt,networkEpoch)
         job.start()
     }
 
@@ -4718,7 +4722,8 @@ class AppState(
         val count=pickedCount(sheet)
         val height=settings.videoQualityForFeed(warm.label).targetHeight.takeIf{it>0}
             ?:ComposedAutoQualityPolicy.finiteReplayBaseline(count)
-        if(count<2||warm.job.isCancelled||!PickerWarmSelectionPolicy.sameSourceWindow(
+        if(count<2||warm.job.isCancelled||!warm.receipt.isCurrent()||warm.network!=DefaultNetworkEpoch.snapshot()||
+            !PickerWarmSelectionPolicy.sameSourceWindow(
             warm.channel in sheet.selected,warm.contentId==sheet.contentId,PlanRProduction.current===warm.trial,
             warm.height,height,warm.positionMs,castFramePositionMs)){
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT","PICKER_WARM epoch=${warm.epoch} result=PROMOTION_SCOPE_MISMATCH")
@@ -4741,16 +4746,17 @@ class AppState(
         val warm=promotedPickerWarm ?: return null
         val matching=feeds.singleOrNull{it.label==warm.label&&it.manifestUrl==warm.uri}
         val currentHeight=matching?.let{desired[it.label]?.takeIf{height->height>0}?:it.preferredHeight?:preferredHeight}?:0
-        val exact=PickerWarmSelectionPolicy.sameSourceWindow(matching!=null,warm.contentId==contentId,
-            PlanRProduction.current===warm.trial,warm.height,currentHeight,warm.positionMs,positionMs)
+        fun exact()=PickerWarmSelectionPolicy.sameSourceWindow(matching!=null,warm.contentId==contentId,
+            PlanRProduction.current===warm.trial,warm.height,currentHeight,warm.positionMs,positionMs) &&
+            promotedPickerWarm===warm && warm.receipt.isCurrent() && warm.network==DefaultNetworkEpoch.snapshot()
         try{
-            val ready=exact&&(warm.job.isCompleted||kotlinx.coroutines.withTimeoutOrNull(200L){
+            val ready=exact()&&(warm.job.isCompleted||kotlinx.coroutines.withTimeoutOrNull(200L){
                 warm.job.join();true
-            }==true)&&!warm.job.isCancelled
+            }==true)&&!warm.job.isCancelled&&exact()
             val receipt=warm.outcome.get()
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT",
                 "PICKER_WARM epoch=${warm.epoch} result=${when {
-                    !exact -> "FOREGROUND_SCOPE_MISMATCH"
+                    !exact() -> "FOREGROUND_SCOPE_MISMATCH"
                     !ready -> "FOREGROUND_PRIORITY_CANCEL"
                     receipt==PickerWarmOutcome.STORED -> "FOREGROUND_JOINED_STORED"
                     else -> "FOREGROUND_JOINED_NO_REUSABLE_ENTRY"

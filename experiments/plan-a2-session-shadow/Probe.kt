@@ -535,5 +535,29 @@ fun main(args:Array<String>) {
     check(NativeSessionShadow.nativeLaneRetire(v,lane)==0)
     println("A2_LANE_CANDIDATE_HOST_JNI_PASS scope=BOUNDED_FIFO_CANCELLATION_AND_CLOSE")
     probeArchiveLaneOwner()
+    probeDemandPolicy()
 
+}
+
+private fun probeDemandPolicy(){
+    val prior=app.grandvisor.tiled.ArchiveLaneCandidate.enabled
+    val random=Random(20512)
+    val session=PlanA2ActivationEvidence.begin()
+    try{
+        app.grandvisor.tiled.ArchiveLaneCandidate.enabled=true
+        repeat(2000){
+            val speed=listOf(0.5f,1f,1.5f,0.75f,Float.NaN,2f).random(random)
+            val demand=app.grandvisor.tiled.ArchiveBufferPolicy.NativeDemand(1000,random.nextLong(0,60_000),speed,
+                random.nextBoolean(),1000,random.nextLong(0,100),random.nextLong(0,100),random.nextLong(0,30_000))
+            val now=random.nextLong(900,4000);val local=random.nextBoolean();val limit=random.nextInt(3)
+            val cache=random.nextLong(0,100);val forecast=random.nextLong(-1,100).takeIf{it>=0}
+            val p=app.grandvisor.tiled.ArchiveBufferPolicy
+            check(p.demandWarmLimit(1,limit,demand,now,local)==p.localWarmLimit(limit,demand,now,local))
+            check(p.demandWarmLimit(2,limit,demand,now,local,cache,forecast)==p.optionalWarmLimit(limit,demand,now,local,cache,forecast))
+        }
+        val rows=session.boundaryRows().filter{it.op==PlanA2ActivationEvidence.BoundaryOp.ARCHIVE_DEMAND_JNI}
+        check(rows.sumOf{it.calls}==4000L&&rows.sumOf{it.accepted}==4000L)
+        check(session.counts.get(PlanA2ActivationEvidence.Event.LANE_FALLBACK.ordinal)==0L)
+        println("A3_ARCHIVE_DEMAND_HOST_JNI_PASS vectors=4000 native_accepted=4000 reference_policy=PARITY_ONLY_TEST scope=ELIGIBLE_OPTIONAL_WARM_LIMIT")
+    }finally{PlanA2ActivationEvidence.end(session);app.grandvisor.tiled.ArchiveLaneCandidate.enabled=prior}
 }

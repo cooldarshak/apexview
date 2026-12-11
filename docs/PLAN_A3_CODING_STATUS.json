@@ -39,8 +39,8 @@
       "evidence": "80d53382, 781613cd, 4fbab4c7, e3bb2e1b: native map marker GLES actual draw owner, fixed receipt/premultiplication/capacity/alias; retained base circuit Compose and Kotlin placement/raster remain. Physical unverified. Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate."
     },
     "A3-09": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Native retained GLES texture upload now consumes straight ARGB and fuses exact premultiplication with Rust RGBA conversion; removes full Kotlin pixel-conversion pass, reuses existing Android font/raster and no duplicate font framework. Actual synthetic host EGL/JNI alpha pixel parity exact (16,384 bytes); four Android ABI links/export, Rust 185/185, 69 focused JVM and instrumentation compilation pass. Platform shaping/font fallback and physical texture/PSS comparison remain."
     },
     "A3-10": {
       "coding": "PARTIAL",
@@ -64,7 +64,7 @@
     },
     "A3-15": {
       "coding": "PARTIAL",
-      "evidence": "a746df8b, 419d45f6: actual native lane decision, platform lock/queue/deadline remains, closed guards verified exact Kotlin lane JUnit 3/3."
+      "evidence": "a746df8b, 419d45f6: actual native lane decision, platform lock/queue/deadline remains, closed guards verified exact Kotlin lane JUnit 3/3. Eligible native lane candidate now consumes native optional warm demand limit and qualified compressed-budget decision before Kotlin reference; exact clock/speed/pressure/cache inputs retained, no additional request or admission authority. Actual host Kotlin/JNI replay 4,000 accepted vectors exact reference parity; 185 Rust tests, four ABI links, 69 focused JVM and instrumentation compile. Provider callable ownership and physical concurrency remain distinct."
     },
     "A3-16": {
       "coding": "PARTIAL",
@@ -72,7 +72,7 @@
     },
     "A3-17": {
       "coding": "PARTIAL",
-      "evidence": "24087c6f exact warm-consumption receipt, inherited eligible path; further native consolidation and device tests pending."
+      "evidence": "24087c6f exact warm-consumption receipt, inherited eligible path; further native consolidation and device tests pending. Picker warm receipt explicitly fenced to current authorization cache generation and known exact network epoch before scheduling, continued work, promotion, and after bounded foreground join. Stale receipt cannot report exact warm consumption; existing clear validation and scheduler/reservation retained. New receipt account/clear tests plus 69 focused JVM and instrumentation compile pass; actual real consumption requires matched phone/TV."
     },
     "A3-18": {
       "coding": "PARTIAL",
@@ -136,7 +136,7 @@
     },
     "A3-33": {
       "coding": "PARTIAL",
-      "evidence": "Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate. Accepted translation-only native GLES frames skip full placement packet and texture-presence scan; other native/Kotlin ownership boundaries remain open."
+      "evidence": "Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate. Accepted translation-only native GLES frames skip full placement packet and texture-presence scan; other native/Kotlin ownership boundaries remain open. Rust glyph upload fuses exact premultiplication with RGBA conversion, removing Kotlin per-pixel conversion; Rust optional warm-limit policy bypasses Kotlin reference on accepted candidate."
     },
     "A3-34": {
       "coding": "PARTIAL",
@@ -160,19 +160,19 @@
     },
     "A3-39": {
       "coding": "PARTIAL",
-      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain. Bounded per-thread boundary clocks record declared input/accepted output bytes, attempts/accepted and wall ns for actual map/circuit/tower/session/seek/control/lane/index wrappers and metadata direct transfers. Exact in-window event counts sampled separately. Not total copies, allocator or lock contention attribution; physical profile pending. Actual native HUD full/compact draw, texture presence, upload call wall clocks and declared payload sizes now included per thread; complete GPU copy/lock attribution remains distinct. Bound native floor decision sends zero declared array inputs and only indexed/validity output each call; per-thread boundary clock and first actual Rust owner receipt."
+      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain. Bounded per-thread boundary clocks record declared input/accepted output bytes, attempts/accepted and wall ns for actual map/circuit/tower/session/seek/control/lane/index wrappers and metadata direct transfers. Exact in-window event counts sampled separately. Not total copies, allocator or lock contention attribution; physical profile pending. Actual native HUD full/compact draw, texture presence, upload call wall clocks and declared payload sizes now included per thread; complete GPU copy/lock attribution remains distinct. Bound native floor decision sends zero declared array inputs and only indexed/validity output each call; per-thread boundary clock and first actual Rust owner receipt. Native warm-limit boundary timing and declared scalar inputs recorded; actual JNI host 4,000 accepted vectors and no lane fallback."
     },
     "A3-40": {
       "coding": "PARTIAL",
-      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains. Native-authoritative clear seek eliminates fallback result computation on accepted route; actual JNI zero reference decisions. Eligible clear scalar generic control route now consumes Rust pre-effect result, only fallback evaluates Kotlin reducer; mandatory exact platform ownership/parameter validation retained. Bound floor owner removes per-batch Kotlin handle/count/jobject/hint transfers for all-compact histories. Host JNI corrupted Kotlin output hint test confirms native hint authority."
+      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains. Native-authoritative clear seek eliminates fallback result computation on accepted route; actual JNI zero reference decisions. Eligible clear scalar generic control route now consumes Rust pre-effect result, only fallback evaluates Kotlin reducer; mandatory exact platform ownership/parameter validation retained. Bound floor owner removes per-batch Kotlin handle/count/jobject/hint transfers for all-compact histories. Host JNI corrupted Kotlin output hint test confirms native hint authority. Accepted native optional warm demand limit and native texture upload no longer execute previous Kotlin policy or per-pixel conversion loop; actual native tests verify precise accepted result."
     },
     "A3-41": {
       "coding": "PARTIAL",
       "evidence": "Metadata cache-owned heap/native lease bytes now tracked independently with one backing, exact delta cap and pressure retirement; native capacity separately charged, no duplicate ledger charge. Other cross-owner allocation and device gates remain."
     },
     "A3-42": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "No Cargo.toml/Cargo.lock/Gradle manifest changes relative to plan commit; no new dependency/framework/font stack selected. Artifact size/PSS and matched physical experiment remain pending."
     },
     "A3-43": {
       "coding": "PARTIAL",

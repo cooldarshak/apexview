@@ -581,6 +581,14 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return false; }
     }
     private static native int nativeHudGlUploadTexture(long owner,long assetId,int width,int height,int[] pixels);
+    /** Android Bitmap.getPixels returns straight ARGB. Rust performs the
+     * exact premultiplication in its existing RGBA conversion pass. */
+    public static boolean hudGlUploadUnpremultipliedTexture(long owner,long assetId,int width,int height,int[] pixels){
+        if(!available()||owner<=0||assetId<=0||width<=0||height<=0||width>1024||height>1024||pixels.length!=width*height)return false;
+        try{return nativeHudGlUploadUnpremultipliedTexture(owner,assetId,width,height,pixels)==1;}
+        catch(LinkageError|RuntimeException failed){return false;}
+    }
+    private static native int nativeHudGlUploadUnpremultipliedTexture(long owner,long assetId,int width,int height,int[] pixels);
     /** Returns draw-call count, or a negative value when this owner cannot draw. */
     public static int hudGlDraw(long owner,int width,int height,ByteBuffer packet,int count) {
         if (!available() || owner<=0 || !packet.isDirect() || packet.isReadOnly()) return -1;
