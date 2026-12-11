@@ -227,12 +227,10 @@ class AppState(
         else message="Rust control unavailable or selection in progress; retry when idle."
     }
 
-    private fun shadowControlDecision(op:Int,a:Int=0,b:Int=0,flags:Int,
-        decision:PlaybackControlEffectPolicy.Decision):PlaybackControlEffectPolicy.Decision {
-        // Generic control-policy calls remain Kotlin-authoritative. They are
-        // parity observations only; the native result never decides a Cast,
-        // decoder, quality, audio, or speed side effect. Retire selection
-        // authority as soon as this path leaves its eligible route.
+    private fun controlDecision(op:Int,a:Int=0,b:Int=0,flags:Int,
+        fallback:()->PlaybackControlEffectPolicy.Decision):PlaybackControlEffectPolicy.Decision {
+        // Rust owns eligible clear scalar pre-effects. Cast and protected,
+        // live, or retired routes remain the established platform policy.
         if(PlaybackControlEffectPolicy.retireNativeSelection(rustSelectionCandidateEnabled,
             nativeSelectionCandidateEligible(),op)){
             PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
@@ -240,18 +238,36 @@ class AppState(
                 "A3_SESSION verdict=ROUTE_FALLBACK reason=${if(op==5)"CAST_PREPARE" else "INELIGIBLE_CONTROL_ROUTE"}")
             disableNativeSelection()
         }
-        val observeControl=rustSelectionShadowEnabled
-        if(observeControl){
+        fun native()=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
+            catch(_:Exception){0}catch(_:LinkageError){0}
+        if(rustSelectionCandidateEnabled){
+            val wire=native()
+            val result=PlaybackControlEffectPolicy.nativeReceipt(op,a,b,flags,wire)
+            if(result!=null&&nativeSelectionCandidateEligible()){
+                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH)
+                if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
+                    "A3_CONTROL op=$op first=$a second=$b flags=$flags actual=$wire verdict=AUTHORITATIVE scope=PRE_EFFECT_ONLY kotlin_reference_decisions=0")
+                // A real decoder transition may leave the clear route; retire
+                // this exact selection owner BEFORE changing platform objects.
+                if(op==4&&result==PlaybackControlEffectPolicy.Decision.APPLY){
+                    if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2","A3_CONTROL_ROUTE_TRANSFER owner=RETIRED_BEFORE_DECODER_EFFECT")
+                    disableNativeSelection()
+                }
+                return result
+            }
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
+            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2","A3_CONTROL op=$op verdict=UNQUALIFIED reason=NATIVE_RECEIPT")
+            disableNativeSelection()
+        }
+        val decision=fallback()
+        if(rustSelectionShadowEnabled){
             val expected=decision.ordinal+1
-            val result=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
-                catch(_:Exception){0}catch(_:LinkageError){0}
+            val result=native()
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
                 "A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$flags expected=$expected verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY authority=SHADOW")
             if(result==expected)PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.CONTROL_SHADOW_MATCH)
             if(result!=expected&&rustSelectionShadowEnabled)disableNativeSelection()
         }
-        // Kotlin fallback is evaluated once. Actual Media3 and Cast effects
-        // still follow the established route and exact owner checks.
         return decision
     }
 
@@ -1405,8 +1421,8 @@ class AppState(
         prepareFullSceneCast(castingActive)
     }
     private fun prepareFullSceneCast(replace: Boolean, qualityReplacement: Boolean = false) {
-        if(shadowControlDecision(5,flags=(if(castingActive)1 else 0) or (if(replace)2 else 0) or (if(castBusy)4 else 0),
-            decision=PlaybackControlEffectPolicy.castPrepare(castingActive,replace,castBusy))==PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
+        if(controlDecision(5,flags=(if(castingActive)1 else 0) or (if(replace)2 else 0) or (if(castBusy)4 else 0)) {
+            PlaybackControlEffectPolicy.castPrepare(castingActive,replace,castBusy) }==PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
         if (castResources.hasRetiredMedia) {
             castStatus = "Wait for the current TV transition or stop and reconnect."
             message = castStatus
@@ -2853,9 +2869,9 @@ class AppState(
         }
         val sameMode=mode==decoderMode
         val failed=singleDecoderFailure!=null
-        if(shadowControlDecision(4,flags=(if(sameMode)1 else 0) or (if(exact)2 else 0) or
-                (if(force)4 else 0) or (if(failed)8 else 0),
-                decision=PlaybackControlEffectPolicy.decoder(sameMode,exact,force,failed))==
+        if(controlDecision(4,flags=(if(sameMode)1 else 0) or (if(exact)2 else 0) or
+                (if(force)4 else 0) or (if(failed)8 else 0)) {
+                PlaybackControlEffectPolicy.decoder(sameMode,exact,force,failed) }==
             PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
         if (mode == DecoderMode.MULTIPLE) {
             stopProtectedCompositionPresentation()
@@ -10588,8 +10604,8 @@ class AppState(
         val exactPending=stillOwned&&owner!=null&&archiveAudioSelectionJob?.isActive==true&&(!byUser||!mutedAll)&&
             pendingArchiveAudioIntent?.matches(owner,owner.archiveSceneSession,tile,tile.feed.sourceStream.profileLabel,byUser,
                 bakedCastSession,castRelay,nativeComposedCast)==true
-        if(shadowControlDecision(2,flags=(if(stillOwned)1 else 0) or (if(exactPending)2 else 0),
-                decision=PlaybackControlEffectPolicy.audio(stillOwned,exactPending))!=PlaybackControlEffectPolicy.Decision.APPLY)return
+        if(controlDecision(2,flags=(if(stillOwned)1 else 0) or (if(exactPending)2 else 0)) {
+                PlaybackControlEffectPolicy.audio(stillOwned,exactPending) }!=PlaybackControlEffectPolicy.Decision.APPLY)return
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
         pendingArchiveAudioIntent=null
@@ -11658,8 +11674,8 @@ class AppState(
         // tear down an otherwise healthy composition or its decoder surfaces.
         val target=settings.videoQualityForFeed(label).ordinal
         val failed=singleDecoderFailure!=null
-        if (shadowControlDecision(1,previousQuality.ordinal,target,if(failed)1 else 0,
-                PlaybackControlEffectPolicy.quality(previousQuality.ordinal,target,failed))==
+        if (controlDecision(1,previousQuality.ordinal,target,if(failed)1 else 0) {
+                PlaybackControlEffectPolicy.quality(previousQuality.ordinal,target,failed) }==
             PlaybackControlEffectPolicy.Decision.NO_CHANGE) {
             showChrome()
             return
@@ -11692,9 +11708,9 @@ class AppState(
     }
 
     fun chooseSpeed(value: Float) {
-        when(shadowControlDecision(3,playbackSpeed.toRawBits(),value.toRawBits(),
-            (if(castingActive)1 else 0) or (if(speedHeld)2 else 0),
-            PlaybackControlEffectPolicy.speed(playbackSpeed,value,castingActive,speedHeld))){
+        when(controlDecision(3,playbackSpeed.toRawBits(),value.toRawBits(),
+            (if(castingActive)1 else 0) or (if(speedHeld)2 else 0)) {
+            PlaybackControlEffectPolicy.speed(playbackSpeed,value,castingActive,speedHeld) }){
             PlaybackControlEffectPolicy.Decision.INVALID->return
             PlaybackControlEffectPolicy.Decision.NO_CHANGE->{showChrome();return}
             else->Unit
@@ -11886,6 +11902,7 @@ class AppState(
             .put("finiteReplayCacheLifetimeTotals", JSONObject(finiteArchiveMetadataReuse.lookupTotals()))
             .put("finiteReplayMetadataPayloadOwnership", JSONObject(finiteArchiveMetadataReuse.payloadOwnership()))
             .put("archiveSessionCacheTotals", owner?.archiveSceneSession?.let { JSONObject(it.cacheEvidence()) } ?: JSONObject.NULL)
+            .put("archiveStartupTimeline", owner?.archiveSceneSession?.let { JSONObject(it.startupTimelineEvidence()) } ?: JSONObject.NULL)
             .put("exactClearCertificateLifetimeTotals", JSONObject(app.grandvisor.tiled.ClearCompositionCertificates.process.lookupTotals()))
         return fields
             .put("presentationPath", if (castingActive || castPlaybackHandedOff) "REMOTE" else owner?.planSOutputPath() ?: "UNATTACHED")

@@ -11,14 +11,15 @@ private fun replay(lines:Sequence<String>):Int {
     try {
         for(line in lines) {
             if("A2_SHADOW_TRACE" in line && "UNQUALIFIED" in line)error("truncated trace")
-            val kind=listOf("A2_SELECTION_SHADOW","A3_SESSION","A2_SEEK_SHADOW","A3_SEEK","A2_CONTROL_SHADOW").firstOrNull{it in line}?:continue
+            val kind=listOf("A2_SELECTION_SHADOW","A3_SESSION","A2_SEEK_SHADOW","A3_SEEK","A2_CONTROL_SHADOW","A3_CONTROL").firstOrNull{"$it " in line}?:continue
             val fields=line.substringAfter(kind).trim().split(' ').mapNotNull{
                 val p=it.split('=',limit=2);if(p.size==2)p[0] to p[1] else null
             }.toMap()
             check(fields["verdict"] !in setOf("UNQUALIFIED","UNAVAILABLE")){"unqualified live observation"}
-            if(kind=="A2_CONTROL_SHADOW"){
+            if(kind=="A2_CONTROL_SHADOW"||kind=="A3_CONTROL"){
                 fun n(k:String)=fields.getValue(k).toInt()
-                check(NativeSessionShadow.nativeControlDecision(version,n("op"),n("first"),n("second"),n("flags"))==n("expected"))
+                check(NativeSessionShadow.nativeControlDecision(version,n("op"),n("first"),n("second"),n("flags"))==n(if(kind=="A3_CONTROL")"actual" else "expected"))
+                if(kind=="A3_CONTROL")check(fields["verdict"]=="AUTHORITATIVE")
                 controls++;continue
             }
             val id=fields.getValue("trace").toLong()
@@ -347,6 +348,17 @@ fun main(args:Array<String>) {
     check(candidateSeek.take()==2000L)
     check(candidateSeek.offer(-10));check(candidateSeek.targetMs==0L);candidateSeek.clear()
     check(candidateSeek.referenceDecisions==0L)
+    val controlVectors=listOf(
+        intArrayOf(1,1,2,0,1),intArrayOf(1,2,2,0,2),
+        intArrayOf(2,0,0,0,3),intArrayOf(2,0,0,1,1),intArrayOf(2,0,0,3,2),
+        intArrayOf(3,1f.toRawBits(),1f.toRawBits(),0,2),
+        intArrayOf(3,1f.toRawBits(),Float.NaN.toRawBits(),0,4),
+        intArrayOf(4,0,0,3,2),intArrayOf(4,0,0,7,1))
+    for(v in controlVectors){
+        val result=NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,v[0],v[1],v[2],v[3])
+        check(PlaybackControlEffectPolicy.nativeReceipt(v[0],v[1],v[2],v[3],result)?.ordinal==v[4]-1)
+    }
+    println("A3_CONTROL_AUTHORITY_HOST_JNI_PASS vectors=${controlVectors.size} scope=ELIGIBLE_PRE_EFFECT_ONLY")
     println("A3_SEEK_AUTHORITY_HOST_JNI_PASS kotlin_reference_decisions=0 scope=LATEST_TARGET_ONLY")
     candidateSeek.setAuthority(null)
     candidateSelection.disableNativeShadow()

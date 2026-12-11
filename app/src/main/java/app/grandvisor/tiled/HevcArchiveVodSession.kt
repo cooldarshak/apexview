@@ -281,6 +281,7 @@ internal class HevcArchiveVodSession(
     private val cacheLock = Any()
     private val preparedHandoff = ArchivePreparedHandoff(android.os.SystemClock::elapsedRealtime)
     private val startupCreatedMs = android.os.SystemClock.elapsedRealtime()
+    private val startupTimeline=ArchiveStartupTimeline(startupCreatedMs)
     @Volatile private var startupProbeProducerMs = 0L
     private val shadowForecast = ArchiveShadowForecast()
     private val ahead=ArchiveAheadFetch<StartupSources>()
@@ -458,8 +459,13 @@ internal class HevcArchiveVodSession(
         }
     }
     internal fun startupStage(stage: String) {
-        android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_STARTUP_STAGE atlasSession=$atlasDiagnosticSession epoch=$productionEpoch stage=$stage elapsedMs=${android.os.SystemClock.elapsedRealtime()-startupCreatedMs}")
+        val now=android.os.SystemClock.elapsedRealtime()
+        val epoch=productionEpoch
+        startupTimeline.record(epoch,stage,now)
+        android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_STARTUP_STAGE atlasSession=$atlasDiagnosticSession epoch=$epoch stage=$stage elapsedMs=${now-startupCreatedMs}")
     }
+    internal fun startupTimelineEvidence():Map<String,Any?> =
+        startupTimeline.snapshot(productionEpoch)+("atlasSession" to atlasDiagnosticSession)
     internal enum class StartupMediaStage {
         MEDIA3_FIRST_FRAGMENT_READ, MEDIA3_VIDEO_TRACK_SELECTED, MEDIA3_AUDIO_TRACK_SELECTED,
         MEDIA3_TEXT_TRACK_SELECTED, MEDIA3_VIDEO_INPUT_FORMAT, MEDIA3_FIRST_VIDEO_FRAME_RELEASE_REQUEST
@@ -852,6 +858,8 @@ internal class HevcArchiveVodSession(
 
     private fun prepareInternal(positionMs: Long) {
         val started = System.nanoTime()
+        startupTimeline.begin(productionEpoch,android.os.SystemClock.elapsedRealtime())
+        startupStage("PREPARE_ENTER")
         require(sourceInputs.size in 1..app.grandvisor.AppState.MAX_SINGLE_DECODER_FEEDS)
         validatedInitializations.forEach { report ->
             val track = report.tracks.single { it.handler == "vide" }
@@ -898,6 +906,7 @@ internal class HevcArchiveVodSession(
             android.util.Log.w("GrandVisorSingleDecoder","ARCHIVE_COMPACT_TRIAL_REJECTED retry=BASELINE_BEFORE_PUBLICATION")
             delivery.obtain(probe, copyForCaller = false)
         }
+        startupStage(if(prefixPrepared)"PROGRESSIVE_PREFIX_READY" else "COMPLETE_PARENT_READY")
         val mediaReadyMs = (System.nanoTime() - started) / 1_000_000L
         startupProbeProducerMs = mediaReadyMs
         if (app.grandvisor.DiagnosticLogs.recording) shadowForecast.observe(mediaReadyMs)

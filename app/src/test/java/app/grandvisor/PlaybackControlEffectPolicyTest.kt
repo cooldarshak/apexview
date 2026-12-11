@@ -57,4 +57,15 @@ class PlaybackControlEffectPolicyTest {
         assertFalse(pending.matches(owner,archive,tile,"camera",true,baked,Any(),native))
         assertFalse(pending.matches(owner,Any(),tile,"camera",true,baked,relay,native))
     }
+    @Test fun nativeReceiptsRejectUnownedAudioInvalidSpeedAndCast(){
+        val p=PlaybackControlEffectPolicy
+        assertNull(p.nativeReceipt(2,0,0,0,1))
+        assertEquals(PlaybackControlEffectPolicy.Decision.STALE,p.nativeReceipt(2,0,0,0,3))
+        assertNull(p.nativeReceipt(2,0,0,3,1))
+        assertEquals(PlaybackControlEffectPolicy.Decision.NO_CHANGE,p.nativeReceipt(2,0,0,3,2))
+        assertNull(p.nativeReceipt(3,1f.toRawBits(),Float.NaN.toRawBits(),0,1))
+        assertEquals(PlaybackControlEffectPolicy.Decision.INVALID,p.nativeReceipt(3,1f.toRawBits(),Float.NaN.toRawBits(),0,4))
+        assertNull(p.nativeReceipt(5,0,0,1,2))
+        assertNull(p.nativeReceipt(4,0,0,16,1))
+    }
 }

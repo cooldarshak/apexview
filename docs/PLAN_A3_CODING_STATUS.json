@@ -60,7 +60,7 @@
     },
     "A3-14": {
       "coding": "PARTIAL",
-      "evidence": "acf8cd73, a746df8b, 2657fb54: real clear scalar native selection authority; exact close/route fence and generic controls shadow-only. Full native seek/control/session ownership incomplete. Latest-target clear eligible seek is now native-authoritative before platform timer/target receipt; Kotlin fallback reducer runs only on failure/ineligible, no parity shadow on candidate. Actual host JNI receipt kotlin_reference_decisions=0; focused JVM and complete instrumentation compilation pass. Generic controls and full session payload remain Android-owned."
+      "evidence": "acf8cd73, a746df8b, 2657fb54: real clear scalar native selection authority; exact close/route fence and generic controls shadow-only. Full native seek/control/session ownership incomplete. Latest-target clear eligible seek is now native-authoritative before platform timer/target receipt; Kotlin fallback reducer runs only on failure/ineligible, no parity shadow on candidate. Actual host JNI receipt kotlin_reference_decisions=0; focused JVM and complete instrumentation compilation pass. Generic controls and full session payload remain Android-owned. Eligible local clear scalar quality/audio/speed/decoder pre-effect now consumes native wire result with exact route/owner/finite input receipt guard, fallback lazily evaluated only when rejected. Cast stays platform-owned; decoder transition retires exact selection owner before platform effect. Nine actual JNI control vectors, focused JVM and instrumentation compile pass. General app/session payload and platform effects remain separate."
     },
     "A3-15": {
       "coding": "PARTIAL",
@@ -75,8 +75,8 @@
       "evidence": "24087c6f exact warm-consumption receipt, inherited eligible path; further native consolidation and device tests pending."
     },
     "A3-18": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Existing production progressive clear route records exact local prefix vs completed parent readiness in epoch-fenced startup timeline, inherited native validation/early-read and parent parity. Structured independent callback timings, no physical scanout claim. Local focused progressive/timeline tests and Android instrumentation compilation pass; actual eligible real clear route/physical prefix proof pending."
     },
     "A3-19": {
       "coding": "PLANNED",
@@ -95,8 +95,8 @@
       "evidence": "Not yet verified"
     },
     "A3-23": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Epoch-scoped startup timeline exported per atlas owner with first actual monotonic receipts for prepare, required prefix/parent availability, dispatch, first read, codec release request and rendered callback. Negative missing/reordered/stale epochs stay unknown, physical presentation UNVERIFIED. Pure timeline tests and integrated JVM/instrumentation compilation pass; native player challenger conditional."
     },
     "A3-24": {
       "coding": "CONDITIONAL",
@@ -164,7 +164,7 @@
     },
     "A3-40": {
       "coding": "PARTIAL",
-      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains. Native-authoritative clear seek eliminates fallback result computation on accepted route; actual JNI zero reference decisions."
+      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains. Native-authoritative clear seek eliminates fallback result computation on accepted route; actual JNI zero reference decisions. Eligible clear scalar generic control route now consumes Rust pre-effect result, only fallback evaluates Kotlin reducer; mandatory exact platform ownership/parameter validation retained."
     },
     "A3-41": {
       "coding": "PARTIAL",
