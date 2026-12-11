@@ -47,12 +47,14 @@ class Media3TimelinePreflightTest {
             await { prior.prepared.get()==1 }
             val prepared=lease.begin()
             await { prepared.isCompleted }
+            assertTrue(kotlinx.coroutines.runBlocking { prepared.await() })
             assertEquals(1,candidate.prepared.get())
             assertEquals(prior.mediaItem,player.currentMediaItem)
             assertEquals(0,prior.released.get())
             player.setMediaSource(candidate,1500);player.prepare()
             val retired=lease.retire()
             await { retired.isCompleted && player.currentMediaItem==candidate.mediaItem && prior.released.get()==1 }
+            assertTrue(kotlinx.coroutines.runBlocking { retired.await() })
             assertEquals(1,candidate.prepared.get())
             assertEquals(0,candidate.released.get())
         } finally { lease.retire();player.release() }
@@ -67,8 +69,10 @@ class Media3TimelinePreflightTest {
         try {
             val prepared=lease.begin()
             await { prepared.isCompleted }
+            assertTrue(kotlinx.coroutines.runBlocking { prepared.await() })
             val retired=lease.retire()
             await { retired.isCompleted }
+            assertTrue(kotlinx.coroutines.runBlocking { retired.await() })
             assertEquals(1,candidate.prepared.get())
             assertEquals(1,candidate.released.get())
             assertEquals(0,player.mediaItemCount)
