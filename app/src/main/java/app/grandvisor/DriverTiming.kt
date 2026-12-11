@@ -489,6 +489,24 @@ object DriverTimingParser {
                 sameCell(previous.lastLap, lastLap) && sameCell(previous.bestLap, bestLap) &&
                 sector.indices.all { sameCell(previous.sectors[it], sector[it]) && sameCell(previous.lapSectors[it], lapSectors[it]) }
 
+        private var snapshotRevision = 0L
+        private var publishedRevision = -1L
+        private var publishedCrossings = -1
+        private var publishedLapCount = -1
+        private var published: DriverLaps? = null
+
+        fun publish(pool: SpeedTimestampPool): DriverLaps {
+            if (publishedRevision == snapshotRevision && publishedCrossings == crossings.size &&
+                publishedLapCount == lapTimes.size) published?.let { return it }
+            return DriverLaps(times.freeze(pool), snaps.snapshot(), crossings.freeze(pool),
+                lapTimes.freeze(pool), lapCounts.toIntArray()).also {
+                published = it
+                publishedRevision = snapshotRevision
+                publishedCrossings = crossings.size
+                publishedLapCount = lapTimes.size
+            }
+        }
+
         fun snap(t: Long) {
             if (snaps.lastOrNull()?.let(::matches) == true) return
             // Share the immutable lists across gap/position-only snapshots rather
@@ -501,6 +519,7 @@ object DriverTimingParser {
                 lapSectors.indices.all { sameCell(old[it], lapSectors[it]) }
             } ?: lapSectors.toList()
             val copy = DriverLaps.Snapshot(position, currentSectors, completedSectors, lastLap, gap, inPit, toLeader, ahead, retired, bestLap, stopped)
+            snapshotRevision++
             if (times.lastOrNull() == t) snaps.replaceLast(copy)
             else { times += t; snaps.append(copy) }
         }
@@ -510,7 +529,7 @@ object DriverTimingParser {
     /** A native record is committed as a whole or passed untouched to the
      * JSONObject reference parser. ASCII spans preserve empty vs absent gap
      * fields and the original primary/supplement ordering. */
-    private class SimpleTowerDecoder(nativeRequested: Boolean) {
+    private class SimpleTowerDecoder(val nativeRequested: Boolean) {
         private val scratch = if (nativeRequested)
             LongArray(app.grandvisor.tiled.NativeHotPath.REPLAY_TOWER_WORDS) else null
         private val keys = if (scratch != null) arrayOfNulls<String>(1000) else null
@@ -524,7 +543,7 @@ object DriverTimingParser {
             private set
         fun apply(json: String, time: Long, drivers: MutableMap<String, Live>,
                   stateHistory: StateHistoryAccumulator?, statusPolicy: RetirementStatusPolicy,
-                  source: Int = 0): Boolean {
+                  source: Int = 0, liveStates: LiveTimingArchive.RetainedLiveStates? = null): Boolean {
             val out = scratch ?: return false
             if (!app.grandvisor.tiled.NativeHotPath.replayTowerSimple(json, out)) return false
             val numbers = requireNotNull(keys)
@@ -558,6 +577,7 @@ object DriverTimingParser {
                     val key = numbers[number] ?: number.toString().also { numbers[number] = it }
                     val live = drivers.getOrPut(key) { Live(true) }
                     val row = rows[i]
+                    liveStates?.acceptDriver(key, row, time)
                     if (row != null) {
                         if (source == 0) stateHistory?.acceptDriver(key, row, time)
                         DriverTimingParser.apply(live, row, time, statusPolicy, source)
@@ -596,6 +616,97 @@ object DriverTimingParser {
             } else runCatching { TimedLine(streamStart + streamOffsetMs(line, prefix), source, line, prefix) }
                 .onFailure{invalid()}.getOrNull()
         }
+
+    /**
+     * A live connection owns its merged reducer across publications. New events
+     * are admitted only after validating their complete time/source order; a
+     * late primary at the same UTC as an already-consumed supplement requires
+     * a rebuild, as does an archive backfill. Sealed native histories are reused.
+     */
+    internal class RetainedLiveHistory(private val streamStart: Long, private val nativeRequested: Boolean) {
+        private val drivers = mutableMapOf<String, Live>()
+        private val decoder = SimpleTowerDecoder(nativeRequested)
+        val nativeRecords: Int get() = decoder.accepted
+        private val policy = RetirementStatusPolicy(nativeRequested)
+        private val liveStates = LiveTimingArchive.RetainedLiveStates(streamStart, nativeRequested)
+        fun states(): StateParse = liveStates.publish()
+        private var lastTime = Long.MIN_VALUE
+        private var lastSource = -1
+        private var poisoned = false
+        var consumedRecords = 0L
+            private set
+
+        private val order = compareBy<TimedLine>({ it.time }, { it.source })
+
+        fun append(primary: String, supplement: String): Map<String, DriverLaps>? {
+            if (poisoned) return null
+            val a = timedLines(primary.lineSequence(), 0, streamStart)
+            val b = timedLines(supplement.lineSequence(), 1, streamStart)
+            val primaryOrdered = timingStreamIsChronological(primary) {}
+            val events = if (primaryOrdered && timingStreamIsChronological(supplement) {})
+                mergeOrdered(a, b).iterator() else (a + b).sortedWith(order).iterator()
+            var next = if (events.hasNext()) events.next() else null
+            if (next?.let { it.time < lastTime || (it.time == lastTime && it.source < lastSource) } == true)
+                return null
+            try {
+                // The live reference state reducer is arrival-ordered; a
+                // nonchronological primary must retain that exact fallback.
+                if (!primaryOrdered) liveStates.append(primary)
+                while (next != null) {
+                    val event = next
+                    val stateSink = liveStates.takeIf { primaryOrdered && event.source == 0 &&
+                        LiveTimingArchive.RetainedLiveStates.hasStateFields(event.line) }
+                    consumeRecord(event, drivers, decoder, null, policy, stateSink)
+                    lastTime = event.time
+                    lastSource = event.source
+                    consumedRecords++
+                    next = if (events.hasNext()) events.next() else null
+                }
+                val pool = SpeedTimestampPool(nativeRequested)
+                return drivers.mapValues { (_, driver) -> driver.publish(pool) }
+            } catch (error: Exception) {
+                poisoned = true
+                throw error
+            }
+        }
+    }
+
+    /** Returns 0 for a valid Lines record, 1 for invalid JSON, 2 for missing Lines. */
+    private fun consumeRecord(event: TimedLine, drivers: MutableMap<String, Live>,
+                              decoder: SimpleTowerDecoder, stateHistory: StateHistoryAccumulator?,
+                              policy: RetirementStatusPolicy,
+                              liveStates: LiveTimingArchive.RetainedLiveStates? = null): Int {
+        val payload = event.line.substring(event.prefix)
+        if (decoder.apply(payload, event.time, drivers, stateHistory, policy, event.source, liveStates)) return 0
+        val json = runCatching { JSONObject(payload) }.getOrNull() ?: return 1
+        val lines = json.optJSONObject("Lines") ?: return 2
+        if (event.source == 0) stateHistory?.accept(lines, event.time)
+        lines.keys().forEach { number ->
+            val d = lines.optJSONObject(number) ?: return@forEach
+            val live = drivers.getOrPut(number) { Live(decoder.nativeRequested) }
+            val fields = requireNotNull(replayFields(d))
+            liveStates?.acceptDriver(number, fields, event.time)
+            apply(live, fields, event.time, policy, event.source)
+            live.snap(event.time)
+        }
+        return 0
+    }
+
+    private fun mergeOrdered(primary: Sequence<TimedLine>, supplement: Sequence<TimedLine>): Sequence<TimedLine> = sequence {
+        val a = primary.iterator()
+        val b = supplement.iterator()
+        var first = if (a.hasNext()) a.next() else null
+        var second = if (b.hasNext()) b.next() else null
+        while (first != null || second != null) {
+            if (second == null || (first != null && first.time <= second.time)) {
+                yield(checkNotNull(first))
+                first = if (a.hasNext()) a.next() else null
+            } else {
+                yield(second)
+                second = if (b.hasNext()) b.next() else null
+            }
+        }
+    }
 
     private fun materialize(drivers: Map<String, Live>, nativeRequested: Boolean,
                             checkActive: () -> Unit = {}): Map<String, DriverLaps> {
@@ -778,17 +889,9 @@ object DriverTimingParser {
             if (records == 1 || records % 1024 == 0) {
                 checkpoint?.invoke("merge records=$records invalidJson=$invalidJson missingLines=$missingLines drivers=${drivers.size}")
             }
-            val payload = event.line.substring(event.prefix)
-            if (!simpleDecoder.apply(payload, event.time, drivers, stateHistory, statusPolicy, event.source)) {
-                val json = runCatching { JSONObject(payload) }.getOrNull() ?: run { invalidJson++;if(event.source==0)primaryInvalid++;return }
-                val lines = json.optJSONObject("Lines") ?: run { missingLines++;if(event.source==0)primaryInvalid++;return }
-                if (event.source == 0) stateHistory?.accept(lines, event.time)
-                lines.keys().forEach { number ->
-                    val d = lines.optJSONObject(number) ?: return@forEach
-                    val live = drivers.getOrPut(number) { Live(nativeRequested) }
-                    apply(live, requireNotNull(replayFields(d)), event.time, statusPolicy, event.source)
-                    live.snap(event.time)
-                }
+            when (consumeRecord(event, drivers, simpleDecoder, stateHistory, statusPolicy)) {
+                1 -> { invalidJson++; if(event.source==0)primaryInvalid++; return }
+                2 -> { missingLines++; if(event.source==0)primaryInvalid++; return }
             }
             if(event.source==0)primaryValid++
             if (records == 1 || records % 128 == 0) onProgress?.invoke(event.time) {
@@ -802,21 +905,8 @@ object DriverTimingParser {
             checkpoint?.invoke("merging chronological streams")
             // Merge the two sorted topics with one pending line per source. This avoids creating
             // and sorting a large in-memory Event list on Android TV for multi-megabyte archives.
-            val primary = timedLines(primaryLines, 0, streamStart){primaryInvalid++}.iterator()
-            val supplement = timedLines(supplementLines, 1, streamStart).iterator()
-            var a = if (primary.hasNext()) primary.next() else null
-            var b = if (supplement.hasNext()) supplement.next() else null
-            while (a != null || b != null) {
-                val takePrimary = b == null || (a != null &&
-                    (a.time < b.time || (a.time == b.time && a.source <= b.source)))
-                if (takePrimary) {
-                    consume(a!!)
-                    a = if (primary.hasNext()) primary.next() else null
-                } else {
-                    consume(b!!)
-                    b = if (supplement.hasNext()) supplement.next() else null
-                }
-            }
+            mergeOrdered(timedLines(primaryLines, 0, streamStart) { primaryInvalid++ },
+                timedLines(supplementLines, 1, streamStart)).forEach(::consume)
         } else {
             checkpoint?.invoke("sorting out-of-order streams")
             // Preserve the previous defensive behaviour for malformed/out-of-order archives.

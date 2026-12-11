@@ -37,6 +37,16 @@ for symbol in nativePrepareGeometry nativeProjectGeometry nativeProjectCircuitOu
     sed -n "/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_$symbol(/,/^}/p" "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
 done
 sed -n '/^\/\/ A native generation owns the rank cache;/,/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_nativeAvcAnnexB(/p' "$native/src/jni_bridge.rs" | head -n -2 >> "$work/src/lib.rs"
+# Optional current compiled app runtime: exercise the actual live timing
+# reducer and compact history against extracted production JNI, not stand-ins.
+if [[ -n "${A3_LIVE_TIMING_APP_CLASSES:-}" ]]; then
+    cp "$native/src/replay_positions.rs" "$work/src/"
+    printf 'mod replay_positions;\nuse jni::sys::jboolean;\n' >> "$work/src/lib.rs"
+    for symbol in nativeReplayTowerSimple nativeMiniSectorDelta nativeTowerLifecycle nativeLapStateTransition nativeReplayComplexFields nativeRetirementState; do
+        printf '#[no_mangle]\n' >> "$work/src/lib.rs"
+        sed -n "/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_$symbol(/,/^}/p" "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
+    done
+fi
 sed '/^import androidx.annotation.Keep;/d; /^@Keep$/d' "$root/app/src/main/java/app/grandvisor/tiled/NativeHotPath.java" > "$work/NativeHotPath.java"
 cat > "$work/NativeStitchingEngine.java" <<'JAVA'
 package app.grandvisor.tiled;
@@ -62,3 +72,11 @@ export RUSTFLAGS="--cfg reqwest_unstable"
 cargo +1.91.1 build --locked --lib --manifest-path "$work/Cargo.toml"
 kotlinc -cp "$work/classes" "$root/app/src/main/java/app/grandvisor/PlanA2ActivationEvidence.kt" "$root/app/src/main/java/app/grandvisor/NativeMapPoseCandidate.kt" "$root/app/src/main/java/app/grandvisor/NativeCircuitProjection.kt" "$root/app/src/main/java/app/grandvisor/MapDotMotion.kt" "$root/experiments/plan-a2-map-pose/Probe.kt" -include-runtime -d "$work/probe.jar"
 java -Djava.library.path="$CARGO_TARGET_DIR/debug" -cp "$work/classes:$work/probe.jar" app.grandvisor.ProbeKt
+
+if [[ -n "${A3_LIVE_TIMING_APP_CLASSES:-}" ]]; then
+    test -f "$A3_LIVE_TIMING_APP_CLASSES"
+    test -f "${A3_LIVE_TIMING_JSON_JAR:?Set exact host JSON jar path}"
+    cp="$work/classes:$A3_LIVE_TIMING_APP_CLASSES:$A3_LIVE_TIMING_JSON_JAR"
+    kotlinc -Xfriend-paths="$A3_LIVE_TIMING_APP_CLASSES" -cp "$cp" "$root/experiments/plan-a3-live-timing/Probe.kt" -include-runtime -d "$work/live-probe.jar"
+    java -Djava.library.path="$CARGO_TARGET_DIR/debug" -cp "$cp:$work/live-probe.jar" app.grandvisor.ProbeKt
+fi

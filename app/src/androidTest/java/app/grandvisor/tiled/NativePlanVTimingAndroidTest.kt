@@ -6,6 +6,28 @@ import org.junit.Test
 
 /** Exact packed-history ownership and boundary tests, not a CPU benchmark. */
 class NativePlanVTimingAndroidTest {
+    @Test fun retainedLiveTimingUsesActualNativeRecordsAndSharesSealedHistory() {
+        val start = 1_800_000_000_000L
+        fun row(i: Int) = streamLine(i * 100L, """{"Lines":{"16":{"Position":${i % 20 + 1}}}}""")
+        val owner = DriverTimingParser.RetainedLiveHistory(start, true)
+        val firstText = (0 until 2048).joinToString("") { row(it) }
+        val first = checkNotNull(owner.append(firstText, "")).getValue("16")
+        assertTrue(first.snapshotTimeline.handle > 0L)
+        val tail = (2048 until 2080).joinToString("") { row(it) }
+        val second = checkNotNull(owner.append(tail, "")).getValue("16")
+        val expected = DriverTimingParser.parse(firstText + tail, start).getValue("16")
+        assertEquals(2080L, owner.consumedRecords)
+        assertEquals(2080, owner.nativeRecords)
+        assertEquals(2048, first.snapshotTimeline.size)
+        assertTrue(second.snapshotTimeline.handle > 0L)
+        assertArrayEquals(expected.times, second.times)
+        assertEquals(expected.states.size, second.states.size)
+        for (i in expected.states.indices) assertEquals(expected.atSnapshot(i, expected.snapshotTimeline[i]), second.atSnapshot(i, second.snapshotTimeline[i]))
+        assertSame(second, checkNotNull(owner.append("", "")).getValue("16"))
+        assertNull(owner.append(row(0), ""))
+        assertEquals(2080L, owner.consumedRecords)
+    }
+
     @Test fun floorWindowRetainsDuplicateAndMaxTimestampBoundaries() {
         val base=1_800_000_000_000L
         val raw=longArrayOf(base,base+1,base+1,base+4)

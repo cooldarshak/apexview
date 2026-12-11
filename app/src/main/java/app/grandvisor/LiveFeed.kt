@@ -244,13 +244,28 @@ class LiveTimingFeed(
         private val lines = StringBuilder()
         var revision = 0L
             private set
+        private var prefixGeneration = 0L
+        data class Cursor(val prefixGeneration: Long, val length: Int)
+        fun cursor() = Cursor(prefixGeneration, lines.length)
+        fun canAppend(previous: Cursor?) = previous != null && previous.prefixGeneration == prefixGeneration &&
+            previous.length <= lines.length
+        fun slice(previous: Cursor?, through: Cursor = cursor()): String? {
+            if (through.prefixGeneration != prefixGeneration || through.length > lines.length) return null
+            return if (canAppend(previous) && previous!!.length <= through.length)
+                lines.substring(previous.length, through.length)
+            else (past ?: opening.toString()) + lines.substring(0, through.length)
+        }
         var past: String? = null
             set(value) {
                 field = value
+                prefixGeneration++
                 revision++
             }
         fun append(line: String, initial: Boolean) {
-            if (initial) opening.insert(0, line) else lines.append(line)
+            if (initial) {
+                opening.insert(0, line)
+                prefixGeneration++
+            } else lines.append(line)
             revision++
         }
         override fun toString(): String = (past ?: opening.toString()) + lines
@@ -320,8 +335,14 @@ class LiveTimingFeed(
     private data class HistoryRevision(val start: Long, val primary: Long, val supplement: Long,
                                        val tyres: Long, val weather: Long)
     private data class HistoryInput(val revision: HistoryRevision, val primary: String?, val supplement: String?,
-                                    val tyres: String?, val weather: String?)
+                                    val tyres: String?, val weather: String?, val native: Boolean,
+                                    val reset: Boolean, val primaryCursor: StreamText.Cursor,
+                                    val supplementCursor: StreamText.Cursor)
     private var parsedRevision: HistoryRevision? = null
+    private var retainedLaps: DriverTimingParser.RetainedLiveHistory? = null
+    private var primaryCursor: StreamText.Cursor? = null
+    private var supplementCursor: StreamText.Cursor? = null
+    private var parsedNative: Boolean? = null
 
     private data class SnapshotMeta(
         val type: String, val name: String, val path: String, val corners: List<Corner>,
@@ -336,17 +357,22 @@ class LiveTimingFeed(
         val start = synchronized(this) { streamStart } ?: return null
         val now = System.currentTimeMillis()
         val prior = parsedRevision?.takeIf { it.start == start }
+        val native = nativeRequested()
         val parseInput = synchronized(this) {
             if (now - parsedAt <= PARSE_MS) null else {
                 parsedAt = now
                 val revision = HistoryRevision(start, timingLines.revision, timingF1Lines.revision,
                     tyreLines.revision, weatherLines.revision)
-                if (revision == prior) null else {
-                    val historyChanged = revision.primary != prior?.primary || revision.supplement != prior?.supplement
-                    HistoryInput(revision, if (historyChanged) timingLines.toString() else null,
-                        if (historyChanged) timingF1Lines.toString() else null,
+                if (revision == prior && parsedNative == native) null else {
+                    val reset = parsedNative != native || prior == null || (native && retainedLaps == null) ||
+                        !timingLines.canAppend(primaryCursor) || !timingF1Lines.canAppend(supplementCursor)
+                    val historyChanged = reset || revision.primary != prior?.primary || revision.supplement != prior?.supplement
+                    HistoryInput(revision,
+                        if (!historyChanged) null else if (native) timingLines.slice(primaryCursor.takeUnless { reset }) else timingLines.toString(),
+                        if (!historyChanged) null else if (native) timingF1Lines.slice(supplementCursor.takeUnless { reset }) else timingF1Lines.toString(),
                         if (revision.tyres != prior?.tyres) tyreLines.toString() else null,
-                        if (revision.weather != prior?.weather) weatherLines.toString() else null)
+                        if (revision.weather != prior?.weather) weatherLines.toString() else null,
+                        native, reset, timingLines.cursor(), timingF1Lines.cursor())
                 }
             }
         }
@@ -354,12 +380,48 @@ class LiveTimingFeed(
             val parseStarted = android.os.SystemClock.elapsedRealtime()
             var retry = false
             input.primary?.let { text ->
-                if (input.revision.primary != prior?.primary) {
-                    runCatching { archive.parseStates(text, start) }.onSuccess { states = it }.onFailure { retry = true }
-                    runCatching { archive.parseParts(text, start) }.onSuccess { parts = it }.onFailure { retry = true }
+                if (input.native) {
+                    runCatching {
+                        var reset = input.reset
+                        var primary = text
+                        var supplement = input.supplement.orEmpty()
+                        var owner = if (reset) DriverTimingParser.RetainedLiveHistory(start, true)
+                            else checkNotNull(retainedLaps)
+                        var next = owner.append(primary, supplement)
+                        if (next == null) {
+                            // Late cross-topic records cannot be consumed out of order.
+                            // Rebuild exactly through the captured cursors, without
+                            // accidentally including a newer receive revision.
+                            val full = synchronized(this) {
+                                timingLines.slice(null, input.primaryCursor) to
+                                    timingF1Lines.slice(null, input.supplementCursor)
+                            }
+                            primary = checkNotNull(full.first)
+                            supplement = checkNotNull(full.second)
+                            reset = true
+                            owner = DriverTimingParser.RetainedLiveHistory(start, true)
+                            next = checkNotNull(owner.append(primary, supplement))
+                        }
+                        val nextStates = owner.states()
+                        val newParts = archive.parseParts(primary, start)
+                        val nextParts = if (reset) newParts else if (newParts.isEmpty()) parts else parts + newParts
+                        laps = next
+                        states = nextStates
+                        parts = nextParts
+                        retainedLaps = owner
+                    }.onFailure {
+                        retainedLaps = null
+                        retry = true
+                    }
+                } else {
+                    if (input.revision.primary != prior?.primary || parsedNative != input.native) {
+                        runCatching { archive.parseStates(text, start) }.onSuccess { states = it }.onFailure { retry = true }
+                        runCatching { archive.parseParts(text, start) }.onSuccess { parts = it }.onFailure { retry = true }
+                    }
+                    runCatching { DriverTimingParser.parse(text, start, input.supplement.orEmpty(), false) }
+                        .onSuccess { laps = it }.onFailure { retry = true }
+                    retainedLaps = null
                 }
-                runCatching { DriverTimingParser.parse(text, start, input.supplement.orEmpty(), nativeRequested()) }
-                    .onSuccess { laps = it }.onFailure { retry = true }
             }
             input.tyres?.let { text ->
                 runCatching { TyreParser.parse(text, start) }.onSuccess { tyres = it }.onFailure { retry = true }
@@ -369,7 +431,15 @@ class LiveTimingFeed(
             }
             // Retry failed projections at the ordinary cadence. A later append/backfill always
             // invalidates the captured revision, including corrections with an identical timestamp.
-            if (!retry) parsedRevision = input.revision
+            if (!retry) {
+                parsedRevision = input.revision
+                parsedNative = input.native
+                primaryCursor = input.primaryCursor
+                supplementCursor = input.supplementCursor
+            } else {
+                // A partially accepted revision must never be appended twice.
+                retainedLaps = null
+            }
             Log.i(TAG, "LIVE_HISTORY_PARSE elapsedMs=${android.os.SystemClock.elapsedRealtime() - parseStarted}")
         }
         val captureStarted = android.os.SystemClock.elapsedRealtime()

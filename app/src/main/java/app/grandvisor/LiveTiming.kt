@@ -2683,57 +2683,87 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         return runCatching { latest - offsetMs(line) }.getOrNull()
     }
 
-    internal fun parseStates(stream: String, streamStart: Long): StateParse {
-        val crossings = mutableListOf<Pair<String, Long>>()
-        val times = mutableMapOf<String, MutableList<Long>>()
-        val values = mutableMapOf<String, MutableList<LapState>>()
-        val current = mutableMapOf<String, LapState>()
-        val laps = mutableMapOf<String, Int>()
+    internal fun parseStates(stream: String, streamStart: Long): StateParse =
+        RetainedLiveStates(streamStart, false).apply { append(stream) }.publish()
 
-        stream.lineSequence().forEach { line ->
-            // Sector and gap updates cannot change lap state.
-            if (!line.contains("\"InPit\"") && !line.contains("\"PitOut\"") &&
-                !line.contains("\"NumberOfLaps\"") && !line.contains("\"KnockedOut\"")) return@forEach
-            if (line.length <= streamPrefixLength(line)) return@forEach
-            val lines = runCatching { JSONObject(line.substring(streamPrefixLength(line))).optJSONObject("Lines") }.getOrNull()
-                ?: return@forEach
-            val time = streamStart + offsetMs(line)
-            lines.keys().forEach { number ->
-                val d = lines.optJSONObject(number) ?: return@forEach
-                var state = current[number] ?: LapState.UNKNOWN
-                if (d.optBoolean("InPit")) state = LapState.PIT
-                // Leaving the pits: F1 sends PitOut, but before a race the last run to the grid
-                // can end with just InPit going false. Either way the car is out; without the
-                // second case, cars that hadn't stopped yet stayed "in the pits" (dimmed) all race.
-                if (d.optBoolean("PitOut") || (d.has("InPit") && !d.optBoolean("InPit") && state == LapState.PIT)) {
-                    state = LapState.OUT_LAP
-                }
-                if (d.has("NumberOfLaps")) {
-                    val n = d.optInt("NumberOfLaps")
-                    val before = laps[number]
-                    laps[number] = n
-                    // Crossing the line: an out lap becomes a push lap, push and cool-down alternate.
-                    if (before != null && n > before) {
-                        crossings += number to time
-                        state = when (state) {
-                            LapState.OUT_LAP, LapState.COOL_DOWN -> LapState.PUSH
-                            LapState.PUSH -> LapState.COOL_DOWN
-                            else -> state
-                        }
-                    }
-                }
-                if (d.optBoolean("KnockedOut")) state = LapState.KNOCKED_OUT
-                if (state != current[number]) {
-                    current[number] = state
-                    times.getOrPut(number) { mutableListOf() }.add(time)
-                    values.getOrPut(number) { mutableListOf() }.add(state)
+    /** Live arrival order and lap-count corrections intentionally retain the
+     * legacy semantics, which differ from sorted replay's state reducer. */
+    internal class RetainedLiveStates(private val streamStart: Long, private val nativeRequested: Boolean) {
+        private val crossings = mutableListOf<Pair<String, Long>>()
+        private val times = mutableMapOf<String, RollingTimingIndex>()
+        private val values = mutableMapOf<String, MutableList<LapState>>()
+        private val current = mutableMapOf<String, LapState>()
+        private val laps = mutableMapOf<String, Int>()
+
+        private val published = mutableMapOf<String, StateLog>()
+        private var publishedCrossings = emptyList<Pair<String, Long>>()
+        fun append(stream: String) {
+            stream.lineSequence().forEach { line ->
+                if (!hasStateFields(line) || line.length <= streamPrefixLength(line)) return@forEach
+                val lines = runCatching { JSONObject(line.substring(streamPrefixLength(line))).optJSONObject("Lines") }.getOrNull()
+                    ?: return@forEach
+                val time = streamStart + streamOffsetMs(line)
+                lines.keys().forEach { number ->
+                    val d = lines.optJSONObject(number) ?: return@forEach
+                    acceptDriver(number, replayFields(d), time)
                 }
             }
         }
-        return StateParse(
-            states = times.mapValues { (number, t) -> StateLog(t.toLongArray(), values.getValue(number).toTypedArray()) },
-            crossings = crossings,
-        )
+        /** A simple native envelope row has no state fields. When another
+         * row in the same primary record carries them, live initializes its
+         * unknown state exactly as the reference arrival-order reducer. */
+        fun acceptDriver(number: String, d: ReplayTimingFields?, time: Long) {
+            var state = current[number] ?: LapState.UNKNOWN
+            val hasPit = d?.has("InPit") == true
+            val inPit = d?.optBoolean("InPit") == true
+            val pitOut = d?.optBoolean("PitOut") == true
+            val knocked = d?.optBoolean("KnockedOut") == true
+            val count = if (d?.has("NumberOfLaps") == true) d.optInt("NumberOfLaps", 0) else null
+            val before = laps[number]
+            val nativeState = if (nativeRequested && (before == null || before >= 0) &&
+                (count == null || count >= 0)) {
+                val flags = (if (hasPit) 1 else 0) or (if (inPit) 2 else 0) or
+                    (if (pitOut) 4 else 0) or (if (knocked) 8 else 0)
+                app.grandvisor.tiled.NativeHotPath.lapStateTransition(state.ordinal,
+                    count ?: -1, before ?: -1, flags)
+            } else -1
+            if (nativeState in LapState.entries.indices) state = LapState.entries[nativeState]
+            else {
+                if (inPit) state = LapState.PIT
+                if (pitOut || (hasPit && !inPit && state == LapState.PIT)) state = LapState.OUT_LAP
+                if (before != null && count != null && count > before) {
+                    state = when (state) {
+                        LapState.OUT_LAP, LapState.COOL_DOWN -> LapState.PUSH
+                        LapState.PUSH -> LapState.COOL_DOWN
+                        else -> state
+                    }
+                }
+                if (knocked) state = LapState.KNOCKED_OUT
+            }
+            if (count != null) {
+                // Preserve live corrections, even when the count decreases.
+                laps[number] = count
+                if (before != null && count > before) crossings += number to time
+            }
+            if (state != current[number]) {
+                current[number] = state
+                times.getOrPut(number) { RollingTimingIndex(nativeRequested) } += time
+                published.remove(number)
+                values.getOrPut(number) { mutableListOf() }.add(state)
+            }
+        }
+        companion object {
+            fun hasStateFields(line: String): Boolean = line.contains("\"InPit\"") ||
+                line.contains("\"PitOut\"") || line.contains("\"NumberOfLaps\"") ||
+                line.contains("\"KnockedOut\"")
+        }
+        fun publish(): StateParse {
+            val pool = SpeedTimestampPool(nativeRequested)
+            if (publishedCrossings.size != crossings.size) publishedCrossings = crossings.toList()
+            return StateParse(times.mapValues { (number, t) ->
+                published.getOrPut(number) { StateLog(t.freeze(pool), values.getValue(number).toTypedArray()) }
+            }, publishedCrossings)
+        }
     }
 
     /**
