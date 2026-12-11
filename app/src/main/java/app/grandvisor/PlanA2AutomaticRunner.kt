@@ -48,7 +48,7 @@ internal object PlanA2AutomaticRunner {
 
     data class Flags(val selectionShadow:Boolean=false,val selectionCandidate:Boolean=false,
         val scheduler:Boolean=false,val metadata:Boolean=false,val lane:Boolean=false,
-        val descriptor:Boolean=false,val mapPose:Boolean=false) {
+        val descriptor:Boolean=false,val mapPose:Boolean=false,val sourceTimeline:Boolean=false) {
         fun apply(app:AppState) {
             // Selection candidate/shadow share an owner. Avoid disabling an
             // already enabled candidate through the shadow false setter.
@@ -62,11 +62,13 @@ internal object PlanA2AutomaticRunner {
             if(app.rustArchiveLaneCandidateEnabled!=lane)app.updateRustArchiveLaneCandidate(lane)
             if(app.settings.descriptorOnlyClearTrial!=descriptor)app.settings.updateDescriptorOnlyClearTrial(descriptor)
             if(app.rustMapPoseEnabled!=mapPose)app.updateRustMapPose(mapPose)
+            if(app.settings.archiveTimelinePreflightExperiment!=sourceTimeline)
+                app.settings.updateArchiveTimelinePreflightExperiment(sourceTimeline)
         }
         companion object {
             fun read(app:AppState)=Flags(app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,
                 app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,
-                app.rustArchiveLaneCandidateEnabled,app.settings.descriptorOnlyClearTrial,app.rustMapPoseEnabled)
+                app.rustArchiveLaneCandidateEnabled,app.settings.descriptorOnlyClearTrial,app.rustMapPoseEnabled,app.settings.archiveTimelinePreflightExperiment)
             fun forArm(factor:PlanA2AutomaticSchedule.Factor,candidate:Boolean)=if(!candidate)Flags()else when(factor){
                 PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW->Flags(selectionShadow=true)
                 PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE->Flags(selectionCandidate=true)
@@ -74,13 +76,14 @@ internal object PlanA2AutomaticRunner {
                 PlanA2AutomaticSchedule.Factor.METADATA_INDEX,PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD->Flags(metadata=true)
                 PlanA2AutomaticSchedule.Factor.NATIVE_LANE->Flags(lane=true)
                 PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY->Flags(descriptor=true)
+                PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE->Flags(sourceTimeline=true)
                 PlanA2AutomaticSchedule.Factor.MAP_POSE,PlanA2AutomaticSchedule.Factor.A3_FUSED_MAP_POSE->Flags(mapPose=true)
                 else->Flags()
             }
         }
         fun json()=JSONObject().put("selectionShadow",selectionShadow).put("selectionCandidate",selectionCandidate)
             .put("schedulerShadow",scheduler).put("metadataIndex",metadata).put("nativeLane",lane)
-            .put("descriptorOnly",descriptor).put("mapPose",mapPose)
+            .put("descriptorOnly",descriptor).put("mapPose",mapPose).put("sourceTimeline",sourceTimeline)
     }
 
     suspend fun run(app:AppState,pairs:List<PlanA2AutomaticSchedule.Pairing>,channels:List<Channel>,
@@ -253,6 +256,12 @@ internal object PlanA2AutomaticRunner {
         if(factor.rendererPair!=null)return if(row.optBoolean("rendererVerified"))"RENDERER_WINDOW_VERIFIED" else "UNVERIFIED_RENDERER"
         if(factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL)return if(row.has("overlayWork"))"OBSERVER_WINDOW_RECORDED" else "UNVERIFIED_OBSERVER"
         if(!candidate)return "CONTROL_REQUEST_ONLY"
+        if(factor==PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE)
+            return when {
+                any("SOURCE_TIMELINE_FALLBACK")->"SOURCE_TIMELINE_FALLBACK_OBSERVED"
+                any("SOURCE_TIMELINE_TRANSFERRED")->"SOURCE_TIMELINE_TRANSFER_ACKNOWLEDGED"
+                else->"REQUEST_RETAINED_NOT_ACTIVATION_PROOF"
+            }
         val (match,fallback)=when(factor){
             PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW ->
                 any("SELECTION_SHADOW_MATCH","SEEK_SHADOW_MATCH","CONTROL_SHADOW_MATCH") to any("SELECTION_FALLBACK")
@@ -307,6 +316,7 @@ internal object PlanA2AutomaticRunner {
             val candidateProof=when {
                 pair.factor.rendererPair!=null -> "RENDERER_WINDOW_VERIFIED"
                 pair.factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL -> "OBSERVER_WINDOW_RECORDED"
+                pair.factor==PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE -> "SOURCE_TIMELINE_TRANSFER_ACKNOWLEDGED"
                 else -> "ACTUAL_PROCESS_EVENT_OBSERVED"
             }
             control?.optString("result")=="OBSERVED" && candidate?.optString("result")=="OBSERVED" &&
@@ -369,15 +379,28 @@ internal object PlanA2AutomaticRunner {
                 pair.factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL->"OBSERVER_WINDOW_RECORDED"
                 else->"CONTROL_REQUEST_ONLY"
             }
+            val timelinePair=pair.factor==PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE
+            val transitionA=a?.optJSONObject("selectionTransitionObservation")
+            val transitionB=b?.optJSONObject("selectionTransitionObservation")
+            val transitionScope="PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT"
+            val transitionValid=transitionA!=null && transitionB!=null &&
+                transitionA.optString("scope")==transitionScope && transitionB.optString("scope")==transitionScope &&
+                transitionA.optLong("elapsedMs",-1)>0 && transitionB.optLong("elapsedMs",-1)>0 &&
+                transitionA.optLong("processCpuMs",-1)>=0 && transitionB.optLong("processCpuMs",-1)>=0
             val qualified=networkStable && identityVerified &&
-                proof in listOf("ACTUAL_PROCESS_EVENT_OBSERVED","RENDERER_WINDOW_VERIFIED","OBSERVER_WINDOW_RECORDED") &&
+                (if(timelinePair)proof=="SOURCE_TIMELINE_TRANSFER_ACKNOWLEDGED" && transitionValid
+                else proof in listOf("ACTUAL_PROCESS_EVENT_OBSERVED","RENDERER_WINDOW_VERIFIED","OBSERVER_WINDOW_RECORDED")) &&
                 a?.optString("activationEvidence")==controlProof &&
                 aScope!=null && aScope==bScope && a!!.optLong("cpuMs",-1)>=0 && b!!.optLong("cpuMs",-1)>=0
-            output.put(JSONObject().put("pair",pair.id).put("status",if(qualified)"MATCHED_SCREENING_ONLY" else "UNVERIFIED_OR_INCOMPLETE")
+            output.put(JSONObject().put("pair",pair.id).put("status",if(qualified && timelinePair)"MATCHED_TRANSITION_SCREEN_ONLY" else if(qualified)"MATCHED_SCREENING_ONLY" else "UNVERIFIED_OR_INCOMPLETE")
                 .put("candidateActivation",proof?:JSONObject.NULL).put("controlActivation",a?.optString("activationEvidence")?:JSONObject.NULL)
                 .put("networkRouteStable",networkStable).put("artifactIdentityVerified",identityVerified)
-                .put("cpuPercentagePointDelta",if(qualified)b!!.optLong("cpuMs")*100.0/b.optLong("durationMs")-
+                .put("cpuPercentagePointDelta",if(qualified && !timelinePair)b!!.optLong("cpuMs")*100.0/b.optLong("durationMs")-
                     a!!.optLong("cpuMs")*100.0/a.optLong("durationMs") else JSONObject.NULL)
+                .put("selectionTransitionElapsedDeltaMs",if(qualified && timelinePair)
+                    transitionB!!.optLong("elapsedMs")-transitionA!!.optLong("elapsedMs") else JSONObject.NULL)
+                .put("selectionTransitionCpuDeltaMs",if(qualified && timelinePair)
+                    transitionB!!.optLong("processCpuMs")-transitionA!!.optLong("processCpuMs") else JSONObject.NULL)
                 .put("physicalAcceptance","UNVERIFIED"))
         }
         return output

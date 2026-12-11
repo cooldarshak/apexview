@@ -11,10 +11,10 @@ internal object PlanA2AutomaticSchedule {
     enum class Factor {
         SELECTION_SHADOW, SELECTION_CANDIDATE, SCHEDULER_SHADOW,
         METADATA_INDEX, NATIVE_LANE, DESCRIPTOR_ONLY, MAP_POSE,
-        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER, A3_RUST_RETAINED_HUD, A3_RUST_RETAINED_TOWER, A3_FUSED_MAP_POSE, A3_METADATA_PAYLOAD;
+        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER, A3_RUST_RETAINED_HUD, A3_RUST_RETAINED_TOWER, A3_FUSED_MAP_POSE, A3_METADATA_PAYLOAD, A2_1_SOURCE_TIMELINE;
         val metadataCandidate get()=this==METADATA_INDEX||this==A3_METADATA_PAYLOAD
         val mapPoseCandidate get()=this==MAP_POSE||this==A3_FUSED_MAP_POSE
-        val multiOnly get()=metadataCandidate||this in setOf(SCHEDULER_SHADOW,NATIVE_LANE,DESCRIPTOR_ONLY)
+        val multiOnly get()=metadataCandidate||this in setOf(SCHEDULER_SHADOW,NATIVE_LANE,DESCRIPTOR_ONLY,A2_1_SOURCE_TIMELINE)
         val rendererPair get()=when(this){
             ATLAS->A2RendererPair.ATLAS
             INSTANCING->A2RendererPair.INSTANCING
@@ -25,7 +25,7 @@ internal object PlanA2AutomaticSchedule {
             else->null
         }
         val overlayOnly get()=this==OBSERVER_DETAIL||rendererPair!=null
-        val a3Only get()=this in setOf(A3_RUST_RETAINED_HUD,A3_RUST_RETAINED_TOWER,A3_FUSED_MAP_POSE,A3_METADATA_PAYLOAD)
+        val a3Only get()=this in setOf(A3_RUST_RETAINED_HUD,A3_RUST_RETAINED_TOWER,A3_FUSED_MAP_POSE,A3_METADATA_PAYLOAD,A2_1_SOURCE_TIMELINE)
     }
     data class Pairing(val factor:Factor,val count:Int,val comparisonFirst:Boolean){
         val id get()="${factor.name}_${count}"
@@ -58,7 +58,7 @@ internal object PlanA2AutomaticSchedule {
         Factor.DESCRIPTOR_ONLY to 4, Factor.DESCRIPTOR_ONLY to 8,
         Factor.ATLAS to 4, Factor.INSTANCING to 4, Factor.ROW_OFFSCREEN to 4,
         Factor.SELECTION_SHADOW to 1, Factor.MAP_POSE to 1,
-        Factor.SCHEDULER_SHADOW to 8)
+        Factor.SCHEDULER_SHADOW to 8, Factor.A2_1_SOURCE_TIMELINE to 4)
     fun focusedA3Pairs(count:Int,seed:Long,target:Factor?=null):List<Pairing> {
         require(count in PlanRScenarioSchedule.counts)
         val rng=java.util.Random(seed)

@@ -31,6 +31,7 @@
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#metadataLookupCandidateUsesFreshExactMembershipAndRetiresOnMismatch",
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#nativeArchiveLaneCandidateRunsActualFifoOwnerAndRetiresOnClose",
     "app.grandvisor.PlanA2SelectionShadowObserverAndroidTest#authoritativeCoordinatorObservesRealNativeEventsAndKeepsOldPresentation",
-    "app.grandvisor.PlanA2SelectionShadowObserverAndroidTest#nativeCandidateAppliesSelectionAndLatestSeekBeforeKotlinEffects"
+    "app.grandvisor.PlanA2SelectionShadowObserverAndroidTest#nativeCandidateAppliesSelectionAndLatestSeekBeforeKotlinEffects",
+    "app.grandvisor.Media3TimelinePreflightAndroidTest#realAndroidSamePlayerTimelineLeaseTransfersWithoutRepreparing"
   ]
 }

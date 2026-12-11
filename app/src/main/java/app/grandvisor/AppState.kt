@@ -5865,11 +5865,12 @@ class AppState(
                         if(lease!=null) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                             // Dispatch alone does not establish attachment. The real
                             // MediaPeriod creation on the same source is the receipt.
-                            if(transferred) {
-                                val attached=kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.playerAttached.await();true }==true
-                                session.startupStage(if(attached)"MEDIA3_SOURCE_ONLY_TRANSFER_ACKNOWLEDGED" else "MEDIA3_SOURCE_ONLY_TRANSFER_UNVERIFIED")
-                            }
+                            val attached=transferred &&
+                                kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.playerAttached.await();true }==true
+                            if(transferred) session.startupStage(if(attached)"MEDIA3_SOURCE_ONLY_TRANSFER_ACKNOWLEDGED" else "MEDIA3_SOURCE_ONLY_TRANSFER_UNVERIFIED")
                             val retired=kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.retire().await() }==true
+                            PlanA2ActivationEvidence.mark(if(attached&&retired)PlanA2ActivationEvidence.Event.SOURCE_TIMELINE_TRANSFERRED
+                                else PlanA2ActivationEvidence.Event.SOURCE_TIMELINE_FALLBACK)
                             if(!retired) {
                                 settings.updateArchiveTimelinePreflightExperiment(false)
                                 android.util.Log.e("GrandVisorSingleDecoder","MEDIA3_SOURCE_ONLY_RETIREMENT_UNCONFIRMED")
@@ -5896,6 +5897,7 @@ class AppState(
                             !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
                             !replayClipRequested && observedActiveVideoDecoders==1) {
                             preparedSourceCandidate=host.feed.prepareArchiveVodSourceCandidate(context,session,programme)
+                            if(preparedSourceCandidate==null) PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SOURCE_TIMELINE_FALLBACK)
                             validateSelection()
                         }
                         // Validate the immutable tile/source mapping before any

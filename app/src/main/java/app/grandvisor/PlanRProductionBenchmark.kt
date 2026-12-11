@@ -1609,7 +1609,7 @@ internal object PlanRProductionBenchmark {
                     BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))
                 val comparisonRows=PlanA2AutomaticRunner.comparisons(rows,a2Pairs,networkStable,identityVerified)
                 if(a3)report.put("rerunRecommendedPairs",JSONArray((0 until comparisonRows.length()).mapNotNull{i->
-                    comparisonRows.optJSONObject(i)?.takeIf{it.optString("status")!="MATCHED_SCREENING_ONLY"}?.optString("pair")
+                    comparisonRows.optJSONObject(i)?.takeIf{it.optString("status") !in setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")}?.optString("pair")
                 }))
                 report.put("physicalAcceptance","UNVERIFIED").put("promotion","NONE")
                     .put("networkAtEnd",endingNetwork.json()).put("networkRouteStable",networkStable)

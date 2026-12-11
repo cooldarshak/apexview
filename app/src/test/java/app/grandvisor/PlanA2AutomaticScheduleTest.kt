@@ -193,6 +193,45 @@ class PlanA2AutomaticScheduleTest {
             receipt("DESCRIPTOR_CREATED" to 1),factor,true))
     }
 
+    @Test fun sourceTimelinePairsRequireActualTransferAndUseOnlyTransitionCpu() {
+        val factor=PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE
+        val pair=PlanA2AutomaticSchedule.Pairing(factor,4,false)
+        fun activation(vararg keys:String)=JSONObject().put("nativeActivation",JSONObject().put("counts",
+            JSONObject().also{json->keys.forEach{json.put(it,1)}}))
+        assertEquals("SOURCE_TIMELINE_TRANSFER_ACKNOWLEDGED",
+            PlanA2AutomaticRunner.activation(activation("SOURCE_TIMELINE_TRANSFERRED"),factor,true))
+        assertEquals("SOURCE_TIMELINE_FALLBACK_OBSERVED",
+            PlanA2AutomaticRunner.activation(activation("SOURCE_TIMELINE_TRANSFERRED","SOURCE_TIMELINE_FALLBACK"),factor,true))
+        assertEquals("UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM",
+            PlanA2AutomaticRunner.activation(activation("SOURCE_TIMELINE_TRANSFERRED"),factor,false))
+        fun row(candidate:Boolean):JSONObject {
+            val sizes=JSONObject().also { obj -> repeat(4){obj.put("feed$it",JSONArray().put(1280).put(720))} }
+            val state=JSONObject().put("sourceRenditions",sizes).put("presentationPath","LOCAL")
+                .put("outputDisplayId",0).put("route","CLEAR_FINITE").put("map","TRACK").put("tower",true)
+            val sample=JSONObject().put("thermalStatus",0).put("deviceEvidence",JSONObject()
+                .put("displayEvidenceScope","ATTACHED_VIDEO_OUTPUT").put("displayId",0)
+                .put("displayModeId",1).put("displayRefreshHz",60.0))
+            return JSONObject().put("cell",pair.armId(candidate)).put("feeds",4).put("result","OBSERVED")
+                .put("geometryVerdict","PASS").put("durationMs",12_000L).put("advancedMs",12_000L)
+                .put("windowStartMediaMs",2000L).put("targetMeasurementStartMs",2000L)
+                .put("cpuMs",12_000L).put("activationEvidence",if(candidate)"SOURCE_TIMELINE_TRANSFER_ACKNOWLEDGED" else "CONTROL_REQUEST_ONLY")
+                .put("start",state).put("end",state).put("samples",JSONArray().put(state))
+                .put("systemSamples",JSONArray().put(sample))
+                .put("selectionTransitionObservation",JSONObject()
+                    .put("scope","PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
+                    .put("elapsedMs",if(candidate)800L else 1200L)
+                    .put("processCpuMs",if(candidate)500L else 600L))
+        }
+        fun compare(a:JSONObject,b:JSONObject)=PlanA2AutomaticRunner.comparisons(
+            JSONArray().put(a).put(b),listOf(pair),true,true).getJSONObject(0)
+        val score=compare(row(false),row(true))
+        assertEquals("MATCHED_TRANSITION_SCREEN_ONLY",score.getString("status"))
+        assertEquals(-400L,score.getLong("selectionTransitionElapsedDeltaMs"))
+        assertEquals(-100L,score.getLong("selectionTransitionCpuDeltaMs"))
+        assertTrue(score.isNull("cpuPercentagePointDelta"))
+        assertEquals("UNVERIFIED_OR_INCOMPLETE",compare(row(false),row(true).apply{remove("selectionTransitionObservation")}).getString("status"))
+    }
+
     @Test fun nativeLaneRequiresEventsInsideCpuWindow() {
         val factor=PlanA2AutomaticSchedule.Factor.NATIVE_LANE
         fun row(inWindow:Boolean,fallback:Boolean=false)=JSONObject()
