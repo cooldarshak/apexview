@@ -30,6 +30,15 @@ class LiveOverlayWiringTest(unittest.TestCase):
         jni=(ROOT/"native/architecture-g/src/jni_bridge.rs").read_text()
         self.assertIn("Input{slot,active:eligible[i]!=0,x,y}",jni)
 
+    def test_structural_circuit_projection_retains_single_path(self):
+        track=source("TrackMap.kt").split("internal fun TrackDrawingContent",1)[1]
+        block=track.split("val path = remember(fit, nativeGeometry)",1)[1].split("val measurer",1)[0]
+        self.assertIn("nativeGeometry?.projectOutline(fit.nativeProjection())",block)
+        self.assertIn("if(projected != null)",block)
+        self.assertIn("else fit.map(o[i], o[i+1])",block)
+        self.assertIn("close()",block)
+        self.assertIn("kotlin_vertex_projection=0",source("NativeCircuitProjection.kt"))
+
     def test_live_tower_uses_cached_sampler_and_native_rows(self):
         laptop = source("Laptop.kt")
         self.assertIn("var sampler = OverlayTowerSampler(currentTiming", laptop)

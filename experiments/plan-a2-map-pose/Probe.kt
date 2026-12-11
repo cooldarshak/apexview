@@ -77,4 +77,74 @@ fun main(){
     println("A2_MAP_POSE_HOST_JNI_PASS frames=1200 commands=$commands fusedAdapterFrames=1200 fusedAdapterCommands=$fusedAdapterCommands maxErrorPx=$maxError duplicate=REJECTED invalid=REJECTED scope=JNI_POSE_AND_FUSED_CONSUMER_ADAPTER_NOT_ANDROID_DISPLAY")
     candidate.close()
     invalid.close()
+    boundFusedProbe(projection)
+    circuitProjectionProbe(projection)
+}
+
+/** Execute the actual fused native JNI with non-roster source order, retirement,
+ * seeks, gaps and compact histories; a separate pose reference sees the same active cars. */
+private fun boundFusedProbe(projection:FloatArray){
+    val ids=listOf("2","1","10")
+    val moments=LongArray(64){if(it<32)1000L+it*20 else 7000L+(it-32)*20}
+    val xs=ids.mapIndexed { i,_->FloatArray(moments.size){(it*10+i*100).toFloat()} }
+    val ys=ids.mapIndexed { i,_->FloatArray(moments.size){(it*4+i*20).toFloat()} }
+    val times=ids.map{requireNotNull(app.grandvisor.tiled.NativeHotPath.compactTimes(moments,moments.size))}
+    val points=ids.indices.map{i->requireNotNull(app.grandvisor.tiled.NativeHotPath.compactCoordinates(xs[i],ys[i],moments.size))}
+    val bound=requireNotNull(app.grandvisor.tiled.NativeHotPath.bindPositionSampler(times.map{it.handle()}.toLongArray(),points.map{it.handle()}.toLongArray(),IntArray(ids.size){moments.size},listOf(times,points)))
+    val candidate=NativeMapPoseCandidate(projection,ids)
+    val reference=MapDotMotion()
+    val cursor=LongArray(3*ids.size){when(it%3){0->-1L;1->Long.MIN_VALUE;else->0L}}
+    val raw=FloatArray(ids.size*2);val active=IntArray(ids.size);val projected=FloatArray(raw.size)
+    val retired=IntArray(ids.size){1};val slots=IntArray(ids.size){candidate.slotFor(ids[it])}
+    var count=0L
+    try{
+        repeat(1200){frame->
+            val time=800L+(frame%500)*16
+            val epoch=1L+frame/200
+            retired[1]=if(frame%17 in 0..4)0 else 1
+            val lag=1.5f
+            check(bound.sampleMapPose(candidate.nativeOwner,time,epoch,lag,cursor,slots,retired,raw,active,projected))
+            val cars=ArrayList<OverlayDrawCar>()
+            val lo=(moments.indexOfLast{it<=time}).coerceIn(0,moments.size-2)
+            val visible=time<=moments.last()&&(time<moments.first()||moments[lo+1]-moments[lo]<=5000)
+            reference.beginFrame(time,epoch)
+            for(i in ids.indices){
+                check(active[i]==if(visible)1 else 0){"visibility frame=$frame id=${ids[i]} time=$time"}
+                if(!visible||retired[i]==0)continue
+                val f=((time-moments[lo]).coerceAtLeast(0)).toFloat()/(moments[lo+1]-moments[lo])
+                val ex=xs[i][lo]+(xs[i][lo+1]-xs[i][lo])*f
+                val ey=ys[i][lo]+(ys[i][lo+1]-ys[i][lo])*f
+                check(kotlin.math.abs(ex-raw[2*i])<0.0001f&&kotlin.math.abs(ey-raw[2*i+1])<0.0001f)
+                cars.add(OverlayDrawCar(ids[i]).also{it.sourceIndex=i;it.x=raw[2*i];it.y=raw[2*i+1]})
+            }
+            check(candidate.drawFused(cars,projected){car,x,y->
+                val expected=reference.sample(car.number,10f+(-car.y+5f)*2f,20f+(30f-car.x)*2f,lag)
+                check(kotlin.math.abs(expected.x-x)<0.001f&&kotlin.math.abs(expected.y-y)<0.001f)
+                count++
+            })
+        }
+        check(candidate.kotlinPacketCallsForDiagnostics==0L)
+        check(!bound.sampleMapPose(candidate.nativeOwner,1000,8,1.5f,cursor,slots,retired,raw,active,raw))
+        check(!bound.sampleMapPose(candidate.nativeOwner,1000,8,1.5f,cursor,slots,retired,raw,slots,projected))
+        check(!bound.sampleMapPose(candidate.nativeOwner,1000,8,1.5f,cursor,slots,retired,raw,retired,projected))
+        check(!bound.sampleMapPose(candidate.nativeOwner,1000,8,1.5f,cursor,intArrayOf(0,0,2),retired,raw,active,projected))
+        val oldOwner=candidate.nativeOwner
+        candidate.close()
+        check(candidate.nativeOwner==0L)
+        check(!bound.sampleMapPose(oldOwner,1000,8,1.5f,cursor,slots,retired,raw,active,projected))
+    }finally{bound.close();candidate.close()}
+    check(!bound.sampleMapPose(candidate.nativeOwner,1000,8,1.5f,cursor,slots,retired,raw,active,projected))
+    println("A3_BOUND_MAP_FUSED_HOST_JNI_PASS frames=1200 commands=$count kotlin_pose_packet_calls=0 duplicate=REJECTED alias=REJECTED retired=REJECTED scope=ACTUAL_FUSED_JNI_NOT_ANDROID_DISPLAY")
+}
+
+private fun circuitProjectionProbe(projection:FloatArray){
+    val outline=floatArrayOf(0f,0f,10f,0f,10f,20f,-5f,15f)
+    val packet=java.nio.ByteBuffer.allocateDirect(8+8*outline.size)
+    check(app.grandvisor.tiled.NativeHotPath.prepareGeometry(outline,packet))
+    val out=FloatArray(outline.size)
+    check(app.grandvisor.tiled.NativeHotPath.projectCircuitOutline(packet.asReadOnlyBuffer(),projection,out))
+    check(out.contentEquals(floatArrayOf(20f,80f,20f,60f,-20f,60f,-10f,90f)))
+    check(!app.grandvisor.tiled.NativeHotPath.projectCircuitOutline(packet,projection,FloatArray(6)))
+    check(!app.grandvisor.tiled.NativeHotPath.projectCircuitOutline(packet,projection.copyOf().also{it[2]=0f},out))
+    println("A3_CIRCUIT_OUTLINE_HOST_JNI_PASS vertices=4 projection=EXACT invalid=REJECTED scope=STRUCTURAL_REVISION")
 }

@@ -54,5 +54,51 @@ class NativePlanVTimingAndroidTest {
         } finally { sampler.close() }
         assertFalse(sampler.sample(0,boundState,actual,actualActive))
         sampler.close()
+        verifyFusedMapPose()
+        val outline=floatArrayOf(0f,0f,10f,0f,10f,20f,-5f,15f)
+        val packet=java.nio.ByteBuffer.allocateDirect(8+8*outline.size)
+        assertTrue(NativeHotPath.prepareGeometry(outline,packet))
+        val projected=FloatArray(outline.size)
+        assertTrue(NativeHotPath.projectCircuitOutline(packet.asReadOnlyBuffer(),floatArrayOf(0f,1f,2f,10f,20f,-5f,30f),projected))
+        assertArrayEquals(floatArrayOf(20f,80f,20f,60f,-20f,60f,-10f,90f),projected,0f)
+    }
+
+    /** Execute the packaged bound-map symbol, comparing one fused call to
+     * the two existing production native calls over the same compact source. */
+    private fun verifyFusedMapPose() {
+        val count=128
+        val times=LongArray(count){i->1000L+i*100L+if(i>=64)8000L else 0L}
+        val xs=FloatArray(count){it*2f}; val ys=FloatArray(count){-it*3f}
+        val t=checkNotNull(NativeHotPath.compactTimes(times,count))
+        val p=checkNotNull(NativeHotPath.compactCoordinates(xs,ys,count))
+        val binding=checkNotNull(NativeHotPath.bindPositionSampler(longArrayOf(t.handle()),longArrayOf(p.handle()),intArrayOf(count),arrayOf(t,p)))
+        val projection=floatArrayOf(0f,1f,2f,10f,20f,-5f,30f)
+        val fused=NativeHotPath.createRetainedMapPose(projection)
+        val separate=NativeHotPath.createRetainedMapPose(projection)
+        assertTrue(fused>0 && separate>0)
+        val state=longArrayOf(-1,Long.MIN_VALUE,0); val referenceState=state.copyOf()
+        val xy=FloatArray(2); val active=IntArray(1); val projected=FloatArray(2)
+        val reference=FloatArray(2); val referenceActive=IntArray(1)
+        val input=java.nio.ByteBuffer.allocateDirect(32*12).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val output=java.nio.ByteBuffer.allocateDirect(32*8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        try {
+            for((i,now) in listOf(900L,1000L,1017L,1040L,1200L,7320L,7400L,15400L,times.last(),times.last()+1,1400L,1401L).withIndex()) {
+                val eligible=i%4!=1
+                val epoch=1L+i/6
+                assertTrue(binding.sampleMapPose(fused,now,epoch,1.5f,state,intArrayOf(0),intArrayOf(if(eligible)1 else 0),xy,active,projected))
+                assertTrue(binding.sample(now,referenceState,reference,referenceActive))
+                assertArrayEquals(referenceState,state); assertArrayEquals(referenceActive,active); assertArrayEquals(reference,xy,0f)
+                val draw=eligible&&referenceActive[0]==1
+                if(draw){input.putInt(0,0);input.putFloat(4,reference[0]);input.putFloat(8,reference[1])}
+                assertTrue(NativeHotPath.retainedMapPoseFrame(separate,now,epoch,1.5f,if(draw)1 else 0,input,output))
+                if(draw){assertEquals(output.getFloat(0),projected[0],0.001f);assertEquals(output.getFloat(4),projected[1],0.001f)}
+            }
+            assertFalse(binding.sampleMapPose(fused,1000,9,1.5f,state,intArrayOf(32),intArrayOf(1),xy,active,projected))
+        } finally {
+            assertTrue(NativeHotPath.destroyRetainedMapPose(fused))
+            assertTrue(NativeHotPath.destroyRetainedMapPose(separate))
+            binding.close()
+        }
+        assertFalse(binding.sampleMapPose(fused,1000,9,1.5f,state,intArrayOf(0),intArrayOf(1),xy,active,projected))
     }
 }

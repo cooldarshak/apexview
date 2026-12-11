@@ -30,6 +30,7 @@ internal object NativeCircuitPackets {
  */
 internal class NativeCircuitProjection(geometry: TrackGeometry) {
     private val packet: ByteBuffer? = NativeCircuitPackets.acquire(geometry)
+    private val outlineCount = geometry.outline.size
     private val xy = FloatArray(128)
     val fractions = FloatArray(64)
     val order = IntArray(64)
@@ -45,6 +46,14 @@ internal class NativeCircuitProjection(geometry: TrackGeometry) {
                 if (success) "RUST reason=GEOMETRY_PROJECTED" else "JVM reason=NATIVE_GEOMETRY_UNAVAILABLE")
         }
         return success
+    }
+    /** Structural-revision output, consumed once to construct the retained platform path. */
+    fun projectOutline(projection: FloatArray): FloatArray? {
+        if (failed) return null
+        val out = FloatArray(outlineCount)
+        if (!result(NativeHotPath.projectCircuitOutline(requireNotNull(packet), projection, out))) return null
+        android.util.Log.i("GrandVisorA3HUD", "MAP_CIRCUIT owner=RUST vertices=${out.size/2} kotlin_vertex_projection=0 scope=STRUCTURAL_REVISION")
+        return out
     }
     fun project(cars: List<OverlayMotionCar>): Boolean {
         if (failed || cars.size > 64) return result(false)

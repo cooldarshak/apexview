@@ -351,9 +351,10 @@ internal class OverlayPositionSampler(
         }
         val slots=fusedSlots
         val batch=native?:return null
-        if(candidate.nativeOwner<=0L||slots.any{it<0}||!batch.prepareMapMetadata(atMs))return null
+        val owner=candidate.nativeOwner
+        if(owner<=0L||slots.any{it<0}||!batch.prepareMapMetadata(atMs))return null
         for(index in entries.indices)batch.setPoseEligible(index,!batch.retired(index))
-        if(!batch.sampleMapPose(atMs,candidate.nativeOwner,epoch,lag,slots))return null
+        if(!batch.sampleMapPose(atMs,owner,epoch,lag,slots))return null
         lastDrawMs=atMs
         lastDrawBeforePositions=false
         drawCars.clear()

@@ -59,6 +59,18 @@ impl<'a> Geometry<'a>{
         Some((f32::from_bits(read_u32(self.packet,at)?),f32::from_bits(read_u32(self.packet,at+4)?),
               f32::from_bits(read_u32(self.packet,at+8)?)))
     }
+    /// One structural projection of the retained circuit in source order.
+    /// Callers build their platform path from this batch, never per frame.
+    pub fn projected_outline(&self, projection:crate::map_pose::Projection, out:&mut [f32])->Option<()> {
+        if !projection.valid() || out.len()!=self.n.checked_mul(2)? {return None;}
+        for (i,point) in out.chunks_exact_mut(2).enumerate(){
+            let (x,y,_)=self.vertex(i)?;
+            let (px,py)=projection.project(x,y);
+            if !px.is_finite()||!py.is_finite(){return None;}
+            point[0]=px;point[1]=py;
+        }
+        Some(())
+    }
     fn search(&self,lo:usize,hi:usize,axis:usize,query:(f32,f32),best:&mut (usize,f32))->Option<()>{
         if lo==hi{return Some(());}
         let mid=lo+(hi-lo)/2;
@@ -160,5 +172,21 @@ mod tests{
             }).unwrap().0;
             assert_eq!(g.nearest(x,y),Some(expected));
         }
+    }
+}
+
+#[cfg(test)]
+mod projected_outline_tests {
+    use super::*;
+    use crate::map_pose::Projection;
+    #[test] fn structural_projection_preserves_source_order_and_exact_extent(){
+        let xy=[0.,0., 10.,0., 10.,20., -5.,15.];
+        let mut packet=vec![0;packet_size(4).unwrap()];prepare(&xy,&mut packet).unwrap();
+        let g=Geometry::new(&packet).unwrap();let mut out=[0.;8];
+        let projection=Projection{cos:0.,sin:1.,scale:2.,left:10.,top:20.,min_x:-5.,max_y:30.};
+        g.projected_outline(projection,&mut out).unwrap();
+        assert_eq!(out,[20.,80., 20.,60., -20.,60., -10.,90.]);
+        assert!(g.projected_outline(projection,&mut out[..6]).is_none());
+        assert!(g.projected_outline(Projection{scale:0.,..projection},&mut out).is_none());
     }
 }

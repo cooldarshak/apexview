@@ -11,18 +11,29 @@ native="$root/native/architecture-g"
 cp "$native/src/map_pose.rs" "$work/src/"
 cp "$native/src/hud_jni.rs" "$work/src/"
 cp "$native/src/jni_buffers.rs" "$work/src/"
+cp "$native/src/compact_timing.rs" "$native/src/hot_path.rs" "$native/src/overlay_geometry.rs" "$work/src/"
 cp "$native/Cargo.lock" "$work/"
 sed 's/\[target\.\x27cfg(target_os = "android")\x27\.dependencies\]/[dependencies]/' "$native/Cargo.toml" > "$work/Cargo.toml"
 cat > "$work/src/lib.rs" <<'RS'
 mod map_pose;
 mod hud_jni;
 mod jni_buffers;
+mod compact_timing;
+mod hot_path;
+mod overlay_geometry;
+use std::sync::{Mutex,OnceLock};
+use jni::sys::jobject;
 use jni::{objects::{JClass,JByteBuffer},sys::{jlong,jint},JNIEnv};
 use std::{panic::{catch_unwind,AssertUnwindSafe},slice};
 RS
 grep -E '^const (INVALID|PANIC): jint' "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
 printf '#[no_mangle]\n' >> "$work/src/lib.rs"
 sed -n '/^pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeMapPoseFrame(/,/^}/p' "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
+sed -n '/^use jni::objects::{JFloatArray,JIntArray,JLongArray,JObjectArray,JByteArray,JShortArray};/,/^pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeFloorIndices(/p' "$native/src/jni_bridge.rs" | head -n -2 | sed 's/use crate::hot_path::{self,/use crate::hot_path::{/' >> "$work/src/lib.rs"
+for symbol in nativePrepareGeometry nativeProjectCircuitOutline; do
+    printf '#[no_mangle]\n' >> "$work/src/lib.rs"
+    sed -n "/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_$symbol(/,/^}/p" "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
+done
 sed '/^import androidx.annotation.Keep;/d; /^@Keep$/d' "$root/app/src/main/java/app/grandvisor/tiled/NativeHotPath.java" > "$work/NativeHotPath.java"
 cat > "$work/NativeStitchingEngine.java" <<'JAVA'
 package app.grandvisor.tiled;

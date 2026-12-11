@@ -583,6 +583,12 @@ public final class NativeHotPath {
         try { return nativeProjectGeometry(packet,xy,count,fractions,order)==1; }
         catch (LinkageError | RuntimeException failed) { return false; }
     }
+    public static boolean projectCircuitOutline(ByteBuffer packet,float[] projection,float[] out) {
+        if (!available()) return false;
+        try { return nativeProjectCircuitOutline(packet,projection,out)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeProjectCircuitOutline(ByteBuffer packet,float[] projection,float[] out);
     public static boolean interpolateMotion(float[] points,int[] counts,float steps,float[] xy) {
         if (!available()) return false;
         try { return nativeInterpolateMotion(points,counts,steps,xy)==1; }

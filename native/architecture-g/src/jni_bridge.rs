@@ -1161,7 +1161,10 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
             env.get_array_length(&eligibility).ok()? as usize!=n||
             env.get_array_length(&xy).ok()? as usize!=2*n||
             env.get_array_length(&active).ok()? as usize!=n||
-            env.get_array_length(&projected).ok()? as usize!=2*n{return None;}
+            env.get_array_length(&projected).ok()? as usize!=2*n||
+            env.is_same_object(&xy,&projected).ok()?||
+            env.is_same_object(&slots,&active).ok()?||
+            env.is_same_object(&eligibility,&active).ok()?{return None;}
         let mut cursors=[0i64;3*MAX_DRIVERS];
         let mut slot_values=[0i32;MAX_DRIVERS];
         let mut eligible=[0i32;MAX_DRIVERS];
@@ -1169,6 +1172,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
         env.get_int_array_region(&slots,0,&mut slot_values[..n]).ok()?;
         env.get_int_array_region(&eligibility,0,&mut eligible[..n]).ok()?;
         let mut seen=0u32;
+        let mut source_by_slot=[usize::MAX;MAX_DRIVERS];
         let mut coords=[0f32;2*MAX_DRIVERS];
         let mut visible=[0i32;MAX_DRIVERS];
         let mut inputs=[Input{slot:0,active:false,x:0.0,y:0.0};MAX_DRIVERS];
@@ -1178,6 +1182,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
             let mask=1u32.checked_shl(u32::from(slot))?;
             if seen&mask!=0{return None;}
             seen|=mask;
+            source_by_slot[usize::from(slot)]=i;
             let mut cursor=PositionCursor{lower:i32::try_from(cursors[3*i]).ok()?,
                 previous:cursors[3*i+1],seeks:cursors[3*i+2]};
             let point=driver.sample(now,&mut cursor)?;
@@ -1193,7 +1198,8 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
             &inputs[..n],&mut commands[..n])?;
         let mut projected_values=[0f32;2*MAX_DRIVERS];
         for command in &commands[..command_count]{
-            let source=(0..n).find(|&i|slot_values[i]==i32::from(command.slot))?;
+            let source=*source_by_slot.get(usize::from(command.slot))?;
+            if source>=n{return None;}
             projected_values[2*source]=command.x;projected_values[2*source+1]=command.y;
         }
         env.set_long_array_region(&state,0,&cursors[..3*n]).ok()?;
@@ -1460,6 +1466,28 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeProjectGeom
         }
         env.set_float_array_region(&fractions,0,&out[..n]).ok()?;
         env.set_int_array_region(&order,0,&indices[..n]).ok()?;Some(())
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeProjectCircuitOutline(
+    env:JNIEnv<'_>,_class:JClass<'_>,packet:JByteBuffer<'_>,projection:JFloatArray<'_>,out:JFloatArray<'_>,
+)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        let n=usize::try_from(env.get_array_length(&out).ok()?).ok()?;
+        if n>2*crate::overlay_geometry::MAX_VERTICES||!n.is_multiple_of(2)||env.get_array_length(&projection).ok()?!=7||env.is_same_object(&projection,&out).ok()?{return None;}
+        let length=env.get_direct_buffer_capacity(&packet).ok()?;
+        if length!=crate::overlay_geometry::packet_size(n/2)?{return None;}
+        let ptr=env.get_direct_buffer_address(&packet).ok()?;
+        if ptr.is_null(){return None;}
+        let mut values=[0f32;7];env.get_float_array_region(&projection,0,&mut values).ok()?;
+        let transform=crate::map_pose::Projection{cos:values[0],sin:values[1],scale:values[2],left:values[3],top:values[4],min_x:values[5],max_y:values[6]};
+        // SAFETY: caller holds the immutable packet during this synchronous revision update.
+        let geometry=crate::overlay_geometry::Geometry::new(unsafe{slice::from_raw_parts(ptr.cast_const(),length)})?;
+        let mut projected=Vec::new();projected.try_reserve_exact(n).ok()?;projected.resize(n,0f32);
+        geometry.projected_outline(transform,&mut projected)?;
+        env.set_float_array_region(&out,0,&projected).ok()?;Some(())
     }));
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }

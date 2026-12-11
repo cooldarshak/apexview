@@ -943,11 +943,14 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
     fun progress(x: Float, y: Float) = nativeGeometry?.progress(x, y) ?: timing.geometry.progress(x, y)
     val circuitGeometry = timing.geometry
     fun geometryPoint(f: Float) = nativeGeometry?.pointAt(f) ?: circuitGeometry.pointAt(f)
-    val path = remember(fit) {
+    val path = remember(fit, nativeGeometry) {
+        // One exact structural projection, retained by the path until geometry
+        // or fit changes. Reference work is invoked only on native rejection.
+        val projected = nativeGeometry?.projectOutline(fit.nativeProjection())
         Path().apply {
             val o = timing.outline
             for (i in o.indices step 2) {
-                val p = fit.map(o[i], o[i + 1])
+                val p = if(projected != null) Offset(projected[i], projected[i+1]) else fit.map(o[i], o[i+1])
                 if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
             }
             close()

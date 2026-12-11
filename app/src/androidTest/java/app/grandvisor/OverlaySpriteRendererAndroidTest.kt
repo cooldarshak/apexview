@@ -691,7 +691,7 @@ class OverlaySpriteRendererAndroidTest {
         fun create():OverlayGlMarkerView=OverlayGlMarkerView(activity,"map",
             atlasRequested=false,instancingRequested=false,damageRequested=false,
             swappyRequested=false,coordinated=false,recording=true,hintRequested=false,
-            firstEffective={_,_,_,_,_,_->proofs++},
+            firstEffective={_,_,_,_,_,_,_->proofs++},
             onInvalidated={invalidations++},onTexturePresented={acquired=it},
             failed={failed.set(true)}).also{it.update(source)}
         try{

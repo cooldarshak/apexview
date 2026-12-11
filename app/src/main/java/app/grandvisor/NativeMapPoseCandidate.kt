@@ -25,7 +25,8 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
     private var kotlinPacketCalls = 0L
     private var fusedFrames = 0L
 
-    internal val nativeOwner:Long get()=owner
+    internal val nativeOwner:Long @Synchronized get()=if(closed||nativeFailed)0L else owner
+    internal val kotlinPacketCallsForDiagnostics:Long @Synchronized get()=kotlinPacketCalls
     internal fun slotFor(number:String):Int=slots[number]?:-1
 
     init {
@@ -79,7 +80,7 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
             val slot=slots[car.number]?:return unavailable("ROSTER")
             val source=car.sourceIndex
             val at=source*2
-            if(source<0||at+1>=projectedBySource.size||!projectedBySource[at].isFinite()||
+            if(source !in 0 until projectedBySource.size/2||!projectedBySource[at].isFinite()||
                 !projectedBySource[at+1].isFinite())return unavailable("FUSED_OUTPUT")
             // Slot is checked even though output is source-indexed; this keeps
             // roster replacement and timing-order changes fail-closed.

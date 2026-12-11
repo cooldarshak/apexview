@@ -1110,14 +1110,14 @@ class OverlayProductionComparisonAndroidTest {
                 return@remember OverlayMotionSource(motionClock, sampler::sampleForDraw)
             }
             val cars = timing.drivers.keys.map { OverlayDrawCar(it) }
-            OverlayMotionSource(motionClock) { time ->
+            OverlayMotionSource(motionClock, carsAt = { time ->
                 cars.forEachIndexed { index, car ->
                     val angle = index * Math.PI * 2 / 22 + time * .0004
                     car.x = (cos(angle) * 5000).toFloat(); car.y = (sin(angle) * 3500).toFloat()
                     car.state = if (index == 2) LapState.PIT else if (index == 4) LapState.PUSH else LapState.OUT_LAP
                 }
                 cars
-            }
+            })
         }
         val initial = remember(motion) { motion.carsAt(0L).map { Car(it.number, it.x, it.y, it.state) } }
         var historyTower by remember(timing) { mutableStateOf<Pair<Long,TowerSample>?>(null) }

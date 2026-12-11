@@ -14,11 +14,11 @@ pub struct Projection {
     pub max_y: f32,
 }
 impl Projection {
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         [self.cos,self.sin,self.scale,self.left,self.top,self.min_x,self.max_y]
             .iter().all(|v|v.is_finite()) && self.scale>0.0
     }
-    fn project(self,x:f32,y:f32)->(f32,f32) {
+    pub(crate) fn project(self,x:f32,y:f32)->(f32,f32) {
         let rx=x*self.cos-y*self.sin;
         let ry=x*self.sin+y*self.cos;
         (self.left+(rx-self.min_x)*self.scale,self.top+(self.max_y-ry)*self.scale)
