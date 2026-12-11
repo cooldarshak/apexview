@@ -1,6 +1,6 @@
 # GrandVisor Plan A2.1 — Playback continuity, residual work and evidence-led Rust optimization
 
-**Status:** Proposed for owner approval. Planning only. No implementation, production-default change, dependency change, CI dispatch or release authorized by this document.
+**Status:** Owner approved A2.1 implementation, including an isolated native Rust player A/B pilot, on 2026-12-11. See [live coding ledger](PLAN_A2_1_CODING_STATUS.json) for actual progress. Production-default promotion and release remain separate. CI dispatch only after applicable coding and available tests complete.
 **Branch:** native-rust. Baseline: Build 1178, b5a909b89a6f488adde2aafca587a51b9d2f9cbb, green CI, 31/31 packaged API31 instrumentation; not a release. Build 1175 control: e787233c7acfb10af6aaa1939a6d966f5d0117ff. Build 1174 and 1166 are historical controls, not interchangeable paired baselines.
 **Predecessors:** [A2 original plan](GRANDVISOR_PLAN_A2_RUST_FIRST_ARCHITECTURE_2026-12-09.md), [A2 ledger](PLAN_A2_CODING_STATUS.json), [A3 revision 2](GRANDVISOR_PLAN_A3_NATIVE_RUST_REVISION_2_2026-12-10.md), [A3 ledger](PLAN_A3_CODING_STATUS.json). A2.1 supplements these after the physical phone screen; it does not silently close or renumber earlier work. Execute directly, no delegated specialist agents.
 
@@ -34,9 +34,9 @@ A2: 44/44 observed; 13/22 matched screens, 9 incomplete. A3: 22/24 observed; 7/1
 | Retained Rust tower | — | +0.24 / +4.46 | Investigate, no default change |
 | Descriptor (4,8), atlas, instancing, offscreen rows, single-feed selection/map | incomplete | — | Targeted activation/eligibility repair; record unsupported rather than fake completion |
 
-## 2. Implementation sequence after explicit approval
+## 2. Approved implementation sequence
 
-All items start PLANNED. Each has isolated source review, regression tests, exact commit and separate measured/promotion status. Keep incumbent qualified route, official authorization/DRM, Media3/Android platform interfaces, supported quality/audio/captions and one active video decoder. No hidden quality/cadence/overlay degradation, insecure output or extra decoder. Do not repeat completed audits; close only unreviewed affected boundaries, then remaining original A2-00 inventory.
+Items started PLANNED; actual progress is tracked in the live coding ledger. Each has isolated source review, regression tests, exact commit and separate measured/promotion status. Keep incumbent qualified route, official authorization/DRM, Media3/Android platform interfaces, supported quality/audio/captions and one active video decoder. No hidden quality/cadence/overlay degradation, insecure output or extra decoder. Do not repeat completed audits; close only unreviewed affected boundaries, then remaining original A2-00 inventory.
 
 | ID / priority | Work and owners | Exit/acceptance evidence |
 |---|---|---|
@@ -103,4 +103,4 @@ Performance: fixed same anchor/content/rendition/quality/speed/route/device/refr
 
 ## 5. Tracking and authorization
 
-Coding progress = completed approved A2.1 implementation/checkpoint dispositions / applicable planned dispositions, with exact evidence, not estimated Rust fraction. Physical, independent review and blocked conditional alternatives tracked separately. Implementation progress updates approximately every ten minutes while working, no fictitious background execution. No build until approved coding and available testing finish; no production promotion without qualifying physical and independent review. This draft does not itself authorize code edits, commits, dispatches or release.
+Coding progress = completed approved A2.1 implementation/checkpoint dispositions / applicable planned dispositions, with exact evidence, not estimated Rust fraction. Physical, independent review and blocked conditional alternatives tracked separately. Implementation progress updates approximately every ten minutes while working, no fictitious background execution. No build until approved coding and available testing finish; no production promotion without qualifying physical and independent review. Owner approval authorizes implementation and commits; candidate dispatch follows completed applicable coding and tests. No production release is authorized.
