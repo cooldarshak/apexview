@@ -78,7 +78,8 @@
     },
     "A2-18": {
       "coding": "IMPLEMENTED",
-      "scope": "Actual independently selectable native finite validated cache hit/miss (op5 exact prune/scope/membership) and native FIFO lanes in real archive group admission, with Kotlin resource/deadline/exact safety and fallback. Full Kotlin/JNI concurrent host FIFO/close/cancel/fallback and cache op5 tests pass; 1955 Android host tests, 176 Rust/Clippy, 4 ABIs/97 exports. Actual recorded model/lane replay implemented. Full demand-first provider replacement explicitly conditional on measured physical parity; no false native provider or byte ownership claim."
+      "scope": "Actual independently selectable native finite validated cache hit/miss (op5 exact prune/scope/membership) and native FIFO lanes in real archive group admission, with Kotlin resource/deadline/exact safety and fallback. Full Kotlin/JNI concurrent host FIFO/close/cancel/fallback and cache op5 tests pass; 1955 Android host tests, 176 Rust/Clippy, 4 ABIs/97 exports. Actual recorded model/lane replay implemented. Full demand-first provider replacement explicitly conditional on measured physical parity; no false native provider or byte ownership claim.",
+      "a22": "A2.2 independently measures actual lane/scheduler selection windows; no provider authority promotion without physical parity."
     },
     "A2-19": {
       "coding": "IMPLEMENTED",
@@ -90,7 +91,8 @@
     },
     "A2-21": {
       "coding": "IMPLEMENTED",
-      "scope": "Existing zero-copy adoption retained; bounded fixed slots track unique backing/pressure-retired ages, successful fallback bytes/count, exact wipes/retired capacity; 167 Rust tests+clippy, four ABIs/89 JNI exports and Kotlin diagnostic schema tests pass; physical attribution required before further buffer ownership changes"
+      "scope": "Existing zero-copy adoption retained; bounded fixed slots track unique backing/pressure-retired ages, successful fallback bytes/count, exact wipes/retired capacity; 167 Rust tests+clippy, four ABIs/89 JNI exports and Kotlin diagnostic schema tests pass; physical attribution required before further buffer ownership changes",
+      "a22": "A2.2 eliminates actual temporary archive initialization equality copies via retained independent leases; residual byte ownership requires attribution."
     },
     "A2-22": {
       "coding": "IMPLEMENTED",
@@ -98,7 +100,8 @@
     },
     "A2-23": {
       "coding": "IMPLEMENTED",
-      "scope": "Independent actual six-window atlas/instancing collectors, exact fresh surface and per-swap GLES activation matched to CPU window, rejects transient fallback/incomplete/overflow; HWUI role proof is separate. Targeted 9 + integrated 1955 tests pass; physical renderer qualification pending."
+      "scope": "Independent actual six-window atlas/instancing collectors, exact fresh surface and per-swap GLES activation matched to CPU window, rejects transient fallback/incomplete/overflow; HWUI role proof is separate. Targeted 9 + integrated 1955 tests pass; physical renderer qualification pending.",
+      "a22": "A2.2 complete one-click pair inventory includes independent atlas and instancing, not combined default."
     },
     "A2-24": {
       "coding": "IMPLEMENTED",
@@ -110,15 +113,18 @@
     },
     "A2-26": {
       "coding": "IMPLEMENTED",
-      "scope": "Retained rows, no unchanged Input allocation, bounded weather/clock text cache, observer-only changed-row scan; independent balanced row-offscreen and GLES fine-sprite pair with actual role-specific activation receipt; latest 40 tests and instrumentation compilation pass, no physical promotion"
+      "scope": "Retained rows, no unchanged Input allocation, bounded weather/clock text cache, observer-only changed-row scan; independent balanced row-offscreen and GLES fine-sprite pair with actual role-specific activation receipt; latest 40 tests and instrumentation compilation pass, no physical promotion",
+      "a22": "A2.2 exact unchanged driver text input identity avoids duplicate preparation. Offscreen-disable +11.28 pp regression rejects switching default off."
     },
     "A2-27": {
       "coding": "IMPLEMENTED",
-      "scope": "Opt-in exact production Rust JNI map pose and Kotlin draw adapter, native 4 tests and host 1,200-frame/19,074-command parity proof with zero pixel error; invalid/duplicate rejected; actual Android scanout and CPU qualification pending"
+      "scope": "Opt-in exact production Rust JNI map pose and Kotlin draw adapter, native 4 tests and host 1,200-frame/19,074-command parity proof with zero pixel error; invalid/duplicate rejected; actual Android scanout and CPU qualification pending",
+      "a22": "A2.2 fused accepted path skips Kotlin interpolation; actual host map/tower/Cast JNI parity passed."
     },
     "A2-28": {
       "coding": "IMPLEMENTED_CANDIDATE",
-      "scope": "Superseded by existing A3 Rust-owned retained GLES HUD candidate, continued in A2.1 with actual in-place native texture conversion and pixel-equivalent host EGL/JNI proof. No second equivalent prototype; retained Kotlin-compatible fallback and no production promotion. Matched physical benefit and device parity pending."
+      "scope": "Superseded by existing A3 Rust-owned retained GLES HUD candidate, continued in A2.1 with actual in-place native texture conversion and pixel-equivalent host EGL/JNI proof. No second equivalent prototype; retained Kotlin-compatible fallback and no production promotion. Matched physical benefit and device parity pending.",
+      "a22": "A2.2 retained exact native EGL upload, texture memory and retirement verified on host; candidate remains opt-in."
     },
     "A2-29": {
       "coding": "DEFERRED_CONDITIONAL",
@@ -146,14 +152,18 @@
     },
     "A2-35": {
       "coding": "IMPLEMENTED_TOOLING_PHYSICAL_PENDING",
-      "scope": "Sealed balanced A/B inventory and raw artifact receipt checker including fixed physical device class assignment, minimum duration, exact device/boot, sealed capture ordinal and full per-device/boot monotonic nonoverlap; no individual raw artifact reuse; actual physical capture/independent review pending. A2.1 exact in-window activation and transition clocks, residual paired schedules, player-pilot matched codec proof, additional instrumented ownership case and device run instructions are now committed. Full physical matrix remains unqualified."
+      "scope": "Sealed balanced A/B inventory and raw artifact receipt checker including fixed physical device class assignment, minimum duration, exact device/boot, sealed capture ordinal and full per-device/boot monotonic nonoverlap; no individual raw artifact reuse; actual physical capture/independent review pending. A2.1 exact in-window activation and transition clocks, residual paired schedules, player-pilot matched codec proof, additional instrumented ownership case and device run instructions are now committed. Full physical matrix remains unqualified.",
+      "a22": "A2.2 automated one-click campaign, exact paired checkpoint/resume and export; physical qualification and independent promotion separate."
     },
     "A2-36": {
       "coding": "IMPLEMENTED_CODING_PHYSICAL_PENDING",
-      "scope": "Consolidated through A2.1; final available executable source 65b7c8e9, 2049 JVM tests, 655 Python tests, 190 Rust tests, Node receivers, Android instrumentation and benchmark compilation, lint zero errors and four production ABI/144-export actual native evidence plus sealed isolated player package. CI candidate and physical matrix separately pending. No whole-tree literal or production promotion claim."
+      "scope": "Consolidated through A2.1; final available executable source 65b7c8e9, 2049 JVM tests, 655 Python tests, 190 Rust tests, Node receivers, Android instrumentation and benchmark compilation, lint zero errors and four production ABI/144-export actual native evidence plus sealed isolated player package. CI candidate and physical matrix separately pending. No whole-tree literal or production promotion claim.",
+      "a22": "A2.2 final local regression receipt, CI candidate independent; physical qualification remains pending."
     }
   },
   "unlistedItems": "NOT_STARTED",
   "totalItems": 37,
-  "a21Continuation": "docs/PLAN_A2_1_CODING_STATUS.json"
+  "a21Continuation": "docs/PLAN_A2_1_CODING_STATUS.json",
+  "a22Continuation": "docs/PLAN_A2_2_CODING_STATUS.json",
+  "a22Reconciliation": "docs/evidence/plan-a2-2-2026-12-11/implementation-dispositions.md"
 }

@@ -99,5 +99,19 @@
     "mainCandidate": "PASS",
     "pilot": "FAIL_EXIT_126_GRADLEW_MODE_0644",
     "repair": "Invoke default checkout wrapper with bash; preserve executable override. Clean isolated package and tests pass using default wrapper; explicit non-executable wrapper regression added. App and Rust production source unchanged. Physical pending."
-  }
+  },
+  "a22Continuation": "docs/PLAN_A2_2_CODING_STATUS.json",
+  "a22ReopenedByBuild1180": [
+    "A2.1-02",
+    "A2.1-03",
+    "A2.1-04",
+    "A2.1-05",
+    "A2.1-06",
+    "A2.1-08",
+    "A2.1-10",
+    "A2.1-11",
+    "A2.1-14",
+    "A2.1-16"
+  ],
+  "a22Evidence": "docs/evidence/plan-a2-2-2026-12-11/implementation-dispositions.md"
 }
