@@ -8,11 +8,17 @@ class NativeSeekCandidateTest {
         val batch=ControlSeekBatch()
         val prior=mutableListOf<Long?>()
         val commands=mutableListOf<Pair<Int,NativeSeekResult>>()
-        batch.setCandidate { op, _, expected ->
+        var nativeTarget:Long?=null
+        batch.setAuthority({ op, arg ->
             prior.add(batch.targetMs)
-            commands.add(op to expected)
-            expected.copy()
-        }
+            val result=when(op){
+                1->{val effect=if(nativeTarget==null)1 else 2;nativeTarget=arg.coerceAtLeast(0);NativeSeekResult(effect,-1,nativeTarget!!)}
+                2->{val returned=nativeTarget?:-1;nativeTarget=null;NativeSeekResult(3,returned,-1)}
+                else->{nativeTarget=null;NativeSeekResult(4,-1,-1)}
+            }
+            commands.add(op to result)
+            result
+        })
         assertTrue(batch.offer(-20L))
         assertFalse(batch.offer(Long.MAX_VALUE))
         assertEquals(Long.MAX_VALUE,batch.take())
@@ -35,7 +41,7 @@ class NativeSeekCandidateTest {
         for(wrong in listOf(NativeSeekResult(2,-1L,12L),NativeSeekResult(1,12L,12L),NativeSeekResult(1,-1L,13L))) {
             val batch=ControlSeekBatch()
             var calls=0
-            batch.setCandidate { _, _, _ -> calls++;wrong }
+            batch.setAuthority({ _, _ -> calls++;wrong })
             assertTrue(batch.offer(12L))
             assertFalse(batch.offer(13L))
             assertEquals(13L,batch.take())
@@ -44,14 +50,14 @@ class NativeSeekCandidateTest {
     }
 
     @Test fun unavailableOrThrowingCandidateFallsBackOnceAndDoesNotRecur() {
-        val candidates=listOf<(Int,Long,NativeSeekResult)->NativeSeekResult?>(
-            { _,_,_->null }, { _,_,_->throw IllegalStateException("unavailable") },
-            { _,_,_->throw UnsatisfiedLinkError("unavailable") },
+        val candidates=listOf<(Int,Long)->NativeSeekResult?>(
+            { _,_->null }, { _,_->throw IllegalStateException("unavailable") },
+            { _,_->throw UnsatisfiedLinkError("unavailable") },
         )
         for(candidate in candidates) {
             val batch=ControlSeekBatch()
             var calls=0
-            batch.setCandidate { op,arg,expected->calls++;candidate(op,arg,expected) }
+            batch.setAuthority({ op,arg->calls++;candidate(op,arg) })
             assertTrue(batch.offer(12L))
             assertFalse(batch.offer(13L))
             assertEquals(13L,batch.take())
@@ -69,9 +75,9 @@ class NativeSeekCandidateTest {
             assertEquals(batch.targetMs?:-1L,pending)
         }
         batch.offer(1L)
-        assertThrows(IllegalStateException::class.java){ batch.setCandidate { _,_,r->r } }
+        assertThrows(IllegalStateException::class.java){ batch.setAuthority({ _,_->null }) }
         batch.take()
-        batch.setCandidate { _,_,r->candidateCalls++;r }
+        batch.setAuthority({ _,arg->candidateCalls++;NativeSeekResult(1,-1,arg) })
         batch.offer(2L)
         assertThrows(IllegalStateException::class.java){batch.setObserver { _,_,_,_,_-> }}
         batch.setObserver(null)
@@ -79,7 +85,7 @@ class NativeSeekCandidateTest {
         assertEquals(1,candidateCalls)
         assertEquals(2,observed)
         batch.setObserver { _,_,_,_,_->observed++ }
-        batch.setCandidate(null)
+        batch.setAuthority(null)
         batch.offer(3L)
         assertEquals(3L,batch.take())
         assertEquals(2,observed)
@@ -88,10 +94,26 @@ class NativeSeekCandidateTest {
     @Test fun candidateCanDisableItselfBeforeReturningWithoutLosingFinalSeek() {
         val batch=ControlSeekBatch()
         var calls=0
-        batch.setCandidate { _,_,expected->calls++;batch.setCandidate(null);expected }
+        batch.setAuthority({ _,arg->calls++;batch.setAuthority(null);NativeSeekResult(1,-1,arg) })
         assertTrue(batch.offer(1L))
         assertFalse(batch.offer(2L))
         assertEquals(2L,batch.take())
         assertEquals(1,calls)
+    }
+    @Test fun authoritySkipsReferenceAndRejectsWrongPlatformReceipt(){
+        val batch=ControlSeekBatch()
+        var nativeTarget:Long?=null
+        var rejected=0
+        batch.setAuthority({op,arg->when(op){
+            1->{val effect=if(nativeTarget==null)1 else 2;nativeTarget=arg.coerceAtLeast(0);NativeSeekResult(effect,-1,nativeTarget!!)}
+            2->{val returned=nativeTarget?:-1;nativeTarget=null;NativeSeekResult(3,returned,-1)}
+            else->{nativeTarget=null;NativeSeekResult(4,-1,-1)}
+        }},{rejected++})
+        assertTrue(batch.offer(-5));assertFalse(batch.offer(12));assertEquals(12L,batch.take())
+        assertNull(batch.take());batch.clear()
+        assertEquals(0L,batch.referenceDecisions);assertEquals(0,rejected)
+        batch.setAuthority({_,_->NativeSeekResult(2,-1,44)},{rejected++})
+        assertTrue(batch.offer(44));assertFalse(batch.offer(55));assertEquals(55L,batch.take())
+        assertEquals(3L,batch.referenceDecisions);assertEquals(1,rejected)
     }
 }

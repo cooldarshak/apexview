@@ -188,7 +188,6 @@ class AppState(
     }
     private fun disableNativeSelection() {
         playbackWork.pendingSeek.setObserver(null)
-        playbackWork.pendingSeek.setCandidate(null)
         selectionTransitions.disableNativeShadow()
         rustSelectionShadowEnabled=false
         rustSelectionCandidateEnabled=false
@@ -214,18 +213,14 @@ class AppState(
                 rustSelectionShadowEnabled=false
                 rustSelectionCandidateEnabled=false
                 playbackWork.pendingSeek.setObserver(null)
-                playbackWork.pendingSeek.setCandidate(null)
             }
         }
         val enabled=if(candidate)selectionTransitions.enableNativeCandidate(report)
             else selectionTransitions.enableNativeShadow(report)
         rustSelectionCandidateEnabled=enabled&&candidate
         rustSelectionShadowEnabled=enabled&&!candidate
-        if(enabled&&candidate)playbackWork.pendingSeek.setCandidate{op,arg,expected->
-            selectionTransitions.decideSeek(op,arg,expected).also{
-                if(it==null)disableNativeSelection()
-            }
-        }
+        if(enabled&&candidate)playbackWork.pendingSeek.setAuthority(
+            selectionTransitions::reduceSeek, ::disableNativeSelection)
         else if(enabled)playbackWork.pendingSeek.setObserver{op,arg,returned,pending,effect->
             if(!selectionTransitions.observeSeek(op,arg,returned,pending,effect))disableNativeSelection()
         }

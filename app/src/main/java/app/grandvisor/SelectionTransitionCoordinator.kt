@@ -66,10 +66,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         return ok
     }
 
-    @Synchronized fun decideSeek(op:Int,arg:Long,expected:NativeSeekResult):NativeSeekResult? {
+    @Synchronized fun reduceSeek(op:Int,arg:Long):NativeSeekResult? {
         if(!candidateActive())return null
         val owner=shadow?:return null
-        val result=owner.decideSeek(op,arg,expected)
+        val result=owner.reduceSeek(op,arg)
         if(result==null)retireFailed(owner)
         return result
     }

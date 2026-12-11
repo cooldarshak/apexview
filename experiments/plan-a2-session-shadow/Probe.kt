@@ -11,7 +11,7 @@ private fun replay(lines:Sequence<String>):Int {
     try {
         for(line in lines) {
             if("A2_SHADOW_TRACE" in line && "UNQUALIFIED" in line)error("truncated trace")
-            val kind=listOf("A2_SELECTION_SHADOW","A3_SESSION","A2_SEEK_SHADOW","A2_CONTROL_SHADOW").firstOrNull{it in line}?:continue
+            val kind=listOf("A2_SELECTION_SHADOW","A3_SESSION","A2_SEEK_SHADOW","A3_SEEK","A2_CONTROL_SHADOW").firstOrNull{it in line}?:continue
             val fields=line.substringAfter(kind).trim().split(' ').mapNotNull{
                 val p=it.split('=',limit=2);if(p.size==2)p[0] to p[1] else null
             }.toMap()
@@ -37,8 +37,8 @@ private fun replay(lines:Sequence<String>):Int {
                 Trace(NativeSessionShadow.nativeOpen(version).also{check(it>0)})
             }
             check(!trace.closed&&fields.getValue("seq").toInt()==++trace.seq)
-            val expected=fields.getValue(if(kind=="A3_SESSION")"state" else "expected").split(',').map(String::toLong).toLongArray()
-            check(fields["verdict"]==if(kind=="A3_SESSION")"AUTHORITATIVE" else "MATCH")
+            val expected=fields.getValue(if(kind=="A3_SESSION"||kind=="A3_SEEK")"state" else "expected").split(',').map(String::toLong).toLongArray()
+            check(fields["verdict"]==when(kind){"A3_SESSION"->"AUTHORITATIVE";"A3_SEEK"->"RESULT";else->"MATCH"})
             val out=LongArray(expected.size)
             val op=fields.getValue("op").toInt();val arg=fields.getValue("arg").toLong()
             val result=if(kind=="A2_SELECTION_SHADOW"||kind=="A3_SESSION")
@@ -335,7 +335,7 @@ fun main(args:Array<String>) {
     candidateSelection.publishInstalled(old)
     check(candidateSelection.enableNativeCandidate{candidateLines+=it})
     val candidateSeek=ControlSeekBatch()
-    candidateSeek.setCandidate{op,arg,expected->candidateSelection.decideSeek(op,arg,expected)}
+    candidateSeek.setAuthority(candidateSelection::reduceSeek,candidateSelection::disableNativeShadow)
     val firstSelection=candidateSelection.begin(old,"first")
     val nextSelection=candidateSelection.begin(old,"replacement")
     check(!candidateSelection.accept(firstSelection))
@@ -346,7 +346,9 @@ fun main(args:Array<String>) {
     check(candidateSeek.offer(1000));check(!candidateSeek.offer(2000))
     check(candidateSeek.take()==2000L)
     check(candidateSeek.offer(-10));check(candidateSeek.targetMs==0L);candidateSeek.clear()
-    candidateSeek.setCandidate(null)
+    check(candidateSeek.referenceDecisions==0L)
+    println("A3_SEEK_AUTHORITY_HOST_JNI_PASS kotlin_reference_decisions=0 scope=LATEST_TARGET_ONLY")
+    candidateSeek.setAuthority(null)
     candidateSelection.disableNativeShadow()
     check(candidateLines.any{"authority=CANDIDATE" in it})
     check(candidateLines.any{"A3_SESSION" in it&&"verdict=AUTHORITATIVE" in it&&"state=" in it})

@@ -44,7 +44,7 @@
     },
     "A3-10": {
       "coding": "PARTIAL",
-      "evidence": "c65df7cd, 0975ed2e: role-specific Rust tower GLES sprite layer and native order/dirty rank decision on eligible route; 11 standalone Rust hot_path tests pass. Kotlin timing/text/dirty-region raster/accessibility remain. Android runtime not qualified. Rust now owns generation-scoped rank cache via bounded native registry; accepted candidate JNI transfers slots/ranks/indices only, no 193-word Kotlin state, exact retirement on timing replacement or worker completion. Actual host JNI stable ties/reuse/reorder/duplicate/alias/retirement/capacity PASS, all four ABI and declared symbol verification PASS. JVM/instrumentation final tests pending; full timing/text/render ownership not complete."
+      "evidence": "c65df7cd, 0975ed2e: role-specific Rust tower GLES sprite layer and native order/dirty rank decision on eligible route; 11 standalone Rust hot_path tests pass. Kotlin timing/text/dirty-region raster/accessibility remain. Android runtime not qualified. Rust now owns generation-scoped rank cache via bounded native registry; accepted candidate JNI transfers slots/ranks/indices only, no 193-word Kotlin state, exact retirement on timing replacement or worker completion. Actual host JNI stable ties/reuse/reorder/duplicate/alias/retirement/capacity PASS, all four ABI and declared symbol verification PASS. JVM/instrumentation final tests pending; full timing/text/render ownership not complete. Updated tower source compiled Android instrumentation and 47/47 selected JVM tests."
     },
     "A3-11": {
       "coding": "IN_PROGRESS",
@@ -60,7 +60,7 @@
     },
     "A3-14": {
       "coding": "PARTIAL",
-      "evidence": "acf8cd73, a746df8b, 2657fb54: real clear scalar native selection authority; exact close/route fence and generic controls shadow-only. Full native seek/control/session ownership incomplete."
+      "evidence": "acf8cd73, a746df8b, 2657fb54: real clear scalar native selection authority; exact close/route fence and generic controls shadow-only. Full native seek/control/session ownership incomplete. Latest-target clear eligible seek is now native-authoritative before platform timer/target receipt; Kotlin fallback reducer runs only on failure/ineligible, no parity shadow on candidate. Actual host JNI receipt kotlin_reference_decisions=0; focused JVM and complete instrumentation compilation pass. Generic controls and full session payload remain Android-owned."
     },
     "A3-15": {
       "coding": "PARTIAL",
@@ -164,7 +164,7 @@
     },
     "A3-40": {
       "coding": "PARTIAL",
-      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains."
+      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains. Native-authoritative clear seek eliminates fallback result computation on accepted route; actual JNI zero reference decisions."
     },
     "A3-41": {
       "coding": "PLANNED",

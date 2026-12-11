@@ -22,37 +22,56 @@ internal class ControlSeekBatch {
     var targetMs: Long? = null
         private set
     private var observer:((Int,Long,Long,Long,Int)->Unit)?=null
-    private var candidate:((Int,Long,NativeSeekResult)->NativeSeekResult?)?=null
+    private var authority:((Int,Long)->NativeSeekResult?)?=null
+    private var rejectAuthority:(()->Unit)?=null
+    internal var referenceDecisions=0L
+        private set
     fun setObserver(value:((Int,Long,Long,Long,Int)->Unit)?) {
         check(value==null||targetMs==null)
-        candidate=null
+        authority=null;rejectAuthority=null
         observer=value
     }
-    fun setCandidate(value:((Int,Long,NativeSeekResult)->NativeSeekResult?)?) {
+    /** Accepted clear-route reducer. The reference is evaluated only on fallback. */
+    fun setAuthority(value:((Int,Long)->NativeSeekResult?)?,onRejected:(()->Unit)?=null) {
         check(value==null||targetMs==null)
         observer=null
-        candidate=value
+        authority=value;rejectAuthority=onRejected
     }
-    private fun apply(op:Int,arg:Long,expected:NativeSeekResult):NativeSeekResult {
-        // JNI must run before any Kotlin state changes. Require equality of the entire
-        // decision, including the pending/returned targets, before using native values.
-        val active=candidate
-        val result=if(active==null)expected else {
-            val native=try { active(op,arg,expected) }
-                catch(_:Exception){null}catch(_:LinkageError){null}
-            if(native==expected && candidate===active)native else {
-                // Never consult a diverged reducer again. Kotlin fallback is applied once.
-                if(candidate===active)candidate=null
-                expected
+    private fun platformReceipt(op:Int,arg:Long,r:NativeSeekResult):Boolean = when(op) {
+        // Check required platform timer ownership/target receipt, rather than
+        // executing the fallback reducer to supply an expected result.
+        1->r.returned==-1L&&r.pending==arg.coerceAtLeast(0L)&&
+            ((r.effect==1&&targetMs==null)||(r.effect==2&&targetMs!=null))
+        2->r.effect==3&&r.pending==-1L&&r.returned==(targetMs?:-1L)
+        3->r.effect==4&&r.returned==-1L&&r.pending==-1L
+        else->false
+    }
+    private fun apply(op:Int,arg:Long,reference:()->NativeSeekResult):NativeSeekResult {
+        fun fallback():NativeSeekResult { referenceDecisions++;return reference() }
+        val nativeAuthority=authority
+        val result=if(nativeAuthority!=null){
+            val native=try{nativeAuthority(op,arg)}catch(_:Exception){null}catch(_:LinkageError){null}
+            if(native!=null&&authority===nativeAuthority&&platformReceipt(op,arg,native)){
+                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SEEK_CANDIDATE_MATCH)
+                native
+            }else{
+                if(authority===nativeAuthority){
+                    val rejected=rejectAuthority
+                    authority=null;rejectAuthority=null
+                    PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
+                    rejected?.let { runCatching{it()} }
+                }
+                fallback()
             }
-        }
+        }else fallback()
         targetMs=result.pending.takeUnless{it==-1L}
         observer?.let{runCatching{it(op,arg,result.returned,result.pending,result.effect)}}
         return result
     }
     /** True only for the first request; later requests replace it without extending the timer. */
-    fun offer(target: Long): Boolean = apply(1,target,
-        NativeSeekResult(if(targetMs==null)1 else 2,-1L,target.coerceAtLeast(0L))).effect==1
-    fun take(): Long? = apply(2,0L,NativeSeekResult(3,targetMs?:-1L,-1L)).returned.takeUnless{it==-1L}
-    fun clear() { apply(3,0L,NativeSeekResult(4,-1L,-1L)) }
+    fun offer(target: Long): Boolean = apply(1,target) {
+        NativeSeekResult(if(targetMs==null)1 else 2,-1L,target.coerceAtLeast(0L))
+    }.effect==1
+    fun take(): Long? = apply(2,0L){NativeSeekResult(3,targetMs?:-1L,-1L)}.returned.takeUnless{it==-1L}
+    fun clear() { apply(3,0L){NativeSeekResult(4,-1L,-1L)} }
 }

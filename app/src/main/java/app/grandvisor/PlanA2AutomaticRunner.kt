@@ -227,8 +227,8 @@ internal object PlanA2AutomaticRunner {
             PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW ->
                 any("SELECTION_SHADOW_MATCH","SEEK_SHADOW_MATCH","CONTROL_SHADOW_MATCH") to any("SELECTION_FALLBACK")
             PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE ->
-                // Seek/control candidates still compare Kotlin policy: only the
-                // selection reducer event proves this A3 authority candidate ran.
+                // The independent seek reducer is now native-authoritative on
+                // the eligible clear route, but only selection proves this factor.
                 any("SELECTION_CANDIDATE_MATCH") to any("SELECTION_FALLBACK")
             PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW ->
                 any("ARCHIVE_GROUP_MATCH","ARCHIVE_METADATA_MATCH") to any("ARCHIVE_MODEL_FALLBACK")

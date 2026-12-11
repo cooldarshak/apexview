@@ -113,14 +113,33 @@ internal class NativeSelectionShadowObserver private constructor(
     fun observe(op:Int,argument:Long,actual:Any?,epoch:Long,pendingEpoch:Long?,effect:Int):Boolean =
         decide(op,argument,actual,epoch,pendingEpoch,effect)!=null
 
-    fun decideSeek(op:Int,arg:Long,expected:NativeSeekResult):NativeSeekResult? {
+    /** Actual candidate result: no Kotlin expected reducer crosses JNI.
+     * The platform batch validates timer/target receipt before committing. */
+    fun reduceSeek(op:Int,arg:Long):NativeSeekResult? {
+        if(closed||!candidate)return null
+        val event=nextEvent()?:return null
+        val ok=try{NativeSessionShadow.nativeSeekCommand(NativeSessionShadow.VERSION,handle,op,arg,seekWords)==1}
+            catch(_:Exception){false}catch(_:LinkageError){false}
+        val result=if(ok)NativeSeekResult(seekWords[0].toInt(),seekWords[1],seekWords[2])else null
+        val valid=result!=null&&seekWords[0]==result.effect.toLong()&&when(op){
+            1->result.effect in 1..2&&result.returned==-1L&&result.pending>=0
+            2->result.effect==3&&result.returned>=-1L&&result.pending==-1L
+            3->result.effect==4&&result.returned==-1L&&result.pending==-1L
+            else->false
+        }
+        safeReport("A3_SEEK trace=$trace seq=$event op=$op arg=$arg state=${seekWords.joinToString(",")} verdict=${if(valid)"RESULT" else "UNQUALIFIED"} scope=LATEST_TARGET_ONLY authority=CANDIDATE")
+        if(!valid){PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK);close();return null}
+        return result
+    }
+
+    private fun decideSeek(op:Int,arg:Long,expected:NativeSeekResult):NativeSeekResult? {
         if(closed)return null
         val event=nextEvent()?:return null
         val ok=try{NativeSessionShadow.nativeSeekCommand(NativeSessionShadow.VERSION,handle,op,arg,seekWords)==1&&
             seekWords[0]==expected.effect.toLong()&&seekWords[1]==expected.returned&&seekWords[2]==expected.pending}
             catch(_:Exception){false}catch(_:LinkageError){false}
         safeReport("A2_SEEK_SHADOW trace=$trace seq=$event op=$op arg=$arg expected=${expected.effect},${expected.returned},${expected.pending} verdict=${if(ok)"MATCH" else "UNQUALIFIED"} scope=LATEST_TARGET_ONLY authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
-        PlanA2ActivationEvidence.mark(if(!ok)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else if(candidate)PlanA2ActivationEvidence.Event.SEEK_CANDIDATE_MATCH else PlanA2ActivationEvidence.Event.SEEK_SHADOW_MATCH)
+        PlanA2ActivationEvidence.mark(if(!ok)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else PlanA2ActivationEvidence.Event.SEEK_SHADOW_MATCH)
         if(!ok){close();return null}
         return NativeSeekResult(seekWords[0].toInt(),seekWords[1],seekWords[2])
     }
