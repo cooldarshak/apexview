@@ -87,12 +87,12 @@ public final class PilotActivity extends Activity {
             }
         });
     }
-    private static String hardwareCodec() {
+    private static String hardwareCodec(String expectedMime) {
         for (MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
             if (codec.isEncoder() || !codec.isHardwareAccelerated() || codec.getName().endsWith(".secure")) continue;
-            for (String mime:codec.getSupportedTypes()) if (mime.equalsIgnoreCase("video/avc")) return codec.getName();
+            for (String mime:codec.getSupportedTypes()) if (mime.equalsIgnoreCase(expectedMime)) return codec.getName();
         }
-        throw new IllegalStateException("No advertised hardware AVC decoder");
+        return null;
     }
     private <T> T onMain(java.util.concurrent.Callable<T> work) throws Exception {
         FutureTask<T> task = new FutureTask<>(work);
@@ -103,9 +103,18 @@ public final class PilotActivity extends Activity {
         JSONArray results = new JSONArray();
         JSONObject report = new JSONObject();
         try {
-            File fixture = new File(getCacheDir(),"single-feed-motion.mp4");
+            report.put("device",android.os.Build.FINGERPRINT)
+                .put("scope","SYNTHETIC_AVC_AND_HEVC_VIDEO_ONLY_TEXTURE_UPDATE")
+                .put("physicalPresentation","UNVERIFIED").put("promotion","NONE");
+            JSONArray unavailable = new JSONArray();
+            report.put("unavailableFixtures",unavailable);
+            for (String fixtureName : new String[]{"single-feed-motion.mp4","synthetic-hevc-50fps.mp4"}) {
+            String expectedMime = fixtureName.equals("single-feed-motion.mp4") ? "video/avc" : "video/hevc";
+            String codec = hardwareCodec(expectedMime);
+            if (codec == null) { unavailable.put(expectedMime); continue; }
+            File fixture = new File(getCacheDir(),fixtureName);
             byte[] bytes;
-            try (InputStream source = getAssets().open("single-feed-motion.mp4");
+            try (InputStream source = getAssets().open(fixtureName);
                  ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
                 byte[] chunk = new byte[8192];
                 for (int n; (n=source.read(chunk))!=-1;) {
@@ -117,10 +126,7 @@ public final class PilotActivity extends Activity {
             try (FileOutputStream target = new FileOutputStream(fixture)) { target.write(bytes); }
             StringBuilder sha = new StringBuilder();
             for (byte b : MessageDigest.getInstance("SHA-256").digest(bytes)) sha.append(String.format("%02x",b&255));
-            String codec = hardwareCodec();
-            report.put("fixtureSha256",sha.toString()).put("codecRequested",codec)
-                .put("device",android.os.Build.FINGERPRINT).put("scope","SYNTHETIC_AVC_VIDEO_ONLY_TEXTURE_UPDATE")
-                .put("physicalPresentation","UNVERIFIED").put("promotion","NONE");
+
             boolean[] order = {false,true,true,false,false,true};
             for (boolean nativeArm:order) {
                 if (destroyed || !output.isValid()) throw new IllegalStateException("Surface unavailable");
@@ -129,7 +135,9 @@ public final class PilotActivity extends Activity {
                 Observation observation = new Observation();
                 current = observation;
                 long cpuStart=android.os.Process.getElapsedCpuTime();
-                JSONObject row=new JSONObject().put("arm",nativeArm?"B_RUST_NDK":"A_MEDIA3");
+                JSONObject row=new JSONObject().put("arm",nativeArm?"B_RUST_NDK":"A_MEDIA3")
+                    .put("fixture",fixtureName).put("fixtureSha256",sha.toString())
+                    .put("mime",expectedMime).put("codecRequested",codec);
                 try {
                     if (nativeArm) {
                         // ParcelFileDescriptor supplies an owned descriptive handle; native does not close it.
@@ -142,7 +150,7 @@ public final class PilotActivity extends Activity {
                             throw new IllegalStateException("Native arm failed: "+java.util.Arrays.toString(nativeResult));
                         row.put("firstReleaseRequestMs",nativeResult[1]).put("nativeReleasedFrames",nativeResult[2])
                             .put("nativeElapsedMs",nativeResult[3]);
-                    } else media3(fixture,output,codec,row);
+                    } else media3(fixture,output,codec,expectedMime,row);
                     row.put("result",observation.first>=0&&observation.frames>0?"OBSERVED":"NO_TEXTURE_UPDATE");
                 } catch (Exception failure) {
                     row.put("result","FAILED").put("reason",failure.getClass().getSimpleName()+": "+failure.getMessage());
@@ -155,7 +163,8 @@ public final class PilotActivity extends Activity {
                     results.put(row);
                 }
             }
-            report.put("result","COMPLETE_SCREEN_ONLY");
+            }
+            report.put("result",unavailable.length()==0?"COMPLETE_SCREEN_ONLY":"INCOMPLETE_HARDWARE_UNAVAILABLE");
         } catch (Throwable failure) {
             try { report.put("result","INCOMPLETE").put("reason",failure.toString()); } catch (Exception ignored) {}
         } finally {
@@ -169,7 +178,7 @@ public final class PilotActivity extends Activity {
             output.release();
         }
     }
-    private void media3(File fixture,Surface output,String codec,JSONObject row) throws Exception {
+    private void media3(File fixture,Surface output,String codec,String expectedMime,JSONObject row) throws Exception {
         CountDownLatch completed=new CountDownLatch(1);
         PlaybackException[] error={null};
         long[] first={-1};
@@ -177,7 +186,7 @@ public final class PilotActivity extends Activity {
         ExoPlayer player=onMain(() -> {
             DefaultRenderersFactory factory=new DefaultRenderersFactory(this).setMediaCodecSelector((mime,secure,tunnel) -> {
                 ArrayList<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> list=new ArrayList<>();
-                if (!secure && !tunnel && mime.equals("video/avc"))
+                if (!secure && !tunnel && mime.equals(expectedMime))
                     for (var info:MediaCodecSelector.DEFAULT.getDecoderInfos(mime,false,false)) if (info.name.equals(codec)) list.add(info);
                 return list;
             });

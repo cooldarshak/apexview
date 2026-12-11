@@ -97,7 +97,9 @@ mod android {
                 if self.1 {
                     AMediaCodec_stop(self.0);
                 }
-                AMediaCodec_delete(self.0);
+                if !self.0.is_null() {
+                    AMediaCodec_delete(self.0);
+                }
             }
         }
     }
@@ -127,7 +129,7 @@ mod android {
         let mut mime = ptr::null();
         if !AMediaFormat_getString(format.0, c"mime".as_ptr(), &mut mime)
             || mime.is_null()
-            || CStr::from_ptr(mime) != c"video/avc"
+            || ![c"video/avc", c"video/hevc"].contains(&CStr::from_ptr(mime))
         {
             return Err(-5);
         }
@@ -210,6 +212,11 @@ mod android {
                     codec.1 = false;
                     if stopped != 0 {
                         return Err(-16);
+                    }
+                    let deleted = AMediaCodec_delete(codec.0);
+                    codec.0 = ptr::null_mut();
+                    if deleted != 0 {
+                        return Err(-22);
                     }
                     drop(codec);
                     return Ok([0, first, frames, started.elapsed().as_millis() as i64]);
