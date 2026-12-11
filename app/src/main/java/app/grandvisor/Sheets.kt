@@ -749,6 +749,8 @@ fun SettingsScreen(app: AppState) {
                     PlanJRenderingSettings(app)
                     if(app.isTv||s.mobileRendererExperiments){
                         SwitchRow("Retain compatible clear renderer",s.clearSceneOwnerReuseExperiment,s::updateClearSceneOwnerReuseExperiment)
+                        SwitchRow("Prepare clear composed timeline before handoff (experimental)",
+                            s.archiveTimelinePreflightExperiment,s::updateArchiveTimelinePreflightExperiment)
                         SwitchRow("Clear-video SurfaceView", s.clearSceneSurfaceExperiment, s::updateClearSceneSurfaceExperiment)
                         SettingsHint("Experimental independent video surface for compatible clear replays. Turning it off uses the existing TextureView path. Some devices capture independent surfaces differently. Protected video and Cast capture rules are unchanged. Applies to the next playback.")
                         SwitchRow("Independent texture latch", s.independentTextureLatch, s::updateIndependentTextureLatch)

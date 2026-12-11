@@ -147,7 +147,7 @@ internal object PlanRProductionBenchmark {
         val reason=when{
             !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
-            (overlay?.observerFeeds!=null||overlay?.rendererPair!=null||a3) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustSelectionCandidateEnabled||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.rustArchiveLaneCandidateEnabled||app.settings.descriptorOnlyClearTrial)->
+            (overlay?.observerFeeds!=null||overlay?.rendererPair!=null||a3) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustSelectionCandidateEnabled||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.rustArchiveLaneCandidateEnabled||app.settings.descriptorOnlyClearTrial||app.settings.archiveTimelinePreflightExperiment)->
                 "Turn off other experimental playback/map/selection options before the controlled comparison"
             a3&&(app.tiles.size!=1||app.tiles.singleOrNull()?.audible!=true)->"Start with exactly one audible replay feed"
             a3&&(app.mapMode!=MapMode.TRACK||!app.towerOpen)->"Enable the Track map and timing tower for the matched A3 screen"
@@ -1042,7 +1042,7 @@ internal object PlanRProductionBenchmark {
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
             if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,app.rustArchiveLaneCandidateEnabled,
-            app.settings.descriptorOnlyClearTrial).joinToString("|")
+            app.settings.descriptorOnlyClearTrial,app.settings.archiveTimelinePreflightExperiment).joinToString("|")
         var configuration=configurationNow()
         val originalA2Flags=PlanA2AutomaticRunner.Flags.read(app)
         var expectedA2Flags=originalA2Flags

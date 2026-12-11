@@ -5408,6 +5408,7 @@ class AppState(
         var preparedHandoffPosition: Long? = null
         var retainCompatibleHostDecoder = false
         var preparedProgramme:String?=null
+        var preparedSourceCandidate:FeedPlayer.ArchiveVodSourceCandidate?=null
         var preparedTileBinding: InstalledClearTileBinding? = null
         var phase = "PREFLIGHT"
         var failure: String? = null
@@ -5833,7 +5834,8 @@ class AppState(
                         if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
                         val planRInstalledAt=android.os.SystemClock.elapsedRealtime()
                         host.feed.startArchiveVodPlayback(session, handoffPositionMs, playing, programme,
-                            compatibleDecoderCandidate = retainCompatibleHostDecoder)
+                            compatibleDecoderCandidate = retainCompatibleHostDecoder,
+                            preparedCandidate = preparedSourceCandidate)
                         val installed = checkNotNull(host.feed.installedArchiveAtlas)
                         check(installed.owner === host.feed && installed.sourceLabels == session.sourceLabels) {
                             "Installed clear atlas identity changed during handoff"
@@ -5858,7 +5860,23 @@ class AppState(
                             startupRollbackGeneration = recoverAfterRollback()
                         else restore()
                     },
-                    dispose = { if (!transferred) it.close() },
+                    dispose = { session ->
+                        val lease = preparedSourceCandidate?.preflight
+                        if(lease!=null) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            // Dispatch alone does not establish attachment. The real
+                            // MediaPeriod creation on the same source is the receipt.
+                            if(transferred) {
+                                val attached=kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.playerAttached.await();true }==true
+                                session.startupStage(if(attached)"MEDIA3_SOURCE_ONLY_TRANSFER_ACKNOWLEDGED" else "MEDIA3_SOURCE_ONLY_TRANSFER_UNVERIFIED")
+                            }
+                            val retired=kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.retire().await() }==true
+                            if(!retired) {
+                                settings.updateArchiveTimelinePreflightExperiment(false)
+                                android.util.Log.e("GrandVisorSingleDecoder","MEDIA3_SOURCE_ONLY_RETIREMENT_UNCONFIRMED")
+                            }
+                        }
+                        if (!transferred) session.close()
+                    },
                     validatePrepared = ::validateSelection,
                     beforeRelease = { session ->
                         // Mandatory audio readiness must not retire a working scene on failure.
@@ -5872,6 +5890,14 @@ class AppState(
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during preparation")
                         preparedProgramme=programme
+                        if (settings.archiveTimelinePreflightExperiment && DiagnosticLogs.recording &&
+                            !retainingRollingForClear && !bakedQualityReplacement && compactTrialBaseline==null &&
+                            !castingActive && !castBusy && !castPlaybackHandedOff &&
+                            !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
+                            !replayClipRequested && observedActiveVideoDecoders==1) {
+                            preparedSourceCandidate=host.feed.prepareArchiveVodSourceCandidate(context,session,programme)
+                            validateSelection()
+                        }
                         // Validate the immutable tile/source mapping before any
                         // decoder is released or the incumbent atlas is replaced.
                         preparedTileBinding = InstalledClearTileBinding(session.sourceLabels,

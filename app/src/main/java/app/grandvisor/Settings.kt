@@ -232,6 +232,11 @@ class Settings(context: Context) {
         private set
     fun updateClearSceneOwnerReuseExperiment(value:Boolean) { clearSceneOwnerReuseExperiment=value }
 
+    /** Same-player clear finite source-only timeline preparation, qualification only. */
+    var archiveTimelinePreflightExperiment by mutableStateOf(false)
+        private set
+    fun updateArchiveTimelinePreflightExperiment(value:Boolean) { archiveTimelinePreflightExperiment=value }
+
     /** Session-only diagnostic candidate; requires separate fallback qualification. */
     var descriptorOnlyClearTrial by mutableStateOf(false)
         private set

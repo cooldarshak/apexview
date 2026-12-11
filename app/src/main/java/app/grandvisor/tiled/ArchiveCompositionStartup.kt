@@ -116,7 +116,7 @@ internal class ArchiveCompositionStartup(
         releaseSources: suspend () -> Unit,
         replaceHost: suspend (T) -> Unit,
         restoreSources: (Boolean) -> Unit,
-        dispose: (T) -> Unit,
+        dispose: suspend (T) -> Unit,
         validatePrepared: () -> Unit = {},
         beforeRelease: suspend (T) -> Unit = {},
     ) {

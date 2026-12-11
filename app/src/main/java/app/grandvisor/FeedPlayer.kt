@@ -1911,27 +1911,19 @@ class FeedPlayer(
         } catch (_: RuntimeException) { false }
     }
 
-    /** One static composed video track plus native audio, on this same ExoPlayer and surface. */
-    internal fun startArchiveVodPlayback(
-        session: HevcArchiveVodSession, positionMs: Long, playWhenReady: Boolean,
-        programme: String = session.clockLabel,
-        compatibleDecoderCandidate: Boolean = false,
+    internal class ArchiveVodSourceCandidate internal constructor(
+        val session: HevcArchiveVodSession, val programme: String, val installation: Long,
+        val atlas: app.grandvisor.scene.InstalledAtlasDescriptor, val audioUri: Uri,
+        val video: androidx.media3.exoplayer.source.MediaSource,
+        val audioChildren: List<Uri>, val audioSources: List<androidx.media3.exoplayer.source.MediaSource>,
+        val captionIndexes: Map<String,Int>, val captionChildren: List<androidx.media3.exoplayer.source.MediaSource>,
+        val scheduler: ArchiveForwardBufferPolicy.SchedulerWindow,
+        val mediaSource: androidx.media3.exoplayer.source.MediaSource,
     ) {
-        // Identical installed source only. Different atlas/DRM/track owners
-        // still use the existing validated release/handoff.
-        if (archiveVodSession === session && archiveProgrammeLabel == programme &&
-            !parkedForArchive && !remotePlaybackSuspended && !videoSuppressedByProtectedComposition &&
-            player.playerError == null && player.playbackState == Player.STATE_READY &&
-            activeVideoDecoderCount == 1 && hasRenderedFirstFrame &&
-            (programme !in session.trackOffersSnapshot().captions || programme in archiveCaptionChildren)) {
-            if (kotlin.math.abs(player.currentPosition - positionMs) > 100L)
-                player.seekTo(positionMs.coerceAtLeast(0L))
-            player.playWhenReady = playWhenReady
-            session.finishPreparedHandoff()
-            session.startupStage("HOST_EXACT_INSTALLED_SOURCE_REUSED")
-            return
-        }
-        restoredArchiveOwner=null
+        var preflight: Media3TimelinePreflight? = null
+    }
+
+    private fun buildArchiveVodSourceCandidate(session:HevcArchiveVodSession, programme:String):ArchiveVodSourceCandidate {
         val candidateAtlas = installedArchiveAtlas?.takeIf {
             archiveVodSession === session && it.codecFormatId == session.codecFormatId
         } ?: archiveAtlasDescriptor(session)
@@ -1974,6 +1966,91 @@ class FeedPlayer(
                 .setStreamKeys(caption.streamKeys).build()), setOf(C.TRACK_TYPE_TEXT)),
                 Media3SourceAllocationLedger.Kind.CAPTION_SOURCE)
         }
+        val scheduler = ArchiveForwardBufferPolicy.SchedulerWindow()
+        val mediaSource = MergingMediaSource(true, false, ArchiveSchedulerFactory(scheduler),
+            video, *(audioSources + captionChildren).toTypedArray())
+        return ArchiveVodSourceCandidate(session,programme,installation,candidateAtlas,audioUri,video,
+            audioChildren,audioSources,captionIndexes,captionChildren,scheduler,mediaSource)
+    }
+
+    /** Experimental source-only prepare on the exact incumbent playback looper.
+     * No source period/decoder is created by the candidate. On timeout,
+     * retirement is acknowledged before reverting to the ordinary path. */
+    internal suspend fun prepareArchiveVodSourceCandidate(
+        context:Context, session:HevcArchiveVodSession, programme:String
+    ):ArchiveVodSourceCandidate? {
+        if (sourceStream.licenseUrl != null || protectedLiveDashSource != null ||
+            remotePlaybackSuspended || !hasRenderedFirstFrame || activeVideoDecoderCount != 1) {
+            session.startupStage("MEDIA3_SOURCE_ONLY_NOT_ELIGIBLE")
+            return null
+        }
+        val candidate = buildArchiveVodSourceCandidate(session,programme)
+        val lease = Media3TimelinePreflight(candidate.mediaSource,player.playbackLooper,
+            androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context))
+        candidate.preflight = lease
+        var retained = false
+        var primary: Throwable? = null
+        try {
+            session.startupStage("MEDIA3_SOURCE_ONLY_PREPARE_START")
+            if (kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.begin().await() } != true) {
+                session.startupStage("MEDIA3_SOURCE_ONLY_TIMEOUT")
+                return null
+            }
+            if (candidate.installation != archiveStartupSequence+1L) return null
+            session.startupStage("MEDIA3_SOURCE_ONLY_TIMELINE_READY")
+            retained = true
+            return candidate
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            if(!retained) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if(kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.retire().await() } != true) {
+                    val failure=java.io.IOException("Media3 source-only candidate retirement unconfirmed")
+                    val original=primary
+                    if(original!=null) original.addSuppressed(failure) else throw failure
+                }
+            }
+        }
+    }
+
+    /** One static composed video track plus native audio, on this same ExoPlayer and surface. */
+    internal fun startArchiveVodPlayback(
+        session: HevcArchiveVodSession, positionMs: Long, playWhenReady: Boolean,
+        programme: String = session.clockLabel,
+        compatibleDecoderCandidate: Boolean = false,
+        preparedCandidate: ArchiveVodSourceCandidate? = null,
+    ) {
+        // Identical installed source only. Different atlas/DRM/track owners
+        // still use the existing validated release/handoff.
+        if (archiveVodSession === session && archiveProgrammeLabel == programme &&
+            !parkedForArchive && !remotePlaybackSuspended && !videoSuppressedByProtectedComposition &&
+            player.playerError == null && player.playbackState == Player.STATE_READY &&
+            activeVideoDecoderCount == 1 && hasRenderedFirstFrame &&
+            (programme !in session.trackOffersSnapshot().captions || programme in archiveCaptionChildren)) {
+            if (kotlin.math.abs(player.currentPosition - positionMs) > 100L)
+                player.seekTo(positionMs.coerceAtLeast(0L))
+            player.playWhenReady = playWhenReady
+            session.finishPreparedHandoff()
+            session.startupStage("HOST_EXACT_INSTALLED_SOURCE_REUSED")
+            return
+        }
+        restoredArchiveOwner=null
+        if (preparedCandidate != null) check(preparedCandidate.session === session &&
+            preparedCandidate.programme == programme && preparedCandidate.installation == archiveStartupSequence+1L) {
+            "Prepared source owner changed before installation"
+        }
+        val built = preparedCandidate ?: buildArchiveVodSourceCandidate(session,programme)
+        val candidateAtlas=built.atlas
+        val audioUri=built.audioUri
+        val video=built.video
+        val audioChildren=built.audioChildren
+        val audioSources=built.audioSources
+        val captionIndexes=built.captionIndexes
+        val captionChildren=built.captionChildren
+        val installation=built.installation
+        fun audioRole(uri: Uri) = if (uri == audioUri) "PRIMARY_AUDIO_AT_INSTALL" else "ALTERNATE_AUDIO_AT_INSTALL"
+        fun textRole(label: String) = if (label == programme) "PRIMARY_TEXT_AT_INSTALL" else "ALTERNATE_TEXT_AT_INSTALL"
         val priorMedia=priorMediaSource()
         val sourceBoundary=MediaSourceInstallBoundary()
         val previousArchive = archiveVodSession
@@ -2020,7 +2097,7 @@ class FeedPlayer(
             val children = audioSources + captionChildren
             val token = Any()
             archiveBufferSourceToken = token
-            val scheduler = ArchiveForwardBufferPolicy.SchedulerWindow()
+            val scheduler = built.scheduler
             archiveBufferScheduler = scheduler
             archiveForwardBuffers.bindProduction(session.bufferProduction,scheduler)
             observeArchiveChild(video, token, 0, "VIDEO", installation)
@@ -2040,8 +2117,7 @@ class FeedPlayer(
             session.startupStage("HOST_MEDIA_SOURCE_INSTALL")
             playbackEvent("archive-startup-begin", "generation=$archiveStartupSequence targetMs=$positionMs children=${children.size + 1}")
             sceneCodecCorrelation.atlasFence.install(candidateAtlas)
-            val mediaSource=MergingMediaSource(true, false, ArchiveSchedulerFactory(scheduler),
-                video, *children.toTypedArray())
+            val mediaSource=built.preflight?.source ?: built.mediaSource
             sourceBoundary.install { player.setMediaSource(mediaSource,positionMs.coerceAtLeast(0)) }
             parkedForArchive = false
             updateMemoryOwner()
