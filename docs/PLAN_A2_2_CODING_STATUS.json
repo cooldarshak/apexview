@@ -195,7 +195,7 @@
     "pilotArtifact": 16519087176
   },
   "continuity1182Followup": {
-    "status": "IN_PROGRESS_FINAL_REGRESSION",
+    "status": "LOCAL_VERIFICATION_PASS",
     "evidence": "docs/evidence/plan-a2-2-2026-12-11/build1182-continuity-followup.md",
     "sourceReported": "2d8581675748b94ab3ce8023ee489f10b8c5dd74",
     "actions": 46,
@@ -203,6 +203,9 @@
     "recoverableEightFeedFailures": 5,
     "comparisonArmsAttempted": 0,
     "physical": "PENDING",
-    "ci": "NOT_DISPATCHED"
+    "ci": "READY_TO_DISPATCH",
+    "implementation": "e0afd61b01617da917b662787a4acc3a02f4dba1",
+    "verification": "docs/evidence/plan-a2-2-2026-12-11/build1182-repair-local-verification.json",
+    "completeBudgetMs": 3600000
   }
 }
