@@ -186,6 +186,10 @@
       "signature": "V2_VERIFIED"
     },
     "physical": "PENDING",
-    "ci": "READY_TO_DISPATCH"
+    "ci": "DISPATCHED_PENDING",
+    "build": 1182,
+    "runId": 48776370360,
+    "sourceSha": "808e8641b64ec3296ccd5bdd0376eee4b608c922",
+    "url": "https://github.com/cooldarshak/apexview/actions/runs/48776370360"
   }
 }
