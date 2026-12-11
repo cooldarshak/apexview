@@ -8213,6 +8213,7 @@ class AppState(
         val mapBecameReady = timing?.outline?.size?.let { it < 8 } == true && loaded.outline.size >= 8
         if (!loaded.live && timingWork.speedsFor == loaded.radioBase) loaded.speeds = timingWork.archiveSpeeds
         timing = loaded
+        if ((first || mapBecameReady) && loaded.outline.size >= 4 && !mapGrabbed) keepMapOnScreen()
         if (towerOpen) loadSpeeds(loaded)
         if (!first) {
             if (mapBecameReady && canvasW > 0f) placeMapIfNeeded(canvasW, canvasH)
@@ -9703,10 +9704,15 @@ class AppState(
             val freeTrack = mapMode == MapMode.TRACK && !laptopActive &&
                 (!mapReserve || trackLogoAnchored || combinedOverlaysFloating) &&
                 (!combinedOverlaysDocked || trackLogoAnchored || layoutMode == LayoutMode.TV)
-            panel.place(if (freeTrack && outline != null)
+            panel.place(if (freeTrack && outline != null && outline.size >= 4)
                 fitTrackPanelInside(area, screen, outline,
                     androidx.compose.ui.unit.Density(context), mapLabelSizeSp, panel.rotation)
-            else Layouts.fitMapInside(area, screen))
+            else if (freeTrack && area.w <= screen.w && area.h <= screen.h &&
+                area.x + area.w / 2f in 0f..screen.w && area.y + area.h / 2f in 0f..screen.h) {
+                // Timing can arrive after saved geometry. Keep a recoverable
+                // edge position until the actual projected outline is known.
+                area
+            } else Layouts.fitMapInside(area, screen))
         }
     }
 
