@@ -1941,7 +1941,7 @@ internal object PlanRProductionBenchmark {
         }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
         catch(error:CancellationException){result="CANCELLED";cancellation=error}
         catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
-        finally{finishScenario()}
+        finally{withContext(NonCancellable){finishScenario()}}
         cancellation?.let { throw it }
     }
 
