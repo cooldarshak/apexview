@@ -203,9 +203,13 @@
     "recoverableEightFeedFailures": 5,
     "comparisonArmsAttempted": 0,
     "physical": "PENDING",
-    "ci": "READY_TO_DISPATCH",
+    "ci": "DISPATCHED_PENDING",
     "implementation": "e0afd61b01617da917b662787a4acc3a02f4dba1",
     "verification": "docs/evidence/plan-a2-2-2026-12-11/build1182-repair-local-verification.json",
-    "completeBudgetMs": 3600000
+    "completeBudgetMs": 3600000,
+    "build": 1183,
+    "runId": 48783506951,
+    "buildSource": "c8c76d757d5dddec9b0f80277665c46d04e114c8",
+    "url": "https://github.com/cooldarshak/apexview/actions/runs/48783506951"
   }
 }
