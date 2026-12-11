@@ -222,7 +222,9 @@ internal class FiniteArchiveMetadataReuse(
 
     /** Actual finite response was not admitted because the response did not
      * authorize a positive freshness lifetime. Never turn this into a cache hit. */
-    fun notePlaylistStoreNoFreshness() = count(Lookup.PLAYLIST_STORE_NO_FRESHNESS)
+    @Synchronized private fun notePlaylistStoreNoFreshness(epoch:Long) {
+        if (generation == epoch) count(Lookup.PLAYLIST_STORE_NO_FRESHNESS)
+    }
 
     /** Lifetime totals. Sampling does not lock the cache or identify any source URL. */
     fun lookupTotals(): Map<String, Long> =
@@ -325,6 +327,7 @@ internal class FiniteArchiveMetadataReuse(
         }
         fun expectingReceipt(receipt: WarmReceipt?): Scope = Scope(owner, epoch,
             expectedReceipt = receipt?.takeIf { it.owner === owner && it.epoch == epoch })
+        fun notePlaylistStoreNoFreshness() = owner.notePlaylistStoreNoFreshness(epoch)
         fun playlist(key:PlaylistKey,speculative:Boolean=false):HlsPlaylist?=owner.playlist(epoch,key,speculative)
         fun playlistHit(key:PlaylistKey,speculative:Boolean=false,networkScope:Any?=null,requireNetworkScope:Boolean=false):PlaylistHit?=
             owner.playlistHit(epoch,key,speculative,networkScope,requireNetworkScope,expectedReceipt)

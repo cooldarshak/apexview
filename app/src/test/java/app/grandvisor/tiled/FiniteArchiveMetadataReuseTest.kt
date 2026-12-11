@@ -243,6 +243,17 @@ class FiniteArchiveMetadataReuseTest{
         assertFalse(totals.toString().contains("fixture"))
     }
 
+    @Test fun noFreshnessReceiptDoesNotCountStaleOwnersOrManufactureHits() {
+        val cache=FiniteArchiveMetadataReuse()
+        val previous=cache.scope("ua","old","entitlement")
+        previous.notePlaylistStoreNoFreshness()
+        val current=cache.scope("ua","new","entitlement")
+        previous.notePlaylistStoreNoFreshness()
+        current.notePlaylistStoreNoFreshness()
+        assertEquals(2L,cache.lookupTotals().getValue("PLAYLIST_STORE_NO_FRESHNESS"))
+        assertEquals(0L,cache.lookupTotals().getValue("PLAYLIST_HIT"))
+    }
+
     @Test fun serverFreshnessIsBoundedAndNeverOverridesNoStore(){
         fun ttl(vararg controls:String)=FiniteArchiveMetadataReuse.freshness(mapOf("Cache-Control" to controls.toList()))
         assertEquals(0L,ttl("no-store, max-age=600"))
