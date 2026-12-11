@@ -24,6 +24,8 @@ const EOF:i64=-5;
 const CANCELLED:i64=-6;
 const CLIENT_MISSING:i64=-7;
 const PANIC:i64=-8;
+// Local runtime/registry failure, never evidence of upstream transport.
+const RUNTIME_FAILURE:i64=-9;
 const ADMISSION_WAIT:Duration=Duration::from_millis(1500);
 type Result<T>=std::result::Result<T,i64>;
 
@@ -85,7 +87,7 @@ fn state()->&'static Mutex<State>{
 }
 fn runtime()->Result<&'static tokio::runtime::Runtime>{
     RUNTIME.get_or_init(||tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2).enable_all().build().ok()).as_ref().ok_or(IO)
+        .worker_threads(2).enable_all().build().ok()).as_ref().ok_or(RUNTIME_FAILURE)
 }
 fn request_error(e:reqwest::Error)->i64{if e.is_timeout(){TIMEOUT}else{IO}}
 // The Java media loader's interrupt is observed while the real async I/O
@@ -127,7 +129,7 @@ pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
     if roots.len()>MAX_CONFIG{return Err(INVALID);}
     let hash:[u8;32]=Sha256::digest(roots).into();
     {
-        let lock=state().lock().map_err(|_|IO)?;
+        let lock=state().lock().map_err(|_|RUNTIME_FAILURE)?;
         if lock.client.as_ref().is_some_and(|(m,h,_,_)|*m==mode&&*h==hash){return Ok(());}
     }
     let mut reader=Reader::new(roots);
@@ -160,7 +162,7 @@ pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
     let rt=runtime()?;
     let _guard=rt.enter();
     let client=builder.build().map_err(request_error)?;
-    state().lock().map_err(|_|IO)?.client=Some((mode,hash,client,metrics));
+    state().lock().map_err(|_|RUNTIME_FAILURE)?.client=Some((mode,hash,client,metrics));
     SLOT_READY.notify_all();Ok(())
 }
 pub(crate) fn metrics(mode:i32)->Option<[i64;7]>{
@@ -270,7 +272,7 @@ fn reserve(mode:i32,speculative:bool,cancelled:&mut impl FnMut()->bool)->Result<
     loop{
         // JNI cancellation callback runs outside the registry mutex.
         if cancelled(){return Err(CANCELLED);}
-        let mut s=state().lock().map_err(|_|IO)?;
+        let mut s=state().lock().map_err(|_|RUNTIME_FAILURE)?;
         let (_,_,client,metrics)=s.client.as_ref().filter(|(m,_,_,_)|*m==mode).ok_or(CLIENT_MISSING)?;
         let (client,metrics)=(client.clone(),metrics.clone());
         if may_reserve(s.active.len(),speculative) {
@@ -283,7 +285,7 @@ fn reserve(mode:i32,speculative:bool,cancelled:&mut impl FnMut()->bool)->Result<
         if speculative{return Err(BUSY);}
         let remaining=deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero(){return Err(BUSY);}
-        let (guard,_)=SLOT_READY.wait_timeout(s,remaining.min(Duration::from_millis(20))).map_err(|_|IO)?;
+        let (guard,_)=SLOT_READY.wait_timeout(s,remaining.min(Duration::from_millis(20))).map_err(|_|RUNTIME_FAILURE)?;
         drop(guard);
     }
 }
@@ -297,7 +299,7 @@ pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,speculat
     response.metadata.extend_from_slice(&admission_ns.to_be_bytes());
     if cancelled(){return Err(CANCELLED);}
     {
-        let mut s=state().lock().map_err(|_|IO)?;
+        let mut s=state().lock().map_err(|_|RUNTIME_FAILURE)?;
         let slot=s.active.get_mut(&reservation.id).ok_or(INVALID)?;
         *slot=Some(Arc::new(BodyOwner{closing:AtomicBool::new(false),body:Mutex::new(Some(response))}));
     }
@@ -305,11 +307,11 @@ pub(crate) fn open(mode:i32,packet:&[u8],head:bool,start:i64,length:i64,speculat
     Ok(reservation.id)
 }
 fn body(id:i64)->Result<Arc<BodyOwner<Body>>>{
-    state().lock().map_err(|_|IO)?.active.get(&id).and_then(|x|x.clone()).ok_or(INVALID)
+    state().lock().map_err(|_|RUNTIME_FAILURE)?.active.get(&id).and_then(|x|x.clone()).ok_or(INVALID)
 }
 pub(crate) fn metadata(id:i64)->Result<Vec<u8>>{
     let owner=body(id)?;
-    let guard=owner.body.lock().map_err(|_|IO)?;
+    let guard=owner.body.lock().map_err(|_|RUNTIME_FAILURE)?;
     if owner.closing.load(Ordering::Acquire){return Err(CANCELLED);}
     Ok(guard.as_ref().ok_or(CANCELLED)?.metadata.clone())
 }
@@ -319,7 +321,7 @@ pub(crate) fn read<C>(id:i64,maximum:usize,context:&mut C,
     if cancelled(context){return Err(CANCELLED);}
     if maximum==0||maximum>MAX_READ{return Err(INVALID);}
     let owner=body(id)?;
-    let mut guard=owner.body.lock().map_err(|_|IO)?;
+    let mut guard=owner.body.lock().map_err(|_|RUNTIME_FAILURE)?;
     if owner.closing.load(Ordering::Acquire){return Err(CANCELLED);}
     let b=guard.as_mut().ok_or(CANCELLED)?;
     let mut cancelled=|context:&mut C|owner.closing.load(Ordering::Acquire)||cancelled(context);
@@ -401,5 +403,7 @@ mod admission_tests {
         assert_eq!(open(1, &[], false, 0, -1, false, || false), Err(CLIENT_MISSING));
         assert_ne!(CLIENT_MISSING, BUSY);
         assert_ne!(CLIENT_MISSING, IO);
+        assert_ne!(CLIENT_MISSING, RUNTIME_FAILURE);
+        assert_ne!(RUNTIME_FAILURE, IO);
     }
 }

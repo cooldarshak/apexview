@@ -29,6 +29,18 @@ class A2MediaAdmissionClassificationTest {
             NetworkRetryBudget.classify(OriginAdmissionCancelledException()))
     }
 
+    @Test fun localNativeFailuresNeverTriggerOutageOrCaptureRetry() {
+        for ((error,kind) in listOf(NativeMediaRuntimeException(-8L) to NetworkRetryBudget.Failure.NATIVE_RUNTIME,
+            NativeMediaRuntimeException(-9L) to NetworkRetryBudget.Failure.NATIVE_RUNTIME,
+            NativeMediaRejectedException() to NetworkRetryBudget.Failure.NATIVE_REJECTED)) {
+            val wrapped=IOException("wrapper",error)
+            assertEquals(kind,NetworkRetryBudget.classify(wrapped))
+            assertFalse(NetworkRetryBudget.isTransportFailure(wrapped))
+            assertNull(NetworkRetryBudget.delayFor(wrapped,1))
+            assertFalse(app.grandvisor.tiled.CaptureFailure.from(wrapped).retryable)
+        }
+    }
+
     @Test fun actualNetworkErrorsStillClassifiedAndBackOff() {
         for((error,expected) in listOf(UnknownHostException() to NetworkRetryBudget.Failure.DNS,
             ConnectException() to NetworkRetryBudget.Failure.CONNECT,

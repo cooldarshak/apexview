@@ -20,7 +20,7 @@ internal object NetworkRetryBudget {
      * socket request count. Retry eligibility is kept separate for A2-03. */
     enum class Failure {
         ORIGIN_ADMISSION_DEADLINE, ORIGIN_ADMISSION_CAPACITY, ORIGIN_SPECULATIVE_DEFERRED,
-        NATIVE_ADMISSION, ADMISSION_CANCELLED, CANCELLED, HTTP_RESPONSE,
+        NATIVE_ADMISSION, NATIVE_RUNTIME, NATIVE_REJECTED, ADMISSION_CANCELLED, CANCELLED, HTTP_RESPONSE,
         PARSER, LOCAL_RESOURCE, DNS, CONNECT, SOCKET_TIMEOUT, OTHER
     }
 
@@ -41,6 +41,8 @@ internal object NetworkRetryBudget {
             }
         }
         if(chain.any{it is NativeMediaAdmissionException})return Failure.NATIVE_ADMISSION
+        if(chain.any{it is NativeMediaRuntimeException})return Failure.NATIVE_RUNTIME
+        if(chain.any{it is NativeMediaRejectedException})return Failure.NATIVE_REJECTED
         return when {
             chain.any{it is UnknownHostException}->Failure.DNS
             chain.any{it is ConnectException}->Failure.CONNECT

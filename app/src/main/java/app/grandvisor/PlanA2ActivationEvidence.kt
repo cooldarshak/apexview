@@ -16,7 +16,7 @@ internal object PlanA2ActivationEvidence {
         LANE_APPLIED, LANE_FALLBACK, TOWER_ORDER_APPLIED, TOWER_ORDER_FALLBACK,
         DESCRIPTOR_ELIGIBLE, DESCRIPTOR_NOT_ELIGIBLE,
         DESCRIPTOR_CREATED, MAP_NATIVE_DRAW, MAP_FALLBACK,
-        MAP_FUSED_DRAW, MAP_LEGACY_PACKET_DRAW, METADATA_NATIVE_PAYLOAD_READ, METADATA_PAYLOAD_FALLBACK
+        MAP_FUSED_DRAW, MAP_LEGACY_PACKET_DRAW, METADATA_NATIVE_PAYLOAD_READ, METADATA_PAYLOAD_FALLBACK, HUD_RETAINED_POSE_APPLIED, HUD_RETAINED_POSE_REJECTED
     }
     /** Actual candidate boundary work; process-scoped, not proof that all
      * other JNI callers have been instrumented. Bytes are payload bytes and
@@ -30,7 +30,7 @@ internal object PlanA2ActivationEvidence {
      * lengths, not allocator or total copy counts. JNI wall time includes
      * native lock waits, not separately attributed contention. */
     enum class BoundaryOp { MAP_FUSED_JNI, MAP_LEGACY_JNI, CIRCUIT_OUTLINE_JNI, TOWER_ORDER_JNI,
-        SEEK_JNI, CONTROL_JNI, SELECTION_JNI, LANE_JNI, INDEX_JNI, METADATA_DIRECT_READ, METADATA_DIRECT_WRITE }
+        SEEK_JNI, CONTROL_JNI, SELECTION_JNI, LANE_JNI, INDEX_JNI, METADATA_DIRECT_READ, METADATA_DIRECT_WRITE, HUD_GL_POSE_JNI, HUD_GL_FULL_JNI, HUD_GL_PRESENCE_JNI, HUD_GL_UPLOAD_JNI }
     internal data class BoundaryRow(val threadId:Long,val op:BoundaryOp,val calls:Long,val accepted:Long,
         val inputBytes:Long,val outputBytes:Long,val wallNs:Long)
     private const val BOUNDARY_WORDS=5

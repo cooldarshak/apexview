@@ -45,14 +45,18 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_DRAW_JNI_CALLS)
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PLACEMENT_PACKET_BYTES,frame.sprites.size*8L)
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_KOTLIN_PLACEMENT_RECORDS,frame.sprites.size.toLong())
+            val start=PlanA2ActivationEvidence.boundaryStart()
             val draws=NativeHotPath.hudGlDrawPoses(owner,frame.width,frame.height,poses,frame.sprites.size)
+            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_POSE_JNI,start,draws>=0,frame.sprites.size*8L,0)
             if(draws>=0){
                 poseFrames++;poseBytes+=frame.sprites.size*8L
+                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.HUD_RETAINED_POSE_APPLIED)
                 return finishFrame(draws,frame.sprites.size)
             }
             // No swap has occurred. Revalidate textures and full packet in
             // this exact native owner; the old topology cannot authorize reuse.
             retainedTopology=null
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.HUD_RETAINED_POSE_REJECTED)
         }
         placementPacketBytes += frame.sprites.size.toLong() * SPRITE_BYTES
         packet.clear()
@@ -62,7 +66,10 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PRESENCE_JNI_CALLS)
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PRESENCE_INPUT_BYTES, frame.sprites.size.toLong() * Long.SIZE_BYTES)
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PRESENCE_OUTPUT_BYTES, frame.sprites.size.toLong() * Int.SIZE_BYTES)
-            check(NativeHotPath.hudGlTexturePresence(owner,textureIds,frame.sprites.size,texturePresence)) {
+            val start=PlanA2ActivationEvidence.boundaryStart()
+            val present=NativeHotPath.hudGlTexturePresence(owner,textureIds,frame.sprites.size,texturePresence)
+            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_PRESENCE_JNI,start,present,frame.sprites.size*8L,frame.sprites.size*4L)
+            check(present) {
                 "Native GLES batched texture query failed"
             }
             texturePresenceBatches++
@@ -78,7 +85,10 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
                 retained.bitmap(asset).getPixels(pixels, 0, asset.width, 0, 0, asset.width, asset.height)
                 pixels.indices.forEach { pixels[it] = premultiplyArgb(pixels[it]) }
                 PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_UPLOAD_JNI_CALLS)
-                if(!NativeHotPath.hudGlUploadTexture(owner,id,asset.width,asset.height,pixels)){
+                val start=PlanA2ActivationEvidence.boundaryStart()
+                val uploaded=NativeHotPath.hudGlUploadTexture(owner,id,asset.width,asset.height,pixels)
+                PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_UPLOAD_JNI,start,uploaded,pixels.size*4L,0)
+                if(!uploaded){
                     android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=ASSET_UPLOAD_REJECTED before_clear=true assetBytes=${asset.bytes}")
                     error("Native GLES asset upload failed before frame clear")
                 }
@@ -104,7 +114,9 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
         PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_DRAW_JNI_CALLS)
         PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PLACEMENT_PACKET_BYTES, frame.sprites.size.toLong() * SPRITE_BYTES)
         PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_KOTLIN_PLACEMENT_RECORDS, frame.sprites.size.toLong())
+        val start=PlanA2ActivationEvidence.boundaryStart()
         val draws = NativeHotPath.hudGlDraw(owner, frame.width, frame.height, packet, frame.sprites.size)
+        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_FULL_JNI,start,draws>=0,frame.sprites.size*52L,0)
         if(draws<0){
             android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=DRAW_REJECTED_UNSWAPPED sprites=${frame.sprites.size}")
             error("Native GLES draw rejected; frame was not swapped")

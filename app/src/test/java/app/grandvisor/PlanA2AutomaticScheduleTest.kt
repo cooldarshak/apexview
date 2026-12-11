@@ -118,6 +118,20 @@ class PlanA2AutomaticScheduleTest {
             row("TOWER_ORDER_APPLIED" to 1,"MAP_NATIVE_DRAW" to 1),factor,true))
     }
 
+    @Test fun mapRendererRequiresActualRetainedPoseInsideWindow() {
+        val factor=PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD
+        fun row(vararg events:Pair<String,Long>)=JSONObject().put("rendererVerified",true)
+            .put("nativeActivation",JSONObject().put("counts",JSONObject().also{json->
+                events.forEach{(name,value)->json.put(name,value)}
+            })).put("windowStartMonoNs",1L).put("windowEndMonoNs",100L)
+            .put("nativeActivationWindow",JSONObject().put("startMonoNs",2L).put("endMonoNs",99L).put("counts",JSONObject().also{json->events.forEach{(name,value)->json.put(name,value)}}))
+        assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(row(),factor,true))
+        assertEquals("RENDERER_WINDOW_VERIFIED",PlanA2AutomaticRunner.activation(row("HUD_RETAINED_POSE_APPLIED" to 1),factor,true))
+        assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(row("HUD_RETAINED_POSE_APPLIED" to 1).apply{remove("nativeActivationWindow")},factor,true))
+        assertEquals("UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM",PlanA2AutomaticRunner.activation(row("HUD_RETAINED_POSE_APPLIED" to 1),factor,false))
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(row("HUD_RETAINED_POSE_REJECTED" to 1),factor,true))
+    }
+
     @Test fun nativeIndexMissAloneDoesNotQualifyWarmCacheReuse() {
         val factor=PlanA2AutomaticSchedule.Factor.METADATA_INDEX
         fun row(vararg counts:Pair<String,Long>)=JSONObject().put("nativeActivation",JSONObject().put("counts",

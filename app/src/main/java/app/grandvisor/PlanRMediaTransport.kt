@@ -314,6 +314,8 @@ internal object PlanRMediaTransport {
                 NetworkRetryBudget.Failure.DNS->"DNS"
                 NetworkRetryBudget.Failure.CONNECT->"CONNECT"
                 NetworkRetryBudget.Failure.NATIVE_ADMISSION->"NATIVE_ADMISSION"
+                NetworkRetryBudget.Failure.NATIVE_RUNTIME->"NATIVE_RUNTIME"
+                NetworkRetryBudget.Failure.NATIVE_REJECTED->"NATIVE_REJECTED"
                 else->"OTHER"
             }
         }

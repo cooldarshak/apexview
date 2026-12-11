@@ -83,16 +83,16 @@
       "evidence": "Not yet verified"
     },
     "A3-20": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Existing long-lived Tokio/Reqwest provider now distinguishes local runtime/registry failure (-9) from ambiguous upstream I/O (-3); not evidence of DNS or transport failure. Native provider capacity/protocol/cancellation/response/runtime outcomes remain separate. Host Rust 184/184 and exact JVM/instrumentation compilation; actual authorized mobile/TV transport comparison remains physical."
     },
     "A3-21": {
       "coding": "PARTIAL",
       "evidence": "Exact logical, heap and native lease metadata payload accounting, existing native fragment capacity and heap ledger, pressure retirement of optional Rust metadata payloads; actual focused JVM 78/78 and Android instrumentation compile pass. Full cross-owner budget, TV pressure, plateau and physical retirement proof remain."
     },
     "A3-22": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Native runtime/rejected response exceptions share the established network classification and capture retry gate: no outage probe or automatic capture retries for local invariant/validation failures. Ambiguous reqwest I/O remains unknown rather than falsely called DNS/TLS. Exact host Rust 184/184 and 102 focused JVM tests plus instrumentation compilation; device interruption/network transition qualification separate."
     },
     "A3-23": {
       "coding": "PARTIAL",
@@ -131,12 +131,12 @@
       "evidence": "Challenger remains unimplemented; prerequisite attribution, parity and separate decision remain open. Existing platform owner retained; see authority-manifest.md."
     },
     "A3-32": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Existing Cast sender retains native packed position/prediction and tower index paths with official platform transport. Explicit close before tower sampler replacement, playback replacement and terminal owner retirement, matching map/prediction lifetime; no extra local decoder or capture. Focused Cast timing/retirement JVM tests included in 102/102; actual receiver/physical routes pending."
     },
     "A3-33": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate."
+      "coding": "PARTIAL",
+      "evidence": "Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate. Accepted translation-only native GLES frames skip full placement packet and texture-presence scan; other native/Kotlin ownership boundaries remain open."
     },
     "A3-34": {
       "coding": "PLANNED",
@@ -144,7 +144,7 @@
     },
     "A3-35": {
       "coding": "PARTIAL",
-      "evidence": "5d0eaa25, 626a7d96, fb109952: one-button A3 five matched pairs with actual selection/index/lane/map/tower proof and explicit partial scope. Physical untested. Six focused pairs now include strict A3 fused map and native metadata payload route, exact window-scoped fused/tower events, reject missing/legacy/fallback, same-source cold/warm reselection and APK identity. 44 focused JVM tests and instrumentation compile pass. Physical screening/confirmation pending."
+      "evidence": "5d0eaa25, 626a7d96, fb109952: one-button A3 five matched pairs with actual selection/index/lane/map/tower proof and explicit partial scope. Physical untested. Six focused pairs now include strict A3 fused map and native metadata payload route, exact window-scoped fused/tower events, reject missing/legacy/fallback, same-source cold/warm reselection and APK identity. 44 focused JVM tests and instrumentation compile pass. Physical screening/confirmation pending. Native map GLES candidate now requires actual retained-pose acceptance in the measured window plus existing renderer swap verification; fallback and control contamination rejected. Focused tests passed."
     },
     "A3-36": {
       "coding": "PLANNED",
@@ -160,7 +160,7 @@
     },
     "A3-39": {
       "coding": "PARTIAL",
-      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain. Bounded per-thread boundary clocks record declared input/accepted output bytes, attempts/accepted and wall ns for actual map/circuit/tower/session/seek/control/lane/index wrappers and metadata direct transfers. Exact in-window event counts sampled separately. Not total copies, allocator or lock contention attribution; physical profile pending."
+      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain. Bounded per-thread boundary clocks record declared input/accepted output bytes, attempts/accepted and wall ns for actual map/circuit/tower/session/seek/control/lane/index wrappers and metadata direct transfers. Exact in-window event counts sampled separately. Not total copies, allocator or lock contention attribution; physical profile pending. Actual native HUD full/compact draw, texture presence, upload call wall clocks and declared payload sizes now included per thread; complete GPU copy/lock attribution remains distinct."
     },
     "A3-40": {
       "coding": "PARTIAL",
@@ -176,7 +176,7 @@
     },
     "A3-43": {
       "coding": "PARTIAL",
-      "evidence": "c5126a62, e53659da, 4fbab4c7, e3bb2e1b: real selection and role-specific swap/order proof with rejection/fallback/contamination; packaged/physical untested. Strict A3 fused-map and tower rank must activate within exact playback-window endpoints; missing/legacy/fallback rejected. Native payload arm requires actual native read plus native index hit; no score on miss-only. 44 focused JVM and instrumentation compile pass."
+      "evidence": "c5126a62, e53659da, 4fbab4c7, e3bb2e1b: real selection and role-specific swap/order proof with rejection/fallback/contamination; packaged/physical untested. Strict A3 fused-map and tower rank must activate within exact playback-window endpoints; missing/legacy/fallback rejected. Native payload arm requires actual native read plus native index hit; no score on miss-only. 44 focused JVM and instrumentation compile pass. Actual accepted native compact pose event required strictly in-window for map renderer candidate; missing/fallback/inactive-arm contamination checked by JVM regression."
     },
     "A3-44": {
       "coding": "PLANNED",

@@ -234,11 +234,14 @@ internal object PlanA2AutomaticRunner {
         // is allowed only in that candidate arm, and fallback invalidates the
         // screen; unrelated events still mean cross-arm contamination.
         val towerCandidate=candidate&&factor==PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER
+        val hudCandidate=candidate&&factor==PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD
         if(towerCandidate&&counts.optLong("TOWER_ORDER_FALLBACK")>0)return "NATIVE_FALLBACK_OBSERVED"
+        if(hudCandidate&&any("HUD_RETAINED_POSE_REJECTED"))return "NATIVE_FALLBACK_OBSERVED"
         if(expectNoNative && counts.keys().asSequence().any{key->
-                counts.optLong(key)>0 && !(towerCandidate&&key=="TOWER_ORDER_APPLIED")
+                counts.optLong(key)>0 && !(towerCandidate&&key=="TOWER_ORDER_APPLIED") && !(hudCandidate&&key=="HUD_RETAINED_POSE_APPLIED")
             })return "UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM"
         if(towerCandidate&&!inWindow("TOWER_ORDER_APPLIED"))return "REQUEST_RETAINED_NOT_ACTIVATION_PROOF"
+        if(hudCandidate&&!inWindow("HUD_RETAINED_POSE_APPLIED"))return "REQUEST_RETAINED_NOT_ACTIVATION_PROOF"
         if(factor.rendererPair!=null)return if(row.optBoolean("rendererVerified"))"RENDERER_WINDOW_VERIFIED" else "UNVERIFIED_RENDERER"
         if(factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL)return if(row.has("overlayWork"))"OBSERVER_WINDOW_RECORDED" else "UNVERIFIED_OBSERVER"
         if(!candidate)return "CONTROL_REQUEST_ONLY"

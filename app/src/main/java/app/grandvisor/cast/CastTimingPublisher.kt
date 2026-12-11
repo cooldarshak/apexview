@@ -16,6 +16,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
     override fun close() {
         mapSampler?.close(); mapSampler=null; mapSamplerOwner=null
         prediction?.close(); prediction=null
+        towerSampler?.close(); towerSampler=null; lastTowerSample=null
     }
     private var geometryId = ""
     private var rowsText = ""
@@ -113,7 +114,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
             mapSampler?.close(); mapSampler = null
             prediction?.close(); prediction = null
             lastTowerSample = null
-            towerSampler = null
+            towerSampler?.close(); towerSampler = null
         }
         val timing = app.timing
         val timingSnapshotKey=currentTimingOverlayKey(app.timingOverlayOwner,timing)
@@ -127,6 +128,7 @@ internal class CastTimingPublisher(private val context: Context, private val app
         val towerOwnerChanged = if (activeTowerTiming == null) towerSampler != null else
             nativeRequested != towerSamplerNative || towerSampler?.updateSource(activeTowerTiming) != true
         if (towerOwnerChanged) {
+            towerSampler?.close()
             lastTowerSample = null
             towerSamplerNative = nativeRequested
             towerSampler = activeTowerTiming?.let {
