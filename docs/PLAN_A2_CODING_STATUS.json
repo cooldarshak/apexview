@@ -149,8 +149,8 @@
       "scope": "Sealed balanced A/B inventory and raw artifact receipt checker including fixed physical device class assignment, minimum duration, exact device/boot, sealed capture ordinal and full per-device/boot monotonic nonoverlap; no individual raw artifact reuse; actual physical capture/independent review pending. A2.1 exact in-window activation and transition clocks, residual paired schedules, player-pilot matched codec proof, additional instrumented ownership case and device run instructions are now committed. Full physical matrix remains unqualified."
     },
     "A2-36": {
-      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
-      "scope": "A2.1 consolidated dispositions, exact benchmark provenance and current code/physical separation. See PLAN_A2_1_CODING_STATUS.json and docs/GRANDVISOR_A2_1_DEVICE_QUALIFICATION.md. Final tests of updated source and one exact candidate CI are still pending; no production promotion."
+      "coding": "IMPLEMENTED_CODING_PHYSICAL_PENDING",
+      "scope": "Consolidated through A2.1; final available executable source 65b7c8e9, 2049 JVM tests, 655 Python tests, 190 Rust tests, Node receivers, Android instrumentation and benchmark compilation, lint zero errors and four production ABI/144-export actual native evidence plus sealed isolated player package. CI candidate and physical matrix separately pending. No whole-tree literal or production promotion claim."
     }
   },
   "unlistedItems": "NOT_STARTED",
