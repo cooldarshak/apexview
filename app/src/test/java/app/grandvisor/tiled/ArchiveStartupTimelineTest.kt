@@ -27,6 +27,17 @@ class ArchiveStartupTimelineTest {
         assertEquals(false,t.snapshot(5)["epochCurrent"])
         assertNull(t.snapshot(5)["prepareDispatchToRenderedCallbackMs"])
     }
+    @Test fun placeholderTimelineCannotMasqueradeAsPreparedChildTimeline() {
+        val t=ArchiveStartupTimeline(100)
+        t.begin(0,110)
+        t.record(0,"MEDIA3_MERGED_TIMELINE_CALLBACK",119)
+        t.record(0,"MEDIA3_PREPARE_DISPATCHED",120)
+        assertNull(t.snapshot(0)["prepareDispatchToRealTimelineMs"])
+        t.record(0,"MEDIA3_REAL_MERGED_TIMELINE_CALLBACK",500)
+        t.record(0,"MEDIA3_FIRST_FRAGMENT_READ",600)
+        assertEquals(380L,t.snapshot(0)["prepareDispatchToRealTimelineMs"])
+        assertEquals(100L,t.snapshot(0)["realTimelineToFirstReadMs"])
+    }
     @Test fun missingAndReorderedCallbacksRemainUnknown(){
         val t=ArchiveStartupTimeline(100)
         t.begin(0,120)

@@ -1057,6 +1057,11 @@ class FeedPlayer(
                 manifestObserver?.invoke(player.currentManifest)
                 if (DiagnosticLogs.recording && archiveStartupAtMs != null && !timeline.isEmpty) {
                     archiveVodSession?.startupStage("MEDIA3_MERGED_TIMELINE_CALLBACK")
+                    // Media3 can publish a placeholder synchronously before
+                    // prepare() returns. Only the actual merged timeline can
+                    // attribute child manifest admission versus decoder work.
+                    if (!timeline.getWindow(0, Timeline.Window()).isPlaceholder)
+                        archiveVodSession?.startupStage("MEDIA3_REAL_MERGED_TIMELINE_CALLBACK")
                     val period = player.currentPeriodIndex
                     android.util.Log.i("PitwallPlayback", "ARCHIVE_MERGED_TIMELINE atlas=${archiveVodSession?.codecFormatId} installation=$archiveStartupSequence " +
                         "windows=${timeline.windowCount} periods=${timeline.periodCount} currentPeriod=$period " +

@@ -10,7 +10,7 @@ internal class ArchiveStartupTimeline(private val createdMs:Long) {
         MEDIA3_FIRST_FRAGMENT_READ, MEDIA3_VIDEO_INPUT_FORMAT, MEDIA3_FIRST_VIDEO_FRAME_RELEASE_REQUEST,
         DECODER_INITIALIZED, DECODER_FIRST_FRAME, HOST_EXACT_INSTALLED_SOURCE_REUSED, HOST_INSTALL_FAILED,
         MEDIA3_VIDEO_TRACK_SELECTED, MEDIA3_AUDIO_TRACK_SELECTED, MEDIA3_TEXT_TRACK_SELECTED,
-        MEDIA3_STATE_READY_CALLBACK, MEDIA3_MERGED_TIMELINE_CALLBACK
+        MEDIA3_STATE_READY_CALLBACK, MEDIA3_MERGED_TIMELINE_CALLBACK, MEDIA3_REAL_MERGED_TIMELINE_CALLBACK
     }
     private var epoch:Long?=null
     private val times=LongArray(Stage.entries.size){-1L}
@@ -43,6 +43,8 @@ internal class ArchiveStartupTimeline(private val createdMs:Long) {
             "prepareToRequiredMediaReadyMs" to delta(Stage.PREPARE_ENTER,ready),
             "availabilityToPrepareDispatchMs" to delta(ready,Stage.MEDIA3_PREPARE_DISPATCHED),
             "prepareDispatchToFirstReadMs" to delta(Stage.MEDIA3_PREPARE_DISPATCHED,Stage.MEDIA3_FIRST_FRAGMENT_READ),
+            "prepareDispatchToRealTimelineMs" to delta(Stage.MEDIA3_PREPARE_DISPATCHED,Stage.MEDIA3_REAL_MERGED_TIMELINE_CALLBACK),
+            "realTimelineToFirstReadMs" to delta(Stage.MEDIA3_REAL_MERGED_TIMELINE_CALLBACK,Stage.MEDIA3_FIRST_FRAGMENT_READ),
             "firstReadToCodecReleaseRequestMs" to delta(Stage.MEDIA3_FIRST_FRAGMENT_READ,Stage.MEDIA3_FIRST_VIDEO_FRAME_RELEASE_REQUEST),
             "prepareDispatchToRenderedCallbackMs" to delta(Stage.MEDIA3_PREPARE_DISPATCHED,Stage.DECODER_FIRST_FRAME),
             "physicalPresentation" to "UNVERIFIED"
