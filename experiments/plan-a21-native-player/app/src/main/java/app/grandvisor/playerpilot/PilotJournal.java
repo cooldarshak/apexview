@@ -25,7 +25,7 @@ final class PilotJournal {
     synchronized void stage(String name, long timeoutMs) {
         if(finished)return;
         stage = name;
-        deadline = SystemClock.elapsedRealtime()+timeoutMs;
+        deadline = PilotDeadline.after(SystemClock.elapsedRealtime(),timeoutMs);
         event(name);
     }
     synchronized void event(String text) {
@@ -46,7 +46,7 @@ final class PilotJournal {
         catch(Exception error){if(out!=null)file.failWrite(out);android.util.Log.e("GrandVisorPlayerPilot","Journal write failed",error);}
     }
     synchronized boolean stopIfExpired(long now) {
-        if(finished || now<deadline)return false;
+        if(!PilotDeadline.expired(finished,now,deadline))return false;
         abort("WATCHDOG_TIMEOUT");
         return true;
     }

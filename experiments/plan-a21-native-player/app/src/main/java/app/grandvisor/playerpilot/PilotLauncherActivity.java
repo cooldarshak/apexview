@@ -36,6 +36,15 @@ public final class PilotLauncherActivity extends Activity {
         File report=new File(getFilesDir(),"pilot-run/player-pilot-summary.json");
         status.setText(report.isFile()?"Previous benchmark report available (complete or interrupted).":"Ready for synthetic Media3 / Rust comparison.");
     }
+    private static String readReport(InputStream in)throws java.io.IOException {
+        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+        byte[] b=new byte[8192];int n;
+        while((n=in.read(b))!=-1){
+            if(out.size()+n>2_000_000)throw new java.io.IOException("Report too large");
+            out.write(b,0,n);
+        }
+        return out.toString("UTF-8");
+    }
     private static void entry(ZipOutputStream zip,String name,String text) throws java.io.IOException {
         zip.putNextEntry(new ZipEntry(name));zip.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();
     }
@@ -49,7 +58,8 @@ public final class PilotLauncherActivity extends Activity {
                 File summary=new File(directory,"player-pilot-summary.json");
                 if(summary.isFile()){
                     try(InputStream in=new android.util.AtomicFile(summary).openRead()){
-                        org.json.JSONObject report=new org.json.JSONObject(new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+                        org.json.JSONObject report=new org.json.JSONObject(readReport(in));
+                        entry(zip,"player-pilot-errors.log","result="+report.optString("result")+"\nreason="+report.optString("reason")+"\nlastStage="+report.optString("lastStage")+"\n");
                         entry(zip,"player-pilot-arms.json",report.optJSONArray("arms")==null?"[]":report.getJSONArray("arms").toString(2));
                         entry(zip,"player-pilot-device.json",new org.json.JSONObject()
                             .put("device",report.opt("device")).put("sdk",report.opt("sdk")).put("abi",report.opt("abi")).toString(2));

@@ -64,7 +64,7 @@ public final class PilotActivity extends Activity {
         // this point. The watchdog lives outside the worker and UI threads.
         journal.events().delete();
         journal.stage("WAITING_FOR_SURFACE",15_000);
-        try { journal.snapshot(new JSONObject().put("result","IN_PROGRESS").put("stage","WAITING_FOR_SURFACE")); }
+        try { journal.snapshot(new JSONObject().put("result","IN_PROGRESS").put("stage","WAITING_FOR_SURFACE").put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)); }
         catch(Exception ignored){}
         new Thread(()->{
             while(!journal.finished){
