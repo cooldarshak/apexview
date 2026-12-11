@@ -42,6 +42,7 @@ public final class PilotActivity extends Activity {
     private boolean started;
     private Surface surface;
     private TextView status;
+    private android.widget.Button shareReport;
     private volatile Observation current;
     private static final String TAG = "GrandVisorPlayerPilot";
     private static final class Observation {
@@ -65,7 +66,14 @@ public final class PilotActivity extends Activity {
         status.setTextColor(android.graphics.Color.WHITE);
         status.setBackgroundColor(0x99000000);
         status.setText("Preparing synthetic A/B pilot");
-        root.addView(status,new FrameLayout.LayoutParams(-1,-2));
+        android.widget.LinearLayout chrome=new android.widget.LinearLayout(this);
+        chrome.setOrientation(android.widget.LinearLayout.VERTICAL);
+        chrome.addView(status,new android.widget.LinearLayout.LayoutParams(-1,-2));
+        shareReport=new android.widget.Button(this);
+        shareReport.setText("Share benchmark report");
+        shareReport.setEnabled(false);
+        chrome.addView(shareReport,new android.widget.LinearLayout.LayoutParams(-2,-2));
+        root.addView(chrome,new FrameLayout.LayoutParams(-1,-2));
         setContentView(root);
         video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override public void onSurfaceTextureAvailable(SurfaceTexture texture,int width,int height) {
@@ -186,7 +194,18 @@ public final class PilotActivity extends Activity {
                 String json=report.toString(2);
                 try(FileOutputStream file=openFileOutput("player-pilot.json",MODE_PRIVATE)) { file.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
                 Log.i(TAG,json);
-                main.post(() -> status.setText("Pilot finished: "+report.optString("result")+" — export player-pilot.json"));
+                main.post(() -> {
+                    if(destroyed)return;
+                    status.setText("Pilot finished: "+report.optString("result"));
+                    shareReport.setOnClickListener(view -> {
+                        android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_SEND);
+                        intent.setType("text/plain");
+                        intent.putExtra(android.content.Intent.EXTRA_SUBJECT,"GrandVisor A2.1 player pilot");
+                        intent.putExtra(android.content.Intent.EXTRA_TEXT,json);
+                        startActivity(android.content.Intent.createChooser(intent,"Export benchmark report"));
+                    });
+                    shareReport.setEnabled(true);
+                });
             } catch (Exception failure) { Log.e(TAG,"Report failure",failure); }
             output.release();
         }
