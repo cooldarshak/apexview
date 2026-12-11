@@ -35,6 +35,8 @@ mod android {
         fn AMediaFormat_delete(h: Handle) -> i32;
         fn AMediaFormat_getString(h: Handle, key: *const c_char, out: *mut *const c_char) -> bool;
         fn AMediaCodec_createCodecByName(name: *const c_char) -> Handle;
+        fn AMediaCodec_getName(h: Handle, name: *mut *mut c_char) -> i32;
+        fn AMediaCodec_releaseName(h: Handle, name: *mut c_char);
         fn AMediaCodec_configure(
             h: Handle,
             format: Handle,
@@ -141,6 +143,18 @@ mod android {
             return Err(-7);
         }
         let mut codec = Codec(raw, false);
+        // The Java arm filters the selected decoder by exact hardware name.
+        // Verify the native created decoder rather than reporting the request
+        // as observed; aliases with different returned names stay unqualified.
+        let mut actual_name = ptr::null_mut();
+        if AMediaCodec_getName(codec.0, &mut actual_name) != 0 || actual_name.is_null() {
+            return Err(-23);
+        }
+        let matched = CStr::from_ptr(actual_name) == name;
+        AMediaCodec_releaseName(codec.0, actual_name);
+        if !matched {
+            return Err(-24);
+        }
         if AMediaCodec_configure(codec.0, format.0, window.0, ptr::null_mut(), 0) != 0
             || AMediaCodec_start(codec.0) != 0
         {
