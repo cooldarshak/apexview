@@ -47,6 +47,16 @@ class DeferredFeedPlayerTest {
         assertNull(feed.playerOrNull)
     }
 
+    @Test fun legacyPlanJAdmissionDoesNotInspectAnAbsentPlayer() {
+        val feed=descriptor()
+        try {
+            val tile=Tile(7,123L,Channel("Onboard",42),feed)
+            assertFalse(PlanJAutoBenchmark.hasLiveMaterializedPlayer(listOf(tile)))
+            assertTrue(feed.isDescriptorOnly)
+            assertNull(feed.playerOrNull)
+        } finally { feed.release() }
+    }
+
     @Test fun planJDescriptorEvidenceKeepsSourceAndGeometryButNoFabricatedPlayer() {
         val feed=descriptor()
         try {

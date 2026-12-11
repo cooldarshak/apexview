@@ -239,12 +239,16 @@ internal object PlanJAutoBenchmark {
     private const val STAGE_FREE=256L*1024*1024
     private class Stop(message:String):Exception(message)
     private class StageFailure(message:String):Exception(message)
+    // Descriptor-only sources are valid selected feeds, not live Media3 owners.
+    // Inspect only an actually materialized player; never create one for diagnostics.
+    internal fun hasLiveMaterializedPlayer(tiles:Iterable<Tile>):Boolean =
+        tiles.any{it.feed.playerOrNull?.isCurrentMediaItemLive==true}
     fun start(app:AppState,context:Context,resume:Boolean=true,probeOnly:Boolean=false){
         if(running)return
         val reason=when{
             PlanRBenchmarkRequest.running||PlanRProduction.mode!=PlanRProductionProfile.STANDARD->"Stop Plan R diagnostics or restore Standard first"
             !probeOnly&&!app.isTv&&!app.settings.mobileRendererExperiments->"Enable Developer rendering experiments to compare renderers"
-            app.isLive||app.tiles.any{it.feed.player.isCurrentMediaItemLive}->"Use a recorded race replay, not live playback"
+            app.isLive||hasLiveMaterializedPlayer(app.tiles)->"Use a recorded race replay, not live playback"
             app.tiles.isEmpty()||!app.playing->"Start the selected feeds first"
             app.tiles.map{it.contentId}.distinct().size!=1->"Select feeds from one replay"
             app.durationMs<PlanJAutoSchedule.minimumReplayMs->"Replay must extend beyond 1:06:30"
@@ -400,16 +404,16 @@ internal object PlanJAutoBenchmark {
             return line.contains(" requested=$currentProfile ")&&
                 (line.contains(" status=ACTIVATED ")||line.contains(" status=ORIGINAL "))&&
                 line.contains(" scope=map+tower ")&&app.observedActiveVideoDecoders==1&&app.playing&&app.playbackSpeed==1f&&app.settings.nativeRustStitching&&app.decoderMode.name=="SINGLE"&&
-                app.tiles.any{it.feed.activeVideoDecoderCount==1&&it.feed.player.isPlaying}
+                app.tiles.any{it.feed.activeVideoDecoderCount==1&&it.feed.playerOrNull?.isPlaying==true}
         }
         fun actualRoute():String {
             val raw=PlanJRuntimeSnapshot.line.substringAfter(" requested=").substringBefore(" epoch=")
             val roles=raw.substringAfter(" actual=","").substringBefore(" reason=").split(Regex(",(?=map=|tower=)")).sorted().joinToString(",")
             val line=raw.substringBefore(" actual=")+" actual="+roles+" reason="+raw.substringAfter(" reason=")
-            val format=app.benchmarkPlaybackOwner?.player?.videoFormat
+            val format=app.benchmarkPlaybackOwner?.playerOrNull?.videoFormat
             return "$line|format=${format?.sampleMimeType}:${format?.width}x${format?.height}:${format?.frameRate}|decoders=${app.observedActiveVideoDecoders}"
         }
-        fun frames(owner:FeedPlayer)=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:0
+        fun frames(owner:FeedPlayer)=owner.playerOrNull?.videoDecoderCounters?.renderedOutputBufferCount?:0
         suspend fun committedSeek(target:Long){
             val before=app.benchmarkSeekDispatch
             event("SEEK_REQUEST","targetMs" to target,"fromMs" to app.castFramePositionMs,"dispatchBefore" to before)

@@ -45,7 +45,7 @@ object CrashReports {
     }
 
     /** The last crash's report, if there is one waiting. */
-    fun pending(context: Context): String? = File(context.filesDir, FILE).takeIf { it.exists() }?.readText()
+    fun pending(context: Context): String? = File(context.filesDir, FILE).takeIf { it.exists() }?.readText()?.let(::scrub)
 
     fun clear(context: Context) {
         File(context.filesDir, FILE).delete()
@@ -55,9 +55,7 @@ object CrashReports {
     fun about() = "GrandVisor ${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
 
     /** Sign-in tokens and the signed parts of stream addresses never go into a report. */
-    private fun scrub(text: String) = text
-        .replace(Regex("""eyJ[\w-]+\.[\w-]+\.[\w-]+"""), "[token]")
-        .replace(Regex("""(https?://[^\s?]+)\?\S+"""), "$1?[…]")
+    internal fun scrub(text: String) = DiagnosticRedaction.redact(text)
 
     /** Opens a new issue on the app's GitHub repository, filled in. Nothing is sent until the person submits it. */
     fun openIssue(context: Context, title: String, body: String) {
@@ -75,11 +73,12 @@ object CrashReports {
 
     /** After a crash, the issue for it: the error, and a space to say what was going on. */
     fun reportCrash(context: Context, report: String) {
-        val headline = report.lineSequence().drop(3).firstOrNull { it.isNotBlank() }?.substringBefore(':')?.substringAfterLast('.')
+        val safeReport = scrub(report)
+        val headline = safeReport.lineSequence().drop(3).firstOrNull { it.isNotBlank() }?.substringBefore(':')?.substringAfterLast('.')
         openIssue(
             context,
             "Crash: ${headline ?: "GrandVisor closed unexpectedly"}",
-            "**What were you doing when it closed?**\n\n\n---\n```\n${report.take(MAX_BODY - 200)}\n```",
+            "**What were you doing when it closed?**\n\n\n---\n```\n${safeReport.take(MAX_BODY - 200)}\n```",
         )
     }
 }

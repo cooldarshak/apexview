@@ -40,4 +40,14 @@ class DiagnosticRedactionTest {
         assertFalse(safe.contains("first=one"))
         assertFalse(safe.contains("second=two"))
     }
+    @Test fun crashReportUsesSameCredentialRedactionAsDiagnosticExport() {
+        val stack = "java.io.IOException: decoder unavailable\nAuthorization: Bearer private123\nCookie: first=one; second=two\nhttps://private.example/source\naccess_token=anotherSecret"
+        val scrubbed = CrashReports.scrub(stack)
+        assertEquals(DiagnosticRedaction.redact(stack), scrubbed)
+        assertTrue(scrubbed.contains("decoder unavailable"))
+        for (credential in listOf("private123", "first=one", "second=two", "private.example", "anotherSecret")) {
+            assertFalse(scrubbed.contains(credential))
+        }
+        assertEquals(scrubbed, CrashReports.scrub(scrubbed))
+    }
 }
