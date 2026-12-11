@@ -4,7 +4,7 @@
   "approved": true,
   "branch": "native-rust",
   "baseline": "b5a909b89a6f488adde2aafca587a51b9d2f9cbb",
-  "implementationHead": "86d5dfdcd31e0e95b3bb505e62faae217dabc34a",
+  "implementationHead": "65b7c8e9",
   "items": {
     "A2.1-01": {
       "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
@@ -60,15 +60,15 @@
     },
     "A2.1-14": {
       "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
-      "evidence": "Seven upstream projects evaluated; isolated same hardware codec Rust NDK vs Media3 balanced synthetic AVC/HEVC A/B pilot; four ABI links, strict pilot Clippy and JVM tests passed. Physical run and any migration remain separate."
+      "evidence": "Seven upstream projects evaluated; isolated same hardware codec Rust NDK vs Media3 balanced synthetic AVC/HEVC A/B pilot; four ABI links, strict pilot Clippy and JVM tests passed. Physical run and any migration remain separate. CI candidate dispatch now includes standalone pilot artifact with exact APK/fixtures identity, independently gated after host regressions. Package verification remains pending."
     },
     "A2.1-15": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Original A2 concrete corrections committed incl. snapshot retry, position ingress, UI acknowledged timing, post-commit retirement and descriptor staging. Residual production scope audit underway; no whole-tree literal audit claim."
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Original A2 remaining identified production module review recorded 50 paths/5650 lines with exact blob inventory, plus descriptor-safe Plan J and shared crash redaction fixes (65b7c8e9). Historical literal entire tree coverage is not asserted. Original conditional and physical choices reconciled; exact device qualification instructions committed."
     },
     "A2.1-16": {
       "coding": "IN_PROGRESS",
-      "evidence": "190 Rust tests, host EGL/JNI and four ABIs/144 production JNI exports passed; final Android source regression running. Initial Python rerun found three stale wiring expectations, corrected with stronger exact-owner and named-case assertions; 103 wiring tests pass, full 655 rerun underway."
+      "evidence": "2046/2046 JVM tests, instrumentation/benchmark compile and lint (0 errors) and 655/655 Python tests on predecessor exact code; new two residual fixes and separate pilot artifact workflow require final regression, currently running. 190 Rust tests and all 4 ABI proof unchanged, Node receiver suites PASS. No CI dispatch yet."
     },
     "A2.1-17": {
       "coding": "PHYSICAL_GATE",
@@ -76,12 +76,12 @@
     }
   },
   "originalA2": {
-    "A2-00": "OPEN_RESIDUAL_SCOPE_REVIEW_IN_PROGRESS",
+    "A2-00": "SCOPED_PRODUCTION_REVIEW_IMPLEMENTED_FULL_TREE_LITERAL_NOT_ASSERTED",
     "A2-18": "EXISTING_CANDIDATE_RETAINED_NO_FURTHER_PROVIDER_MIGRATION_WITHOUT_PARITY",
     "A2-28": "EXISTING_A3_CANDIDATE_OPTIMIZED_PHYSICAL_QUALIFICATION_PENDING",
     "A2-29": "CONDITIONAL_NO_ISOLATED_BACKEND_ATTRIBUTION",
-    "A2-35": "CODING_EVIDENCE_TOOLING_UPDATED_PHYSICAL_PENDING",
-    "A2-36": "CONSOLIDATION_IN_PROGRESS_FINAL_REGRESSION_PENDING"
+    "A2-35": "CODING_TOOLING_IMPLEMENTED_PHYSICAL_MATRIX_PENDING",
+    "A2-36": "CODING_CONSOLIDATED_PENDING_FINAL_REGRESSION"
   },
   "physical": "PENDING",
   "promotion": "NONE",

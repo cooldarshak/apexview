@@ -5,8 +5,8 @@
   "physical": "PENDING",
   "items": {
     "A2-00": {
-      "coding": "OPEN",
-      "scope": "Post-rename tree reconciled; six resumed specialist receipts record complete current AppState/FeedPlayer, 112 tiled Kotlin files (97 media + 15 native specialist), handwritten native modules, assigned UI/Android/timing/HUD/scene, Cast/web/workflow and root playback ownership/transport reads. Audit receipts independently distinguish partial ranges, generated/vendor/test scope and remaining general-tree files. Full tracked-tree literal coverage not asserted."
+      "coding": "IMPLEMENTED_SCOPED_REVIEW",
+      "scope": "Post-rename tree reconciled; six resumed specialist receipts record complete current AppState/FeedPlayer, 112 tiled Kotlin files (97 media + 15 native specialist), handwritten native modules, assigned UI/Android/timing/HUD/scene, Cast/web/workflow and root playback ownership/transport reads. Audit receipts independently distinguish partial ranges, generated/vendor/test scope and remaining general-tree files. Full tracked-tree literal coverage not asserted. A2.1 completed the remaining identified production module inventory (50 residual paths, 5650 lines with exact Git blob receipt), and corrected descriptor-only benchmark admission and crash report redaction. General tracked-tree literal audit of unrelated tests/docs/generated/vendor material is not asserted. See docs/evidence/plan-a2-1-2026-12-11/remaining-production-scope.tsv."
     },
     "A2-01": {
       "coding": "IMPLEMENTED",
@@ -117,12 +117,12 @@
       "scope": "Opt-in exact production Rust JNI map pose and Kotlin draw adapter, native 4 tests and host 1,200-frame/19,074-command parity proof with zero pixel error; invalid/duplicate rejected; actual Android scanout and CPU qualification pending"
     },
     "A2-28": {
-      "coding": "BLOCKED_CONDITIONAL",
-      "scope": "plan explicitly requires attributable residual HUD CPU after A2-23\u201327 physical comparisons; no measured qualifying residual yet, no premature Rust renderer/prod migration"
+      "coding": "IMPLEMENTED_CANDIDATE",
+      "scope": "Superseded by existing A3 Rust-owned retained GLES HUD candidate, continued in A2.1 with actual in-place native texture conversion and pixel-equivalent host EGL/JNI proof. No second equivalent prototype; retained Kotlin-compatible fallback and no production promotion. Matched physical benefit and device parity pending."
     },
     "A2-29": {
-      "coding": "BLOCKED_CONDITIONAL",
-      "scope": "plan requires measured remaining GLES bottleneck after A2-28, no qualifying physical evidence; no wgpu/Vello/Skia backend introduced"
+      "coding": "DEFERRED_CONDITIONAL",
+      "scope": "No isolated measured remaining GLES/vector/text bottleneck after the optimized existing candidate, so the approved A2.1 trigger is not met. No wgpu/Vello/Skia backend added. Reconsider after repeated physical attribution, not an unresolved unconditional implementation."
     },
     "A2-30": {
       "coding": "IMPLEMENTED",
@@ -145,14 +145,15 @@
       "scope": "Pinned four Android ABI links, exact dependency cache, 97 actual JNI exports and 16KiB LOAD alignment on 64-bit/4KiB on 32-bit; independent thin-LTO/PGO held-out host probe. No shipping profile promotion; runtime and physical measurement separate."
     },
     "A2-35": {
-      "coding": "PARTIAL",
-      "scope": "Sealed balanced A/B inventory and raw artifact receipt checker including fixed physical device class assignment, minimum duration, exact device/boot, sealed capture ordinal and full per-device/boot monotonic nonoverlap; no individual raw artifact reuse; actual physical capture/independent review pending."
+      "coding": "IMPLEMENTED_TOOLING_PHYSICAL_PENDING",
+      "scope": "Sealed balanced A/B inventory and raw artifact receipt checker including fixed physical device class assignment, minimum duration, exact device/boot, sealed capture ordinal and full per-device/boot monotonic nonoverlap; no individual raw artifact reuse; actual physical capture/independent review pending. A2.1 exact in-window activation and transition clocks, residual paired schedules, player-pilot matched codec proof, additional instrumented ownership case and device run instructions are now committed. Full physical matrix remains unqualified."
     },
     "A2-36": {
-      "coding": "PARTIAL",
-      "scope": "Connected native candidates and single automatic A2 diagnostic screen; final source da8a7736: 1975 Android JVM cases, 649 Python tests, lint and instrumentation compilation passed; 176 Rust tests/Clippy and four ABI evidence on identical native source, actual host JNI probes pass. Qualification APK and physical campaign pending, no production promotion. Full tracked-tree literal audit not asserted."
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "scope": "A2.1 consolidated dispositions, exact benchmark provenance and current code/physical separation. See PLAN_A2_1_CODING_STATUS.json and docs/GRANDVISOR_A2_1_DEVICE_QUALIFICATION.md. Final tests of updated source and one exact candidate CI are still pending; no production promotion."
     }
   },
   "unlistedItems": "NOT_STARTED",
-  "totalItems": 37
+  "totalItems": 37,
+  "a21Continuation": "docs/PLAN_A2_1_CODING_STATUS.json"
 }
