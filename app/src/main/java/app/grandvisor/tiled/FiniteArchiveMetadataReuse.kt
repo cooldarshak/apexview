@@ -16,6 +16,8 @@ internal class FiniteArchiveMetadataReuse(
         else if(ArchiveSchedulerShadow.enabled)IndexMode.SHADOW else IndexMode.OFF
     },
     private val indexFactory:()->MetadataIndexShadow={MetadataIndexShadow()},
+    private val memoryLedger:app.grandvisor.MediaMemoryAccounting=app.grandvisor.MediaMemoryAccounting.process,
+    private val nativeContext:android.content.Context?=null,
     private val nowMs:()->Long={android.os.SystemClock.elapsedRealtime()}
 ){
     internal enum class IndexMode { OFF, SHADOW, CANDIDATE }
@@ -24,7 +26,7 @@ internal class FiniteArchiveMetadataReuse(
     data class FragmentKey(val uri:String,val offset:Long,val length:Long,
                            val initDigest:String,val startUs:Long,val durationUs:Long,val discontinuity:Int)
     private data class PlaylistEntry(val value:HlsPlaylist,val expires:Long,val weight:Int,
-                                     val raw:ByteArray? = null, val rawScope:Any? = null, var unusedWarmup:Boolean=false,
+                                     val raw:MetadataPayload? = null, val rawScope:Any? = null, var unusedWarmup:Boolean=false,
                                      val receipt: WarmReceipt? = null, var receiptReported: Boolean = false)
     data class PlaylistHit(val value:HlsPlaylist,val raw:ByteArray?,val expiresAtMs:Long,val rawScope:Any?)
     /** Opaque single-warm owner, independent of job completion. */
@@ -37,7 +39,7 @@ internal class FiniteArchiveMetadataReuse(
         fun consumedInitializations():Int = consumedInit.get()
     }
     data class DirectInitProof(val report:CmafBoxInspector.Report,val digest:String)
-    private data class InitEntry(val bytes:ByteArray,val expires:Long,var unusedWarmup:Boolean=false,
+    private data class InitEntry(val bytes:MetadataPayload,val expires:Long,var unusedWarmup:Boolean=false,
                                  var directProof:DirectInitProof?=null,
                                  val receipt:WarmReceipt?=null,val networkScope:Any?=null,
                                  var receiptReported:Boolean=false)
@@ -46,7 +48,88 @@ internal class FiniteArchiveMetadataReuse(
     }
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
-    private val fragments=LinkedHashMap<FragmentKey,InitEntry>(8,.75f,true)
+    private data class FragmentEntry(val bytes:ByteArray,val expires:Long)
+    private val fragments=LinkedHashMap<FragmentKey,FragmentEntry>(8,.75f,true)
+    /** One retained backing per eligible clear metadata payload. The
+     * platform parser still consumes a bounded copy; the cache does not
+     * retain another Java body when Rust admission succeeds. */
+    private sealed interface MetadataPayload {
+        val size:Int
+        val nativeBacked:Boolean
+        fun copyBytes():ByteArray
+        fun retire()
+    }
+    private class HeapPayload(private val bytes:ByteArray):MetadataPayload {
+        override val size get()=bytes.size
+        override val nativeBacked=false
+        override fun copyBytes()=bytes.copyOf()
+        override fun retire(){bytes.fill(0)}
+    }
+    private class RustPayload(private val lease:NativeFragmentLease):MetadataPayload {
+        override val size get()=lease.size
+        override val nativeBacked=true
+        override fun copyBytes()=lease.copyBytes()
+        override fun retire(){lease.close()}
+    }
+    private fun storePayload(bytes:ByteArray):MetadataPayload {
+        if(indexMode()==IndexMode.CANDIDATE&&mediaAllowed){
+            val lease=try{nativeContext?.let { context->NativeFragmentLease.build(bytes.size,context){it.put(bytes)} }}
+                catch(_:RuntimeException){null}catch(_:LinkageError){null}
+            if(lease!=null){count(Lookup.NATIVE_METADATA_PAYLOAD_STORED);return RustPayload(lease)}
+            count(Lookup.NATIVE_METADATA_PAYLOAD_FALLBACK)
+        }
+        return HeapPayload(bytes.copyOf())
+    }
+    private fun copyPayload(payload:MetadataPayload):ByteArray {
+        val result=payload.copyBytes()
+        if(payload.nativeBacked)count(Lookup.NATIVE_METADATA_PAYLOAD_READ)
+        return result
+    }
+    // Exact cache-owned bytes only; the parsed HLS graph and borrowed
+    // caller copies are not estimated or double charged. Delta accounting
+    // also enforces the admission limits without walking the cache again.
+    private val metadataMemoryOwner=Any()
+    private var playlistRawBytes=0L
+    private var playlistWeight=0
+    private var initBytes=0L
+    private var heapMetadataBytes=0L
+    private var nativeMetadataBytes=0L
+    private fun chargePayload(payload:MetadataPayload,delta:Int){
+        if(payload.nativeBacked)nativeMetadataBytes+=delta.toLong()*payload.size
+        else heapMetadataBytes+=delta.toLong()*payload.size
+        check(nativeMetadataBytes>=0&&heapMetadataBytes>=0)
+    }
+    @Synchronized fun payloadOwnership():Map<String,Long> = mapOf(
+        "heapBytes" to heapMetadataBytes,"nativeLeaseBytes" to nativeMetadataBytes,
+        "logicalBytes" to (playlistRawBytes+initBytes))
+    private fun retirePayload(payload:MetadataPayload){
+        chargePayload(payload,-1)
+        try{payload.retire()}catch(_:RuntimeException){
+            count(Lookup.NATIVE_METADATA_PAYLOAD_RETIRE_FAILED)
+            android.util.Log.w("GrandVisorA3Memory","METADATA_PAYLOAD retirement=UNVERIFIED")
+        }catch(_:LinkageError){
+            count(Lookup.NATIVE_METADATA_PAYLOAD_RETIRE_FAILED)
+            android.util.Log.w("GrandVisorA3Memory","METADATA_PAYLOAD retirement=UNVERIFIED")
+        }
+    }
+    private fun accountMetadata(){
+        memoryLedger.record(metadataMemoryOwner,app.grandvisor.MediaMemoryAccounting.Kind.ARCHIVE_CACHE,
+            heapMetadataBytes) // native lease capacity is already charged by Rust fragment storage
+        check(heapMetadataBytes+nativeMetadataBytes==playlistRawBytes+initBytes)
+    }
+    private fun retirePlaylist(entry:PlaylistEntry){
+        playlistRawBytes-=entry.raw?.size?:0
+        playlistWeight-=entry.weight
+        check(playlistRawBytes>=0&&playlistWeight>=0)
+        entry.raw?.let(::retirePayload)
+        if(entry.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED)
+    }
+    private fun retireInit(entry:InitEntry){
+        initBytes-=entry.bytes.size
+        check(initBytes>=0)
+        retirePayload(entry.bytes)
+        if(entry.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
+    }
     // A conservative lower bound: removal may leave an earlier stale value,
     // causing one extra scan, but insertion must always lower it. This avoids
     // walking both metadata maps on each lookup while no entry can expire.
@@ -70,7 +153,9 @@ internal class FiniteArchiveMetadataReuse(
         PLAYLIST_HIT, PLAYLIST_MISS, INIT_HIT, INIT_MISS,
         FRAGMENT_HIT, FRAGMENT_MISS, FRAGMENT_PRESSURE_DENIED, STALE_SCOPE,
         WARMED_PLAYLIST_STORED, WARMED_INIT_STORED, WARMED_PLAYLIST_USED, WARMED_INIT_USED, WARMED_PLAYLIST_DISCARDED, WARMED_INIT_DISCARDED,
-        INDEX_CANDIDATE_HIT, INDEX_CANDIDATE_MISS, INDEX_CANDIDATE_FALLBACK
+        INDEX_CANDIDATE_HIT, INDEX_CANDIDATE_MISS, INDEX_CANDIDATE_FALLBACK,
+        NATIVE_METADATA_PAYLOAD_STORED, NATIVE_METADATA_PAYLOAD_READ, NATIVE_METADATA_PAYLOAD_FALLBACK,
+        NATIVE_METADATA_PAYLOAD_RETIRE_FAILED
     }
 
     private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
@@ -93,15 +178,16 @@ internal class FiniteArchiveMetadataReuse(
         val lists=playlists.entries.iterator()
         while(lists.hasNext()){
             val entry=lists.next().value
-            if(entry.unusedWarmup){ entry.raw?.fill(0); lists.remove();count(Lookup.WARMED_PLAYLIST_DISCARDED) }
+            if(entry.unusedWarmup){retirePlaylist(entry);lists.remove()}
         }
         val initializations=inits.entries.iterator()
         while(initializations.hasNext()){
             val entry=initializations.next().value
             if(entry.unusedWarmup){
-                entry.bytes.fill(0);initializations.remove();count(Lookup.WARMED_INIT_DISCARDED)
+                retireInit(entry);initializations.remove()
             }
         }
+        accountMetadata()
         indexObserver()?.discardWarm(playlists.keys,inits.keys)
     }
 
@@ -109,7 +195,7 @@ internal class FiniteArchiveMetadataReuse(
     private var mediaEpoch=0L
     private var mediaAllowed=true
     private fun accountFragments(){
-        app.grandvisor.MediaMemoryAccounting.process.record(this,
+        memoryLedger.record(this,
             app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,fragmentBytes)
     }
     private fun clearFragmentsLocked(){
@@ -123,12 +209,10 @@ internal class FiniteArchiveMetadataReuse(
         indexShadow?.close();indexShadow=null
         generation++
         auth?.fill(0);auth=null
-        playlists.values.forEach { if (it.unusedWarmup) count(Lookup.WARMED_PLAYLIST_DISCARDED) }
-        playlists.values.forEach { it.raw?.fill(0) }; playlists.clear()
-        inits.values.forEach{
-            if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
-            it.bytes.fill(0)
-        };inits.clear()
+        playlists.values.forEach(::retirePlaylist);playlists.clear()
+        inits.values.forEach(::retireInit);inits.clear()
+        check(playlistRawBytes==0L&&playlistWeight==0&&initBytes==0L)
+        accountMetadata()
         nextMetadataExpiry=Long.MAX_VALUE
         clearFragmentsLocked()
     }
@@ -136,7 +220,26 @@ internal class FiniteArchiveMetadataReuse(
     @Synchronized fun constrainMedia(constrained:Boolean){
         if(constrained==!mediaAllowed)return
         mediaAllowed=!constrained
-        if(constrained)clearFragmentsLocked()
+        if(constrained){
+            clearFragmentsLocked()
+            // Optional Rust metadata leases must not pin the shared native
+            // pool during a pressure trim. Preserve ordinary heap metadata.
+            val lists=playlists.entries.iterator()
+            var changed=false
+            while(lists.hasNext()){
+                val entry=lists.next().value
+                if(entry.raw?.nativeBacked==true){retirePlaylist(entry);lists.remove();changed=true}
+            }
+            val initializations=inits.entries.iterator()
+            while(initializations.hasNext()){
+                val entry=initializations.next().value
+                if(entry.bytes.nativeBacked){retireInit(entry);initializations.remove();changed=true}
+            }
+            if(changed){
+                indexShadow?.close();indexShadow=null
+                accountMetadata()
+            }
+        }
     }
     @Synchronized fun scope(userAgent:String,ascendon:String,entitlement:String):Scope{
         val digest=MessageDigest.getInstance("SHA-256")
@@ -241,10 +344,10 @@ internal class FiniteArchiveMetadataReuse(
             entry.receiptReported = true
             expectedReceipt.consumedPlaylist()
         }
-        return entry?.let { PlaylistHit(it.value,it.raw?.copyOf(),it.expires,it.rawScope) }
+        return entry?.let { PlaylistHit(it.value,it.raw?.let(::copyPayload),it.expires,it.rawScope) }
     }
     @Synchronized private fun initialization(epoch:Long,key:InitKey,speculative:Boolean):ByteArray?=
-        initLookup(epoch,key,speculative)?.bytes?.copyOf()
+        initLookup(epoch,key,speculative)?.bytes?.let(::copyPayload)
 
     /** Must be called with cache ownership held. */
     private fun initLookup(epoch:Long,key:InitKey,speculative:Boolean):InitEntry? {
@@ -268,7 +371,7 @@ internal class FiniteArchiveMetadataReuse(
     @Synchronized private fun initializationHit(epoch:Long,key:InitKey,speculative:Boolean,
             networkScope:Any?,expectedReceipt:WarmReceipt?):InitHit?{
         val entry=initLookup(epoch,key,speculative)?:return null
-        val copy=entry.bytes.copyOf()
+        val copy=copyPayload(entry.bytes)
         if(speculative || expectedReceipt==null || entry.receipt!==expectedReceipt ||
             networkScope==null || entry.networkScope!=networkScope || entry.receiptReported)
             return InitHit(copy,null)
@@ -294,7 +397,7 @@ internal class FiniteArchiveMetadataReuse(
             if(epoch!=generation)return null
             entry=initLookup(epoch,key,false)?:return null
             entry.directProof?.let{return it}
-            copy=entry.bytes.copyOf()
+            copy=copyPayload(entry.bytes)
         }
         val parsed=try { inspect(copy) } finally { copy.fill(0) }
         return synchronized(this) {
@@ -341,7 +444,7 @@ internal class FiniteArchiveMetadataReuse(
             val it=fragments.entries.iterator();val old=it.next().value
             fragmentBytes-=old.bytes.size;old.bytes.fill(0);it.remove()
         }
-        fragments[key]=InitEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL))
+        fragments[key]=FragmentEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL))
         fragmentBytes+=bytes.size
         accountFragments()
     }
@@ -364,8 +467,7 @@ internal class FiniteArchiveMetadataReuse(
                 val entry=lists.next().value
                 if(entry.expires<=now){
                     metadataChanged=true
-                    entry.raw?.fill(0)
-                    if(entry.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED)
+                    retirePlaylist(entry)
                     lists.remove()
                 } else nextMetadataExpiry=minOf(nextMetadataExpiry,entry.expires)
             }
@@ -374,11 +476,11 @@ internal class FiniteArchiveMetadataReuse(
                 val entry=iterator.next().value
                 if(entry.expires<=now){
                     metadataChanged=true
-                    if(entry.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
-                    entry.bytes.fill(0);iterator.remove()
+                    retireInit(entry);iterator.remove()
                 } else nextMetadataExpiry=minOf(nextMetadataExpiry,entry.expires)
             }
         }
+        if(metadataChanged)accountMetadata()
         // Create the observer while the cache is still empty, before the
         // first insert. Candidate fast-path lookup otherwise never attaches.
         if(metadataChanged || indexMode()!=IndexMode.CANDIDATE || indexShadow==null)
@@ -404,17 +506,20 @@ internal class FiniteArchiveMetadataReuse(
         }
         if(weight>MAX_PLAYLIST_WEIGHT)return false
         prune()
-        val safeRaw=raw?.takeIf { rawScope != null }?.takeIf { it.size in 1..512*1024 && playlists.values.sumOf { entry -> entry.raw?.size ?: 0 } + it.size <= 2*1024*1024 }?.copyOf()
+        val safeRaw=raw?.takeIf { rawScope != null }?.takeIf { it.size in 1..512*1024 && playlistRawBytes + it.size <= 2*1024*1024 }?.let(::storePayload)
         playlists.put(key,PlaylistEntry(value,expires,weight,safeRaw,rawScope,warmup,receipt.takeIf { warmup }))
-            ?.let { it.raw?.fill(0); if(it.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED) }
+            ?.let(::retirePlaylist)
+        playlistRawBytes+=safeRaw?.size?:0
+        safeRaw?.let{chargePayload(it,1)}
+        playlistWeight+=weight
         nextMetadataExpiry=minOf(nextMetadataExpiry,expires)
-        while(playlists.size>24||playlists.values.sumOf{it.weight}>MAX_PLAYLIST_WEIGHT){
+        while(playlists.size>24||playlistWeight>MAX_PLAYLIST_WEIGHT){
             val i=playlists.entries.iterator()
             val old=i.next().value
-            old.raw?.fill(0)
-            if(old.unusedWarmup)count(Lookup.WARMED_PLAYLIST_DISCARDED)
+            retirePlaylist(old)
             i.remove()
         }
+        accountMetadata()
         if (warmup) count(Lookup.WARMED_PLAYLIST_STORED)
         indexObserver()?.put(1,key,rawScope,expires,weight,warmup,playlists.keys,inits.keys)
         return true
@@ -429,17 +534,17 @@ internal class FiniteArchiveMetadataReuse(
         val now=nowMs()
         val expires=if(expiresAtMs!=null)minOf(expiresAtMs,now+MAX_TTL)else now+ttl.coerceAtMost(MAX_TTL)
         if(expires<=now)return false
-        inits.put(key,InitEntry(bytes.copyOf(),expires,warmup,proof,
-            receipt.takeIf{warmup},networkScope))?.let{
-            if(it.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
-            it.bytes.fill(0)
-        }
+        val payload=storePayload(bytes)
+        inits.put(key,InitEntry(payload,expires,warmup,proof,
+            receipt.takeIf{warmup},networkScope))?.let(::retireInit)
+        initBytes+=payload.size
+        chargePayload(payload,1)
         nextMetadataExpiry=minOf(nextMetadataExpiry,expires)
         while(inits.size>8){
             val i=inits.entries.iterator();val old=i.next().value
-            if(old.unusedWarmup)count(Lookup.WARMED_INIT_DISCARDED)
-            old.bytes.fill(0);i.remove()
+            retireInit(old);i.remove()
         }
+        accountMetadata()
         if (warmup) count(Lookup.WARMED_INIT_STORED)
         indexObserver()?.put(2,key,networkScope,expires,1,warmup,playlists.keys,inits.keys)
         return true

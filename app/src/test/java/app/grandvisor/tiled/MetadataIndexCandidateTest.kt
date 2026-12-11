@@ -171,4 +171,37 @@ class MetadataIndexCandidateTest {
         assertNull(f.scope.initialization(f.key))
         assertEquals(1,f.backend.closes)
     }
+    @Test fun metadataByteLedgerTracksExactCacheOwnershipAcrossReplacementExpiryAndClear(){
+        val ledger=app.grandvisor.MediaMemoryAccounting()
+        var now=100L
+        val cache=FiniteArchiveMetadataReuse(memoryLedger=ledger,nowMs={now})
+        val scope=cache.scope("ua","account","entitlement")
+        val uri=Uri.parse("https://fixture.test/playlist.m3u8")
+        val raw="#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nseg.ts\n#EXT-X-ENDLIST\n".toByteArray()
+        val playlist=HlsPlaylistParser().parse(uri,raw.inputStream())
+        val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),null)
+        val init=FiniteArchiveMetadataReuse.InitKey("init",0,3)
+        val kind=app.grandvisor.MediaMemoryAccounting.Kind.ARCHIVE_CACHE
+        fun bytes()=ledger.snapshot()[kind]?.owned?:0L
+        assertTrue(scope.rememberPlaylistUntil(key,playlist,200,true,raw,"wifi"))
+        assertTrue(scope.rememberInitUntil(init,byteArrayOf(1,2,3),150,false))
+        assertEquals(raw.size+3L,bytes())
+        assertArrayEquals(raw,scope.playlistHit(key,networkScope="wifi",requireNetworkScope=true)!!.raw)
+        assertEquals(raw.size+3L,bytes()) // borrowed copy is not retained cache ownership
+        assertTrue(scope.rememberInitUntil(init,byteArrayOf(1,2,3,4),150,false))
+        assertEquals(raw.size+4L,bytes())
+        now=150
+        assertNull(scope.initialization(init))
+        assertEquals(raw.size.toLong(),bytes())
+        assertTrue(scope.rememberPlaylistUntil(key,playlist,210,true,raw,"wifi"))
+        cache.discardUnusedPickerWarmups()
+        assertEquals(0L,bytes())
+        repeat(9){scope.rememberInit(init.copy(offset=it.toLong()),ByteArray(it+1),100)}
+        assertEquals((2..9).sum().toLong(),bytes())
+        cache.scope("ua","new","entitlement")
+        assertEquals(0L,bytes())
+        assertNull(scope.initialization(init))
+        cache.clear()
+        assertTrue(ledger.snapshot().isEmpty())
+    }
 }

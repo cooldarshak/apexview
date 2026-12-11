@@ -56,12 +56,35 @@ class NativePlanVTimingAndroidTest {
         sampler.close()
         verifyFusedMapPose()
         verifyRetainedTowerOwner()
+        verifyNativeMetadataPayload()
         val outline=floatArrayOf(0f,0f,10f,0f,10f,20f,-5f,15f)
         val packet=java.nio.ByteBuffer.allocateDirect(8+8*outline.size)
         assertTrue(NativeHotPath.prepareGeometry(outline,packet))
         val projected=FloatArray(outline.size)
         assertTrue(NativeHotPath.projectCircuitOutline(packet.asReadOnlyBuffer(),floatArrayOf(0f,1f,2f,10f,20f,-5f,30f),projected))
         assertArrayEquals(floatArrayOf(20f,80f,20f,60f,-20f,60f,-10f,90f),projected,0f)
+    }
+
+    /** Actual Rust-backed cache admission, read and retirement. */
+    private fun verifyNativeMetadataPayload(){
+        val cache=FiniteArchiveMetadataReuse(indexMode={FiniteArchiveMetadataReuse.IndexMode.CANDIDATE},
+            nativeContext=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext,nowMs={100L})
+        val scope=cache.scope("fixture","account","entitlement")
+        val key=FiniteArchiveMetadataReuse.InitKey("fixture",0,4)
+        val bytes=byteArrayOf(1,2,3,4)
+        try{
+            assertTrue(scope.rememberInit(key,bytes,1000))
+            assertEquals(4L,cache.payloadOwnership()["nativeLeaseBytes"])
+            assertEquals(0L,cache.payloadOwnership()["heapBytes"])
+            val hit=checkNotNull(scope.initialization(key));assertArrayEquals(bytes,hit)
+            hit.fill(0)
+            assertArrayEquals(bytes,scope.initialization(key))
+            assertEquals(2L,cache.lookupTotals()["NATIVE_METADATA_PAYLOAD_READ"])
+            cache.constrainMedia(true)
+            assertEquals(0L,cache.payloadOwnership()["logicalBytes"])
+            assertNull(scope.initialization(key))
+            assertEquals(0L,cache.lookupTotals()["NATIVE_METADATA_PAYLOAD_RETIRE_FAILED"])
+        }finally{cache.clear()}
     }
 
     private fun verifyRetainedTowerOwner(){

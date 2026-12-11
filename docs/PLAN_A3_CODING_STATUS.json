@@ -68,7 +68,7 @@
     },
     "A3-16": {
       "coding": "PARTIAL",
-      "evidence": "16dcb03d, 419d45f6, e8cb5f6e: op6 native lookup avoids full key copies between reconciled mutations; scope-rejected LRU correction; Rust metadata 5/5 passed, host probe pass before new 24-entry assertion. Kotlin payload/expiry/eviction still owns bytes; final assertion/Android pending. d473d916: cold first-insert candidate attachment fixed and metadata expiry scans bounded; focused JVM cache/index 18/18 passed. Kotlin retains payload/validation ownership; physical warm proof pending."
+      "evidence": "16dcb03d, 419d45f6, e8cb5f6e: op6 native lookup avoids full key copies between reconciled mutations; scope-rejected LRU correction; Rust metadata 5/5 passed, host probe pass before new 24-entry assertion. Kotlin payload/expiry/eviction still owns bytes; final assertion/Android pending. d473d916: cold first-insert candidate attachment fixed and metadata expiry scans bounded; focused JVM cache/index 18/18 passed. Kotlin retains payload/validation ownership; physical warm proof pending. Eligible candidate payload storage now uses one admitted Rust fragment lease instead of a second retained Java body; actual Android context headroom, clear validation, exact TTL/scope, heap fallback and pressure retirement retained. Raw playlist/init logical bytes, heap bytes and native leased bytes separately tracked; Rust allocator already charges native capacity. Eliminated repeated Kotlin raw-cap/weight scans. 78 focused JVM tests and instrumentation compile pass; actual packaged Rust payload case added but not executed."
     },
     "A3-17": {
       "coding": "PARTIAL",
@@ -87,8 +87,8 @@
       "evidence": "Not yet verified"
     },
     "A3-21": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Exact logical, heap and native lease metadata payload accounting, existing native fragment capacity and heap ledger, pressure retirement of optional Rust metadata payloads; actual focused JVM 78/78 and Android instrumentation compile pass. Full cross-owner budget, TV pressure, plateau and physical retirement proof remain."
     },
     "A3-22": {
       "coding": "PLANNED",
@@ -167,8 +167,8 @@
       "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains. Native-authoritative clear seek eliminates fallback result computation on accepted route; actual JNI zero reference decisions."
     },
     "A3-41": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Metadata cache-owned heap/native lease bytes now tracked independently with one backing, exact delta cap and pressure retirement; native capacity separately charged, no duplicate ledger charge. Other cross-owner allocation and device gates remain."
     },
     "A3-42": {
       "coding": "PLANNED",

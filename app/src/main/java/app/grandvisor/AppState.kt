@@ -11144,7 +11144,7 @@ class AppState(
         } finally { selectionTransitions.cancel(transition) }
     }
 
-    private val finiteArchiveMetadataReuse = app.grandvisor.tiled.FiniteArchiveMetadataReuse()
+    private val finiteArchiveMetadataReuse = app.grandvisor.tiled.FiniteArchiveMetadataReuse(nativeContext=context.applicationContext)
     fun stopAll() = stopAllInternal(cancelOffer = true)
 
     private fun stopAllInternal(cancelOffer: Boolean) {
@@ -11884,6 +11884,7 @@ class AppState(
                 }
             })
             .put("finiteReplayCacheLifetimeTotals", JSONObject(finiteArchiveMetadataReuse.lookupTotals()))
+            .put("finiteReplayMetadataPayloadOwnership", JSONObject(finiteArchiveMetadataReuse.payloadOwnership()))
             .put("archiveSessionCacheTotals", owner?.archiveSceneSession?.let { JSONObject(it.cacheEvidence()) } ?: JSONObject.NULL)
             .put("exactClearCertificateLifetimeTotals", JSONObject(app.grandvisor.tiled.ClearCompositionCertificates.process.lookupTotals()))
         return fields
