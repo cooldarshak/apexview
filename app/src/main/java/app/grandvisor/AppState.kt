@@ -133,9 +133,21 @@ class AppState(
     /** The A3 scalar owner is exercised only while an installed eligible clear
      * composition is current. Decoder/auth/protected/live/Cast routes stay on
      * their existing platform-owned transition path. */
-    private fun nativeSelectionCandidateEligible():Boolean = clearSceneBinding!=null &&
-        protectedRollingScene==null && protectedCompositionHost==null &&
-        !isLive && !castingActive && !castBusy && !castPlaybackHandedOff
+    private fun nativeSelectionCandidateEligible(): Boolean {
+        val binding = clearSceneBinding ?: return false
+        val host = singleDecoderScenePlayer ?: return false
+        // The legacy protectedCompositionHost field is also the host of an
+        // installed finite CLEAR scene. A non-null host is not a DRM route.
+        // Admit only the exact currently installed finite owner, not a
+        // pending scene, rolling/protected route, or a guessed offer type.
+        return protectedRollingScene == null && !isLive &&
+            !castingActive && !castBusy && !castPlaybackHandedOff &&
+            !externalDisplayActive && !externalDisplayRequested &&
+            binding.atlas.sourceLabels.size > 1 &&
+            binding.atlas.owner === host &&
+            isInstalledClearSceneOwner(host, binding.atlas) &&
+            host.archiveSceneSession != null
+    }
 
     /** Opt-in local Track map pose experiment, independent of other Rust paths. */
     var rustMapPoseEnabled by mutableStateOf(false)
