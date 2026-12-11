@@ -51,7 +51,9 @@ class Media3TimelinePreflightTest {
             assertEquals(1,candidate.prepared.get())
             assertEquals(prior.mediaItem,player.currentMediaItem)
             assertEquals(0,prior.released.get())
-            player.setMediaSource(candidate,1500);player.prepare()
+            assertFalse("Source-only preparation must not create a player period",lease.playerAttached.isCompleted)
+            player.setMediaSource(lease.source,1500);player.prepare()
+            await { lease.playerAttached.isCompleted }
             val retired=lease.retire()
             await { retired.isCompleted && player.currentMediaItem==candidate.mediaItem && prior.released.get()==1 }
             assertTrue(kotlinx.coroutines.runBlocking { retired.await() })

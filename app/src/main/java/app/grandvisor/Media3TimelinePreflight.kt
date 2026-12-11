@@ -7,6 +7,9 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MediaPeriod
+import androidx.media3.exoplayer.source.WrappingMediaSource
+import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
@@ -19,13 +22,23 @@ import kotlinx.coroutines.Deferred
  * the candidate is retired. No cached URL or protection semantics change. */
 @OptIn(UnstableApi::class)
 internal class Media3TimelinePreflight(
-    val source: MediaSource, looper: Looper, private val bandwidth: BandwidthMeter,
+    candidate: MediaSource, looper: Looper, private val bandwidth: BandwidthMeter,
 ) {
     private val handler = Handler(looper)
     private val started = AtomicBoolean(false)
     private val closing = AtomicBoolean(false)
     private val readiness = CompletableDeferred<Boolean>()
     private val retirement = CompletableDeferred<Boolean>()
+    private val actualPeriod = CompletableDeferred<Unit>()
+    val playerAttached: Deferred<Unit> get() = actualPeriod
+    // A real player period is the transfer acknowledgement. Issuing
+    // setMediaSource()/prepare() alone is not proof that the player attached
+    // its source caller on the playback thread.
+    val source: MediaSource = object : WrappingMediaSource(candidate) {
+        override fun createPeriod(id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long): MediaPeriod {
+            return super.createPeriod(id,allocator,startPositionUs).also { actualPeriod.complete(Unit) }
+        }
+    }
     private var attached = false // playback looper only
     private val caller = MediaSource.MediaSourceCaller { actual, timeline ->
         if (!closing.get() && actual === source && !timeline.isEmpty &&
