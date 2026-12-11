@@ -6,6 +6,7 @@ import android.util.AtomicFile;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 
 /** Only synthetic fixture diagnostics. One writer process, atomic report and
@@ -15,6 +16,9 @@ final class PilotJournal {
     volatile long deadline;
     volatile String stage = "SETUP";
     volatile boolean finished;
+    private long nativeOuterDeadline;
+    private long nativeOffset;
+    private String nativePhase="";
     private String lastSnapshot = "{}";
     PilotJournal(Context context) {
         directory = new File(context.getFilesDir(), "pilot-run");
@@ -27,6 +31,9 @@ final class PilotJournal {
         stage = name;
         deadline = PilotDeadline.after(SystemClock.elapsedRealtime(),timeoutMs);
         event(name);
+        nativeOuterDeadline=name.startsWith("RUST ARM ")?deadline:0;
+        nativeOffset=events().length();
+        nativePhase="";
     }
     synchronized void event(String text) {
         try (FileOutputStream stream = new FileOutputStream(events(), true)) {
@@ -46,6 +53,31 @@ final class PilotJournal {
         catch(Exception error){if(out!=null)file.failWrite(out);android.util.Log.e("GrandVisorPlayerPilot","Journal write failed",error);}
     }
     synchronized boolean stopIfExpired(long now) {
+        // Never refresh an unchanged phase or extend the outer arm budget.
+        // Read only complete new lines, so an interrupted append cannot
+        // accidentally grant another deadline or reuse a previous arm.
+        if(!finished&&nativeOuterDeadline>0&&now<deadline){
+            try(RandomAccessFile file=new RandomAccessFile(events(),"r")){
+                if(file.length()-nativeOffset<=8192){
+                    file.seek(nativeOffset);
+                    while(file.getFilePointer()<file.length()){
+                        long start=file.getFilePointer();
+                        String line=file.readLine();
+                        long end=file.getFilePointer();
+                        file.seek(end-1);
+                        if(file.read()!='\n'){nativeOffset=start;break;}
+                        nativeOffset=end;
+                        if(line!=null&&line.startsWith("native elapsedMs=")){
+                            String phase=line.substring(line.lastIndexOf(' ')+1);
+                            if(!phase.equals(nativePhase)&&PilotDeadline.nativeBudget(phase)>0){
+                                nativePhase=phase;
+                                deadline=PilotDeadline.boundedStage(now,nativeOuterDeadline,phase);
+                            }
+                        }
+                    }
+                }
+            }catch(Exception ignored){} // Outer watchdog remains armed.
+        }
         if(!PilotDeadline.expired(finished,now,deadline))return false;
         abort("WATCHDOG_TIMEOUT");
         return true;
@@ -57,7 +89,7 @@ final class PilotJournal {
         try {
             JSONObject partial=new JSONObject(lastSnapshot);
             if(partial.has("reason"))partial.put("priorReason",partial.optString("reason"));
-            partial.put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage);
+            partial.put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage).put("lastNativeStage",nativePhase);
             write(partial.toString());
         }catch(Exception ignored){}
     }
