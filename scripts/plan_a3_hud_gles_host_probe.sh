@@ -95,7 +95,7 @@ public final class Probe {
             int full=2+4*10,poseAt=2+5*10,upload=2+6*10;
             check(receipt[full+1]==4&&receipt[full+2]==0&&receipt[full+4]==4*52);
             check(receipt[poseAt+1]==1&&receipt[poseAt+2]==0&&receipt[poseAt+4]==8);
-            check(receipt[upload+1]==3&&receipt[upload+2]==192&&receipt[upload+8]>=384&&receipt[upload+6]==3);
+            check(receipt[upload+1]==3&&receipt[upload+2]==192&&receipt[upload+8]==192&&receipt[upload+6]==3);
             System.out.println("A3_HUD_NATIVE_BOUNDARY_HOST_JNI_PASS upload_region_bytes=192 observed_alloc_capacity=MEASURED full_direct_bytes=208 compact_direct_bytes=8 mutex_acquisition=MEASURED");
             System.out.println("A3_HUD_GLES_HOST_JNI_PASS pixels=16384 parity=EXACT retained=ACTIVE invalid=REJECTED trim=RETIRED scope=SYNTHETIC_HOST_EGL_NOT_ANDROID_DISPLAY");
         }finally{

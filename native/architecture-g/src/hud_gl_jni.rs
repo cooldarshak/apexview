@@ -324,7 +324,7 @@ impl Renderer {
             false
         }
     }
-    fn upload(&mut self, id: i64, w: i32, h: i32, pixels: &[i32], premultiply:bool,probe:&mut crate::a3_boundary_metrics::Scope) -> Option<bool> {
+    fn upload(&mut self, id: i64, w: i32, h: i32, pixels: &mut [i32], premultiply:bool) -> Option<bool> {
         if !self.current()
             || id <= 0
             || w <= 0
@@ -356,16 +356,18 @@ impl Renderer {
             // Texture eviction invalidates topology-independent draw state only;
             // the next frame still validates each texture before clearing.
         }
-        let mut rgba = Vec::new();
-        rgba.try_reserve_exact(need).ok()?;probe.alloc(rgba.capacity());
-        for p in pixels {
+        // The JNI region is already an owned, exact-sized 32-bit scratch
+        // array. Convert its bytes in place instead of allocating another
+        // full RGBA vector for every dirty sprite. GL consumes the bytes
+        // synchronously before the call returns; the Java array is unchanged.
+        for p in pixels.iter_mut() {
             let v = *p as u32;
             let alpha=(v>>24)&255;
             let channel=|shift:u32|{
                 let value=(v>>shift)&255;
                 (if premultiply{(value*alpha+127)/255}else{value}) as u8
             };
-            rgba.extend_from_slice(&[channel(16),channel(8),channel(0),alpha as u8]);
+            *p = i32::from_ne_bytes([channel(16),channel(8),channel(0),alpha as u8]);
         }
         let mut name = 0;
         unsafe {
@@ -389,7 +391,7 @@ impl Renderer {
                 0,
                 GL_RGBA,
                 GL_UNSIGNED_BYTE,
-                rgba.as_ptr().cast(),
+                pixels.as_ptr().cast(),
             );
         }
         if unsafe { glGetError() } != GL_NO_ERROR {
@@ -800,7 +802,7 @@ fn upload_texture(mut env:JNIEnv<'_>,id:jlong,asset:jlong,width:jint,height:jint
         let mut raw = vec![0i32; n];probe.alloc(raw.capacity()*4);
         env.get_int_array_region(&pixels, 0, &mut raw).ok()?;probe.read(n*4);
         let mut owners=probe.lock(owners()).ok()?;
-        let result=owners.get_mut(&id)?.upload(asset,width,height,&raw,premultiply,&mut probe)?;
+        let result=owners.get_mut(&id)?.upload(asset,width,height,&mut raw,premultiply)?;
         probe.accept();Some(result)
     }))
     .ok()
