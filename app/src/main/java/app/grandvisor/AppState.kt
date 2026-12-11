@@ -4795,8 +4795,12 @@ class AppState(
     var lastPlaybackActionError by mutableStateOf<String?>(null)
         private set
 
+    internal var playbackActionErrorRevision = 0L
+        private set
+
     private fun recordPlaybackActionError(stage: String, cause: String) {
         val safeCause = DiagnosticRedaction.redact(cause).take(220)
+        playbackActionErrorRevision++
         lastPlaybackActionError = "$stage · $safeCause"
         selectionTrace?.let { android.util.Log.i("PitwallPlanT","SELECTION_ERROR id=${it.id} stage=$stage cause=$safeCause") }
     }

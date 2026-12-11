@@ -89,7 +89,7 @@ internal object PlanA2AutomaticRunner {
     suspend fun run(app:AppState,pairs:List<PlanA2AutomaticSchedule.Pairing>,channels:List<Channel>,
         original:Triple<LayoutMode,MapMode,Boolean>,anchor:Long,run:Long,rows:JSONArray,actions:JSONArray,reported:MutableSet<String>,
         guard:()->Unit,configure:suspend(PlanA2AutomaticSchedule.Factor?,Boolean)->Unit,
-        select:suspend(List<Channel>,String)->Unit,visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
+        select:suspend(List<Channel>,String)->String?,visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
         seek:suspend(Long,String)->Unit,coldSingle:suspend(Long,String)->Unit,
         observe:suspend(PlanRScenarioSchedule.Cell,JSONObject,Boolean)->String,
         publish:suspend(Int,JSONObject)->Unit):Boolean {
@@ -115,7 +115,7 @@ internal object PlanA2AutomaticRunner {
                     if(channels.size<pair.count||app.feedSelectionLimit<pair.count){result="NOT_RUN_CHANNELS";continue}
                     configure(null,false)
                     val baselineCount=selectionCandidateBaseline(pair.factor,pair.count)
-                    select(channels.take(baselineCount),"A2_RESET_$id")
+                    select(channels.take(baselineCount),"A2_RESET_$id")?.let { result=it;return false }
                     val map=if(pair.factor.mapPoseCandidate||pair.factor.overlayOnly)MapMode.TRACK else original.second
                     val tower=if(pair.factor.overlayOnly)true else original.third
                     row.put("map",map.name).put("tower",tower).put("layout",original.first.name)
@@ -144,7 +144,7 @@ internal object PlanA2AutomaticRunner {
                     val transitionStart=SystemClock.elapsedRealtime()
                     val transitionCpuStart=android.os.Process.getElapsedCpuTime()
                     if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
-                    else select(channels.take(pair.count),"A2_SELECT_$id")
+                    else select(channels.take(pair.count),"A2_SELECT_$id")?.let { result=it;return false }
                     row.put("selectionTransitionObservation",JSONObject()
                         .put("scope","PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
                         .put("elapsedMs",SystemClock.elapsedRealtime()-transitionStart)
@@ -154,8 +154,8 @@ internal object PlanA2AutomaticRunner {
                         // Same exact authorized source and anchor in both arms.
                         // The cold selection populates only real finite metadata;
                         // release the composed scene and reuse the same selection.
-                        select(channels.take(1),"A3_METADATA_WARM_RELEASE_$id")
-                        select(channels.take(pair.count),"A3_METADATA_WARM_REUSE_$id")
+                        select(channels.take(1),"A3_METADATA_WARM_RELEASE_$id")?.let { result=it;return false }
+                        select(channels.take(pair.count),"A3_METADATA_WARM_REUSE_$id")?.let { result=it;return false }
                         seek(anchor,"A3_METADATA_WARM_SEEK_$id")
                         row.put("warmReplayCycle","EXACT_SOURCE_RESELECTION")
                     }
@@ -219,7 +219,7 @@ internal object PlanA2AutomaticRunner {
             }
         }
         configure(null,false)
-        select(channels.take(1),"A2_RESTORE_ONE")
+        if(select(channels.take(1),"A2_RESTORE_ONE")!=null)return false
         return !budgetExhausted
     }
 

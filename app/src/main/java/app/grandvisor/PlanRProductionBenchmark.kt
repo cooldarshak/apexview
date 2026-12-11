@@ -1179,8 +1179,10 @@ internal object PlanRProductionBenchmark {
         var scenarioResumeDispatchNs: Long? = null
         var scenarioSeekTargetMs: Long? = null
         var actionTraceCookie = 0
+        var explicitActionFailure: String? = null
         suspend fun action(name:String,body:suspend ()->Unit){
             guard()
+            explicitActionFailure = null
             scenarioResumeDispatchMs = null
             scenarioResumeDispatchNs = null
             scenarioSeekTargetMs = null
@@ -1195,7 +1197,7 @@ internal object PlanRProductionBenchmark {
             android.os.Trace.beginAsyncSection(traceName,traceCookie)
             var outcome="READY"
             var readinessVerdict="PASS"
-            try{body()}catch(error:Exception){
+            try{body(); explicitActionFailure?.let { outcome=it; readinessVerdict="FAIL" }}catch(error:Exception){
                 outcome=if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName
                 readinessVerdict=if(error is CancellationException)"NOT_EXERCISED" else "FAIL"
                 throw error
@@ -1259,27 +1261,49 @@ internal object PlanRProductionBenchmark {
             }
         }
         var pickerAction: PlanVPickerComparison.Input?=null
-        suspend fun select(channels:List<Channel>,name:String){
-            if(channels.toSet()==expected)return
+        suspend fun selectOutcome(channels:List<Channel>,name:String):String? {
+            if(channels.toSet()==expected && app.tiles.map{it.channel}.toSet()==expected &&
+                app.planRScenarioPlaybackReady(channels.size))return null
             action(name){
                 val priorOwner=app.benchmarkPlaybackOwner
                 val priorSerial=priorOwner?.planRFirstFrameSerial?:-1L
                 val priorGeneration=app.planRHostGeneration
+                val failureRevision=app.playbackActionErrorRevision
                 val started=SystemClock.elapsedRealtime()
                 alternateSelection=channels.toSet()
                 val pickerRequest=pickerAction
                 val admitted=if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels)
                     else app.planVScenarioPickerSelect(checkNotNull(contentId),channels,pickerRequest.dwellMs,pickerRequest.warm,pickerRequest.invalidate)
-                check(admitted){"Scenario selection was not admitted"}
-                await("Real feed transition failed"){
-                    val owner=app.benchmarkPlaybackOwner
-                    app.tiles.map{it.channel}.toSet()==alternateSelection&&app.planRScenarioPlaybackReady(channels.size)&&
-                        owner!=null&&owner.planRFirstFrameAtMs>=started&&
-                        (if(channels.size==1)owner!==priorOwner||owner.planRFirstFrameSerial>priorSerial
-                         else app.planRHostGeneration>priorGeneration)
+                if(!admitted) {
+                    explicitActionFailure="SELECTION_NOT_ADMITTED"
+                } else {
+                    val deadline=started+60_000L
+                    while(true) {
+                        guard()
+                        val owner=app.benchmarkPlaybackOwner
+                        val ready=app.tiles.map{it.channel}.toSet()==alternateSelection&&app.planRScenarioPlaybackReady(channels.size)&&
+                            owner!=null&&owner.planRFirstFrameAtMs>=started&&
+                            (if(channels.size==1)owner!==priorOwner||owner.planRFirstFrameSerial>priorSerial
+                             else app.planRHostGeneration>priorGeneration)
+                        val verdict=PlanA22SelectionOutcome.observe(ready,app.playbackActionErrorRevision!=failureRevision,
+                            !app.busy&&!app.planRPreparationActive,SystemClock.elapsedRealtime()>=deadline)
+                        if(verdict!=PlanA22SelectionOutcome.WAITING) {
+                            if(verdict!=PlanA22SelectionOutcome.READY)
+                                explicitActionFailure=verdict.name
+                            break
+                        }
+                        delay(50L)
+                    }
                 }
-                expected=channels.toSet();alternateSelection=null
+                if(explicitActionFailure==null) {
+                    expected=channels.toSet();alternateSelection=null
+                }
             }
+            return explicitActionFailure
+        }
+        suspend fun select(channels:List<Channel>,name:String){
+            val failure=selectOutcome(channels,name)
+            if(failure!=null)throw StageTimeout(failure)
         }
         suspend fun coldSingle(target:Long,name:String="COLD_SINGLE_RESTART"){
             action(name){
@@ -1504,7 +1528,7 @@ internal object PlanRProductionBenchmark {
             if(automatic){
                 if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
                 val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,originalVisual,anchor,run,rows,actions,reported,
-                    ::guard,::configureA2,::select,::visuals,::seek,::coldSingle,
+                    ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
                     observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
                         PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed)},
                     publish={index,row->withContext(NonCancellable+Dispatchers.IO){
@@ -1513,7 +1537,7 @@ internal object PlanRProductionBenchmark {
                             .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
                             .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a3)"-a3-$index" else "-a2-$index")
                     }})
-                if(!finished)result="PARTIAL: TIME_BUDGET"
+                if(!finished)result="PARTIAL: "+PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
                 else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
             }
             else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
