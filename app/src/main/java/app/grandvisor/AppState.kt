@@ -7734,8 +7734,11 @@ class AppState(
         val descriptorOnly=descriptorTrial&&deferClearOrdinaryPrepare&&!startWithVideo&&
             stream.licenseUrl==null&&!directPreloadOnly&&!localFixture&&
             ManifestProtocol.fromUrl(stream.url)!=ManifestProtocol.UNKNOWN
-        if(descriptorTrial)PlanA2ActivationEvidence.mark(if(descriptorOnly)
-            PlanA2ActivationEvidence.Event.DESCRIPTOR_ELIGIBLE else PlanA2ActivationEvidence.Event.DESCRIPTOR_NOT_ELIGIBLE)
+        if(descriptorTrial){
+            PlanA2ActivationEvidence.mark(if(descriptorOnly)
+                PlanA2ActivationEvidence.Event.DESCRIPTOR_ELIGIBLE else PlanA2ActivationEvidence.Event.DESCRIPTOR_NOT_ELIGIBLE)
+            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA22","DESCRIPTOR_ADMISSION eligible=$descriptorOnly defer=$deferClearOrdinaryPrepare video=$startWithVideo licensed=${stream.licenseUrl!=null} directPreload=$directPreloadOnly fixture=$localFixture protocolKnown=${ManifestProtocol.fromUrl(stream.url)!=ManifestProtocol.UNKNOWN}")
+        }
         val tap=if(settings.decoderMode==DecoderMode.SINGLE&&tiles.isEmpty()&&!castPlaybackHandedOff)
             app.grandvisor.tiled.DirectFiniteArchiveTap(context.applicationContext,
                 finiteArchiveMetadataReuse.scope(userAgent,api.ascendon.orEmpty(),api.entitlement.orEmpty()))
@@ -9832,6 +9835,64 @@ class AppState(
             combinedOverlayPlan?.workspace?.let(::expandTowerWhenMapLeavesWorkspace)
         }
         showChrome()
+    }
+
+    /** Diagnostic moves through the actual map gesture path, never saves user
+     * preferences or claims touch/orientation/scanout coverage. */
+    internal fun planA22MapGeometry():JSONObject {
+        val panel=activeMapPanel
+        val outline=timing?.outline
+        if(canvasW<=0f||canvasH<=0f||outline==null||outline.size<4||!panel.placed||
+            mapMode!=MapMode.TRACK||laptopActive||mapReserve||
+            combinedOverlaysDocked&&!trackLogoAnchored&&layoutMode!=LayoutMode.TV)
+            return JSONObject().put("result","NOT_EXERCISED_LAYOUT_OR_TRACK_UNAVAILABLE")
+        val width=canvasW;val height=canvasH
+        val saved=panel.toJson(width,height,mapOpacity)
+        val wasLocked=mapLocked
+        val wasPlaced=panel.placed
+        val tower=Area(towerSpot.x,towerSpot.y,towerSpot.w,towerSpot.h)
+        val expanded=towerExpandedForMapMove
+        val priorHeight=towerHeightBeforeMapMove;val priorY=towerYBeforeMapMove
+        val rows=JSONArray()
+        val density=androidx.compose.ui.unit.Density(context)
+        try {
+            mapLocked=false
+            for(scale in listOf(.5f,1f,1.5f)){
+                for(turn in listOf(0f,45f,90f,180f)){
+                    panel.restore(saved,width,height)
+                    arrangeMap(androidx.compose.ui.geometry.Offset.Zero,scale,turn)
+                    for(y in listOf(0f,.5f,1f))for(x in listOf(0f,.5f,1f)){
+                        val dx=when(x){0f->-width*2;1f->width*2;else->width*.5f-(panel.x+panel.w*.5f)}
+                        val dy=when(y){0f->-height*2;1f->height*2;else->height*.5f-(panel.y+panel.h*.5f)}
+                        arrangeMap(androidx.compose.ui.geometry.Offset(dx,dy),1f,0f)
+                        val bounds=MapFit.published(outline,panel.w,panel.h,
+                            exteriorMapMargin(density,panel.w,panel.h,mapLabelSizeSp),panel.rotation)?.bounds(outline)
+                        val inside=bounds!=null&&panel.x+bounds.left>=-1f&&panel.y+bounds.top>=-1f&&
+                            panel.x+bounds.right<=width+1f&&panel.y+bounds.bottom<=height+1f
+                        val edgeReached=bounds!=null&&
+                            (x!=0f||kotlin.math.abs(panel.x+bounds.left)<=1f)&&
+                            (x!=1f||kotlin.math.abs(panel.x+bounds.right-width)<=1f)&&
+                            (y!=0f||kotlin.math.abs(panel.y+bounds.top)<=1f)&&
+                            (y!=1f||kotlin.math.abs(panel.y+bounds.bottom-height)<=1f)
+                        rows.put(JSONObject().put("x",x).put("y",y).put("scale",scale).put("turn",turn)
+                            .put("inside",inside).put("edgeReached",edgeReached).put("result",if(inside&&edgeReached)"GEOMETRY_PASS" else "GEOMETRY_FAIL"))
+                    }
+                }
+            }
+            val temporary=panel.toJson(width,height,mapOpacity)
+            mapLocked=true
+            arrangeMap(androidx.compose.ui.geometry.Offset(200f,200f),1f,0f)
+            val lockPreserved=panel.toJson(width,height,mapOpacity)==temporary
+            panel.restore(temporary,width,height)
+            return JSONObject().put("result",if((0 until rows.length()).all{rows.getJSONObject(it).optString("result")=="GEOMETRY_PASS"}&&lockPreserved)"PASS_INTERNAL_GEOMETRY" else "FAIL_INTERNAL_GEOMETRY")
+                .put("positions",rows).put("lockPreserved",lockPreserved)
+                .put("snapshotRoundTrip",panel.toJson(width,height,mapOpacity)==temporary)
+                .put("physicalTouchOrientationReopen","NOT_EXERCISED")
+        } finally {
+            panel.restore(saved,width,height);panel.placed=wasPlaced;mapLocked=wasLocked
+            towerSpot.x=tower.x;towerSpot.y=tower.y;towerSpot.w=tower.w;towerSpot.h=tower.h
+            towerExpandedForMapMove=expanded;towerHeightBeforeMapMove=priorHeight;towerYBeforeMapMove=priorY
+        }
     }
 
     private fun expandTowerWhenMapLeavesWorkspace(workspace: Area) {

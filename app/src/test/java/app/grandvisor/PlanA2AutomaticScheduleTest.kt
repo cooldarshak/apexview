@@ -86,6 +86,8 @@ class PlanA2AutomaticScheduleTest {
         assertEquals(1,PlanA2AutomaticRunner.selectionCandidateBaseline(factor,1))
         assertEquals(2,PlanA2AutomaticRunner.selectionCandidateBaseline(factor,4))
         assertEquals(2,PlanA2AutomaticRunner.selectionCandidateBaseline(factor,8))
+        assertEquals(2,PlanA2AutomaticRunner.selectionCandidateBaseline(PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY,4))
+        assertEquals(2,PlanA2AutomaticRunner.selectionCandidateBaseline(PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY,8))
         assertEquals(1,PlanA2AutomaticRunner.selectionCandidateBaseline(PlanA2AutomaticSchedule.Factor.MAP_POSE,8))
         val row=JSONObject().put("result","NOT_EXERCISED_SINGLE_FEED_ROUTE")
         assertEquals("NOT_EXERCISED_SINGLE_FEED_ROUTE",PlanA2AutomaticRunner.activation(

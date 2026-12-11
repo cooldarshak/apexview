@@ -1740,6 +1740,7 @@ internal fun PlaybackVideoCanvas(
                 PendingSceneBadge()
             }
             if (!composedGlReady) {
+                PlanA22PresentationVisibility("PREPARING_COMPOSED_VIDEO")
                 Box(Modifier.fillMaxSize().background(Color(0xFF101017)),
                     contentAlignment = Alignment.Center) {
                     Text("Preparing composed video", style = Type.subhead.copy(color = Ink.primary))
@@ -1748,6 +1749,7 @@ internal fun PlaybackVideoCanvas(
         }
         } // host/backend output owner
     } else if (captureOverlay != null || ((app.awaitingLocalMultiview || app.sceneActivationPreparing) && app.preparingPreviewTile == null)) {
+        PlanA22PresentationVisibility("PREPARING_SINGLE_DECODER_SCENE")
         // This visible state follows actual capture/decoder readiness, not a delay.
         // Keep source playback budget unchanged; do not reveal an incomplete grid.
         Box(Modifier.fillMaxSize().background(Color(0xFF101017)),
@@ -1772,6 +1774,10 @@ internal fun PlaybackVideoCanvas(
  * routes keep the existing full-screen readiness state. */
 @Composable
 private fun PendingSceneBadge() {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(1_000L);shown=true }
+    if(!shown)return
+    PlanA22PresentationVisibility("UPDATING_SELECTED_FEEDS")
     Box(Modifier.fillMaxSize().padding(top = 12.dp), contentAlignment = Alignment.TopCenter) {
         Text("Updating selected feeds…",
             modifier = Modifier.background(Color(0xB3101017)).padding(horizontal = 10.dp, vertical = 6.dp),
@@ -2936,11 +2942,17 @@ private fun LayoutSheet(app: AppState) {
             Text("Choose an arrangement or customize your race view.", style = Type.footnote)
             val tabs = listOf("Presets", "F1 style", "Saved", "Arrange", "Backups") +
                 (if(!app.castingActive && (app.isTv || app.settings.mobileRendererExperiments))listOf("Rendering") else emptyList()) +
-                (if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) listOf("Diagnostics") else emptyList())
+                (if (app.tiles.isNotEmpty()) listOf("Diagnostics") else emptyList())
             val tab = layoutTab.takeIf { it in tabs } ?: "Presets"
             PlayerSheetTabs(tabs, tab, { layoutTab = it }, selectedLayout)
             if(tab=="Rendering")PlanJRenderingSettings(app,closeViewerOnApply=true)
             if (tab == "Diagnostics") {
+            if(!PlanRProductionBenchmark.running){
+                Text("One tap enables local diagnostic recording and runs the matched A2.2 campaign.",style=Type.footnote)
+                PlayerSecondaryButton("Run complete Plan A2.2 automatic benchmark"){PlanRProductionBenchmark.startA22(app)}
+                PlayerSecondaryButton("Run quick Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.QUICK)}
+                PlayerSecondaryButton("Run extended Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.EXTENDED)}
+            }
             // Diagnostics are opt-in. Layout presets and editing stay available
             // independently of the logger, and playback errors remain visible.
             if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) {
@@ -3608,13 +3620,27 @@ private fun MapSheet(app: AppState) {
     }
 }
 
+/** Composition visibility receipt, never a physical display witness. */
+@Composable
+private fun PlanA22PresentationVisibility(role:String) {
+    if(!DiagnosticLogs.recording)return
+    DisposableEffect(role){
+        val start=android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i("PitwallPlanA22","UI_STATE_VISIBLE role=$role elapsedMs=$start")
+        onDispose {
+            val end=android.os.SystemClock.elapsedRealtime()
+            android.util.Log.i("PitwallPlanA22","UI_STATE_HIDDEN role=$role elapsedMs=$end durationMs=${end-start} scope=COMPOSITION_NOT_SCANOUT")
+        }
+    }
+}
+
 /** How long a feed waits on the stream before the ring shows: the quick skips that line feeds up stay unmarked. */
 private const val BUFFERING_SHOW_MS = 600L
 
 /** A thin spinning ring while [feed] waits on the stream for longer than a moment. */
 @Composable
 private fun BufferingRing(feed: FeedPlayer, modifier: Modifier, role:String) {
-    var shown by remember(feed) { mutableStateOf(false) }
+    var shown by remember(feed,feed.buffering) { mutableStateOf(false) }
     LaunchedEffect(feed, feed.buffering) {
         if (feed.buffering) {
             delay(BUFFERING_SHOW_MS)
@@ -3626,7 +3652,8 @@ private fun BufferingRing(feed: FeedPlayer, modifier: Modifier, role:String) {
     val alpha by animateFloatAsState(if (shown) 1f else 0f,
         tween(if (LocalReduceMotion.current) 0 else Motion.SCREEN_MS, easing = EaseOut),
         label = "buffering")
-    if (alpha > 0f) {
+    if (alpha > 0f && shown && feed.buffering) {
+        PlanA22PresentationVisibility("BUFFERING_RING:$role")
         BakedLiveLayer(role)
         androidx.compose.material3.CircularProgressIndicator(
             modifier = modifier.size(36.dp).graphicsLayer { this.alpha = alpha },

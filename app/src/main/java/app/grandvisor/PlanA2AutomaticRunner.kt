@@ -92,11 +92,11 @@ internal object PlanA2AutomaticRunner {
         select:suspend(List<Channel>,String)->String?,visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
         seek:suspend(Long,String)->Unit,coldSingle:suspend(Long,String)->Unit,
         observe:suspend(PlanRScenarioSchedule.Cell,JSONObject,Boolean)->String,
-        publish:suspend(Int,JSONObject)->Unit):Boolean {
+        publish:suspend(Int,JSONObject)->Unit,budgetMs:Long=PlanA2AutomaticSchedule.TOTAL_MS):Boolean {
         var budgetExhausted=false
-        for(pair in pairs){
+        pairLoop@ for(pair in pairs){
             val enoughTime=SystemClock.elapsedRealtime()-run+PlanA2AutomaticSchedule.MIN_PAIR_TIME_MS<
-                PlanA2AutomaticSchedule.TOTAL_MS-PlanA2AutomaticSchedule.RESTORE_RESERVE_MS
+                budgetMs-PlanA2AutomaticSchedule.RESTORE_RESERVE_MS
             if(!enoughTime)budgetExhausted=true
             for(candidate in pair.arms()){
                 val id=pair.armId(candidate)
@@ -144,7 +144,14 @@ internal object PlanA2AutomaticRunner {
                     val transitionStart=SystemClock.elapsedRealtime()
                     val transitionCpuStart=android.os.Process.getElapsedCpuTime()
                     if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
-                    else select(channels.take(pair.count),"A2_SELECT_$id")?.let { result=it;return false }
+                    else {
+                        val failure=select(channels.take(pair.count),"A2_SELECT_$id")
+                        if(failure!=null){
+                            result=failure
+                            if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")continue@pairLoop
+                            return false
+                        }
+                    }
                     row.put("selectionTransitionObservation",JSONObject()
                         .put("scope","PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
                         .put("elapsedMs",SystemClock.elapsedRealtime()-transitionStart)
@@ -326,7 +333,7 @@ internal object PlanA2AutomaticRunner {
     }
 
     internal fun selectionCandidateBaseline(factor:PlanA2AutomaticSchedule.Factor,count:Int):Int =
-        if(factor==PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE&&count>1)2 else 1
+        if(factor in setOf(PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY)&&count>1)2 else 1
 
     /** Conservative pair report: an observed event is not owner-level
      * activation, and unmatched routes/renditions never receive a score. */
