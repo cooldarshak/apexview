@@ -4,33 +4,84 @@
   "approved": true,
   "branch": "native-rust",
   "baseline": "b5a909b89a6f488adde2aafca587a51b9d2f9cbb",
-  "implementationHead": "a99107a07ec2ee5b5f6ada79c33866c9b2e59df3",
+  "implementationHead": "86d5dfdcd31e0e95b3bb505e62faae217dabc34a",
   "items": {
-    "A2.1-01": {"coding": "PARTIAL", "evidence": "Plan and exact benchmark evidence reconciled. Metadata freshness, native lane window and startup placeholder attribution receipts committed. A/A physical observer calibration remains separate."},
-    "A2.1-02": {"coding": "PARTIAL", "evidence": "82f42e20 retains exact rendered sole incumbent during superseding preflight before any handoff/release; unit negative cases written. Existing exact installed binding/rollback retained. Full transition verification pending."},
-    "A2.1-03": {"coding": "PARTIAL", "evidence": "132c6fc8 nonblocking truthful pending badge over actual ready incumbent. Cold/unready surface still shows genuine preparing state; no claim of seamless incompatible handoff."},
-    "A2.1-04": {"coding": "PARTIAL", "evidence": "Existing compatible exact initialization path retained; no premature default for experimental output-owner reuse. Further compatible handoff and actual gap evidence needed."},
-    "A2.1-05": {"coding": "PARTIAL", "evidence": "8a5cf882 distinguishes actual merged timeline from synchronous placeholder; 31 primary audio manifest completions median 419ms; no freshness admitted. Avoid changing authorization/cache policy or dropping required programme. Further startup attribution/optimization pending."},
-    "A2.1-06": {"coding": "PARTIAL", "evidence": "4429d15b separate selection action process CPU and elapsed from steady scope; 8a5cf882 exact timeline clocks. Actual moving-picture and audio gaps cannot be inferred from callbacks."},
-    "A2.1-07": {"coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION", "evidence": "642d5355 actual circuit bounds, all corner/rotation/size fixtures; 26 focused layout tests passed, later persistence 044cd9af and label/rotation re-clamp pending final exact regression. Physical control reach pending."},
-    "A2.1-08": {"coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION", "evidence": "344240ea recognizes shared host only when exact installed clear finite owner. Existing 2-feed starting schedule retained. f70c5e7a actual clear/direct fixture eligibility tests. Physical candidate activation pending."},
-    "A2.1-09": {"coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION", "evidence": "38e12721/08e3511a actual zero-freshness receipts, exact cache-generation fencing. Logs 423 NO_FRESHNESS, both warm candidate arms 36 misses/zero hits/fallback. No invalid cache reuse. Existing positive-freshness tests and 94 focused tests passed at intermediate source."},
-    "A2.1-10": {"coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION", "evidence": "4429d15b steady CPU proof now requires in-window lane activity; both historical candidate windows actually zero events; no causal lane regression asserted. Transition CPU receipt separate. Actual device confirmation pending."},
-    "A2.1-11": {"coding": "PARTIAL", "evidence": "A3 already fixed renderer grammar and role proof, existing eligibility evidence retained. Focused residual A2 controls still need targeted schedule/qualification."},
-    "A2.1-12": {"coding": "PARTIAL", "evidence": "native-window-attribution.md identifies 20.6–21.8MB copied tower upload input per window; fuse copy and retained map actual acceptance counts recorded. Matched A/A/off/map/tower/both and device GPU/PSS remain physical."},
-    "A2.1-13": {"coding": "PARTIAL", "evidence": "a3ad0c03 converts native owned texture copy to RGBA in place, actual Rust/EGL JNI host pixel parity passed with allocation capacity exactly 192 instead of 384 for three synthetic uploads. No measured whole-device gain claim. Further texture identity and fused map work pending attribution."},
-    "A2.1-14": {"coding": "PARTIAL", "evidence": "Seven upstream player projects screened; isolated synthetic AVC and HEVC 50fps Rust NDK vs Media3 A/B pilot built in source, exact four ABI links and Java compilation passed. 116f06f8/63738f23/a99107a0. Actual Android player execution pending. No Media3 replacement or production defaults. A2-29 alternative backend remains conditional."},
-    "A2.1-15": {"coding": "PARTIAL", "evidence": "67beb40b snapshot scheduling failure recovery; 07ce6e88 invalid positions; 8ea86d9b UI-acknowledged preview coverage. Earlier A2-00 inventory remains open; do not assert full literal audit. A2-35/36 evidence and final reconciliation pending."},
-    "A2.1-16": {"coding": "IN_PROGRESS", "evidence": "94 intermediate focused JVM tests, 190 Rust tests, ordinary Clippy with existing warnings, 655 Python tests, actual host EGL and four production ABIs/144 JNI exports passed. Exact-head JVM/lint/instrumentation/benchmark compile in progress. Strict -D warnings is not existing baseline; existing warnings not hidden. No CI dispatch."},
-    "A2.1-17": {"coding": "PHYSICAL_GATE", "evidence": "Phone and TV, correct moving picture, audio, startup, resource, endurance, and independent promotion review remain outstanding. No Android emulator or physical device available in current environment."}
+    "A2.1-01": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Exact 1178 identity and historical pair reconciliation, raw metadata and lane attribution; A/A noise separate physical gate."
+    },
+    "A2.1-02": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Exact sole incumbent retention during superseding preparation; opt-in source-only preflight on same player with no second period/decoder during preparation. Actual host source transfer passed; correct moving picture device gate remains."
+    },
+    "A2.1-03": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Truthful nonblocking pending badge while incumbent is ready; cold unready state still reports preparing. Physical handoff not claimed seamless."
+    },
+    "A2.1-04": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Exact existing compatible handoff preserved; same MediaSource transferred with MediaPeriod receipt, no repeated prepare in host test. Original selected descriptor staging and post-commit owner retirement fault fixes included."
+    },
+    "A2.1-05": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Actual child timeline stage attribution and bounded same-player source-only candidate with automatic transition comparison; no authorization, freshness, rendition or required programme relaxation."
+    },
+    "A2.1-06": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Separate actual action transition CPU/elapsed and timeline stage clocks; physical moving-picture/audio gap stays unknown."
+    },
+    "A2.1-07": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "642d5355 actual circuit bounds, all corner/rotation/size fixtures; 26 focused layout tests passed, later persistence 044cd9af and label/rotation re-clamp pending final exact regression. Physical control reach pending."
+    },
+    "A2.1-08": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "344240ea recognizes shared host only when exact installed clear finite owner. Existing 2-feed starting schedule retained. f70c5e7a actual clear/direct fixture eligibility tests. Physical candidate activation pending."
+    },
+    "A2.1-09": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "38e12721/08e3511a actual zero-freshness receipts, exact cache-generation fencing. Logs 423 NO_FRESHNESS, both warm candidate arms 36 misses/zero hits/fallback. No invalid cache reuse. Existing positive-freshness tests and 94 focused tests passed at intermediate source."
+    },
+    "A2.1-10": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "4429d15b steady CPU proof now requires in-window lane activity; both historical candidate windows actually zero events; no causal lane regression asserted. Transition CPU receipt separate. Actual device confirmation pending."
+    },
+    "A2.1-11": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Targeted descriptor 4/8, atlas, instancing, offscreen rows, single-feed shadow/map and eight-feed scheduler schedules; single-feed selection authority explicitly ineligible."
+    },
+    "A2.1-12": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Actual native window/copy measurements classified; matched physical A/A and GPU/PSS remain separate."
+    },
+    "A2.1-13": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "In-place native RGBA conversion removes actual extra temporary backing; host EGL JNI verified exact pixels and capacity; further changes conditional on residual attribution."
+    },
+    "A2.1-14": {
+      "coding": "IMPLEMENTED_PENDING_FINAL_REGRESSION",
+      "evidence": "Seven upstream projects evaluated; isolated same hardware codec Rust NDK vs Media3 balanced synthetic AVC/HEVC A/B pilot; four ABI links, strict pilot Clippy and JVM tests passed. Physical run and any migration remain separate."
+    },
+    "A2.1-15": {
+      "coding": "IN_PROGRESS",
+      "evidence": "Original A2 concrete corrections committed incl. snapshot retry, position ingress, UI acknowledged timing, post-commit retirement and descriptor staging. Residual production scope audit underway; no whole-tree literal audit claim."
+    },
+    "A2.1-16": {
+      "coding": "IN_PROGRESS",
+      "evidence": "190 Rust tests, host EGL/JNI and four ABIs/144 production JNI exports passed; final Android source regression running. Initial Python rerun found three stale wiring expectations, corrected with stronger exact-owner and named-case assertions; 103 wiring tests pass, full 655 rerun underway."
+    },
+    "A2.1-17": {
+      "coding": "PHYSICAL_GATE",
+      "evidence": "Phone and TV, correct moving picture, audio, startup, resource, endurance, and independent promotion review remain outstanding. No Android emulator or physical device available in current environment."
+    }
   },
   "originalA2": {
-    "A2-00": "OPEN_REMAINING_LITERAL_AUDIT",
+    "A2-00": "OPEN_RESIDUAL_SCOPE_REVIEW_IN_PROGRESS",
     "A2-18": "EXISTING_CANDIDATE_RETAINED_NO_FURTHER_PROVIDER_MIGRATION_WITHOUT_PARITY",
-    "A2-28": "EXISTING_A3_RETAINED_HUD_CANDIDATE_CONTINUED",
+    "A2-28": "EXISTING_A3_CANDIDATE_OPTIMIZED_PHYSICAL_QUALIFICATION_PENDING",
     "A2-29": "CONDITIONAL_NO_ISOLATED_BACKEND_ATTRIBUTION",
-    "A2-35": "PARTIAL_PHYSICAL_QUALIFICATION_EVIDENCE",
-    "A2-36": "PARTIAL_FINAL_CONSOLIDATION"
+    "A2-35": "CODING_EVIDENCE_TOOLING_UPDATED_PHYSICAL_PENDING",
+    "A2-36": "CONSOLIDATION_IN_PROGRESS_FINAL_REGRESSION_PENDING"
   },
   "physical": "PENDING",
   "promotion": "NONE",
