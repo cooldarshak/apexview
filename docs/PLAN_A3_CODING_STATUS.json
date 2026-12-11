@@ -16,7 +16,7 @@
     },
     "A3-03": {
       "coding": "PARTIAL",
-      "evidence": "24087c6f, 5d0eaa25, c266a18b, b56938b8: exact warm receipts, stabilized matched scope, missing/unactivated/NOT_EXERCISED/miss-only unqualified. Final Android tests pending."
+      "evidence": "24087c6f, 5d0eaa25, c266a18b, b56938b8: exact warm receipts, stabilized matched scope, missing/unactivated/NOT_EXERCISED/miss-only unqualified. Final Android tests pending. Matched A3 metadata arm now cold-populates and reselects the exact same source/anchor before scoring native payload read and membership hit; per-arm atomic export includes APK digest and order seed. Full JVM baseline + 44 focused tests pass; exact partial/physical qualification remains separate."
     },
     "A3-04": {
       "coding": "PARTIAL",
@@ -144,7 +144,7 @@
     },
     "A3-35": {
       "coding": "PARTIAL",
-      "evidence": "5d0eaa25, 626a7d96, fb109952: one-button A3 five matched pairs with actual selection/index/lane/map/tower proof and explicit partial scope. Physical untested."
+      "evidence": "5d0eaa25, 626a7d96, fb109952: one-button A3 five matched pairs with actual selection/index/lane/map/tower proof and explicit partial scope. Physical untested. Six focused pairs now include strict A3 fused map and native metadata payload route, exact window-scoped fused/tower events, reject missing/legacy/fallback, same-source cold/warm reselection and APK identity. 44 focused JVM tests and instrumentation compile pass. Physical screening/confirmation pending."
     },
     "A3-36": {
       "coding": "PLANNED",
@@ -160,7 +160,7 @@
     },
     "A3-39": {
       "coding": "PARTIAL",
-      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain."
+      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain. Bounded per-thread boundary clocks record declared input/accepted output bytes, attempts/accepted and wall ns for actual map/circuit/tower/session/seek/control/lane/index wrappers and metadata direct transfers. Exact in-window event counts sampled separately. Not total copies, allocator or lock contention attribution; physical profile pending."
     },
     "A3-40": {
       "coding": "PARTIAL",
@@ -176,7 +176,7 @@
     },
     "A3-43": {
       "coding": "PARTIAL",
-      "evidence": "c5126a62, e53659da, 4fbab4c7, e3bb2e1b: real selection and role-specific swap/order proof with rejection/fallback/contamination; packaged/physical untested."
+      "evidence": "c5126a62, e53659da, 4fbab4c7, e3bb2e1b: real selection and role-specific swap/order proof with rejection/fallback/contamination; packaged/physical untested. Strict A3 fused-map and tower rank must activate within exact playback-window endpoints; missing/legacy/fallback rejected. Native payload arm requires actual native read plus native index hit; no score on miss-only. 44 focused JVM and instrumentation compile pass."
     },
     "A3-44": {
       "coding": "PLANNED",

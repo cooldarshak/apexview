@@ -71,10 +71,10 @@ internal object PlanA2AutomaticRunner {
                 PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW->Flags(selectionShadow=true)
                 PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE->Flags(selectionCandidate=true)
                 PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW->Flags(scheduler=true)
-                PlanA2AutomaticSchedule.Factor.METADATA_INDEX->Flags(metadata=true)
+                PlanA2AutomaticSchedule.Factor.METADATA_INDEX,PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD->Flags(metadata=true)
                 PlanA2AutomaticSchedule.Factor.NATIVE_LANE->Flags(lane=true)
                 PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY->Flags(descriptor=true)
-                PlanA2AutomaticSchedule.Factor.MAP_POSE->Flags(mapPose=true)
+                PlanA2AutomaticSchedule.Factor.MAP_POSE,PlanA2AutomaticSchedule.Factor.A3_FUSED_MAP_POSE->Flags(mapPose=true)
                 else->Flags()
             }
         }
@@ -113,12 +113,12 @@ internal object PlanA2AutomaticRunner {
                     configure(null,false)
                     val baselineCount=selectionCandidateBaseline(pair.factor,pair.count)
                     select(channels.take(baselineCount),"A2_RESET_$id")
-                    val map=if(pair.factor==PlanA2AutomaticSchedule.Factor.MAP_POSE||pair.factor.overlayOnly)MapMode.TRACK else original.second
+                    val map=if(pair.factor.mapPoseCandidate||pair.factor.overlayOnly)MapMode.TRACK else original.second
                     val tower=if(pair.factor.overlayOnly)true else original.third
                     row.put("map",map.name).put("tower",tower).put("layout",original.first.name)
                     visuals(Triple(original.first,map,tower),"A2_VISUALS_$id")
                     seek(anchor,"A2_ANCHOR_$id")
-                    if(pair.factor==PlanA2AutomaticSchedule.Factor.METADATA_INDEX){
+                    if(pair.factor.metadataCandidate){
                         guard()
                         if(!app.planA2ResetIdleMetadata(app.tiles.single().contentId)){
                             guard()
@@ -141,6 +141,15 @@ internal object PlanA2AutomaticRunner {
                     if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
                     else select(channels.take(pair.count),"A2_SELECT_$id")
                     seek(anchor,"A2_SEEK_$id")
+                    if(pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD){
+                        // Same exact authorized source and anchor in both arms.
+                        // The cold selection populates only real finite metadata;
+                        // release the composed scene and reuse the same selection.
+                        select(channels.take(1),"A3_METADATA_WARM_RELEASE_$id")
+                        select(channels.take(pair.count),"A3_METADATA_WARM_REUSE_$id")
+                        seek(anchor,"A3_METADATA_WARM_SEEK_$id")
+                        row.put("warmReplayCycle","EXACT_SOURCE_RESELECTION")
+                    }
                     val stableRendition=awaitStableRendition(app,pair.count,guard)
                     if(stableRendition==null){result="RENDITION_NOT_STABLE_PRE_WINDOW";continue}
                     row.put("stableRenditionPreWindow",stableRendition.first)
@@ -208,6 +217,15 @@ internal object PlanA2AutomaticRunner {
         val evidence=row.optJSONObject("nativeActivation")?:return "NOT_OBSERVED"
         val counts=evidence.optJSONObject("counts")?:return "NOT_OBSERVED"
         fun any(vararg keys:String)=keys.any{counts.optLong(it)>0}
+        val activationWindow=row.optJSONObject("nativeActivationWindow")
+        val windowCounts=activationWindow?.optJSONObject("counts")
+        val windowStart=row.optLong("windowStartMonoNs",0)
+        val windowEnd=row.optLong("windowEndMonoNs",0)
+        val validWindow=windowStart>0&&windowEnd>windowStart&&activationWindow!=null&&
+            activationWindow.optLong("startMonoNs",0)>=windowStart&&
+            activationWindow.optLong("endMonoNs",0)<=windowEnd&&
+            activationWindow.optLong("endMonoNs",0)>activationWindow.optLong("startMonoNs",0)
+        fun inWindow(key:String)=validWindow&&(windowCounts?.optLong(key)?:0)>0
         // A late experimental event in an ostensibly disabled arm is
         // contamination, not a clean control. Zero counters alone do not
         // prove all native work retired; these are process event receipts.
@@ -220,6 +238,7 @@ internal object PlanA2AutomaticRunner {
         if(expectNoNative && counts.keys().asSequence().any{key->
                 counts.optLong(key)>0 && !(towerCandidate&&key=="TOWER_ORDER_APPLIED")
             })return "UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM"
+        if(towerCandidate&&!inWindow("TOWER_ORDER_APPLIED"))return "REQUEST_RETAINED_NOT_ACTIVATION_PROOF"
         if(factor.rendererPair!=null)return if(row.optBoolean("rendererVerified"))"RENDERER_WINDOW_VERIFIED" else "UNVERIFIED_RENDERER"
         if(factor==PlanA2AutomaticSchedule.Factor.OBSERVER_DETAIL)return if(row.has("overlayWork"))"OBSERVER_WINDOW_RECORDED" else "UNVERIFIED_OBSERVER"
         if(!candidate)return "CONTROL_REQUEST_ONLY"
@@ -234,16 +253,21 @@ internal object PlanA2AutomaticRunner {
                 any("ARCHIVE_GROUP_MATCH","ARCHIVE_METADATA_MATCH") to any("ARCHIVE_MODEL_FALLBACK")
             PlanA2AutomaticSchedule.Factor.METADATA_INDEX ->
                 any("INDEX_CANDIDATE_HIT","INDEX_CANDIDATE_MISS") to any("INDEX_CANDIDATE_FALLBACK")
+            PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD ->
+                (any("INDEX_CANDIDATE_HIT")&&any("METADATA_NATIVE_PAYLOAD_READ")) to
+                    any("INDEX_CANDIDATE_FALLBACK","METADATA_PAYLOAD_FALLBACK")
             PlanA2AutomaticSchedule.Factor.NATIVE_LANE -> any("LANE_APPLIED") to any("LANE_FALLBACK")
             PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY -> any("DESCRIPTOR_CREATED") to false
             PlanA2AutomaticSchedule.Factor.MAP_POSE -> any("MAP_NATIVE_DRAW") to any("MAP_FALLBACK")
+            PlanA2AutomaticSchedule.Factor.A3_FUSED_MAP_POSE ->
+                inWindow("MAP_FUSED_DRAW") to any("MAP_FALLBACK","MAP_LEGACY_PACKET_DRAW")
             else -> false to false
         }
         if(factor==PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY&&!any("DESCRIPTOR_CREATED"))
             return if(any("DESCRIPTOR_ELIGIBLE"))"ELIGIBLE_ROUTE_NOT_ACTIVATED" else "NOT_EXERCISED_NO_ELIGIBLE_ROUTE"
         // A native miss proves a lookup occurred, but does not exercise the
         // validated warm reuse that this candidate is meant to accelerate.
-        if(factor==PlanA2AutomaticSchedule.Factor.METADATA_INDEX && !fallback &&
+        if(factor.metadataCandidate && !fallback &&
             any("INDEX_CANDIDATE_MISS") && !any("INDEX_CANDIDATE_HIT"))
             return "NATIVE_INDEX_MISS_ONLY_WARM_REUSE_NOT_EXERCISED"
         return when{

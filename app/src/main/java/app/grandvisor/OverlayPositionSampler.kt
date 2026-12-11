@@ -226,7 +226,11 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
         }
         val bound=boundPositions?:return false
         val positionOk=try{
+            val callStart=PlanA2ActivationEvidence.boundaryStart()
             bound.sampleMapPose(poseOwner,now,epoch,lag,cursors,slots,poseEligibility,xy,active,projected).also{
+                PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.MAP_FUSED_JNI,
+                    callStart,it,cursors.size*8L+slots.size*4L+poseEligibility.size*4L,
+                    cursors.size*8L+xy.size*4L+active.size*4L+projected.size*4L)
                 if(it)boundSamples++
             }
         }finally{

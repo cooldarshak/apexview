@@ -51,7 +51,11 @@ internal class NativeCircuitProjection(geometry: TrackGeometry) {
     fun projectOutline(projection: FloatArray): FloatArray? {
         if (failed) return null
         val out = FloatArray(outlineCount)
-        if (!result(NativeHotPath.projectCircuitOutline(requireNotNull(packet), projection, out))) return null
+        val callStart=PlanA2ActivationEvidence.boundaryStart()
+        val accepted=NativeHotPath.projectCircuitOutline(requireNotNull(packet),projection,out)
+        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CIRCUIT_OUTLINE_JNI,
+            callStart,accepted,projection.size*4L,out.size*4L)
+        if(!result(accepted))return null
         android.util.Log.i("GrandVisorA3HUD", "MAP_CIRCUIT owner=RUST vertices=${out.size/2} kotlin_vertex_projection=0 scope=STRUCTURAL_REVISION")
         return out
     }

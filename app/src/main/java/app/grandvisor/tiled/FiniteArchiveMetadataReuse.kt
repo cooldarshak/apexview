@@ -73,7 +73,12 @@ internal class FiniteArchiveMetadataReuse(
     }
     private fun storePayload(bytes:ByteArray):MetadataPayload {
         if(indexMode()==IndexMode.CANDIDATE&&mediaAllowed){
-            val lease=try{nativeContext?.let { context->NativeFragmentLease.build(bytes.size,context){it.put(bytes)} }}
+            val lease=try{nativeContext?.let { context->NativeFragmentLease.build(bytes.size,context){
+                val started=app.grandvisor.PlanA2ActivationEvidence.boundaryStart()
+                it.put(bytes)
+                app.grandvisor.PlanA2ActivationEvidence.boundaryFinish(app.grandvisor.PlanA2ActivationEvidence.BoundaryOp.METADATA_DIRECT_WRITE,
+                    started,true,bytes.size.toLong(),0L)
+            } }}
                 catch(_:RuntimeException){null}catch(_:LinkageError){null}
             if(lease!=null){count(Lookup.NATIVE_METADATA_PAYLOAD_STORED);return RustPayload(lease)}
             count(Lookup.NATIVE_METADATA_PAYLOAD_FALLBACK)
@@ -81,8 +86,13 @@ internal class FiniteArchiveMetadataReuse(
         return HeapPayload(bytes.copyOf())
     }
     private fun copyPayload(payload:MetadataPayload):ByteArray {
+        val start=if(payload.nativeBacked)app.grandvisor.PlanA2ActivationEvidence.boundaryStart() else 0L
         val result=payload.copyBytes()
-        if(payload.nativeBacked)count(Lookup.NATIVE_METADATA_PAYLOAD_READ)
+        if(payload.nativeBacked){
+            app.grandvisor.PlanA2ActivationEvidence.boundaryFinish(app.grandvisor.PlanA2ActivationEvidence.BoundaryOp.METADATA_DIRECT_READ,
+                start,true,0L,result.size.toLong())
+            count(Lookup.NATIVE_METADATA_PAYLOAD_READ)
+        }
         return result
     }
     // Exact cache-owned bytes only; the parsed HLS graph and borrowed
@@ -165,6 +175,9 @@ internal class FiniteArchiveMetadataReuse(
             Lookup.INDEX_CANDIDATE_HIT -> app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.INDEX_CANDIDATE_HIT)
             Lookup.INDEX_CANDIDATE_MISS -> app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.INDEX_CANDIDATE_MISS)
             Lookup.INDEX_CANDIDATE_FALLBACK -> app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.INDEX_CANDIDATE_FALLBACK)
+            Lookup.NATIVE_METADATA_PAYLOAD_READ -> app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.METADATA_NATIVE_PAYLOAD_READ)
+            Lookup.NATIVE_METADATA_PAYLOAD_FALLBACK,Lookup.NATIVE_METADATA_PAYLOAD_RETIRE_FAILED ->
+                app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.METADATA_PAYLOAD_FALLBACK)
             else -> Unit
         }
     }
@@ -217,28 +230,36 @@ internal class FiniteArchiveMetadataReuse(
         clearFragmentsLocked()
     }
     @Synchronized fun clear(){clearLocked()}
+    /** Explicit retirement of optional native backing, outside the main
+     * UI owner. The existing heap cache and authorization generation survive. */
+    @Synchronized fun retireNativePayloads(){
+        if(indexMode()!=IndexMode.CANDIDATE)retireNativeMetadataLocked()
+    }
+    private fun retireNativeMetadataLocked():Boolean{
+        if(nativeMetadataBytes==0L)return false
+        val lists=playlists.entries.iterator()
+        var changed=false
+        while(lists.hasNext()){
+            val entry=lists.next().value
+            if(entry.raw?.nativeBacked==true){retirePlaylist(entry);lists.remove();changed=true}
+        }
+        val initializations=inits.entries.iterator()
+        while(initializations.hasNext()){
+            val entry=initializations.next().value
+            if(entry.bytes.nativeBacked){retireInit(entry);initializations.remove();changed=true}
+        }
+        if(changed){
+            indexShadow?.close();indexShadow=null
+            accountMetadata()
+        }
+        return changed
+    }
     @Synchronized fun constrainMedia(constrained:Boolean){
         if(constrained==!mediaAllowed)return
         mediaAllowed=!constrained
         if(constrained){
             clearFragmentsLocked()
-            // Optional Rust metadata leases must not pin the shared native
-            // pool during a pressure trim. Preserve ordinary heap metadata.
-            val lists=playlists.entries.iterator()
-            var changed=false
-            while(lists.hasNext()){
-                val entry=lists.next().value
-                if(entry.raw?.nativeBacked==true){retirePlaylist(entry);lists.remove();changed=true}
-            }
-            val initializations=inits.entries.iterator()
-            while(initializations.hasNext()){
-                val entry=initializations.next().value
-                if(entry.bytes.nativeBacked){retireInit(entry);initializations.remove();changed=true}
-            }
-            if(changed){
-                indexShadow?.close();indexShadow=null
-                accountMetadata()
-            }
+            if(retireNativeMetadataLocked())count(Lookup.NATIVE_METADATA_PAYLOAD_FALLBACK)
         }
     }
     @Synchronized fun scope(userAgent:String,ascendon:String,entitlement:String):Scope{
@@ -449,6 +470,7 @@ internal class FiniteArchiveMetadataReuse(
         accountFragments()
     }
     private fun prune():Long{
+        if(nativeMetadataBytes>0L&&indexMode()!=IndexMode.CANDIDATE)retireNativeMetadataLocked()
         val now=nowMs()
         val expired=fragments.entries.iterator()
         var changed=false

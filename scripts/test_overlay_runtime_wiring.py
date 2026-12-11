@@ -42,7 +42,7 @@ class LiveOverlayWiringTest(unittest.TestCase):
     def test_tower_rank_cache_owned_by_native_generation(self):
         sampler=source("OverlayTowerSampler.kt")
         block=sampler.split("fun retainedOrder(",1)[1].split("fun orderedIndex",1)[0]
-        self.assertIn("orderOwner?.order",block)
+        self.assertIn("owner.order(slots,positions,rows.size,order)",block)
         self.assertNotIn("retainedOrderState",sampler)
         self.assertIn("kotlin_rank_state_words=0",block)
         self.assertIn("orderOwner?.close()",block)

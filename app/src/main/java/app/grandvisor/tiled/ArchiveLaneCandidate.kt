@@ -13,7 +13,12 @@ internal class ArchiveLaneCandidate(
     maxWaiters:Int,
     private val isEnabled:()->Boolean = { enabled && DiagnosticLogs.recording },
     private val open:(Int)->Long = { NativeSessionShadow.nativeLaneOpen(NativeSessionShadow.VERSION,it) },
-    private val event:(Long,Int,Long)->Int = { h,o,t -> NativeSessionShadow.nativeLaneEvent(NativeSessionShadow.VERSION,h,o,t) },
+    private val event:(Long,Int,Long)->Int = { h,o,t ->
+        val start=PlanA2ActivationEvidence.boundaryStart()
+        val result=NativeSessionShadow.nativeLaneEvent(NativeSessionShadow.VERSION,h,o,t)
+        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.LANE_JNI,start,result in 1..7,24L,4L)
+        result
+    },
     private val release:(Long)->Int = { NativeSessionShadow.nativeLaneRetire(NativeSessionShadow.VERSION,it) },
     private val report:(String)->Unit = { if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",it) },
 ) {

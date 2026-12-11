@@ -78,7 +78,12 @@ internal class NativeSelectionShadowObserver private constructor(
                 safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED reason=INVALID_REQUEST")
                 return null
             }
-            if(NativeSessionShadow.nativeCommand(NativeSessionShadow.VERSION,handle,op,arg,request,words)!=1){
+            val callStart=PlanA2ActivationEvidence.boundaryStart()
+            val call=try{NativeSessionShadow.nativeCommand(NativeSessionShadow.VERSION,handle,op,arg,request,words)}
+                catch(_:Exception){0}catch(_:LinkageError){0}
+            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.SELECTION_JNI,
+                callStart,call==1,32L,words.size*8L)
+            if(call!=1){
                 PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
                 safeReport("A3_SESSION trace=$trace seq=$event op=$op verdict=UNQUALIFIED reason=NATIVE_CALL")
                 null
@@ -118,8 +123,11 @@ internal class NativeSelectionShadowObserver private constructor(
     fun reduceSeek(op:Int,arg:Long):NativeSeekResult? {
         if(closed||!candidate)return null
         val event=nextEvent()?:return null
+        val callStart=PlanA2ActivationEvidence.boundaryStart()
         val ok=try{NativeSessionShadow.nativeSeekCommand(NativeSessionShadow.VERSION,handle,op,arg,seekWords)==1}
             catch(_:Exception){false}catch(_:LinkageError){false}
+        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.SEEK_JNI,
+            callStart,ok,24L,seekWords.size*8L)
         val result=if(ok)NativeSeekResult(seekWords[0].toInt(),seekWords[1],seekWords[2])else null
         val valid=result!=null&&seekWords[0]==result.effect.toLong()&&when(op){
             1->result.effect in 1..2&&result.returned==-1L&&result.pending>=0

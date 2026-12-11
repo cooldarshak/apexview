@@ -18,7 +18,7 @@ class PlanA2AutomaticScheduleTest {
             assertNotEquals(pair.armId(false),pair.armId(true))
             if(pair.factor.multiOnly)assertTrue(pair.count>1)
         }
-        for(factor in PlanA2AutomaticSchedule.Factor.entries.filter{!it.overlayOnly}){
+        for(factor in PlanA2AutomaticSchedule.Factor.entries.filter{!it.overlayOnly&&!it.a3Only}){
             assertEquals(if(factor.multiOnly)setOf(4,8) else setOf(1,4,8),
                 pairs.filter{it.factor==factor}.map{it.count}.toSet())
         }
@@ -36,8 +36,8 @@ class PlanA2AutomaticScheduleTest {
     @Test fun focusedA3ScreenIncludesOnlyCurrentlyRunnableCandidates(){
         val pairs=PlanA2AutomaticSchedule.focusedA3Pairs(4,12L)
         assertEquals(listOf(PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,
-            PlanA2AutomaticSchedule.Factor.METADATA_INDEX,PlanA2AutomaticSchedule.Factor.NATIVE_LANE,
-            PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER),pairs.map{it.factor})
+            PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD,PlanA2AutomaticSchedule.Factor.NATIVE_LANE,
+            PlanA2AutomaticSchedule.Factor.A3_FUSED_MAP_POSE,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER),pairs.map{it.factor})
         assertTrue(pairs.all{it.count==4&&it.arms().toSet()==setOf(false,true)})
         assertEquals(A2RendererPair.RUST_RETAINED_HUD,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD.rendererPair)
         assertEquals(A2RendererPair.RUST_RETAINED_TOWER,PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER.rendererPair)
@@ -105,7 +105,9 @@ class PlanA2AutomaticScheduleTest {
         fun row(vararg events:Pair<String,Long>)=JSONObject().put("rendererVerified",true)
             .put("nativeActivation",JSONObject().put("counts",JSONObject().also{json->
                 events.forEach{(name,value)->json.put(name,value)}
-            }))
+            })).put("windowStartMonoNs",1L).put("windowEndMonoNs",100L)
+            .put("nativeActivationWindow",JSONObject().put("startMonoNs",2L).put("endMonoNs",99L).put("counts",JSONObject().also{json->events.forEach{(name,value)->json.put(name,value)}}))
+        assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(row(),factor,true))
         assertEquals("RENDERER_WINDOW_VERIFIED",PlanA2AutomaticRunner.activation(
             row("TOWER_ORDER_APPLIED" to 1),factor,true))
         assertEquals("UNEXPECTED_NATIVE_EVENT_IN_INACTIVE_ARM",PlanA2AutomaticRunner.activation(
@@ -126,6 +128,22 @@ class PlanA2AutomaticScheduleTest {
             row("INDEX_CANDIDATE_MISS" to 2,"INDEX_CANDIDATE_HIT" to 1),factor,true))
         assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(
             row("INDEX_CANDIDATE_MISS" to 2,"INDEX_CANDIDATE_FALLBACK" to 1),factor,true))
+    }
+
+    @Test fun a3RequiresActualFusedOrNativePayloadPathNotOnlyLegacyCandidate(){
+        fun row(vararg counts:Pair<String,Long>)=JSONObject().put("nativeActivation",JSONObject().put("counts",
+            JSONObject().also{json->counts.forEach{(key,value)->json.put(key,value)}}))
+            .put("windowStartMonoNs",1L).put("windowEndMonoNs",100L)
+            .put("nativeActivationWindow",JSONObject().put("startMonoNs",2L).put("endMonoNs",99L).put("counts",JSONObject().also{json->counts.forEach{(key,value)->json.put(key,value)}}))
+        val fused=PlanA2AutomaticSchedule.Factor.A3_FUSED_MAP_POSE
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(row("MAP_NATIVE_DRAW" to 1,"MAP_LEGACY_PACKET_DRAW" to 1),fused,true))
+        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(row("MAP_FUSED_DRAW" to 1),fused,true))
+        assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(row("MAP_FUSED_DRAW" to 1).apply{remove("nativeActivationWindow")},fused,true))
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(row("MAP_FUSED_DRAW" to 1,"MAP_LEGACY_PACKET_DRAW" to 1),fused,true))
+        val metadata=PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD
+        assertEquals("REQUEST_RETAINED_NOT_ACTIVATION_PROOF",PlanA2AutomaticRunner.activation(row("INDEX_CANDIDATE_HIT" to 1),metadata,true))
+        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(row("INDEX_CANDIDATE_HIT" to 1,"METADATA_NATIVE_PAYLOAD_READ" to 1),metadata,true))
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(row("INDEX_CANDIDATE_HIT" to 1,"METADATA_NATIVE_PAYLOAD_READ" to 1,"METADATA_PAYLOAD_FALLBACK" to 1),metadata,true))
     }
 
     @Test fun descriptorTrialSeparatesIneligibleRouteFromFailedActivation(){

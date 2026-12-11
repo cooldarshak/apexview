@@ -11,8 +11,10 @@ internal object PlanA2AutomaticSchedule {
     enum class Factor {
         SELECTION_SHADOW, SELECTION_CANDIDATE, SCHEDULER_SHADOW,
         METADATA_INDEX, NATIVE_LANE, DESCRIPTOR_ONLY, MAP_POSE,
-        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER, A3_RUST_RETAINED_HUD, A3_RUST_RETAINED_TOWER;
-        val multiOnly get()=this in setOf(SCHEDULER_SHADOW,METADATA_INDEX,NATIVE_LANE,DESCRIPTOR_ONLY)
+        OBSERVER_DETAIL, ATLAS, INSTANCING, ROW_OFFSCREEN, FINE_TOWER, A3_RUST_RETAINED_HUD, A3_RUST_RETAINED_TOWER, A3_FUSED_MAP_POSE, A3_METADATA_PAYLOAD;
+        val metadataCandidate get()=this==METADATA_INDEX||this==A3_METADATA_PAYLOAD
+        val mapPoseCandidate get()=this==MAP_POSE||this==A3_FUSED_MAP_POSE
+        val multiOnly get()=metadataCandidate||this in setOf(SCHEDULER_SHADOW,NATIVE_LANE,DESCRIPTOR_ONLY)
         val rendererPair get()=when(this){
             ATLAS->A2RendererPair.ATLAS
             INSTANCING->A2RendererPair.INSTANCING
@@ -23,7 +25,7 @@ internal object PlanA2AutomaticSchedule {
             else->null
         }
         val overlayOnly get()=this==OBSERVER_DETAIL||rendererPair!=null
-        val a3Only get()=this==A3_RUST_RETAINED_HUD||this==A3_RUST_RETAINED_TOWER
+        val a3Only get()=this in setOf(A3_RUST_RETAINED_HUD,A3_RUST_RETAINED_TOWER,A3_FUSED_MAP_POSE,A3_METADATA_PAYLOAD)
     }
     data class Pairing(val factor:Factor,val count:Int,val comparisonFirst:Boolean){
         val id get()="${factor.name}_${count}"
@@ -51,9 +53,9 @@ internal object PlanA2AutomaticSchedule {
     fun focusedA3Pairs(count:Int,seed:Long):List<Pairing> {
         require(count in PlanRScenarioSchedule.counts)
         val rng=java.util.Random(seed)
-        return listOf(Factor.SELECTION_CANDIDATE,Factor.METADATA_INDEX,Factor.NATIVE_LANE,
-            Factor.A3_RUST_RETAINED_HUD,Factor.A3_RUST_RETAINED_TOWER).mapIndexed{index,factor->Pairing(factor,
-                if(factor==Factor.SELECTION_CANDIDATE&&count==1)4 else count,rng.nextBoolean())}
+        return listOf(Factor.SELECTION_CANDIDATE,Factor.A3_METADATA_PAYLOAD,Factor.NATIVE_LANE,
+            Factor.A3_FUSED_MAP_POSE,Factor.A3_RUST_RETAINED_HUD,Factor.A3_RUST_RETAINED_TOWER).mapIndexed{index,factor->Pairing(factor,
+                if((factor==Factor.SELECTION_CANDIDATE||factor.multiOnly)&&count==1)4 else count,rng.nextBoolean())}
     }
     val excluded=mapOf(
         "SLINT" to "NO_ELIGIBLE_ANDROID_PRODUCTION_OWNER",

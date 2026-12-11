@@ -790,6 +790,7 @@ internal object PlanRProductionBenchmark {
         val positionStart=app.castFramePositionMs
         val begin=SystemClock.elapsedRealtime()
         val beginMonoNs=System.nanoTime()
+        val nativeActivationWindow=PlanA2ActivationEvidence.beginWindow()
         val cpuBegin=Process.getElapsedCpuTime()
         val frames=JSONArray()
         val system=JSONArray().put(first.json())
@@ -809,6 +810,9 @@ internal object PlanRProductionBenchmark {
         }
         guard()
         val ended=SystemClock.elapsedRealtime()
+        nativeActivationWindow?.let{window->
+            PlanA2ActivationEvidence.finishWindow(window)?.let{row.put("nativeActivationWindow",it.json())}
+        }
         val endMonoNs=System.nanoTime()
         val cpuEnd=Process.getElapsedCpuTime()
         val final=app.planRObservationFields()
@@ -1418,12 +1422,15 @@ internal object PlanRProductionBenchmark {
             val flags=if(factor==null)PlanA2AutomaticRunner.Flags() else PlanA2AutomaticRunner.Flags.forArm(factor,candidate)
             flags.apply(app)
             expectedA2Flags=PlanA2AutomaticRunner.Flags.read(app)
+            configuration=configurationNow()
+            check(app.awaitMetadataPayloadRetirement()){"A3 metadata owner retirement pending"}
+            guard()
             val arm=factor?.rendererPair?.let{if(candidate)it.candidate else it.reference}
             val vector=when{
                 arm!=null->PlanJProfileRegistry.rendererQualification[arm].second
-                a3->PlanJProfileRegistry.find(if(app.isTv)"J-TV-02" else "J-MOB-03")?.vector
-                factor==PlanA2AutomaticSchedule.Factor.MAP_POSE->PlanJProfileRegistry.rendererQualification[0].second.copy(
+                factor?.mapPoseCandidate==true->PlanJProfileRegistry.rendererQualification[0].second.copy(
                     map=PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE)
+                a3->PlanJProfileRegistry.find(if(app.isTv)"J-TV-02" else "J-MOB-03")?.vector
                 else->null
             }
             if(vector!=null){
@@ -1473,8 +1480,9 @@ internal object PlanRProductionBenchmark {
                     observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
                         PlanA2AutomaticSchedule.WINDOW_MS,!detailed)},
                     publish={index,row->withContext(NonCancellable+Dispatchers.IO){
-                        save(context,run,JSONObject().put("kind","A2_AUTOMATIC_ARM").put("run",run)
+                        save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
                             .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
+                            .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
                             .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a3)"-a3-$index" else "-a2-$index")
                     }})
                 if(!finished)result="PARTIAL: TIME_BUDGET"

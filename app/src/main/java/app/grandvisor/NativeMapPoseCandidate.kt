@@ -54,15 +54,21 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
             inputBuffer.putFloat(at + 8, car.y)
         }
         kotlinPacketCalls++
-        if (!NativeHotPath.retainedMapPoseFrame(owner, time, epoch, lag, cars.size, inputBuffer, outputBuffer))
-            return unavailable("NATIVE_REJECTED")
+        val callStart=PlanA2ActivationEvidence.boundaryStart()
+        val accepted=NativeHotPath.retainedMapPoseFrame(owner,time,epoch,lag,cars.size,inputBuffer,outputBuffer)
+        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.MAP_LEGACY_JNI,
+            callStart,accepted,cars.size*INPUT_STRIDE.toLong(),cars.size*OUTPUT_STRIDE.toLong())
+        if(!accepted)return unavailable("NATIVE_REJECTED")
         for (i in cars.indices) {
             val at = i * OUTPUT_STRIDE
             present(cars[i], outputBuffer.getFloat(at), outputBuffer.getFloat(at + 4))
         }
         successfulFrames++
         submittedCommands += cars.size
-        if (cars.isNotEmpty()) PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_NATIVE_DRAW)
+        if (cars.isNotEmpty()) {
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_NATIVE_DRAW)
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_LEGACY_PACKET_DRAW)
+        }
         if (successfulFrames == 1L || successfulFrames % 600L == 0L) {
             android.util.Log.i(TAG, "MAP_POSE owner=RUST_RETAINED_STATE active_frames=$successfulFrames commands=$submittedCommands renderer=EXISTING_ANDROID")
         }
@@ -89,7 +95,10 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
         for(car in cars){val at=car.sourceIndex*2;present(car,projectedBySource[at],projectedBySource[at+1])}
         successfulFrames++
         submittedCommands+=cars.size
-        if(cars.isNotEmpty())PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_NATIVE_DRAW)
+        if(cars.isNotEmpty()){
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_NATIVE_DRAW)
+            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.MAP_FUSED_DRAW)
+        }
         fusedFrames++
         if(fusedFrames==1L||fusedFrames%600L==0L)
             android.util.Log.i(TAG,"MAP_POSE owner=RUST_RETAINED_STATE active_frames=$successfulFrames commands=$submittedCommands renderer=EXISTING_ANDROID fused_frames=$fusedFrames kotlin_pose_packet_calls=$kotlinPacketCalls last_frame_kotlin_pose_packets=0 last_frame_kotlin_interpolation=0 last_frame_kotlin_projection=0")

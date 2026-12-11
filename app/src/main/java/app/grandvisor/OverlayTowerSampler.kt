@@ -296,7 +296,11 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     fun retainedOrder(rows: List<Pair<String, CardState>>, slots: IntArray): Boolean {
         if (failed || retainedOrderFailed || rows.size > 64) return false
         for (i in rows.indices) positions[i] = rows[i].second.position ?: 99
-        val result = orderOwner?.order(slots,positions,rows.size,order)?:0
+        val owner=orderOwner?:return false
+        val callStart=PlanA2ActivationEvidence.boundaryStart()
+        val result = owner.order(slots,positions,rows.size,order)
+        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.TOWER_ORDER_JNI,
+            callStart,result!=0,rows.size*8L,rows.size*4L)
         if(result==0){retainedOrderFailed=true;close();return false}
         nativeOrderFrames++
         if(result==2)nativeOrderRecomputes++

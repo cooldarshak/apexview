@@ -56,4 +56,33 @@ class PlanA2ActivationEvidenceTest {
             assertEquals(1L,counts.getLong("LANE_FALLBACK"))
         } finally { e.end(arm) }
     }
+    @Test fun boundaryClocksAndWindowCountsAreExactSessionScoped(){
+        val e=PlanA2ActivationEvidence
+        val op=PlanA2ActivationEvidence.BoundaryOp.MAP_FUSED_JNI
+        assertEquals(0L,e.boundaryStart())
+        val session=e.begin()
+        try{
+            e.mark(Event.MAP_FUSED_DRAW)
+            val window=checkNotNull(e.beginWindow())
+            val worker=Thread{
+                val first=e.boundaryStart()
+                e.boundaryFinish(op,first,true,96,120)
+                e.mark(Event.MAP_FUSED_DRAW)
+                val second=e.boundaryStart()
+                e.boundaryFinish(op,second,false,96,120)
+            }
+            worker.start();worker.join()
+            val result=checkNotNull(e.finishWindow(window))
+            assertEquals(1L,result.counts[Event.MAP_FUSED_DRAW.ordinal])
+            val rows=session.boundaryRows()
+            assertEquals(1,rows.size)
+            val r=rows.single()
+            assertEquals(worker.id,r.threadId)
+            assertEquals(op,r.op);assertEquals(2L,r.calls);assertEquals(1L,r.accepted)
+            assertEquals(192L,r.inputBytes);assertEquals(120L,r.outputBytes)
+            assertTrue(r.wallNs>=0)
+            e.end(session)
+            assertNull(e.finishWindow(window))
+        }finally{e.end(session)}
+    }
 }

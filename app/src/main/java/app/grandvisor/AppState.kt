@@ -148,6 +148,7 @@ class AppState(
         private set
     var rustArchiveCacheCandidateEnabled by mutableStateOf(false)
         private set
+    private var metadataPayloadRetirement:Job?=null
     var rustArchiveLaneCandidateEnabled by mutableStateOf(false)
         private set
     fun updateRustArchiveSchedulerShadow(value:Boolean) {
@@ -162,6 +163,18 @@ class AppState(
         rustArchiveCacheCandidateEnabled=enabled
         app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=enabled
         if(!enabled&&!rustArchiveSchedulerShadowEnabled)finiteArchiveMetadataReuse.retireIndexObservation()
+        if(!enabled){
+            metadataPayloadRetirement=scope.launch(kotlinx.coroutines.Dispatchers.IO){
+                finiteArchiveMetadataReuse.retireNativePayloads()
+            }
+        }
+    }
+
+    internal suspend fun awaitMetadataPayloadRetirement():Boolean {
+        val job=metadataPayloadRetirement?:return true
+        val finished=kotlinx.coroutines.withTimeoutOrNull(2_000L){job.join();true}==true
+        if(finished&&metadataPayloadRetirement===job)metadataPayloadRetirement=null
+        return finished&&!job.isCancelled
     }
 
     fun updateRustArchiveLaneCandidate(value:Boolean) {
@@ -238,8 +251,14 @@ class AppState(
                 "A3_SESSION verdict=ROUTE_FALLBACK reason=${if(op==5)"CAST_PREPARE" else "INELIGIBLE_CONTROL_ROUTE"}")
             disableNativeSelection()
         }
-        fun native()=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
-            catch(_:Exception){0}catch(_:LinkageError){0}
+        fun native():Int {
+            val start=PlanA2ActivationEvidence.boundaryStart()
+            val result=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
+                catch(_:Exception){0}catch(_:LinkageError){0}
+            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
+                start,result in 1..4,20L,4L)
+            return result
+        }
         if(rustSelectionCandidateEnabled){
             val wire=native()
             val result=PlaybackControlEffectPolicy.nativeReceipt(op,a,b,flags,wire)

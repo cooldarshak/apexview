@@ -14,8 +14,13 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
     }
     private object JniBackend:Backend {
         override fun open()=NativeSessionShadow.nativeMetadataIndexOpen(NativeSessionShadow.VERSION)
-        override fun command(handle:Long,op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,ids:LongArray)=
-            NativeSessionShadow.nativeMetadataIndexCommand(NativeSessionShadow.VERSION,handle,op,kind,key,scope,at,weight,flags,ids)
+        override fun command(handle:Long,op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,ids:LongArray):Int{
+            val start=app.grandvisor.PlanA2ActivationEvidence.boundaryStart()
+            val result=NativeSessionShadow.nativeMetadataIndexCommand(NativeSessionShadow.VERSION,handle,op,kind,key,scope,at,weight,flags,ids)
+            app.grandvisor.PlanA2ActivationEvidence.boundaryFinish(app.grandvisor.PlanA2ActivationEvidence.BoundaryOp.INDEX_JNI,
+                start,result in 1..3,56L+ids.size*8L,4L)
+            return result
+        }
         override fun close(handle:Long)=NativeSessionShadow.nativeMetadataIndexClose(NativeSessionShadow.VERSION,handle)==1
     }
     private val trace=ArchiveModelTrace("INDEX")
