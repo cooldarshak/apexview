@@ -38,4 +38,12 @@ class TowerSampleVisualTest {
         assertFalse(baseline.visuallyEquals(sample(Tyre("S", 6), speed = 257)))
         assertFalse(baseline.visuallyEquals(sample(Tyre("S", 6), row = state.copy(position = 2))))
     }
+    @Test fun headerAndTyreOnlyUpdatesCanKeepPreparedText() {
+        val basis=sample(Tyre("S",6))
+        assertTrue(basis.samePreparedTextInputs(basis.copy(tyres=mapOf("44" to Tyre("S",7)))))
+        assertTrue(basis.samePreparedTextInputs(basis.copy(header=header.copy())))
+        assertFalse(basis.samePreparedTextInputs(basis.copy(speeds=mapOf("44" to (257 to 7)))))
+        assertFalse(basis.samePreparedTextInputs(basis.copy(rows=listOf("44" to state.copy(position=2)))))
+        assertFalse(basis.samePreparedTextInputs(basis.copy(normalizedSectors=mapOf("44" to listOf(null)))))
+    }
 }

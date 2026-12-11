@@ -16,4 +16,20 @@ class HeapFragmentLeaseTest {
         assertArrayEquals(ByteArray(4),bytes)
         assertThrows(IllegalStateException::class.java) { reader.retain() }
     }
+    @Test fun exactLeaseComparisonDoesNotRetireEitherOwner() {
+        val bytes=byteArrayOf(1,2,3)
+        val other=byteArrayOf(1,2,3)
+        val left=HeapFragmentLease.take(bytes)
+        val right=HeapFragmentLease.take(other)
+        assertTrue(left.matches(right))
+        assertTrue(right.matches(left))
+        HeapFragmentLease.take(byteArrayOf(1,2,4)).use { assertFalse(left.matches(it)) }
+        assertArrayEquals(byteArrayOf(1,2,3),bytes)
+        left.close()
+        assertArrayEquals(ByteArray(3),bytes)
+        assertArrayEquals(byteArrayOf(1,2,3),other)
+        assertThrows(IllegalStateException::class.java){left.matches(right)}
+        right.close()
+        assertArrayEquals(ByteArray(3),other)
+    }
 }

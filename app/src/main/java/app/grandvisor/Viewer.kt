@@ -1449,6 +1449,16 @@ private fun ScrubberFlags(app: AppState, duration: Long) {
 @Composable
 private fun Messages(app: AppState, modifier: Modifier) {
     val text = app.message ?: return
+    val incumbent=app.benchmarkPlaybackOwner
+    if(text=="Updating selected feeds..." && incumbent?.hasRenderedFirstFrame==true &&
+        incumbent.playerOrNull?.isPlaying==true && app.observedActiveVideoDecoders==1){
+        // The general task overlay was a second source of the conspicuous
+        // center message. Keep only the delayed nonblocking badge while a
+        // real incumbent is alive; terminal failures still display normally.
+        if(!app.pendingLocalScenePreparation)PendingSceneBadge()
+        return
+    }
+    if(text=="Updating selected feeds...")PlanA22PresentationVisibility("UPDATING_SELECTED_FEEDS_CENTER")
     LaunchedEffect(text) {
         if (!text.endsWith("...")) {
             delay(6_000)
@@ -2949,6 +2959,18 @@ private fun LayoutSheet(app: AppState) {
             if (tab == "Diagnostics") {
             if(!PlanRProductionBenchmark.running){
                 Text("One tap enables local diagnostic recording and runs the matched A2.2 campaign.",style=Type.footnote)
+                val exportScope=rememberCoroutineScope()
+                val exportContext=androidx.compose.ui.platform.LocalContext.current
+                var exportStatus by remember { mutableStateOf<String?>(null) }
+                exportStatus?.let{Text(it,style=Type.footnote)}
+                PlayerSecondaryButton("Export last Plan A2.2 benchmark ZIP"){
+                    exportScope.launch {
+                        val exported=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                            runCatching{PlanA22Zip.exportLast(exportContext.applicationContext)}.getOrDefault(false)
+                        }
+                        exportStatus=if(exported)"Plan A2.2 ZIP saved in Download/Pitwall/Benchmark/PlanR" else "No recoverable Plan A2.2 report available"
+                    }
+                }
                 PlayerSecondaryButton("Run complete Plan A2.2 automatic benchmark"){PlanRProductionBenchmark.startA22(app)}
                 PlayerSecondaryButton("Run quick Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.QUICK)}
                 PlayerSecondaryButton("Run extended Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.EXTENDED)}
@@ -3626,9 +3648,11 @@ private fun PlanA22PresentationVisibility(role:String) {
     if(!DiagnosticLogs.recording)return
     DisposableEffect(role){
         val start=android.os.SystemClock.elapsedRealtime()
+        PlanA22UiVisibility.enter(role,start)
         android.util.Log.i("PitwallPlanA22","UI_STATE_VISIBLE role=$role elapsedMs=$start")
         onDispose {
             val end=android.os.SystemClock.elapsedRealtime()
+            PlanA22UiVisibility.leave(role,end)
             android.util.Log.i("PitwallPlanA22","UI_STATE_HIDDEN role=$role elapsedMs=$end durationMs=${end-start} scope=COMPOSITION_NOT_SCANOUT")
         }
     }

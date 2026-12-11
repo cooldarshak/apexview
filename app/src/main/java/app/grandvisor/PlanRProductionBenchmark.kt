@@ -1127,6 +1127,7 @@ internal object PlanRProductionBenchmark {
         var nextNetworkCheck=0L
         var expected=app.tiles.map{it.channel}.toSet()
         var alternateSelection:Set<Channel>?=null
+        var rapidIntermediateSelection:Set<Channel>?=null
         var visual=originalVisual
         var expectedPlaying=true
         var seekDispatch=app.benchmarkSeekDispatch
@@ -1158,7 +1159,7 @@ internal object PlanRProductionBenchmark {
             }
             if(stopReason!=null)throw Stopped(stopReason)
             val current=app.tiles.map{it.channel}.toSet()
-            if(current!=expected&&current!=alternateSelection)throw Stopped("Feed selection changed")
+            if(current!=expected&&current!=alternateSelection&&current!=rapidIntermediateSelection)throw Stopped("Feed selection changed")
             for(tile in app.tiles){
                 val label=tile.feed.sourceStream.profileLabel
                 val choice=app.settings.feedVideoQualityOverride(label)
@@ -1191,15 +1192,19 @@ internal object PlanRProductionBenchmark {
         var scenarioSeekTargetMs: Long? = null
         var actionTraceCookie = 0
         var explicitActionFailure: String? = null
+        var motionEvidence:JSONObject?=null
         suspend fun action(name:String,body:suspend ()->Unit){
             guard()
             explicitActionFailure = null
+            motionEvidence=null
             scenarioResumeDispatchMs = null
             scenarioResumeDispatchNs = null
             scenarioSeekTargetMs = null
             status=name
             val start=SystemClock.elapsedRealtime()
             val intentNs=System.nanoTime()
+            val uiBefore=PlanA22UiVisibility.snapshot(start)
+            val queueBefore=DiagnosticLogs.bufferQueueTotals();val logEpoch=DiagnosticLogs.benchmarkLogEpoch
             val before=app.planRObservationFields()
             val beforeProgressive=diagnosticRun?.snapshot()
             val beforeOwner=app.benchmarkPlaybackOwner
@@ -1246,6 +1251,9 @@ internal object PlanRProductionBenchmark {
                     .put("physicalVisualVerdict",if(readinessVerdict=="PASS")"UNVERIFIED" else "NOT_EXERCISED")
                     .put("elapsedMs",if (resumeDispatch != null && outcome == "READY") end-resumeDispatch else end-start)
                     .put("actionTotalMs",end-start)
+                    .put("uiVisibilityDurationMs",PlanA22UiVisibility.delta(uiBefore,PlanA22UiVisibility.snapshot(end)))
+                    .put("motionEvidence",motionEvidence?:JSONObject.NULL)
+                    .put("bufferQueueEvidence",planA22QueueDelta(queueBefore,DiagnosticLogs.bufferQueueTotals(),logEpoch==DiagnosticLogs.benchmarkLogEpoch))
                     .put("resumePreDispatchMs",resumeDispatch?.let { it-start } ?: JSONObject.NULL)
                     .put("resumeDispatchToObservationMs",resumeDispatch?.let { end-it } ?: JSONObject.NULL)
                     .put("intentAtElapsedMs",start).put("readinessObservedAtElapsedMs",end)
@@ -1272,6 +1280,7 @@ internal object PlanRProductionBenchmark {
             }
         }
         var pickerAction: PlanVPickerComparison.Input?=null
+        var rapidRequest:Pair<List<Channel>,Long>?=null
         suspend fun selectOutcome(channels:List<Channel>,name:String):String? {
             if(channels.toSet()==expected && app.tiles.map{it.channel}.toSet()==expected &&
                 app.planRScenarioPlaybackReady(channels.size))return null
@@ -1282,9 +1291,17 @@ internal object PlanRProductionBenchmark {
                 val priorGeneration=app.planRHostGeneration
                 val failureRevision=app.playbackActionErrorRevision
                 val started=SystemClock.elapsedRealtime()
+                val motion=PlanA22MotionProbe(started)
+                motion.sample(started,priorOwner,priorFrames,priorOwner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
                 alternateSelection=channels.toSet()
                 val pickerRequest=pickerAction
-                val admitted=if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels)
+                val rapid=rapidRequest
+                val admitted=if(rapid!=null){
+                    val dispatch=app.planA22ScenarioRapidSelect(checkNotNull(contentId),rapid.first,channels,rapid.second,::guard)
+                    report.put("lastRapidDispatch",JSONObject().put("admitted",dispatch.admitted)
+                        .put("compositionPreparationObserved",dispatch.preparationObserved).put("seekIssued",dispatch.seekIssued))
+                    dispatch.admitted
+                } else if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels)
                     else app.planVScenarioPickerSelect(checkNotNull(contentId),channels,pickerRequest.dwellMs,pickerRequest.warm,pickerRequest.invalidate)
                 if(!admitted) {
                     explicitActionFailure="SELECTION_NOT_ADMITTED"
@@ -1293,6 +1310,8 @@ internal object PlanRProductionBenchmark {
                     while(true) {
                         guard()
                         val owner=app.benchmarkPlaybackOwner
+                        motion.sample(SystemClock.elapsedRealtime(),owner,owner?.renderedVideoFrames?:-1,
+                            owner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
                         val ready=app.tiles.map{it.channel}.toSet()==alternateSelection&&app.planRScenarioPlaybackReady(channels.size)&&
                             owner!=null&&
                             (if(channels.size==1) (owner.planRFirstFrameAtMs>=started&&
@@ -1309,6 +1328,7 @@ internal object PlanRProductionBenchmark {
                         delay(50L)
                     }
                 }
+                motionEvidence=motion.json(SystemClock.elapsedRealtime())
                 if(explicitActionFailure==null) {
                     expected=channels.toSet();alternateSelection=null
                 } else if(explicitActionFailure=="TERMINAL_COMPOSITION_FAILURE" &&
@@ -1322,6 +1342,18 @@ internal object PlanRProductionBenchmark {
                 }
             }
             return explicitActionFailure
+        }
+        suspend fun rapidSelect(first:List<Channel>,final:List<Channel>,target:Long,name:String):String? {
+            rapidRequest=first to target;rapidIntermediateSelection=first.toSet();ownSeek=true
+            val beforeSeek=app.benchmarkSeekDispatch
+            return try{
+                val outcome=selectOutcome(final,name)
+                report.optJSONObject("lastRapidDispatch")?.put("seekDispatchObserved",
+                    app.benchmarkSeekDispatch>beforeSeek&&app.benchmarkSeekTargetMs==target)
+                    ?.put("seekTargetMs",target)
+                outcome
+            }
+            finally{rapidRequest=null;rapidIntermediateSelection=null;seekDispatch=app.benchmarkSeekDispatch;ownSeek=false}
         }
         suspend fun select(channels:List<Channel>,name:String){
             val failure=selectOutcome(channels,name)
@@ -1512,131 +1544,9 @@ internal object PlanRProductionBenchmark {
             expectedRendererEpoch=app.settings.planJRequestEpoch
             configuration=configurationNow()
         }
-        try{
-            checkNotNull(contentId);checkNotNull(originalChannel)
-            if(a22!=null){
-                val loggingDeadline=SystemClock.elapsedRealtime()+10_000L
-                while(!DiagnosticLogs.recording&&!stopRequested&&SystemClock.elapsedRealtime()<loggingDeadline)delay(100)
-                report.put("campaignMode",a22.name).put("continuity",JSONArray())
-            }
-            guard()
-            if(a3){
-                val tv=app.isTv
-                report.put("deviceQualification",withContext(Dispatchers.IO){A3DeviceQualification.snapshot(context,tv)})
-                guard()
-            }
-            observerApkSha=if(overlay?.observerFeeds!=null||rendererExperiment)withContext(Dispatchers.IO){
-                if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
-                    val digest=java.security.MessageDigest.getInstance("SHA-256")
-                    java.io.File(context.applicationInfo.sourceDir).inputStream().use{input->
-                        val buffer=ByteArray(64*1024)
-                        while(true){
-                            coroutineContext.ensureActive()
-                            val count=input.read(buffer)
-                            if(count<0)break
-                            digest.update(buffer,0,count)
-                        }
-                    }
-                    digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
-                }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
-                catch(_:Exception){null}
-            }else null
-            if(overlay?.observerFeeds!=null||rendererExperiment)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
-            guard()
-            val catalog=if(automatic)kotlinx.coroutines.withTimeout(60_000L){app.planRScenarioChannels(contentId)}
-                else app.planRScenarioChannels(contentId)
-            guard()
-            val channels=(listOf(originalChannel)+catalog).distinct()
-            report.put("availableChannels",channels.size)
-            val tail=overlay?.replayRequiredMs(initialSpeed) ?: 90_000L
-            val anchor=minOf(originalPosition,(app.durationMs-tail).coerceAtLeast(0L))
-            report.put("anchorMs",anchor)
-            await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
-            if(automatic){
-                if(a22!=null){
-                    val failure=PlanA22ContinuityRunner.run(a22,app,channels,anchor,originalVisual,report,actions,
-                        ::guard,::configureA2,::selectOutcome,::visuals,::seek) { index ->
-                        withContext(NonCancellable+Dispatchers.IO){save(context,run,report,"-a22-checkpoint-$index")}
-                    }
-                    if(failure!=null){result="PARTIAL: "+failure;return}
-                }
-                if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
-                val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,originalVisual,anchor,run,rows,actions,reported,
-                    ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
-                    observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
-                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed)},
-                    publish={index,row->withContext(NonCancellable+Dispatchers.IO){
-                        save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
-                            .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
-                            .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
-                            .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a22!=null)"-a22-$index" else if(a3)"-a3-$index" else "-a2-$index")
-                    }},budgetMs=budgetMs)
-                if(!finished){
-                    result="PARTIAL: "+PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
-                    return
-                } else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
-            }
-            else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
-                ::guard,::select,::visuals,::seek,
-                observe={ cell,row,detailed->
-                    val arm=row.optInt("rendererArm",-1)
-                    if(arm>=0)await("Exact renderer activation was not observed",10_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
-                    if(arm>=0)row.put("rendererStart",app.settings.planJRuntimeStatus)
-                    observeOverlayWithCpu(app,view,context,trial,cell,row,{
-                        guard()
-                        if(arm>=0&&!PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true))throw Stopped("Renderer activation changed during window")
-                    },overlay.windowMs,!detailed)
-                },
-                publish={ index,row->withContext(NonCancellable+Dispatchers.IO){
-                    save(context,run,JSONObject().put("kind","OVERLAY_CPU_WINDOW").put("sourceSha",BuildConfig.SOURCE_SHA)
-                        .put("run",run).put("device",Build.FINGERPRINT).put("orderSeed",run)
-                        .put("apkSha256",observerApkSha?:JSONObject.NULL).put("window",row),"-overlay-${index+1}")
-                }},renderer={entry->entry.rendererArm?.let{arm->
-                    guard()
-                    val vector=PlanJProfileRegistry.rendererQualification[arm].second
-                    val selection=PlanJSelection(if(app.isTv)"J-TV-07" else "J-MOB-07",vector).canonicalized()
-                    check(app.settings.applyDiagnosticPlanJSelection(rendererOwner,selection)){"Renderer trial admission failed"}
-                    expectedRenderer=selection;expectedRendererEpoch=app.settings.planJRequestEpoch
-                    await("Renderer feature did not activate",15_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
-                }})
-            else if(picker)PlanVPickerComparison.run(app,::guard,channels,anchor,actions,::seek){ selected,name,input->
-                pickerAction=input
-                try{select(selected,name)}finally{pickerAction=null}
-            }
-            else if(deviceWindows)runDeviceWindows(app,context,trial,channels,anchor,selectedOverlay,
-                rows,reported,::guard,::select,::seek)
-            else if(progressive)runProgressiveMatrix(app,context,trial,channels,anchor,selectedOverlay,
-                rows,reported,actions,::guard,::select,::coldSelect,{target->coldSingle(target)},::seek,::networkFault,::qualityTransition)
-            else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
-                ::guard,::select,::visuals,::seek,::resume,::qualityTransition,{visual})
-            visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
-            seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
-            restored=expected==setOf(originalChannel)&&visual==originalVisual
-            if(automatic){
-                guard()
-                originalA2Flags.apply(app)
-                expectedA2Flags=PlanA2AutomaticRunner.Flags.read(app)
-                configuration=configurationNow()
-            }
-            if(deviceWindows&&restored){
-                val retirementOwner=checkNotNull(app.benchmarkPlaybackOwner)
-                val atReturn=sample(context,true,retirementOwner.planSOutputDisplayId())
-                val until=SystemClock.elapsedRealtime()+10_000L
-                while(SystemClock.elapsedRealtime()<until){
-                    guard()
-                    if(app.benchmarkPlaybackOwner!==retirementOwner || app.observedActiveVideoDecoders!=1)
-                        throw Stopped("Single-feed retirement owner changed")
-                    delay(250L)
-                }
-                val settled=sample(context,true,retirementOwner.planSOutputDisplayId())
-                guard()
-                report.put("singleFeedRetirement",JSONObject().put("afterRestore",atReturn.json())
-                    .put("afterTenSecondObservation",settled.json()).put("scope","PROCESS_SAMPLES_NOT_GRAPHICS_RESIDENCY_PROOF"))
-            }
-        }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
-        catch(error:CancellationException){result="CANCELLED";throw error}
-        catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
-        finally{
+        // Keeping cleanup out of the enormous scenario state machine avoids
+        // duplicated finally bytecode at every suspension/early return.
+        suspend fun finishScenario(){
             transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}
             // A stopped/user-changed scenario must not initiate more media
             // actions. Resume only the exact still-owned pause.
@@ -1793,9 +1703,143 @@ internal object PlanRProductionBenchmark {
                 val saved=runCatching{save(context,run,report,if(a22!=null)"-a22-summary" else if(a3)"-a3-summary" else if(a2)"-a2-summary" else "")}.isSuccess
                 android.util.Log.i("PitwallPlanR","PLAN_R_SCENARIO_REPORT run=$run saved=$saved")
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
-                if(a22!=null)runCatching{PlanA22Zip.save(context,run,report)}.onFailure{android.util.Log.w("PitwallPlanR","A22 ZIP export failed: ${it.javaClass.simpleName}")}
+                if(a22!=null)runCatching{PlanA22Zip.checkpoint(context,report);PlanA22Zip.save(context,run,report)}.onFailure{android.util.Log.w("PitwallPlanR","A22 ZIP export failed: ${it.javaClass.simpleName}")}
             }
         }
+        var cancellation:CancellationException?=null
+        try{
+            checkNotNull(contentId);checkNotNull(originalChannel)
+            if(a22!=null){
+                val loggingDeadline=SystemClock.elapsedRealtime()+10_000L
+                while(!DiagnosticLogs.recording&&!stopRequested&&SystemClock.elapsedRealtime()<loggingDeadline)delay(100)
+                report.put("campaignMode",a22.name).put("continuity",JSONArray())
+            }
+            guard()
+            if(a3){
+                val tv=app.isTv
+                report.put("deviceQualification",withContext(Dispatchers.IO){A3DeviceQualification.snapshot(context,tv)})
+                guard()
+            }
+            observerApkSha=if(overlay?.observerFeeds!=null||rendererExperiment)withContext(Dispatchers.IO){
+                if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
+                    val digest=java.security.MessageDigest.getInstance("SHA-256")
+                    java.io.File(context.applicationInfo.sourceDir).inputStream().use{input->
+                        val buffer=ByteArray(64*1024)
+                        while(true){
+                            coroutineContext.ensureActive()
+                            val count=input.read(buffer)
+                            if(count<0)break
+                            digest.update(buffer,0,count)
+                        }
+                    }
+                    digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+                }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+                catch(_:Exception){null}
+            }else null
+            if(overlay?.observerFeeds!=null||rendererExperiment)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
+            guard()
+            val catalog=if(automatic)kotlinx.coroutines.withTimeout(60_000L){app.planRScenarioChannels(contentId)}
+                else app.planRScenarioChannels(contentId)
+            guard()
+            val channels=(listOf(originalChannel)+catalog).distinct()
+            report.put("availableChannels",channels.size)
+            val tail=overlay?.replayRequiredMs(initialSpeed) ?: 90_000L
+            val anchor=minOf(originalPosition,(app.durationMs-tail).coerceAtLeast(0L))
+            report.put("anchorMs",anchor)
+            await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
+            if(automatic){
+                if(a22!=null){
+                    withContext(Dispatchers.IO){PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS"))}
+                    val failure=PlanA22ContinuityRunner.run(a22,app,channels,anchor,originalVisual,report,actions,
+                        ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect) { index ->
+                        withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report);save(context,run,report,"-a22-checkpoint-$index")}
+                    }
+                    if(failure!=null){result="PARTIAL: "+failure;return}
+                    val baselineFailure=PlanA22BaselineRunner.run(a22,app,channels,anchor,
+                        Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
+                        observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
+                            PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true)})
+                    if(baselineFailure!=null){result="PARTIAL: "+baselineFailure;return}
+                }
+                if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
+                val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
+                    ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
+                    observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
+                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed)},
+                    publish={index,row->withContext(NonCancellable+Dispatchers.IO){
+                        save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
+                            .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
+                            .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
+                            .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a22!=null)"-a22-$index" else if(a3)"-a3-$index" else "-a2-$index")
+                        if(a22!=null)PlanA22Zip.checkpoint(context,report)
+                    }},budgetMs=budgetMs)
+                if(!finished){
+                    result="PARTIAL: "+PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
+                    return
+                } else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
+            }
+            else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
+                ::guard,::select,::visuals,::seek,
+                observe={ cell,row,detailed->
+                    val arm=row.optInt("rendererArm",-1)
+                    if(arm>=0)await("Exact renderer activation was not observed",10_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
+                    if(arm>=0)row.put("rendererStart",app.settings.planJRuntimeStatus)
+                    observeOverlayWithCpu(app,view,context,trial,cell,row,{
+                        guard()
+                        if(arm>=0&&!PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true))throw Stopped("Renderer activation changed during window")
+                    },overlay.windowMs,!detailed)
+                },
+                publish={ index,row->withContext(NonCancellable+Dispatchers.IO){
+                    save(context,run,JSONObject().put("kind","OVERLAY_CPU_WINDOW").put("sourceSha",BuildConfig.SOURCE_SHA)
+                        .put("run",run).put("device",Build.FINGERPRINT).put("orderSeed",run)
+                        .put("apkSha256",observerApkSha?:JSONObject.NULL).put("window",row),"-overlay-${index+1}")
+                }},renderer={entry->entry.rendererArm?.let{arm->
+                    guard()
+                    val vector=PlanJProfileRegistry.rendererQualification[arm].second
+                    val selection=PlanJSelection(if(app.isTv)"J-TV-07" else "J-MOB-07",vector).canonicalized()
+                    check(app.settings.applyDiagnosticPlanJSelection(rendererOwner,selection)){"Renderer trial admission failed"}
+                    expectedRenderer=selection;expectedRendererEpoch=app.settings.planJRequestEpoch
+                    await("Renderer feature did not activate",15_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
+                }})
+            else if(picker)PlanVPickerComparison.run(app,::guard,channels,anchor,actions,::seek){ selected,name,input->
+                pickerAction=input
+                try{select(selected,name)}finally{pickerAction=null}
+            }
+            else if(deviceWindows)runDeviceWindows(app,context,trial,channels,anchor,selectedOverlay,
+                rows,reported,::guard,::select,::seek)
+            else if(progressive)runProgressiveMatrix(app,context,trial,channels,anchor,selectedOverlay,
+                rows,reported,actions,::guard,::select,::coldSelect,{target->coldSingle(target)},::seek,::networkFault,::qualityTransition)
+            else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
+                ::guard,::select,::visuals,::seek,::resume,::qualityTransition,{visual})
+            visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
+            seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
+            restored=expected==setOf(originalChannel)&&visual==originalVisual
+            if(automatic){
+                guard()
+                originalA2Flags.apply(app)
+                expectedA2Flags=PlanA2AutomaticRunner.Flags.read(app)
+                configuration=configurationNow()
+            }
+            if(deviceWindows&&restored){
+                val retirementOwner=checkNotNull(app.benchmarkPlaybackOwner)
+                val atReturn=sample(context,true,retirementOwner.planSOutputDisplayId())
+                val until=SystemClock.elapsedRealtime()+10_000L
+                while(SystemClock.elapsedRealtime()<until){
+                    guard()
+                    if(app.benchmarkPlaybackOwner!==retirementOwner || app.observedActiveVideoDecoders!=1)
+                        throw Stopped("Single-feed retirement owner changed")
+                    delay(250L)
+                }
+                val settled=sample(context,true,retirementOwner.planSOutputDisplayId())
+                guard()
+                report.put("singleFeedRetirement",JSONObject().put("afterRestore",atReturn.json())
+                    .put("afterTenSecondObservation",settled.json()).put("scope","PROCESS_SAMPLES_NOT_GRAPHICS_RESIDENCY_PROOF"))
+            }
+        }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
+        catch(error:CancellationException){result="CANCELLED";cancellation=error}
+        catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
+        finally{finishScenario()}
+        cancellation?.let { throw it }
     }
 
     private suspend fun executeObservation(app:AppState,view:View){

@@ -2174,6 +2174,16 @@ internal class HevcArchiveVodSession(
 
     fun initialization(): ByteArray = synchronized(cacheLock) { checkOpen(); requireNotNull(initialization).copyBytes() }
 
+    /** Exact initialization equality with independent owner pins, not a
+     * digest approximation or transient pair of full heap copies. */
+    internal fun matchesInitialization(other:HevcArchiveVodSession):Boolean {
+        val left=synchronized(cacheLock){checkOpen();requireNotNull(initialization).retain()}
+        return left.use {
+            val right=synchronized(other.cacheLock){other.checkOpen();requireNotNull(other.initialization).retain()}
+            right.use { left.matches(right) }
+        }
+    }
+
     internal fun initializationLease(): ArchiveFragmentLease = synchronized(cacheLock) {
         checkOpen(); ArchiveFragmentLease.shared(requireNotNull(initialization))
     }

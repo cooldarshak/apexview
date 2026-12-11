@@ -1,0 +1,68 @@
+package app.grandvisor
+
+import org.json.JSONObject
+
+/** Sampled codec progress is not physical scanout or acoustic output. Count
+ * owner changes explicitly; a newly created counter cannot fake progression. */
+internal class PlanA22MotionProbe(private val started:Long) {
+    private var previousOwner:Any?=null
+    private var previousFrames=-1
+    private var lastProgress=started
+    private var longestGap=0L
+    private var lastSample=started
+    private var maxSampleInterval=0L
+    private var observations=0
+    private var ownerChanges=0
+    private var noAudioOwner=0
+    private var unknownAudioOwner=0
+    private var maxDecoders=0
+    fun sample(now:Long,owner:Any?,frames:Int,audioDecoders:Int,decoders:Int){
+        maxSampleInterval=maxOf(maxSampleInterval,now-lastSample)
+        lastSample=now;observations++;maxDecoders=maxOf(maxDecoders,decoders)
+        if(audioDecoders==0)noAudioOwner++ else if(audioDecoders<0)unknownAudioOwner++
+        if(owner!==previousOwner){
+            if(observations>1)ownerChanges++
+            previousOwner=owner
+        }else if(owner!=null&&frames>=0&&previousFrames>=0&&frames>previousFrames){
+            longestGap=maxOf(longestGap,now-lastProgress)
+            lastProgress=now
+        }
+        previousFrames=frames
+    }
+    fun json(now:Long)=JSONObject().put("scope","POLLED_CODEC_PROGRESS_NOT_PHYSICAL_SCANOUT_OR_AUDIO")
+        .put("observations",observations).put("maxSampleIntervalMs",maxSampleInterval)
+        .put("maxObservedProgressIntervalMs",maxOf(longestGap,now-lastProgress))
+        .put("ownerChanges",ownerChanges).put("peakActiveVideoDecoders",maxDecoders)
+        .put("samplesWithoutAudioDecoder",noAudioOwner).put("samplesUnknownAudioDecoder",unknownAudioOwner)
+}
+
+/** Union of visible intervals for each bounded role, avoiding double-count
+ * when two tiles expose a buffering ring at the same time. */
+internal object PlanA22UiVisibility {
+    private data class Role(var count:Int=0,var start:Long=0,var total:Long=0)
+    private val roles=mutableMapOf<String,Role>()
+    private fun key(role:String)=if(role.startsWith("BUFFERING_RING:"))"BUFFERING_RING" else role
+    @Synchronized fun enter(role:String,now:Long){
+        val r=roles.getOrPut(key(role)){Role()}
+        if(r.count++==0)r.start=now
+    }
+    @Synchronized fun leave(role:String,now:Long){
+        val r=roles[key(role)]?:return
+        if(r.count>0&&--r.count==0)r.total+=(now-r.start).coerceAtLeast(0L)
+    }
+    @Synchronized fun snapshot(now:Long):Map<String,Long> = roles.mapValues{(_,r)->
+        r.total+if(r.count>0)(now-r.start).coerceAtLeast(0L) else 0L
+    }
+    fun delta(before:Map<String,Long>,after:Map<String,Long>):JSONObject=JSONObject().also{out->
+        after.forEach{(k,v)->out.put(k,(v-(before[k]?:0L)).coerceAtLeast(0L))}
+    }
+}
+
+
+/** Log ingestion counters, not underlying event timestamps or dropped frames. */
+internal fun planA22QueueDelta(before:LongArray,after:LongArray,sameCapture:Boolean):JSONObject =
+    JSONObject().put("scope","LOG_INGESTION_INTERVAL_NOT_DISPLAY")
+        .put("valid",sameCapture&&before.size==3&&after.size==3&&before.indices.all{after[it]>=before[it]})
+        .also{out->if(out.getBoolean("valid")){
+            out.put("nonblockingRefusals",after[0]-before[0]).put("timedDequeues",after[1]-before[1]).put("unknown",after[2]-before[2])
+        }}

@@ -59,6 +59,7 @@ object DiagnosticLogs {
         return rotated
     }
     internal fun benchmarkSegments():List<Uri> = synchronized(lock){benchmarkSegmentUris.toList()}
+    internal fun bufferQueueTotals()=history.bufferQueueTotals()
     private var captureId = ""
     private var batteryCapture: PlanJBatteryCapture? = null
     private var batteryWindowId: String?

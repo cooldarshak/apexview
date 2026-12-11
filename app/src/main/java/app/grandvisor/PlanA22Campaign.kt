@@ -14,7 +14,10 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,
             PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW,
             PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE) } else all
-        return selected.map{(factor,count)->PlanA2AutomaticSchedule.Pairing(factor,count,rng.nextBoolean())}
+        val first=selected.map{(factor,count)->PlanA2AutomaticSchedule.Pairing(factor,count,rng.nextBoolean())}
+        return if(this!=EXTENDED)first else first+
+            first.map{it.copy(comparisonFirst=!it.comparisonFirst,repetition=1)}+
+            first.map{it.copy(repetition=2)}
     }
 
     fun timelineOrder():List<Boolean> = (0 until continuityRepetitions).flatMap{
@@ -33,10 +36,10 @@ internal object PlanA22ContinuityRunner {
         guard:()->Unit,configure:suspend(PlanA2AutomaticSchedule.Factor?,Boolean)->Unit,
         select:suspend(List<Channel>,String)->String?,
         visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
-        seek:suspend(Long,String)->Unit,checkpoint:suspend(Int)->Unit):String? {
+        seek:suspend(Long,String)->Unit,rapid:suspend(List<Channel>,List<Channel>,Long,String)->String?,checkpoint:suspend(Int)->Unit):String? {
         configure(null,false)
         visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-        report.put("mapGeometry",app.planA22MapGeometry())
+        report.put("mapGeometry",app.planA22MapGeometry(guard))
         val continuity=report.getJSONArray("continuity")
         for((index,candidate) in mode.timelineOrder().withIndex()){
             configure(null,false)
@@ -53,13 +56,81 @@ internal object PlanA22ContinuityRunner {
                 if(n>channels.size||n>app.feedSelectionLimit){unsupported.put(n);continue}
                 val failure=select(channels.take(n),"A22_CONTINUITY_${index}_TO_$n")
                 if(failure!=null){failed=failure;break}
+                if(n==4&&channels.size>=5){
+                    val replaced=channels.take(3)+channels[4]
+                    val replacedFailure=select(replaced,"A22_REPLACE_$index")
+                    if(replacedFailure!=null){failed=replacedFailure;break}
+                    seek(anchor,"A22_SEEK_AFTER_REPLACE_$index")
+                    val restore=select(channels.take(4),"A22_RESTORE_AFTER_REPLACE_$index")
+                    if(restore!=null){failed=restore;break}
+                }
+            }
+            if(failed==null&&channels.size>=4&&app.feedSelectionLimit>=4){
+                failed=rapid(channels.take(4),channels.take(2),anchor+2_000,"A22_RAPID_$index")
+                if(failed==null)failed=select(channels.take(1),"A22_RAPID_RESTORE_ONE_$index")
+                arm.put("rapidSupersession",report.optJSONObject("lastRapidDispatch")?:org.json.JSONObject.NULL)
             }
             arm.put("result",failed?:if(unsupported.length()>0)"PARTIAL_UNSUPPORTED_COUNT" else "OBSERVED_INTERNAL_ONLY")
                 .put("unsupportedCounts",unsupported).put("actionEnd",actions.length())
+
             checkpoint(index)
             if(failed!=null&&failed!="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")return failed
         }
         configure(null,false)
         return null
+    }
+}
+
+/** Same real player, fixed replay anchor and bounded observer windows. The
+ * A/A rows deliberately use identical flags; no qualification is inferred
+ * without matching thermal/display/route evidence. */
+internal object PlanA22BaselineRunner {
+    suspend fun run(mode:PlanA22CampaignMode,app:AppState,channels:List<Channel>,anchor:Long,
+        visual:Triple<LayoutMode,MapMode,Boolean>,report:org.json.JSONObject,
+        guard:()->Unit,select:suspend(List<Channel>,String)->String?,
+        visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
+        seek:suspend(Long,String)->Unit,
+        observe:suspend(PlanRScenarioSchedule.Cell,org.json.JSONObject,Boolean)->String):String? {
+        if(mode==PlanA22CampaignMode.QUICK)return null
+        val rows=org.json.JSONArray()
+        report.put("baselineWindows",rows)
+        val count=if(channels.size>=4&&app.feedSelectionLimit>=4)4 else 1
+        val failure=select(channels.take(count),"A22_BASELINE_SELECT")
+        if(failure!=null){
+            rows.put(org.json.JSONObject().put("result",failure))
+            return if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")null else failure
+        }
+        val windows=listOf("AA_FIRST" to (true to true),"AA_SECOND" to (true to true),
+            "HUD_OFF" to (false to false),"MAP_ONLY" to (true to false),
+            "TOWER_ONLY" to (false to true),"HUD_BOTH" to (true to true))
+        for((name,flags) in windows){
+            guard()
+            visuals(Triple(visual.first,if(flags.first)MapMode.TRACK else MapMode.OFF,flags.second),"A22_$name")
+            seek(anchor,"A22_BASELINE_ANCHOR_$name")
+            val row=org.json.JSONObject().put("name",name).put("feeds",count)
+                .put("targetMeasurementStartMs",anchor+(app.playbackSpeed*5000f).toLong())
+            rows.put(row)
+            row.put("result",observe(PlanRScenarioSchedule.Cell(count,PlanRScenarioSchedule.Overlay(name,flags.first,flags.second)),row,false))
+        }
+        if(mode==PlanA22CampaignMode.EXTENDED){
+            val sampleRows=org.json.JSONArray()
+            val until=android.os.SystemClock.elapsedRealtime()+20*60_000L
+            report.put("endurance",org.json.JSONObject().put("scope","INTERNAL_CONTINUOUS_PLAYBACK_NOT_PHYSICAL")
+                .put("samples",sampleRows).put("result","IN_PROGRESS"))
+            // Rewind to a sufficiently long replay range when available.
+            if(app.durationMs-anchor<20*60_000L+15_000L){
+                report.getJSONObject("endurance").put("result","NOT_EXERCISED_REPLAY_TOO_SHORT")
+            }else{
+                seek(anchor,"A22_ENDURANCE_ANCHOR")
+                while(android.os.SystemClock.elapsedRealtime()<until){
+                    guard()
+                    sampleRows.put(app.planRObservationFields())
+                    kotlinx.coroutines.delay(10_000L)
+                }
+                report.getJSONObject("endurance").put("result","OBSERVED_INTERNAL_ONLY")
+            }
+        }
+        visuals(visual,"A22_BASELINE_RESTORE_HUD")
+        return select(channels.take(1),"A22_BASELINE_RESTORE_ONE")
     }
 }

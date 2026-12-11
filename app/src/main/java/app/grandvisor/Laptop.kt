@@ -218,6 +218,11 @@ internal data class TowerSample(
     val normalizedSectors: Map<String, List<SectorCell?>> = emptyMap(),
     val preparedText: Map<String,TowerRowText> = emptyMap(),
 ) {
+    /** Header/tyre-only changes do not alter the prepared row text inputs.
+     * Identity is safe because the sampler publishes immutable components. */
+    fun samePreparedTextInputs(other:TowerSample):Boolean =
+        rows===other.rows && speeds===other.speeds && normalizedSectors===other.normalizedSectors
+
     /** A new polling epoch should not invalidate every visible row if the pixels are unchanged. */
     fun visuallyEquals(other: TowerSample): Boolean = rows == other.rows &&
         header == other.header && speeds == other.speeds && preparedText==other.preparedText &&
@@ -293,9 +298,14 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
                     }
                     val raw=sampler.sample(now, speeds)
                     if(raw===previousRaw && source.drivers===previousDrivers) checkNotNull(previousPrepared) else {
-                        tvText.beginFrame()
-                        val prepared=raw.rows.associate{(number,state)->number to tvText.prepare(number,source.drivers[number]?.tla?:number,state,raw.speeds[number]?.first,raw.speeds[number]?.second,unit,raw.normalizedSectors[number])}
-                        tvText.endFrame()
+                        val prepared=if(previousRaw?.let(raw::samePreparedTextInputs)==true && source.drivers===previousDrivers) {
+                            checkNotNull(previousPrepared).preparedText
+                        } else {
+                            tvText.beginFrame()
+                            val text=raw.rows.associate{(number,state)->number to tvText.prepare(number,source.drivers[number]?.tla?:number,state,raw.speeds[number]?.first,raw.speeds[number]?.second,unit,raw.normalizedSectors[number])}
+                            tvText.endFrame()
+                            text
+                        }
                         val prior = previousPrepared
                         val candidate = raw.copy(preparedText=prepared)
                         val result = when {

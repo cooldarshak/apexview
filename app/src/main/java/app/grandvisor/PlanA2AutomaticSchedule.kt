@@ -27,8 +27,8 @@ internal object PlanA2AutomaticSchedule {
         val overlayOnly get()=this==OBSERVER_DETAIL||rendererPair!=null
         val a3Only get()=this in setOf(A3_RUST_RETAINED_HUD,A3_RUST_RETAINED_TOWER,A3_FUSED_MAP_POSE,A3_METADATA_PAYLOAD,A2_1_SOURCE_TIMELINE)
     }
-    data class Pairing(val factor:Factor,val count:Int,val comparisonFirst:Boolean){
-        val id get()="${factor.name}_${count}"
+    data class Pairing(val factor:Factor,val count:Int,val comparisonFirst:Boolean,val repetition:Int=0){
+        val id get()="${factor.name}_${count}"+if(repetition>0)"_R$repetition" else ""
         fun arms()=if(comparisonFirst)listOf(true,false)else listOf(false,true)
         fun armId(candidate:Boolean)=id+if(candidate)"_CANDIDATE" else "_CONTROL"
     }

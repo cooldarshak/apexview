@@ -109,6 +109,7 @@ internal object PlanA2AutomaticRunner {
                 row.put("requestedFlags",flags.json())
                 var result="INCOMPLETE"
                 var evidence:PlanA2ActivationEvidence.Session?=null
+                var terminalError:Exception?=null
                 try{
                     guard()
                     if(budgetExhausted){result="NOT_RUN_BUDGET";continue}
@@ -143,6 +144,7 @@ internal object PlanA2AutomaticRunner {
                     if(Flags.read(app)!=flags){result="NOT_RUN_OPTION_UNAVAILABLE";continue}
                     val transitionStart=SystemClock.elapsedRealtime()
                     val transitionCpuStart=android.os.Process.getElapsedCpuTime()
+                    val transitionWindow=PlanA2ActivationEvidence.beginWindow()
                     if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
                     else {
                         val failure=select(channels.take(pair.count),"A2_SELECT_$id")
@@ -152,6 +154,7 @@ internal object PlanA2AutomaticRunner {
                             return false
                         }
                     }
+                    transitionWindow?.let{window->PlanA2ActivationEvidence.finishWindow(window)?.let{row.put("selectionNativeWindow",it.json())}}
                     row.put("selectionTransitionObservation",JSONObject()
                         .put("scope","PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
                         .put("elapsedMs",SystemClock.elapsedRealtime()-transitionStart)
@@ -203,11 +206,14 @@ internal object PlanA2AutomaticRunner {
                     row.put("descriptorOwners",app.tiles.count{it.feed.isDescriptorOnly})
 
                 }catch(error:CancellationException){
+                    result="CANCELLED"
                     row.put("failure",error.javaClass.simpleName)
-                    throw error
+                    terminalError=error
                 }catch(error:Exception){
+                    result="FAILED_DIAGNOSTIC_ACTION"
                     row.put("failure",error.javaClass.simpleName)
-                    throw error
+                        .put("failureReason",DiagnosticRedaction.redact(error.message.orEmpty()).take(220))
+                    terminalError=error
                 }finally{
                     evidence?.let{session->
                         try{row.put("nativeActivation",PlanA2ActivationEvidence.snapshot(session))}
@@ -221,7 +227,13 @@ internal object PlanA2AutomaticRunner {
                     row.put("actions",JSONArray().also{out->for(index in actionStart until actions.length())out.put(actions.getJSONObject(index))})
                     rows.put(row)
                     reported.add(id)
-                    if(!result.startsWith("NOT_RUN_BUDGET"))publish(rows.length(),row)
+                    // Never suspend while an expected exception is unwinding.
+                    if(terminalError==null&&!result.startsWith("NOT_RUN_BUDGET"))publish(rows.length(),row)
+                }
+                if(terminalError!=null){
+                    publish(rows.length(),row)
+                    if(terminalError is CancellationException)throw terminalError
+                    return false
                 }
             }
         }
@@ -375,6 +387,20 @@ internal object PlanA2AutomaticRunner {
             if(display.distinct().size!=1||display.firstOrNull()==null)return null
             return listOf(first,thermal.first(),display.first(),row.optLong("targetMeasurementStartMs")).joinToString("|")
         }
+        fun displayMismatch(row:JSONObject?):String? {
+            val samples=row?.optJSONArray("systemSamples")?:return "MISSING_SYSTEM_SAMPLES"
+            val modes=(0 until samples.length()).mapNotNull{idx->
+                samples.optJSONObject(idx)?.optJSONObject("deviceEvidence")?.let{d->
+                    if(d.optString("displayEvidenceScope")!="ATTACHED_VIDEO_OUTPUT")null
+                    else "${d.optInt("displayId")}:${d.optInt("displayModeId")}:${d.optDouble("displayRefreshHz")}"
+                }
+            }
+            return when{
+                modes.size!=samples.length()||modes.isEmpty()->"DISPLAY_EVIDENCE_MISSING"
+                modes.distinct().size>1->"DISPLAY_MODE_CHANGED_DURING_WINDOW"
+                else->null
+            }
+        }
         val output=JSONArray()
         for(pair in pairs){
             val a=all.singleOrNull{it.optString("cell")==pair.armId(false)}
@@ -399,8 +425,21 @@ internal object PlanA2AutomaticRunner {
                 else proof in listOf("ACTUAL_PROCESS_EVENT_OBSERVED","RENDERER_WINDOW_VERIFIED","OBSERVER_WINDOW_RECORDED")) &&
                 a?.optString("activationEvidence")==controlProof &&
                 aScope!=null && aScope==bScope && a!!.optLong("cpuMs",-1)>=0 && b!!.optLong("cpuMs",-1)>=0
+            val transitionFactor=pair.factor in setOf(PlanA2AutomaticSchedule.Factor.NATIVE_LANE,PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW)
+            val countsA=a?.optJSONObject("selectionNativeWindow")?.optJSONObject("counts")
+            val countsB=b?.optJSONObject("selectionNativeWindow")?.optJSONObject("counts")
+            val relevant=if(pair.factor==PlanA2AutomaticSchedule.Factor.NATIVE_LANE)listOf("LANE_APPLIED") else listOf("ARCHIVE_GROUP_MATCH","ARCHIVE_METADATA_MATCH")
+            val fallback=if(pair.factor==PlanA2AutomaticSchedule.Factor.NATIVE_LANE)"LANE_FALLBACK" else "ARCHIVE_MODEL_FALLBACK"
+            val transitionQualified=transitionFactor&&networkStable&&identityVerified&&transitionValid&&
+                aScope!=null&&aScope==bScope&&countsA!=null&&countsB!=null&&
+                relevant.all{countsA.optLong(it)==0L}&&relevant.any{countsB.optLong(it)>0L}&&
+                countsA.optLong(fallback)==0L&&countsB.optLong(fallback)==0L
             output.put(JSONObject().put("pair",pair.id).put("status",if(qualified && timelinePair)"MATCHED_TRANSITION_SCREEN_ONLY" else if(qualified)"MATCHED_SCREENING_ONLY" else "UNVERIFIED_OR_INCOMPLETE")
                 .put("candidateActivation",proof?:JSONObject.NULL).put("controlActivation",a?.optString("activationEvidence")?:JSONObject.NULL)
+                .put("controlDisplayMismatch",displayMismatch(a)?:JSONObject.NULL).put("candidateDisplayMismatch",displayMismatch(b)?:JSONObject.NULL)
+                .put("nativeTransitionStatus",if(!transitionFactor)"NOT_APPLICABLE" else if(transitionQualified)"MATCHED_TRANSITION_SCREEN_ONLY" else "UNVERIFIED")
+                .put("nativeTransitionElapsedDeltaMs",if(transitionQualified)transitionB!!.optLong("elapsedMs")-transitionA!!.optLong("elapsedMs") else JSONObject.NULL)
+                .put("nativeTransitionCpuDeltaMs",if(transitionQualified)transitionB!!.optLong("processCpuMs")-transitionA!!.optLong("processCpuMs") else JSONObject.NULL)
                 .put("networkRouteStable",networkStable).put("artifactIdentityVerified",identityVerified)
                 .put("cpuPercentagePointDelta",if(qualified && !timelinePair)b!!.optLong("cpuMs")*100.0/b.optLong("durationMs")-
                     a!!.optLong("cpuMs")*100.0/a.optLong("durationMs") else JSONObject.NULL)

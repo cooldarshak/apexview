@@ -4,13 +4,36 @@ import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
 import org.json.JSONObject
+import org.json.JSONArray
+import java.io.File
+import android.net.Uri
+import android.util.AtomicFile
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** Stream local, already redacted diagnostic segments without allocating the
  * whole log archive. Missing segments stay visible in the inventory. */
 internal object PlanA22Zip {
-    fun save(context:Context,run:Long,report:JSONObject) {
+    private fun journal(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-last.json"))
+    @Synchronized fun checkpoint(context:Context,report:JSONObject) {
+        val envelope=JSONObject().put("report",report).put("segments",JSONArray(DiagnosticLogs.benchmarkSegments().map{it.toString()}))
+        val file=journal(context)
+        val output=file.startWrite()
+        try{output.write(envelope.toString().toByteArray(Charsets.UTF_8));file.finishWrite(output)}
+        catch(error:Exception){file.failWrite(output);throw error}
+    }
+    @Synchronized fun exportLast(context:Context):Boolean {
+        val envelope=runCatching{journal(context).openRead().use{stream->
+            check(stream.channel.size()<=64*1024*1024){"Diagnostic checkpoint too large"}
+            val bytes=stream.readBytes()
+            JSONObject(bytes.toString(Charsets.UTF_8))
+        }}.getOrNull()?:return false
+        val report=envelope.getJSONObject("report")
+        val segments=envelope.getJSONArray("segments")
+        save(context,report.getLong("run"),report,(0 until segments.length()).map{Uri.parse(segments.getString(it))})
+        return true
+    }
+    fun save(context:Context,run:Long,report:JSONObject,segments:List<Uri> = DiagnosticLogs.benchmarkSegments()) {
         val resolver=context.contentResolver
         val uri=checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
             put(MediaStore.MediaColumns.DISPLAY_NAME,"GrandVisor-A22-$run.zip")
@@ -30,13 +53,19 @@ internal object PlanA22Zip {
                     entry(name,report.opt(key)?.toString()?:"null")
                 }
                 val missing=org.json.JSONArray()
-                for((index,segment) in DiagnosticLogs.benchmarkSegments().withIndex()){
+                for((index,segment) in segments.withIndex()){
                     val input=runCatching{resolver.openInputStream(segment)}.getOrNull()
                     if(input==null){missing.put(index);continue}
                     zip.putNextEntry(ZipEntry("logs/segment-$index.log"))
                     input.use{it.copyTo(zip,64*1024)}
                     zip.closeEntry()
                 }
+                entry("device-information.json",report.optJSONObject("deviceQualification")?.toString()?:"null")
+                entry("build-identity.json",JSONObject().put("sourceSha",report.opt("sourceSha")).put("apkSha256",report.opt("apkSha256")).toString())
+                entry("failed-and-skipped-tests.json",JSONArray().also{out->
+                    val cells=report.optJSONArray("cells")?:JSONArray()
+                    for(i in 0 until cells.length()){val row=cells.getJSONObject(i);if(row.optString("result")!="OBSERVED")out.put(row)}
+                }.toString())
                 entry("log-inventory.json",JSONObject().put("missingSegments",missing)
                     .put("scope","CURRENT_DIAGNOSTIC_CAPTURE_NOT_PHYSICAL_WITNESS").toString())
             }

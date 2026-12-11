@@ -71,4 +71,14 @@ class DiagnosticHistoryTest {
             "BUFFER_QUEUE_TIMEOUT repeats=2 kind=TIMED_DEQUEUE physicalPresentation=NOT_MEASURED last=$timed"
         ),h.drain())
     }
+    @Test fun bufferQueueTotalsCountBeforeSummarizationAndResetWithCapture() {
+        val history=DiagnosticHistory()
+        val poll="E BufferQueueProducer: [surface] dequeueBuffer: waitForFreeSlotThenRelock: timeout mDequeueTimeout: 0"
+        history.accept(poll);history.accept(poll);history.accept(poll.replace("Timeout: 0","Timeout: 1000"))
+        org.junit.Assert.assertArrayEquals(longArrayOf(2,1,0),history.bufferQueueTotals())
+        history.drain()
+        org.junit.Assert.assertArrayEquals(longArrayOf(2,1,0),history.bufferQueueTotals())
+        history.clear()
+        org.junit.Assert.assertArrayEquals(longArrayOf(0,0,0),history.bufferQueueTotals())
+    }
 }

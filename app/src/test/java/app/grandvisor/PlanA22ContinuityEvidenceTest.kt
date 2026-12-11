@@ -1,0 +1,28 @@
+package app.grandvisor
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlanA22ContinuityEvidenceTest {
+    @Test fun counterResetAcrossOwnersDoesNotFakeMovement() {
+        val a=Any();val b=Any()
+        val probe=PlanA22MotionProbe(0)
+        probe.sample(0,a,10,1,1)
+        probe.sample(50,a,12,1,1)
+        probe.sample(100,null,-1,0,0)
+        probe.sample(150,b,0,0,1)
+        probe.sample(200,b,1,1,1)
+        val report=probe.json(200)
+        assertEquals(150L,report.getLong("maxObservedProgressIntervalMs"))
+        assertEquals(2,report.getInt("ownerChanges"))
+        assertEquals(1,report.getInt("peakActiveVideoDecoders"))
+    }
+    @Test fun overlappingRingsCountUnionOnly() {
+        val before=PlanA22UiVisibility.snapshot(1000)
+        PlanA22UiVisibility.enter("BUFFERING_RING:test1",1000)
+        PlanA22UiVisibility.enter("BUFFERING_RING:test2",1100)
+        PlanA22UiVisibility.leave("BUFFERING_RING:test1",1200)
+        PlanA22UiVisibility.leave("BUFFERING_RING:test2",1300)
+        val result=PlanA22UiVisibility.delta(before,PlanA22UiVisibility.snapshot(1300))
+        assertEquals(300L,result.getLong("BUFFERING_RING"))
+    }
+}

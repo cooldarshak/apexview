@@ -14,4 +14,11 @@ class PlanA22CampaignTest {
     @Test fun timelinePairsBalanceOrder() {
         assertEquals(listOf(false,true,true,false,false,true),PlanA22CampaignMode.COMPLETE.timelineOrder())
     }
+    @Test fun extendedRepeatsAreUniqueAndBalanced() {
+        val pairs=PlanA22CampaignMode.EXTENDED.pairs(123)
+        assertEquals(45,pairs.size)
+        assertEquals(45,pairs.map{it.id}.distinct().size)
+        assertEquals(!pairs[0].comparisonFirst,pairs[15].comparisonFirst)
+        assertEquals(pairs[0].comparisonFirst,pairs[30].comparisonFirst)
+    }
 }

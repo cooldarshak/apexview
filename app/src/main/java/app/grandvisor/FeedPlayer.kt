@@ -534,6 +534,7 @@ class FeedPlayer(
     internal var deferredClearOrdinarySource = false
         private set
     private var activeAudioDecoders = 0
+    internal val observedAudioDecoderCount get()=activeAudioDecoders
     private val memoryLoads = Media3LoadLedger()
     private var memoryOwnerRetired = false
     private var trimAfterSeek = false
@@ -1902,13 +1903,8 @@ class FeedPlayer(
             activeVideoDecoderCount != 1 || activeVideoDecoderHardware != "hardware YES" ||
             current.codedWidth != next.codedWidth || current.codedHeight != next.codedHeight ||
             current.frameRate != next.frameRate) return false
-        return try {
-            val oldInit = current.initialization()
-            try {
-                val newInit = next.initialization()
-                try { oldInit.contentEquals(newInit) } finally { newInit.fill(0) }
-            } finally { oldInit.fill(0) }
-        } catch (_: RuntimeException) { false }
+        return try { current.matchesInitialization(next) }
+        catch (_: RuntimeException) { false }
     }
 
     internal class ArchiveVodSourceCandidate internal constructor(
@@ -1994,7 +1990,10 @@ class FeedPlayer(
             session.startupStage("MEDIA3_SOURCE_ONLY_PREPARE_START")
             if (kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.begin().await() } != true) {
                 session.startupStage("MEDIA3_SOURCE_ONLY_TIMEOUT")
-                return null
+                // Retire the speculative caller but keep this exact constructed
+                // (unprepared) source for the ordinary install; don't build a second
+                // set of Media3 children after a bounded unsuccessful preflight.
+                return candidate.takeIf{it.installation==archiveStartupSequence+1L}
             }
             if (candidate.installation != archiveStartupSequence+1L) return null
             session.startupStage("MEDIA3_SOURCE_ONLY_TIMELINE_READY")
@@ -2009,6 +2008,9 @@ class FeedPlayer(
                     val failure=java.io.IOException("Media3 source-only candidate retirement unconfirmed")
                     val original=primary
                     if(original!=null) original.addSuppressed(failure) else throw failure
+                }else{
+                    candidate.preflight=null
+                    session.startupStage("MEDIA3_SOURCE_ONLY_CALLER_RETIRED")
                 }
             }
         }

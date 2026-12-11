@@ -43,6 +43,12 @@ internal class HeapFragmentLease private constructor(private val shared: Shared)
         return CmafBoxInspector.inspect(shared.bytes, init)
     }
     @Synchronized fun matches(bytes: ByteArray): Boolean { check(!closed); return shared.bytes.contentEquals(bytes) }
+    /** Both independent references pin immutable bytes. No simultaneous
+     * monitor acquisition or copying is needed, including on opposite-order calls. */
+    fun matches(other:HeapFragmentLease):Boolean =
+        retain().use { left -> other.retain().use { right ->
+            left.shared.bytes.contentEquals(right.shared.bytes)
+        } }
     @Synchronized fun copyBytes(): ByteArray { check(!closed); return shared.bytes.copyOf() }
 
     /** Trusted synchronous clear-composition reader only. The callback must not

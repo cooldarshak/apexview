@@ -2,6 +2,8 @@ package app.grandvisor
 
 internal class DiagnosticHistory {
     private data class Burst(val waitKind:String, var repeats: Int = 0, var last: String = "")
+    private val queueTotals=java.util.concurrent.atomic.AtomicLongArray(3)
+    fun bufferQueueTotals():LongArray=LongArray(3){queueTotals.get(it)}
     private val bursts = LinkedHashMap<String, Burst>()
     private val milestones = ArrayDeque<String>()
     private var replayStart: String? = null
@@ -36,6 +38,7 @@ internal class DiagnosticHistory {
             wait!=null&&wait>0L->"TIMED_DEQUEUE"
             else->"UNKNOWN"
         }
+        queueTotals.incrementAndGet(when(kind){"NONBLOCKING_REFUSAL"->0;"TIMED_DEQUEUE"->1;else->2})
         val surface = line.substring(tag, timeout)+"|"+kind
         val burst = bursts[surface]
         if (burst == null) {
@@ -79,6 +82,7 @@ internal class DiagnosticHistory {
     fun context(): List<String> = (listOfNotNull(replayStart) + milestones).distinct()
 
     fun clear() {
+        for(i in 0..2)queueTotals.set(i,0)
         bursts.clear()
         milestones.clear()
         replayStart = null

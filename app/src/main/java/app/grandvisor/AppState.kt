@@ -9839,7 +9839,7 @@ class AppState(
 
     /** Diagnostic moves through the actual map gesture path, never saves user
      * preferences or claims touch/orientation/scanout coverage. */
-    internal fun planA22MapGeometry():JSONObject {
+    internal suspend fun planA22MapGeometry(guard:()->Unit):JSONObject {
         val panel=activeMapPanel
         val outline=timing?.outline
         if(canvasW<=0f||canvasH<=0f||outline==null||outline.size<4||!panel.placed||
@@ -9862,6 +9862,8 @@ class AppState(
                     panel.restore(saved,width,height)
                     arrangeMap(androidx.compose.ui.geometry.Offset.Zero,scale,turn)
                     for(y in listOf(0f,.5f,1f))for(x in listOf(0f,.5f,1f)){
+                        guard()
+                        if(canvasW!=width||canvasH!=height)return JSONObject().put("result","NOT_EXERCISED_CANVAS_CHANGED")
                         val dx=when(x){0f->-width*2;1f->width*2;else->width*.5f-(panel.x+panel.w*.5f)}
                         val dy=when(y){0f->-height*2;1f->height*2;else->height*.5f-(panel.y+panel.h*.5f)}
                         arrangeMap(androidx.compose.ui.geometry.Offset(dx,dy),1f,0f)
@@ -9876,6 +9878,7 @@ class AppState(
                             (y!=1f||kotlin.math.abs(panel.y+bounds.bottom-height)<=1f)
                         rows.put(JSONObject().put("x",x).put("y",y).put("scale",scale).put("turn",turn)
                             .put("inside",inside).put("edgeReached",edgeReached).put("result",if(inside&&edgeReached)"GEOMETRY_PASS" else "GEOMETRY_FAIL"))
+                        kotlinx.coroutines.delay(16L)
                     }
                 }
             }
@@ -9889,8 +9892,10 @@ class AppState(
                 .put("snapshotRoundTrip",panel.toJson(width,height,mapOpacity)==temporary)
                 .put("physicalTouchOrientationReopen","NOT_EXERCISED")
         } finally {
-            panel.restore(saved,width,height);panel.placed=wasPlaced;mapLocked=wasLocked
-            towerSpot.x=tower.x;towerSpot.y=tower.y;towerSpot.w=tower.w;towerSpot.h=tower.h
+            panel.restore(saved,canvasW.takeIf{it>0f}?:width,canvasH.takeIf{it>0f}?:height);panel.placed=wasPlaced;mapLocked=wasLocked
+            val scaleX=canvasW.takeIf{it>0f}?.div(width)?:1f
+            val scaleY=canvasH.takeIf{it>0f}?.div(height)?:1f
+            towerSpot.x=tower.x*scaleX;towerSpot.y=tower.y*scaleY;towerSpot.w=tower.w*scaleX;towerSpot.h=tower.h*scaleY
             towerExpandedForMapMove=expanded;towerHeightBeforeMapMove=priorHeight;towerYBeforeMapMove=priorY
         }
     }
@@ -12035,8 +12040,8 @@ class AppState(
     internal val benchmarkPlaybackOwner get()=protectedCompositionHost?.takeIf{singleDecoderSceneActive||protectedRollingSceneActive}?.feed?:leaderTile()?.feed
     internal fun planRObservationFields(includeCacheEvidence: Boolean = true):JSONObject{
         val owner=benchmarkPlaybackOwner
-        val counters=owner?.player?.videoDecoderCounters
-        val format=owner?.player?.videoFormat
+        val counters=owner?.playerOrNull?.videoDecoderCounters
+        val format=owner?.playerOrNull?.videoFormat
         val route=when{
             castPlaybackHandedOff||castingActive->if(localChosen)"PITWALL_CAST" else "GOOGLE_CAST"
             singleDecoderSceneActive->"CLEAR_FINITE"
@@ -12151,6 +12156,33 @@ class AppState(
             applyPickedFeedBatch(contentId,freed,adds,false,actionTrace)
         }
         return true
+    }
+
+    internal data class A22RapidDispatch(val admitted:Boolean,val preparationObserved:Boolean,val seekIssued:Boolean)
+    /** Exercise the same latest-intent offer owner as ordinary picker clicks.
+     * No decoder handoff is forcibly superseded by diagnostics. */
+    internal suspend fun planA22ScenarioRapidSelect(contentId:Long,first:List<Channel>,final:List<Channel>,seekMs:Long,guard:()->Unit):A22RapidDispatch {
+        fun eligible()=PlanRBenchmarkRequest.running&&planRScenarioRouteAllowed(contentId)
+        if(!eligible()||!planRScenarioSelect(contentId,first))return A22RapidDispatch(false,false,false)
+        val deadline=android.os.SystemClock.elapsedRealtime()+1_000L
+        while(eligible()&&busy&&!archiveCompositionStarting&&android.os.SystemClock.elapsedRealtime()<deadline){
+            guard();kotlinx.coroutines.delay(20L)
+        }
+        guard()
+        val preparing=archiveCompositionStarting
+        if(!eligible()||compositionHandoffOwner!=null||compositionReleaseGateOwner!=null||
+            final.isEmpty()||final.size>feedSelectionLimit||final.distinct().size!=final.size)
+            return A22RapidDispatch(false,preparing,false)
+        val current=tiles.map{it.channel}
+        if(final.any{it !in current&&it !in channelsByContent[contentId].orEmpty()})
+            return A22RapidDispatch(false,preparing,false)
+        val freed=tiles.filter{it.channel !in final}
+        if(freed.any{it.audible})return A22RapidDispatch(false,preparing,false)
+        // Seek via the normal coalescing path while preparation really exists.
+        if(preparing)seekTo(seekMs)
+        applyPickedFeedBatch(contentId,freed,final.filter{it !in current},false,
+            traceSelection(contentId,final,"A22_RAPID_SUPERSESSION"))
+        return A22RapidDispatch(true,preparing,preparing)
     }
 
     /** Explicit diagnostic through the real picker dispatcher, not the
