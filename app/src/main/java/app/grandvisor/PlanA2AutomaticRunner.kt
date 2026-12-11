@@ -438,7 +438,18 @@ internal object PlanA2AutomaticRunner {
                 aScope!=null&&aScope==bScope&&countsA!=null&&countsB!=null&&
                 relevant.all{countsA.optLong(it)==0L}&&relevant.any{countsB.optLong(it)>0L}&&
                 countsA.optLong(fallback)==0L&&countsB.optLong(fallback)==0L
+            val qualificationReason=when {
+                qualified->null
+                a==null||b==null->"MISSING_ARM"
+                a.optString("result")!="OBSERVED"||b.optString("result")!="OBSERVED"->"ARM_NOT_MEASURED"
+                !networkStable->"NETWORK_CHANGED_OR_UNVERIFIED"
+                !identityVerified->"ARTIFACT_IDENTITY_UNVERIFIED"
+                displayMismatch(a)!=null||displayMismatch(b)!=null->"DISPLAY_SCOPE_UNVERIFIED"
+                aScope==null||bScope==null||aScope!=bScope->"PLAYBACK_WINDOW_SCOPE_UNMATCHED"
+                else->"ACTIVATION_OR_TRANSITION_EVIDENCE_UNVERIFIED"
+            }
             output.put(JSONObject().put("pair",pair.id).put("status",if(qualified && timelinePair)"MATCHED_TRANSITION_SCREEN_ONLY" else if(qualified)"MATCHED_SCREENING_ONLY" else "UNVERIFIED_OR_INCOMPLETE")
+                .put("qualificationReason",qualificationReason?:JSONObject.NULL)
                 .put("candidateActivation",proof?:JSONObject.NULL).put("controlActivation",a?.optString("activationEvidence")?:JSONObject.NULL)
                 .put("controlDisplayMismatch",displayMismatch(a)?:JSONObject.NULL).put("candidateDisplayMismatch",displayMismatch(b)?:JSONObject.NULL)
                 .put("nativeTransitionStatus",if(!transitionFactor)"NOT_APPLICABLE" else if(transitionQualified)"MATCHED_TRANSITION_SCREEN_ONLY" else "UNVERIFIED")

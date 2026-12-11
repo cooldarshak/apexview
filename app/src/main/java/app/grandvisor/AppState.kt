@@ -5831,6 +5831,13 @@ class AppState(
                         if (retainCompatibleHostDecoder) {
                             check(observedActiveVideoDecoders == 1 && host.feed.archiveSceneSession === previousScene &&
                                 host.feed.canRetainArchiveDecoder(session,programme)) { "Compatible decoder owner changed before installation" }
+                            if (!clearHandoff.clockFrozen) {
+                                val currentPosition = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                                check(session.tryRetainCachedHandoffAt(currentPosition)) {
+                                    "Running handoff crossed an unprepared fragment; incumbent retained"
+                                }
+                                preparedHandoffPosition = currentPosition
+                            }
                             clearHandoff.beginDecoderRelease()
                         }
                         val handoffPositionMs = preparedHandoffPosition ?: programmeClockFeed.player.currentPosition.coerceAtLeast(0)

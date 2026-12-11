@@ -8,6 +8,7 @@ class PlanA22CampaignTest {
         assertEquals(20*60_000L,PlanA22CampaignMode.COMPLETE.budgetMs)
         val pairs=PlanA22CampaignMode.COMPLETE.pairs(123)
         assertEquals(15,pairs.size)
+        assertEquals(PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,pairs.first().factor)
         assertEquals(15,pairs.map{it.id}.distinct().size)
         assertTrue(pairs.any{it.factor==PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW&&it.count==8})
         assertTrue(pairs.any{it.factor==PlanA2AutomaticSchedule.Factor.MAP_POSE&&it.count==1})

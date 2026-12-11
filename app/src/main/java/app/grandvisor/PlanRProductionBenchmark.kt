@@ -1294,7 +1294,7 @@ internal object PlanRProductionBenchmark {
         var pickerAction: PlanVPickerComparison.Input?=null
         var rapidRequest:Pair<List<Channel>,Long>?=null
         suspend fun selectOutcome(channels:List<Channel>,name:String):String? {
-            if(channels.toSet()==expected && app.tiles.map{it.channel}.toSet()==expected &&
+            if(rapidRequest==null && pickerAction==null && channels.toSet()==expected && app.tiles.map{it.channel}.toSet()==expected &&
                 app.planRScenarioPlaybackReady(channels.size))return null
             action(name){
                 val priorOwner=app.benchmarkPlaybackOwner
@@ -1305,42 +1305,45 @@ internal object PlanRProductionBenchmark {
                 val started=SystemClock.elapsedRealtime()
                 val motion=PlanA22MotionProbe(started)
                 motion.sample(started,priorOwner,priorFrames,priorOwner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
-                alternateSelection=channels.toSet()
-                val pickerRequest=pickerAction
-                val rapid=rapidRequest
-                val admitted=if(rapid!=null){
-                    val dispatch=app.planA22ScenarioRapidSelect(checkNotNull(contentId),rapid.first,channels,rapid.second,::guard)
-                    report.put("lastRapidDispatch",JSONObject().put("admitted",dispatch.admitted)
-                        .put("compositionPreparationObserved",dispatch.preparationObserved).put("seekIssued",dispatch.seekIssued))
-                    dispatch.admitted
-                } else if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels)
-                    else app.planVScenarioPickerSelect(checkNotNull(contentId),channels,pickerRequest.dwellMs,pickerRequest.warm,pickerRequest.invalidate)
-                if(!admitted) {
-                    explicitActionFailure="SELECTION_NOT_ADMITTED"
-                } else {
-                    val deadline=started+60_000L
-                    while(true) {
-                        guard()
-                        val owner=app.benchmarkPlaybackOwner
-                        motion.sample(SystemClock.elapsedRealtime(),owner,owner?.renderedVideoFrames?:-1,
-                            owner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
-                        val ready=app.tiles.map{it.channel}.toSet()==alternateSelection&&app.planRScenarioPlaybackReady(channels.size)&&
-                            owner!=null&&
-                            (if(channels.size==1) (owner.planRFirstFrameAtMs>=started&&
-                                (owner!==priorOwner||owner.planRFirstFrameSerial>priorSerial)) ||
-                                (owner===priorOwner&&owner.renderedVideoFrames>priorFrames)
-                             else owner.planRFirstFrameAtMs>=started&&app.planRHostGeneration>priorGeneration)
-                        val verdict=PlanA22SelectionOutcome.observe(ready,app.playbackActionErrorRevision!=failureRevision,
-                            app.planA22SelectionSettled,SystemClock.elapsedRealtime()>=deadline)
-                        if(verdict!=PlanA22SelectionOutcome.WAITING) {
-                            if(verdict!=PlanA22SelectionOutcome.READY)
-                                explicitActionFailure=verdict.name
-                            break
+                try {
+                    alternateSelection=channels.toSet()
+                    val pickerRequest=pickerAction
+                    val rapid=rapidRequest
+                    val admitted=if(rapid!=null){
+                        val dispatch=app.planA22ScenarioRapidSelect(checkNotNull(contentId),rapid.first,channels,rapid.second,::guard)
+                        report.put("lastRapidDispatch",JSONObject().put("admitted",dispatch.admitted)
+                            .put("compositionPreparationObserved",dispatch.preparationObserved).put("seekIssued",dispatch.seekIssued))
+                        dispatch.admitted
+                    } else if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels)
+                        else app.planVScenarioPickerSelect(checkNotNull(contentId),channels,pickerRequest.dwellMs,pickerRequest.warm,pickerRequest.invalidate)
+                    if(!admitted) {
+                        explicitActionFailure="SELECTION_NOT_ADMITTED"
+                    } else {
+                        val deadline=started+60_000L
+                        while(true) {
+                            guard()
+                            val owner=app.benchmarkPlaybackOwner
+                            motion.sample(SystemClock.elapsedRealtime(),owner,owner?.renderedVideoFrames?:-1,
+                                owner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
+                            val ready=app.tiles.map{it.channel}.toSet()==alternateSelection&&app.planRScenarioPlaybackReady(channels.size)&&
+                                owner!=null&&
+                                (if(channels.size==1) (owner.planRFirstFrameAtMs>=started&&
+                                    (owner!==priorOwner||owner.planRFirstFrameSerial>priorSerial)) ||
+                                    (owner===priorOwner&&owner.renderedVideoFrames>priorFrames)
+                                 else owner.planRFirstFrameAtMs>=started&&app.planRHostGeneration>priorGeneration)
+                            val verdict=PlanA22SelectionOutcome.observe(ready,app.playbackActionErrorRevision!=failureRevision,
+                                app.planA22SelectionSettled,SystemClock.elapsedRealtime()>=deadline)
+                            if(verdict!=PlanA22SelectionOutcome.WAITING) {
+                                if(verdict!=PlanA22SelectionOutcome.READY)
+                                    explicitActionFailure=verdict.name
+                                break
+                            }
+                            delay(50L)
                         }
-                        delay(50L)
                     }
+                } finally {
+                    motionEvidence=motion.json(SystemClock.elapsedRealtime())
                 }
-                motionEvidence=motion.json(SystemClock.elapsedRealtime())
                 if(explicitActionFailure==null) {
                     expected=channels.toSet();alternateSelection=null
                 } else if(explicitActionFailure=="TERMINAL_COMPOSITION_FAILURE" &&
