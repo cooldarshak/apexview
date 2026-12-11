@@ -46,8 +46,8 @@ class PlanVPhoneApkTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"Unexpected source"): v.checkout()
         workflow=(Path(__file__).resolve().parents[1]/v.ci.WORKFLOW).read_text()
         jobs=workflow.split("\n  plan_v_native:\n",1)[1]
-        self.assertEqual(4,jobs.count("github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':')"))
-        self.assertEqual(4,jobs.count("github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk'"))
+        self.assertEqual(5,jobs.count("github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':')"))
+        self.assertEqual(5,jobs.count("github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk'"))
         push=workflow.split("  push:\n",1)[1].split("  workflow_dispatch:\n",1)[0]
         self.assertNotIn("native-rust",push)
 

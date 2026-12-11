@@ -77,6 +77,13 @@ class RecoveryTests(unittest.TestCase):
             elif name in ("plan_s_1126_repair_workers", "plan_s_1126_repair_performance", "plan_s_1126_repair_diagnostic"):
                 condition = next(line for line in block.splitlines() if line.startswith("    if:"))
                 self.assertTrue(condition.startswith("    if: ${{ needs.plan_s_1126_repair_prepare.result == 'success'"))
+            elif name == "plan_a21_player_pilot":
+                condition = next(line for line in block.splitlines() if line.startswith("    if:"))
+                self.assertIn("github.event_name == 'workflow_dispatch'", condition)
+                self.assertIn("inputs.plan_i_phase == 'plan-v-phone-apk'", condition)
+                self.assertIn("github.ref == 'refs/heads/native-rust'", condition)
+                self.assertIn("needs.plan_v_host_regression.result == 'success'", condition)
+                self.assertIn("grandvisor-a21-player-pilot-NOT-PRODUCTION", block)
             elif name in ("plan_v_native", "plan_v_host_regression", "plan_v_inputs", "plan_v_phone"):
                 condition = next(line for line in block.splitlines() if line.startswith("    if:"))
                 self.assertIn("inputs.plan_i_phase == 'plan-v-phone-apk'", condition)

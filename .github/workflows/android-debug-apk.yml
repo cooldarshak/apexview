@@ -4811,3 +4811,56 @@ jobs:
             ${{ runner.temp }}/plan-v-candidate/phone-tests.txt
           if-no-files-found: warn
           retention-days: 14
+
+  plan_a21_player_pilot:
+    name: A2.1 isolated synthetic Media3 vs Rust player diagnostic
+    needs: [plan_v_host_regression]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':') && needs.plan_v_host_regression.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify pinned standalone pilot and package synthetic-only diagnostic
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          export ANDROID_NDK_HOME="$sdk/ndk/28.2.13676358"
+          if [ ! -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]; then
+            sdkmanager "ndk;28.2.13676358"
+          fi
+          grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358[[:space:]]*$' "$ANDROID_NDK_HOME/source.properties"
+          if [ ! -s "$sdk/platforms/android-36/android.jar" ] || [ ! -x "$sdk/build-tools/36.0.0/apksigner" ]; then
+            sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          fi
+          if [ ! -s "$sdk/platforms/android-37.0/android.jar" ] && [ ! -s "$sdk/platforms/android-37/android.jar" ]; then
+            platforms="$(sdkmanager --list)"
+            if grep -E '^[[:space:]]*platforms;android-37\.0[[:space:]]*\|' >/dev/null <<< "$platforms"; then
+              sdkmanager "platforms;android-37.0"
+            elif grep -E '^[[:space:]]*platforms;android-37[[:space:]]*\|' >/dev/null <<< "$platforms"; then
+              sdkmanager "platforms;android-37"
+            fi
+          fi
+          rustup toolchain install 1.91.1 --profile minimal --component clippy,rustfmt --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          tool_root="$RUNNER_TEMP/pilot-cargo-ndk"
+          cargo +1.91.1 install cargo-ndk --version 4.1.2 --locked --root "$tool_root"
+          export PATH="$tool_root/bin:$PATH"
+          bash experiments/plan-a21-native-player/verify-and-package.sh --package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grandvisor-a21-player-pilot-NOT-PRODUCTION
+          path: |
+            experiments/plan-a21-native-player/app/build/outputs/apk/debug/app-debug.apk
+            experiments/plan-a21-native-player/app/build/outputs/apk/debug/app-debug.json
+          if-no-files-found: error
+          retention-days: 14
