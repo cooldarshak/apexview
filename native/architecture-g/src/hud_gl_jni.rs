@@ -2,7 +2,7 @@
 //! current Android EGL owner thread; it never creates an EGL context/surface.
 //! The Kotlin raster producer supplies immutable ARGB assets and ordered
 //! transforms. Rust retains bounded GL textures, topology and vertex geometry.
-use crate::jni_buffers::{ranges_disjoint, texture_presence_extents};
+use crate::jni_buffers::{ranges_disjoint, texture_presence_extents, sprite_pose};
 use jni::{
     objects::{JByteBuffer, JClass, JIntArray, JLongArray},
     sys::{jint, jlong},
@@ -151,6 +151,7 @@ struct Renderer {
     sprites: Vec<Sprite>,
     ids: Vec<i64>,
     previous_count: usize,
+    retained_valid:bool,
     vertices: Vec<[f32; VERTEX_FLOATS]>,
     drawcalls: i32,
     geometry_upload_bytes: u64,
@@ -304,6 +305,7 @@ impl Renderer {
             sprites,
             ids,
             previous_count: 0,
+            retained_valid:false,
             vertices,
             drawcalls: 0,
             geometry_upload_bytes: 0,
@@ -416,6 +418,7 @@ impl Renderer {
         {
             return None;
         }
+        self.retained_valid=false;
         self.sprites.clear();
         for i in 0..count {
             let at = i * SPRITE_BYTES;
@@ -456,6 +459,31 @@ impl Renderer {
             self.textures.get_mut(&id)?.last = self.tick;
             self.sprites.push(s);
         }
+        let result=self.render_sprites(width,height,count);
+        self.retained_valid=result.is_some();
+        result
+    }
+    /// Accepted same-topology translation frame. Validate every pose and
+    /// resident texture before touching retained sprites or clearing GL.
+    fn draw_poses(&mut self,width:i32,height:i32,bytes:&[u8],count:usize)->Option<i32>{
+        if !self.current()||!self.retained_valid||width!=self.width||height!=self.height||
+            count!=self.sprites.len()||count>MAX_PLACEMENTS||bytes.len()!=MAX_PLACEMENTS*8{return None;}
+        for i in 0..count{
+            sprite_pose(bytes,i,count)?;
+            if !self.textures.contains_key(&self.sprites[i].id){return None;}
+        }
+        self.retained_valid=false;
+        for i in 0..count{
+            let (x,y)=sprite_pose(bytes,i,count)?;
+            self.sprites[i].x=x;self.sprites[i].y=y;
+            self.tick=self.tick.wrapping_add(1);
+            self.textures.get_mut(&self.sprites[i].id)?.last=self.tick;
+        }
+        let result=self.render_sprites(width,height,count);
+        self.retained_valid=result.is_some();
+        result
+    }
+    fn render_sprites(&mut self,width:i32,height:i32,count:usize)->Option<i32>{
         let topology_changed = count != self.previous_count
             || self
                 .sprites
@@ -599,6 +627,7 @@ impl Renderer {
         self.textures.clear();
         self.bytes = 0;
         self.previous_count = 0;
+        self.retained_valid=false;self.sprites.clear();
         self.ids.fill(0);
         self.vertices.fill([0.0; VERTEX_FLOATS]);
         true
@@ -794,6 +823,18 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDraw(
             .draw(width, height, bytes, n)
     }));
     result.ok().flatten().unwrap_or(-1)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDrawPoses(
+    mut env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,width:jint,height:jint,poses:JByteBuffer<'_>,count:jint
+)->jint{
+    catch_unwind(AssertUnwindSafe(||->Option<i32>{
+        let n=usize::try_from(count).ok()?;
+        if n>MAX_PLACEMENTS{return None;}
+        let (ptr,len)=check_id(&mut env,&poses,MAX_PLACEMENTS*8)?;
+        // SAFETY: private direct pose frame, consumed synchronously on exact EGL owner.
+        owners().lock().ok()?.get_mut(&id)?.draw_poses(width,height,unsafe{slice::from_raw_parts(ptr.cast_const(),len)},n)
+    })).ok().flatten().unwrap_or(-1)
 }
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTrim(

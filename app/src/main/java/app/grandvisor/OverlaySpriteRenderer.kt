@@ -160,6 +160,10 @@ internal class OverlaySpriteTopology private constructor(private val ids: LongAr
 
     companion object {
         fun of(sprites: List<OverlaySpritePlacement>) = (sprites as? Ordered)?.topology
+        /** Only the leased map pose slot proves immutable default transform
+         * and clip state in addition to exact ordered asset identity. */
+        fun translationOnly(sprites: List<OverlaySpritePlacement>):OverlaySpriteTopology? =
+            (sprites as? Ordered)?.takeIf{it.slot!=null}?.topology
         fun retain(sprites: List<*>) { (sprites as? Ordered)?.slot?.retain() }
         fun release(sprites: List<*>) { (sprites as? Ordered)?.slot?.release() }
     }

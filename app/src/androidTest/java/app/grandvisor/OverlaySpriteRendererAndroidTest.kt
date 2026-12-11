@@ -28,6 +28,7 @@ class OverlaySpriteRendererAndroidTest {
             labels.place(asset, 0f, x.toFloat())
         }
         val previous = checkNotNull(make(1))
+        assertNotNull(OverlaySpriteTopology.translationOnly(previous.sprites))
         val delta = OverlayGeometryDelta<OverlaySpritePlacement>()
         delta.commit(previous.sprites, 64, 64, 0L)
         OverlaySpriteTopology.release(previous.sprites)
@@ -55,6 +56,50 @@ class OverlaySpriteRendererAndroidTest {
         OverlayRasterOwnership.trimIdle()
     }
 
+    @Test fun rustRetainedPosePacketMatchesCompleteDrawAndRejectsInvalidOrRetiredState(){
+        val task=FutureTask {
+            OverlayGlSprites(null,64,64).use {
+                val owner=app.grandvisor.tiled.NativeHotPath.createHudGl(64,64)
+                assertTrue(owner>0L)
+                val packet=ByteBuffer.allocateDirect(1024*52).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                val poses=ByteBuffer.allocateDirect(1024*8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                fun image():ByteArray{
+                    val p=ByteBuffer.allocateDirect(64*64*4)
+                    GL.glReadPixels(0,0,64,64,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE,p)
+                    return ByteArray(64*64*4).also{p.position(0);p.get(it)}
+                }
+                try{
+                    assertEquals(-1,app.grandvisor.tiled.NativeHotPath.hudGlDrawPoses(owner,64,64,poses,1))
+                    assertTrue(app.grandvisor.tiled.NativeHotPath.hudGlUploadTexture(owner,101L,4,4,IntArray(16){0xffff0000.toInt()}))
+                    packet.putLong(0,101L);packet.putInt(8,4);packet.putInt(12,4)
+                    packet.putFloat(16,4f);packet.putFloat(20,4f)
+                    packet.putFloat(24,1f);packet.putFloat(28,1f);packet.putFloat(32,0f)
+                    packet.putFloat(36,0f);packet.putFloat(40,0f);packet.putFloat(44,64f);packet.putFloat(48,64f)
+                    assertEquals(1,app.grandvisor.tiled.NativeHotPath.hudGlDraw(owner,64,64,packet,1))
+                    val before=image()
+                    poses.putFloat(0,20f);poses.putFloat(4,24f)
+                    assertEquals(1,app.grandvisor.tiled.NativeHotPath.hudGlDrawPoses(owner,64,64,poses,1))
+                    val compact=image()
+                    assertFalse(before.contentEquals(compact))
+                    val red=((64-1-25)*64+21)*4
+                    assertEquals(255,compact[red].toInt() and 255)
+                    assertEquals(255,compact[red+3].toInt() and 255)
+                    packet.putFloat(16,20f);packet.putFloat(20,24f)
+                    assertEquals(1,app.grandvisor.tiled.NativeHotPath.hudGlDraw(owner,64,64,packet,1))
+                    assertArrayEquals(compact,image())
+                    poses.putFloat(0,Float.NaN)
+                    assertEquals(-1,app.grandvisor.tiled.NativeHotPath.hudGlDrawPoses(owner,64,64,poses,1))
+                    assertArrayEquals(compact,image())
+                    assertTrue(app.grandvisor.tiled.NativeHotPath.hudGlTrim(owner))
+                    poses.putFloat(0,20f)
+                    assertEquals(-1,app.grandvisor.tiled.NativeHotPath.hudGlDrawPoses(owner,64,64,poses,1))
+                }finally{assertTrue(app.grandvisor.tiled.NativeHotPath.destroyHudGl(owner))}
+            }
+        }
+        val thread=Thread(task,"RustHudPoseFixture").apply{start()}
+        try{task.get(45,TimeUnit.SECONDS)}finally{thread.join(1000)}
+    }
+
     @Test fun orderedTopologySurvivesTranslationButChangesOnReorderAndRetirement() {
         val a = sprite()
         val b = sprite()
@@ -62,6 +107,7 @@ class OverlaySpriteRendererAndroidTest {
         fun frame(x: Float, first: OverlaySpriteAsset, second: OverlaySpriteAsset) =
             frames.snapshot(arrayListOf(OverlaySpritePlacement(first, x, 0f), OverlaySpritePlacement(second, 0f, x)))
         val original = frame(0f, a, b)
+        assertNull(OverlaySpriteTopology.translationOnly(original))
         val moved = frame(9f, a, b)
         assertSame(OverlaySpriteTopology.of(original), OverlaySpriteTopology.of(moved))
         assertEquals(0f, original[0].x, 0f)

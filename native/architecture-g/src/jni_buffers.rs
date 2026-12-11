@@ -16,6 +16,15 @@ pub fn texture_presence_extents(
     (ids_capacity >= ids && output_capacity >= output).then_some((ids, output))
 }
 
+/// Exact finite x/y from a bounded translation-only pose packet.
+pub fn sprite_pose(bytes:&[u8],index:usize,count:usize)->Option<(f32,f32)>{
+    if count>MAX_PLACEMENTS||index>=count||bytes.len()!=MAX_PLACEMENTS*8{return None;}
+    let at=index.checked_mul(8)?;
+    let x=f32::from_le_bytes(bytes.get(at..at+4)?.try_into().ok()?);
+    let y=f32::from_le_bytes(bytes.get(at+4..at+8)?.try_into().ok()?);
+    (x.is_finite()&&y.is_finite()).then_some((x,y))
+}
+
 pub fn ranges_disjoint(a_start: usize, a_len: usize, b_start: usize, b_len: usize) -> bool {
     let Some(a_end) = a_start.checked_add(a_len) else {
         return false;
@@ -60,5 +69,16 @@ mod tests {
         assert!(!ranges_disjoint(0x1000, 384, 0x1080, 256));
         assert!(ranges_disjoint(0x1000, 384, 0x2000, 256));
         assert!(!ranges_disjoint(usize::MAX - 2, 8, 0x1000, 8));
+    }
+    #[test]
+    fn retained_pose_requires_exact_capacity_and_finite_values(){
+        let mut bytes=vec![0;MAX_PLACEMENTS*8];
+        bytes[..4].copy_from_slice(&2.5f32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&(-3.0f32).to_le_bytes());
+        assert_eq!(sprite_pose(&bytes,0,1),Some((2.5,-3.0)));
+        assert_eq!(sprite_pose(&bytes,1,1),None);
+        assert_eq!(sprite_pose(&bytes[..8],0,1),None);
+        bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(sprite_pose(&bytes,0,1),None);
     }
 }

@@ -36,7 +36,7 @@
     },
     "A3-08": {
       "coding": "PARTIAL",
-      "evidence": "80d53382, 781613cd, 4fbab4c7, e3bb2e1b: native map marker GLES actual draw owner, fixed receipt/premultiplication/capacity/alias; retained base circuit Compose and Kotlin placement/raster remain. Physical unverified."
+      "evidence": "80d53382, 781613cd, 4fbab4c7, e3bb2e1b: native map marker GLES actual draw owner, fixed receipt/premultiplication/capacity/alias; retained base circuit Compose and Kotlin placement/raster remain. Physical unverified. Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate."
     },
     "A3-09": {
       "coding": "IN_PROGRESS",
@@ -47,8 +47,8 @@
       "evidence": "c65df7cd, 0975ed2e: role-specific Rust tower GLES sprite layer and native order/dirty rank decision on eligible route; 11 standalone Rust hot_path tests pass. Kotlin timing/text/dirty-region raster/accessibility remain. Android runtime not qualified. Rust now owns generation-scoped rank cache via bounded native registry; accepted candidate JNI transfers slots/ranks/indices only, no 193-word Kotlin state, exact retirement on timing replacement or worker completion. Actual host JNI stable ties/reuse/reorder/duplicate/alias/retirement/capacity PASS, all four ABI and declared symbol verification PASS. JVM/instrumentation final tests pending; full timing/text/render ownership not complete. Updated tower source compiled Android instrumentation and 47/47 selected JVM tests."
     },
     "A3-11": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Not yet verified Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate."
     },
     "A3-12": {
       "coding": "IN_PROGRESS",
@@ -136,7 +136,7 @@
     },
     "A3-33": {
       "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "evidence": "Not yet verified Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate."
     },
     "A3-34": {
       "coding": "PLANNED",

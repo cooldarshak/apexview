@@ -15,6 +15,7 @@
     "app.grandvisor.tiled.NativePlanVTimingAndroidTest#scopedPositionBindingMatchesMixedPathAcrossGapsAndSeeks",
     "app.grandvisor.tiled.NativePlanVPrefixDigestAndroidTest#nativeUnitOffersBinaryDigestNotBase64Certificate",
     "app.grandvisor.OverlaySpriteRendererAndroidTest#poseSlotsNeverOverwritePendingFramesOrDeltaAndReleaseOnTrim",
+    "app.grandvisor.OverlaySpriteRendererAndroidTest#rustRetainedPosePacketMatchesCompleteDrawAndRejectsInvalidOrRetiredState",
     "app.grandvisor.OverlaySpriteRendererAndroidTest#orderedTopologySurvivesTranslationButChangesOnReorderAndRetirement",
     "app.grandvisor.OverlaySpriteRendererAndroidTest#imperativeMotionOnlyBecomesObservableWhenCanvasRequestsIt",
     "app.grandvisor.OverlaySpriteRendererAndroidTest#parkedMapWakesOnceOnDemandAndRetiredProducerDoesNotResume",

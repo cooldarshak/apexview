@@ -11,6 +11,14 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
     private val texturePresence = ByteBuffer.allocateDirect(MAX_PLACEMENTS * Int.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
     private val owner = NativeHotPath.createHudGl(width, height)
     private var closed = false
+    private var retainedTopology:OverlaySpriteTopology?=null
+    private var retainedWidth=0
+    private var retainedHeight=0
+    private var posePacket:ByteBuffer?=null
+    private var poseFrames=0L
+    private var fullFrames=0L
+    private var poseBytes=0L
+    private val uploadedInFrame=HashSet<Long>()
     private var frames = 0L
     private var uploadedAssets = 0L
     private var uploadedBytes = 0L
@@ -28,6 +36,24 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
         check(!closed && frame.ready && frame.sprites.size <= MAX_PLACEMENTS)
         check(retained.frame === frame)
         lastUploads = 0
+        val topology=OverlaySpriteTopology.translationOnly(frame.sprites)
+        if(topology!=null&&topology===retainedTopology&&frame.width==retainedWidth&&frame.height==retainedHeight){
+            val poses=posePacket?:ByteBuffer.allocateDirect(MAX_PLACEMENTS*8).order(ByteOrder.LITTLE_ENDIAN).also{posePacket=it}
+            for((index,sprite) in frame.sprites.withIndex()){
+                poses.putFloat(index*8,sprite.x);poses.putFloat(index*8+4,sprite.y)
+            }
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_DRAW_JNI_CALLS)
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PLACEMENT_PACKET_BYTES,frame.sprites.size*8L)
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_KOTLIN_PLACEMENT_RECORDS,frame.sprites.size.toLong())
+            val draws=NativeHotPath.hudGlDrawPoses(owner,frame.width,frame.height,poses,frame.sprites.size)
+            if(draws>=0){
+                poseFrames++;poseBytes+=frame.sprites.size*8L
+                return finishFrame(draws,frame.sprites.size)
+            }
+            // No swap has occurred. Revalidate textures and full packet in
+            // this exact native owner; the old topology cannot authorize reuse.
+            retainedTopology=null
+        }
         placementPacketBytes += frame.sprites.size.toLong() * SPRITE_BYTES
         packet.clear()
         textureIds.clear()
@@ -41,7 +67,7 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             }
             texturePresenceBatches++
         }
-        val uploadedInFrame=HashSet<Long>()
+        uploadedInFrame.clear()
         for ((index, sprite) in frame.sprites.withIndex()) {
             val asset = sprite.asset
             check(asset.width in 1..1024 && asset.height in 1..1024)
@@ -83,16 +109,20 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=DRAW_REJECTED_UNSWAPPED sprites=${frame.sprites.size}")
             error("Native GLES draw rejected; frame was not swapped")
         }
+        fullFrames++
+        retainedTopology=topology;retainedWidth=frame.width;retainedHeight=frame.height
+        return finishFrame(draws,frame.sprites.size)
+    }
+    private fun finishFrame(draws:Int,spriteCount:Int):Int{
         frames++
-        lastDrawCalls = draws
-        if (frames == 1L || frames % 600L == 0L) {
-            reportMetrics(frame.sprites.size)
-        }
+        lastDrawCalls=draws
+        if(frames==1L||frames%600L==0L)reportMetrics(spriteCount)
         return draws
     }
 
     fun trimHidden() {
         check(!closed)
+        retainedTopology=null
         check(NativeHotPath.hudGlTrim(owner)) { "Native GLES trim failed" }
     }
 
@@ -128,8 +158,8 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             "drawCalls=${metrics[4]} uploadedAssets=${metrics[3]} residentTextures=${metrics[0]} " +
             "residentTextureBytes=${metrics[1]} peakResidentTextureBytes=$peakResidentBytes " +
                 "geometryUploadBytes=${metrics[2]} texturePresenceBatches=$texturePresenceBatches " +
-                "placementPacketBytes=$placementPacketBytes kotlinRasterLeaseRetained=true " +
-                "perSpritePlacementPacket=true proof=CURRENT_EGL_CONTEXT")
+                "placementPacketBytes=${placementPacketBytes+poseBytes} fullPlacementPacketBytes=$placementPacketBytes " +
+                "fullPacketFrames=$fullFrames retainedPoseFrames=$poseFrames retainedPoseBytes=$poseBytes kotlinRasterLeaseRetained=true proof=CURRENT_EGL_CONTEXT")
     }
 
     companion object {

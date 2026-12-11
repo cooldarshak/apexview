@@ -52,7 +52,7 @@ def expected_gates(mode, proof):
           gate("ArchitectureGBAndroidTest",15),
           gate("NativePlanVTimingAndroidTest",2),gate("NativePlanVPrefixDigestAndroidTest",1),
           gate("PlanA2NativeSessionShadowAndroidTest",6),gate("PlanA2SelectionShadowObserverAndroidTest",2)]
-    sprite = gate("OverlaySpriteRendererAndroidTest",19)
+    sprite = gate("OverlaySpriteRendererAndroidTest",20)
     tls = gate("PitwallTlsAndroidTest",2)
     plan_j = gate("PlanJProductionAndroidTest",7)
     if mode == "tls-only":

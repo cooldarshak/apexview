@@ -11,7 +11,7 @@ class ShardsTest(unittest.TestCase):
         source=(root/"app/src/androidTest/java/app/grandvisor/OverlaySpriteRendererAndroidTest.kt").read_text()
         import re
         count=len(re.findall(r"@Test\s+fun\s+",source))
-        self.assertEqual(count,19)
+        self.assertEqual(count,20)
         runner=(root/"scripts/run_rendernode_instrumentation.sh").read_text()
         self.assertIn(f"'OK ({count} tests)' \"$overlay_comparison_report\"",runner)
         self.assertIn(gate("OverlaySpriteRendererAndroidTest",count),expected_gates("integration",True))
