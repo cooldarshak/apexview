@@ -42,7 +42,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
             env = dict(os.environ, ANDROID_NDK_HOME=str(ndk), RECEIPT=str(receipt),
                        PATH=str(tools)+os.pathsep+os.environ["PATH"])
             env.pop("GRADLE_COMMAND", None)
-            expected = ["--no-daemon", "--max-workers=1", ":app:testDebugUnitTest", ":app:compileDebugJavaWithJavac"]
+            expected = ["--no-daemon", "--max-workers=1", ":app:testDebugUnitTest", ":app:compileDebugJavaWithJavac", ":app:lintDebug"]
             subprocess.run(["bash", str(script), "--verify-only"], env=env, check=True, capture_output=True)
             self.assertEqual(expected, receipt.read_text().splitlines())
             override = tools / "explicit gradle"
