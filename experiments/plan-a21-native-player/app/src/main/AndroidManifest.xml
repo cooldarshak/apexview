@@ -3,6 +3,6 @@
         <activity android:name=".PilotLauncherActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
-        <activity android:name=".PilotActivity" android:exported="false" android:process=":pilot_playback" android:screenOrientation="landscape"/>
+        <activity android:name=".PilotActivity" android:exported="false" android:process=":pilot_playback" android:launchMode="singleTop" android:screenOrientation="landscape"/>
     </application>
 </manifest>

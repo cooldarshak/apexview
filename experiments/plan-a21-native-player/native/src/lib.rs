@@ -273,9 +273,14 @@ mod android {
             let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
             let name = CString::new(name).map_err(|_| -19i64)?;
             let path: String = env.get_string(&log_path).map_err(|_| -19i64)?.into();
+            let entered = Instant::now();
             let stage = |message: &str| {
                 if let Ok(mut file) = OpenOptions::new().append(true).open(&path) {
-                    let _ = writeln!(file, "native {message}");
+                    let _ = writeln!(
+                        file,
+                        "native elapsedMs={} {message}",
+                        entered.elapsed().as_millis()
+                    );
                     let _ = file.sync_data();
                 }
             };

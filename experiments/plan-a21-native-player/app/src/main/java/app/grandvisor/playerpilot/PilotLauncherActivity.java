@@ -47,7 +47,7 @@ public final class PilotLauncherActivity extends Activity {
                     File file=new File(directory,name);
                     if(!file.isFile())continue;
                     zip.putNextEntry(new ZipEntry(name));
-                    try(InputStream in=new java.io.FileInputStream(file)){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)zip.write(b,0,n);}
+                    try(InputStream in=name.endsWith(".json")?new android.util.AtomicFile(file).openRead():new java.io.FileInputStream(file)){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)zip.write(b,0,n);}
                     zip.closeEntry();
                 }
                 runOnUiThread(()->status.setText("Benchmark ZIP exported"));
