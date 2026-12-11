@@ -24,6 +24,20 @@ class NativePlanVTimingAndroidTest {
         check(base+5,intArrayOf(3,0),base+4,Long.MAX_VALUE,0)
         check(Long.MAX_VALUE,intArrayOf(3,1),Long.MAX_VALUE,Long.MAX_VALUE,1)
         check(base,intArrayOf(0,0),base,base+1,0)
+        val max=checkNotNull(NativeHotPath.compactTimesBlock(longArrayOf(Long.MAX_VALUE-4,Long.MAX_VALUE),2))
+        val bound=checkNotNull(NativeHotPath.bindFloorSampler(longArrayOf(compact.handle(),0,max.handle()),
+            intArrayOf(raw.size,0,2),arrayOf(compact,max)))
+        val result=IntArray(3)
+        try {
+            for(now in listOf(base-1,base+1,base+4,Long.MAX_VALUE-4,Long.MAX_VALUE,base)){
+                result.fill(Int.MAX_VALUE)
+                assertTrue(bound.sample(now,result,validity))
+                assertEquals(raw.indexOfLast{it<=now},result[0]);assertEquals(-1,result[1])
+                assertEquals(if(now==Long.MAX_VALUE)1 else if(now>=Long.MAX_VALUE-4)0 else -1,result[2])
+                if(now==Long.MAX_VALUE)assertArrayEquals(longArrayOf(Long.MAX_VALUE,Long.MAX_VALUE,1),validity)
+            }
+        }finally{bound.close()}
+        assertFalse(bound.sample(base,result,validity))
         java.lang.ref.Reference.reachabilityFence(compact)
     }
 

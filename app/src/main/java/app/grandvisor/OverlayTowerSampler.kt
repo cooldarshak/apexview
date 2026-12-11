@@ -208,6 +208,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     private var compactHandles = LongArray(baseOwners.size) { baseOwners[it].handle }
     private var counts = baseCounts
     private var indices = IntArray(baseOwners.size) { -1 }
+    private var floorLookup = RetainedFloorLookup(times,counts,compactHandles,timeOwners)
     private val positions = IntArray(lapCount)
     private val order = IntArray(lapCount)
     private var orderOwner = if(retainNativeOrder)NativeHotPath.openTowerOrderOwner() else null
@@ -262,7 +263,9 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
                     if (slot % 2 == 0) log.speedCount else log.validGearCount
                 }
             }
-            // Only unchanged histories keep their prior search hints.
+            floorLookup.close()
+            floorLookup=RetainedFloorLookup(times,counts,compactHandles,timeOwners)
+            // Only unchanged histories keep their prior search hints on the mixed fallback.
             indices = IntArray(total) { if (it < speedOffset) prior[it] else -1 }
         }
         val inInterval = indicesValid && now >= validity[0] && (validity[2] != 0L || now < validity[1])
@@ -271,7 +274,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
             true
         } else try {
             floorBatches++
-            NativeHotPath.floorIndicesWithCompactWindow(times, counts, compactHandles, now, indices, validity)
+            floorLookup.sample(now,indices,validity)
                 .also { indicesValid = it }
         } finally { java.lang.ref.Reference.reachabilityFence(timeOwners) }
         if (!found) {
@@ -309,6 +312,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
         return true
     }
     fun close(){
+        floorLookup.close()
         orderOwner?.close()
         orderOwner=null
     }

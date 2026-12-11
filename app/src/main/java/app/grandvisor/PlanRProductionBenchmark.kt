@@ -1065,6 +1065,7 @@ internal object PlanRProductionBenchmark {
             .put("originalTransientFlags",originalA2Flags.json())
             .put("excluded",JSONArray().also{out->PlanA2AutomaticSchedule.excluded.forEach{(name,reason)->
                 out.put(JSONObject().put("factor",name).put("result","NOT_RUN").put("reason",reason))}})
+        if(a3)report.put("deviceQualification",A3DeviceQualification.snapshot(context,app.isTv))
         if(a3)report.put("a3CandidateScope",JSONArray().put("Rust selection reducer authority")
             .put("Rust metadata index and eligible native payload lease").put("Rust archive lane authority")
             .put("Fused native map pose and separate Rust map/tower sprite-layer pairs. Map GLES arm requires compact retained-pose activation and tower arm requires retained rank authority; timing inputs, structural path submission, tower row/raster ownership remain Android")

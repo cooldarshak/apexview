@@ -69,6 +69,45 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return false; }
     }
 
+    /** Immutable compact history roster with native-owned floor search hints. */
+    public static final class FloorSampler implements AutoCloseable {
+        private long handle;
+        private CompactRef ref;
+        private FloorSampler(long handle){this.handle=handle;}
+        public synchronized boolean sample(long now,int[] indices,long[] validity){
+            if(handle==0)return false;
+            try{return nativeSampleBoundFloor(handle,now,indices,validity)==1;}
+            catch(LinkageError|RuntimeException failed){return false;}
+            finally{Reference.reachabilityFence(this);}
+        }
+        @Override public synchronized void close(){
+            if(handle==0)return;
+            long token=handle;handle=0;
+            try{nativeReleaseFloorSampler(token);}
+            catch(LinkageError|RuntimeException ignored){}
+            finally{if(ref!=null){compactRefs.remove(ref);ref.retained=null;ref.clear();ref=null;}}
+        }
+    }
+    public static FloorSampler bindFloorSampler(long[] handles,int[] counts,Object owner){
+        if(owner==null||!available())return null;
+        long handle=0;boolean registered=false;
+        try{
+            handle=nativeBindFloorSampler(handles,counts);
+            if(handle<=0)return null;
+            FloorSampler sampler=new FloorSampler(handle);
+            ensureCompactReaper();
+            sampler.ref=new CompactRef(sampler,handle,owner,2);
+            compactRefs.add(sampler.ref);registered=true;return sampler;
+        }catch(LinkageError|RuntimeException failed){return null;}
+        finally{
+            if(!registered&&handle>0)try{nativeReleaseFloorSampler(handle);}catch(LinkageError|RuntimeException ignored){}
+            Reference.reachabilityFence(owner);
+        }
+    }
+    private static native long nativeBindFloorSampler(long[] handles,int[] counts);
+    private static native int nativeSampleBoundFloor(long handle,long now,int[] indices,long[] validity);
+    private static native void nativeReleaseFloorSampler(long handle);
+
     /** Scoped native binding for fully packed immutable position histories.
      * The retaining graph MUST contain the original CompactTimes and
      * CompactCoordinates owners, not this sampler or a mutable UI owner. */
@@ -113,7 +152,7 @@ public final class NativeHotPath {
             if(handle<=0)return null;
             PositionSampler sampler=new PositionSampler(handle);
             ensureCompactReaper();
-            sampler.ref=new CompactRef(sampler,handle,owner,true);
+            sampler.ref=new CompactRef(sampler,handle,owner,1);
             compactRefs.add(sampler.ref);
             registered=true;
             return sampler;
@@ -198,18 +237,18 @@ public final class NativeHotPath {
     private static boolean compactReaperStarted;
     private static final class CompactRef extends PhantomReference<Object> {
         final long token;
-        final boolean positionBinding;
+        final int bindingKind;
         // Keep direct parent owners reachable until native window retirement,
         // not merely until its Java referent is enqueued. Registry bytes thus
         // cannot stop accounting a backing while an alias still owns it.
         Object retained;
         CompactRef(Object value, long handle) { this(value, handle, null); }
         CompactRef(Object value, long handle, Object retained) {
-            this(value,handle,retained,false);
+            this(value,handle,retained,0);
         }
-        CompactRef(Object value,long handle,Object retained,boolean positionBinding) {
+        CompactRef(Object value,long handle,Object retained,int bindingKind) {
             super(value, compactQueue); token = handle; this.retained = retained;
-            this.positionBinding=positionBinding;
+            this.bindingKind=bindingKind;
         }
     }
     private static synchronized void ensureCompactReaper() {
@@ -218,7 +257,7 @@ public final class NativeHotPath {
             for (;;) {
                 try {
                     CompactRef ref = (CompactRef) compactQueue.remove();
-                    try { if(ref.positionBinding) nativeReleasePositionSampler(ref.token); else nativeReleaseCompactTimes(ref.token); }
+                    try { if(ref.bindingKind==1) nativeReleasePositionSampler(ref.token); else if(ref.bindingKind==2) nativeReleaseFloorSampler(ref.token); else nativeReleaseCompactTimes(ref.token); }
                     catch (LinkageError | RuntimeException unavailable) { /* process teardown */ }
                     finally { compactRefs.remove(ref); ref.retained = null; ref.clear(); }
                 } catch (InterruptedException ignored) { /* process lifetime owner */ }

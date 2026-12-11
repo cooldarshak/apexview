@@ -23,8 +23,8 @@
       "evidence": "24087c6f: timestamped per-thread CPU boundaries; GPU/physical witness incomplete."
     },
     "A3-05": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Map and tower now share the `RetainedFloorLookup` compact-history bridge and exact immutable Rust registry. All-compact consumers bind once per history roster; Rust keeps floor-search hints, no handle/count/history or hint inputs per frame. Empty rows accepted; mixed/JVM fallback stays exact. Explicit retirement on source replacement/worker close and reference-queue safety. Actual host JNI exact duplicate, backward seek, max timestamp, capacity/retirement tests; 4 Android ABI links/export and 99 selected JVM tests; Android instrumentation compiles. Full native live timing/domain fields and physical memory/parity remain open."
     },
     "A3-06": {
       "coding": "PARTIAL",
@@ -44,7 +44,7 @@
     },
     "A3-10": {
       "coding": "PARTIAL",
-      "evidence": "c65df7cd, 0975ed2e: role-specific Rust tower GLES sprite layer and native order/dirty rank decision on eligible route; 11 standalone Rust hot_path tests pass. Kotlin timing/text/dirty-region raster/accessibility remain. Android runtime not qualified. Rust now owns generation-scoped rank cache via bounded native registry; accepted candidate JNI transfers slots/ranks/indices only, no 193-word Kotlin state, exact retirement on timing replacement or worker completion. Actual host JNI stable ties/reuse/reorder/duplicate/alias/retirement/capacity PASS, all four ABI and declared symbol verification PASS. JVM/instrumentation final tests pending; full timing/text/render ownership not complete. Updated tower source compiled Android instrumentation and 47/47 selected JVM tests."
+      "evidence": "c65df7cd, 0975ed2e: role-specific Rust tower GLES sprite layer and native order/dirty rank decision on eligible route; 11 standalone Rust hot_path tests pass. Kotlin timing/text/dirty-region raster/accessibility remain. Android runtime not qualified. Rust now owns generation-scoped rank cache via bounded native registry; accepted candidate JNI transfers slots/ranks/indices only, no 193-word Kotlin state, exact retirement on timing replacement or worker completion. Actual host JNI stable ties/reuse/reorder/duplicate/alias/retirement/capacity PASS, all four ABI and declared symbol verification PASS. JVM/instrumentation final tests pending; full timing/text/render ownership not complete. Updated tower source compiled Android instrumentation and 47/47 selected JVM tests. Rust-owned retained floor hints now used for compact tower histories; speed-source roster replacement retires exact old binding; mixed fallback unchanged."
     },
     "A3-11": {
       "coding": "PARTIAL",
@@ -79,8 +79,8 @@
       "evidence": "Existing production progressive clear route records exact local prefix vs completed parent readiness in epoch-fenced startup timeline, inherited native validation/early-read and parent parity. Structured independent callback timings, no physical scanout claim. Local focused progressive/timeline tests and Android instrumentation compilation pass; actual eligible real clear route/physical prefix proof pending."
     },
     "A3-19": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "Existing clear/rolling shared handoff transaction now admits once, rejects repeated startup, and fences cancellation after platform installation before emitting success. Actual startup tests verify exact rollback/disposal and no stale success; 99 focused JVM pass. Actual 1/4/8 transition, audio and video continuity remain physical."
     },
     "A3-20": {
       "coding": "PARTIAL",
@@ -139,8 +139,8 @@
       "evidence": "Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate. Accepted translation-only native GLES frames skip full placement packet and texture-presence scan; other native/Kotlin ownership boundaries remain open."
     },
     "A3-34": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "A3 exact screen exports independent Samsung phone family/TCL G09 API31/other product identities, fingerprint, SDK, supported ABI, advertised GLES, low-RAM, actual memory-class/byte observations, explicitly pending physical and unchanged profile. JVM exact family negative tests and source compile; no hardware claim."
     },
     "A3-35": {
       "coding": "PARTIAL",
@@ -160,11 +160,11 @@
     },
     "A3-39": {
       "coding": "PARTIAL",
-      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain. Bounded per-thread boundary clocks record declared input/accepted output bytes, attempts/accepted and wall ns for actual map/circuit/tower/session/seek/control/lane/index wrappers and metadata direct transfers. Exact in-window event counts sampled separately. Not total copies, allocator or lock contention attribution; physical profile pending. Actual native HUD full/compact draw, texture presence, upload call wall clocks and declared payload sizes now included per thread; complete GPU copy/lock attribution remains distinct."
+      "evidence": "9d101639, bb432c67, 7317689d plus fused map pose: exact attempted HUD calls/bytes and batched presence; accepted compact map frame combines sampling+pose in one JNI call and skips the Kotlin pose packet. Total calls/sec, copied bytes, allocation, lock and latency attribution are not measured; Kotlin metadata/raster/placement remain. Bounded per-thread boundary clocks record declared input/accepted output bytes, attempts/accepted and wall ns for actual map/circuit/tower/session/seek/control/lane/index wrappers and metadata direct transfers. Exact in-window event counts sampled separately. Not total copies, allocator or lock contention attribution; physical profile pending. Actual native HUD full/compact draw, texture presence, upload call wall clocks and declared payload sizes now included per thread; complete GPU copy/lock attribution remains distinct. Bound native floor decision sends zero declared array inputs and only indexed/validity output each call; per-thread boundary clock and first actual Rust owner receipt."
     },
     "A3-40": {
       "coding": "PARTIAL",
-      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains. Native-authoritative clear seek eliminates fallback result computation on accepted route; actual JNI zero reference decisions. Eligible clear scalar generic control route now consumes Rust pre-effect result, only fallback evaluates Kotlin reducer; mandatory exact platform ownership/parameter validation retained."
+      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains. Native-authoritative clear seek eliminates fallback result computation on accepted route; actual JNI zero reference decisions. Eligible clear scalar generic control route now consumes Rust pre-effect result, only fallback evaluates Kotlin reducer; mandatory exact platform ownership/parameter validation retained. Bound floor owner removes per-batch Kotlin handle/count/jobject/hint transfers for all-compact histories. Host JNI corrupted Kotlin output hint test confirms native hint authority."
     },
     "A3-41": {
       "coding": "PARTIAL",
@@ -184,7 +184,7 @@
     },
     "A3-45": {
       "coding": "PARTIAL",
-      "evidence": "781613cd, a746df8b, 419d45f6: overlap/capacity/alpha/retire and post-close rejection; detailed end-to-end matrix pending."
+      "evidence": "781613cd, a746df8b, 419d45f6: overlap/capacity/alpha/retire and post-close rejection; detailed end-to-end matrix pending. One-shot archive handoff transaction and cancellation after platform replacement reject stale installed receipt and restore/dispose once; compact timing capacity and retirement verified."
     },
     "A3-46": {
       "coding": "PLANNED",

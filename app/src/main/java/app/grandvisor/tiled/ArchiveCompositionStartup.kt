@@ -96,6 +96,7 @@ internal class ArchiveCompositionStartup(
     private val stage: (String, Long) -> Unit = { _, _ -> },
     private val nowNs: () -> Long = System::nanoTime,
 ) {
+    private val admitted = java.util.concurrent.atomic.AtomicBoolean(false)
     var sourceDecodersTouched = false
         private set
     var hostReplaced = false
@@ -110,6 +111,7 @@ internal class ArchiveCompositionStartup(
         validatePrepared: () -> Unit = {},
         beforeRelease: suspend (T) -> Unit = {},
     ) {
+        check(admitted.compareAndSet(false,true)) { "Archive startup transaction already used" }
         val started = nowNs()
         fun mark(name: String) = stage(name, ((nowNs() - started) / 1_000_000L).coerceAtLeast(0))
         suspend fun checkCurrent() {
@@ -142,6 +144,12 @@ internal class ArchiveCompositionStartup(
             // Replacement can fail after setMediaSource. Roll it back in that case too.
             hostReplaced = true
             replaceHost(prepared)
+            // Post-install selection validators may refer to the incumbent,
+            // which was intentionally replaced. However, a cancelled
+            // transaction can never publish a successful host-install receipt.
+            kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.let { job ->
+                if (!job.isActive) throw kotlinx.coroutines.CancellationException("Archive host install cancelled")
+            }
             mark("HOST_INSTALLED")
         } catch (error: Throwable) {
             primaryFailure = error

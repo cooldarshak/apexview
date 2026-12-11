@@ -122,6 +122,7 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
     private val metadataHandles = LongArray(metadataOwners.size) { metadataOwners[it].handle }
     private val metadataCounts = IntArray(metadataOwners.size) { metadataOwners[it].size }
     private val metadataIndices = IntArray(metadataTimes.size)
+    private val metadataLookup = RetainedFloorLookup(metadataTimes,metadataCounts,metadataHandles,metadataOwners)
     private val retiredCache = OverlayRetiredSnapshotCache(laps.size)
     private val validity = LongArray(3)
     private val poseEligibility = IntArray(tracks.size) { 1 }
@@ -198,8 +199,7 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
             true
         } else try {
             metadataFloorBatches++
-            NativeHotPath.floorIndicesWithCompactWindow(metadataTimes, metadataCounts, metadataHandles,
-                now, metadataIndices, validity).also { metadataValid = it }
+            metadataLookup.sample(now,metadataIndices,validity).also { metadataValid = it }
         } finally { java.lang.ref.Reference.reachabilityFence(metadataOwners) }
         if (!positionOk || !metadataOk) {
             failed = true
@@ -250,8 +250,7 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
         val inInterval=metadataValid&&now>=validity[0]&&(validity[2]!=0L||now<validity[1])
         return if(inInterval){metadataIntervalHits++;true}else try{
             metadataFloorBatches++
-            NativeHotPath.floorIndicesWithCompactWindow(metadataTimes,metadataCounts,metadataHandles,
-                now,metadataIndices,validity).also{metadataValid=it}
+            metadataLookup.sample(now,metadataIndices,validity).also{metadataValid=it}
         }finally{java.lang.ref.Reference.reachabilityFence(metadataOwners)}
     }
     private var closed = false
@@ -263,6 +262,7 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
         failed = true
         boundPositions?.close()
         boundPositions = null
+        metadataLookup.close()
     }
     fun seekCount(): Long {
         var result = 0L

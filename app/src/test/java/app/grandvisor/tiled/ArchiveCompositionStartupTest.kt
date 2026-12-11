@@ -199,6 +199,33 @@ class ArchiveCompositionStartupTest {
         assertEquals(listOf("validated", "released", "started", "zeroed"), events)
     }
 
+    @Test fun cancellationDuringReplacementCannotPublishInstalledReceipt() = runBlocking {
+        val events=mutableListOf<String>()
+        var restored=false
+        var disposed=false
+        val job=launch {
+            ArchiveCompositionStartup(stage={ name,_->events+=name }).start(
+                preflight={Unit},releaseSources={},replaceHost={
+                    kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+                },restoreSources={replaced->assertTrue(replaced);restored=true},dispose={disposed=true})
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(restored)
+        assertTrue(disposed)
+        assertFalse("HOST_INSTALLED" in events)
+        assertTrue("SUPERSEDED" in events)
+    }
+
+    @Test fun transactionCannotBeReusedAfterAnyTerminalOutcome() = runBlocking {
+        val startup = ArchiveCompositionStartup()
+        startup.start(preflight={ Unit },releaseSources={},replaceHost={},restoreSources={fail("unexpected rollback")},dispose={})
+        try {
+            startup.start<Unit>(preflight={fail("reused transaction reached preflight")},releaseSources={},replaceHost={},restoreSources={},dispose={})
+            fail("Expected one-shot rejection")
+        } catch (_:IllegalStateException) {}
+    }
+
     @Test fun failedHostReplacementRestoresTheOriginalHostAndZeroesOutput() = runBlocking {
         var restored = false
         var zeroed = false

@@ -80,6 +80,7 @@ fun main(){
     boundFusedProbe(projection)
     circuitProjectionProbe(projection)
     towerOrderProbe()
+    boundFloorProbe()
 }
 
 /** Execute the actual fused native JNI with non-roster source order, retirement,
@@ -173,4 +174,38 @@ private fun towerOrderProbe(){
         owners.add(checkNotNull(app.grandvisor.tiled.NativeHotPath.openTowerOrderOwner()))
     }finally{owners.forEach{it.close()}}
     println("A3_TOWER_ORDER_HOST_JNI_PASS stable_ties=EXACT reuse=EXACT generation=ISOLATED duplicate=REJECTED alias=REJECTED retired=REJECTED capacity=RETIRES kotlin_state_words=0")
+}
+
+private fun boundFloorProbe(){
+    val a=longArrayOf(100L,200L,200L,1000L)
+    val b=longArrayOf(Long.MAX_VALUE-4,Long.MAX_VALUE)
+    val ta=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimesBlock(a,a.size))
+    val tb=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimesBlock(b,b.size))
+    val handles=longArrayOf(ta.handle(),0L,tb.handle());val counts=intArrayOf(a.size,0,b.size)
+    val graph=arrayOf(ta,tb)
+    val sampler=checkNotNull(app.grandvisor.tiled.NativeHotPath.bindFloorSampler(handles,counts,graph))
+    val indices=IntArray(3);val validity=LongArray(3)
+    val histories=listOf(a,longArrayOf(),b)
+    try {
+        for(now in listOf(Long.MIN_VALUE,0L,100L,101L,200L,201L,1000L,Long.MAX_VALUE-4,Long.MAX_VALUE-1,Long.MAX_VALUE,200L,0L)){
+            indices.fill(Int.MAX_VALUE) // output is not a cursor input
+            check(sampler.sample(now,indices,validity))
+            val expected=histories.map{it.indexOfLast{time->time<=now}}.toIntArray()
+            check(indices.contentEquals(expected))
+            val lower=histories.mapIndexedNotNull{i,row->row.getOrNull(expected[i])}.maxOrNull()?:Long.MIN_VALUE
+            val upper=histories.mapIndexedNotNull{i,row->row.getOrNull(expected[i]+1)}.minOrNull()
+            check(validity.contentEquals(longArrayOf(lower,upper?:Long.MAX_VALUE,if(upper==null)1 else 0)))
+        }
+        check(!sampler.sample(100L,IntArray(2),validity))
+        check(app.grandvisor.tiled.NativeHotPath.bindFloorSampler(handles,intArrayOf(3,0,2),graph)==null)
+    }finally{sampler.close()}
+    check(!sampler.sample(100L,indices,validity))
+    val owners=ArrayList<app.grandvisor.tiled.NativeHotPath.FloorSampler>()
+    try{
+        repeat(64){owners.add(checkNotNull(app.grandvisor.tiled.NativeHotPath.bindFloorSampler(handles,counts,graph)))}
+        check(app.grandvisor.tiled.NativeHotPath.bindFloorSampler(handles,counts,graph)==null)
+        owners.removeAt(0).close()
+        owners.add(checkNotNull(app.grandvisor.tiled.NativeHotPath.bindFloorSampler(handles,counts,graph)))
+    }finally{owners.forEach{it.close()}}
+    println("A3_BOUND_FLOOR_HOST_JNI_PASS parity=EXACT duplicate=EXACT backwards=EXACT max_timestamp=EXACT retired=REJECTED capacity=RETIRES kotlin_hint_words=0")
 }

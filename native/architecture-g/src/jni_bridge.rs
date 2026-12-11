@@ -1218,6 +1218,78 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReleasePosi
     }));
 }
 
+// Compact histories are immutable and shared with the existing timing registry;
+// each bound consumer owns only its search hints and an exact roster.
+const MAX_FLOOR_HISTORIES:usize=5*MAX_DRIVERS+1;
+struct BoundFloor { histories:Vec<Option<CompactHistory>>, hints:Vec<i32> }
+#[derive(Default)]
+struct FloorBindings { serial:i64, owners:HashMap<i64,Arc<Mutex<BoundFloor>>> }
+static FLOOR_BINDINGS:OnceLock<Mutex<FloorBindings>>=OnceLock::new();
+fn floor_bindings()->&'static Mutex<FloorBindings>{
+    FLOOR_BINDINGS.get_or_init(||Mutex::new(FloorBindings::default()))
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeBindFloorSampler(
+    env:JNIEnv<'_>,_class:JClass<'_>,handles:JLongArray<'_>,counts:JIntArray<'_>)->jlong{
+    catch_unwind(AssertUnwindSafe(||->Option<i64>{
+        let n=usize::try_from(env.get_array_length(&counts).ok()?).ok()?;
+        if n==0||n>MAX_FLOOR_HISTORIES||env.get_array_length(&handles).ok()? as usize!=n{return None;}
+        let mut ids=[0i64;MAX_FLOOR_HISTORIES];let mut sizes=[0i32;MAX_FLOOR_HISTORIES];
+        env.get_long_array_region(&handles,0,&mut ids[..n]).ok()?;
+        env.get_int_array_region(&counts,0,&mut sizes[..n]).ok()?;
+        let mut histories=Vec::new();histories.try_reserve_exact(n).ok()?;
+        {
+            let registry=compact_registry().lock().ok()?;
+            for i in 0..n{
+                let count=usize::try_from(sizes[i]).ok()?;
+                if count==0{if ids[i]!=0{return None;}histories.push(None);continue;}
+                if count>MAX_HISTORY{return None;}
+                let history=if let Some(packet)=registry.entries.get(&ids[i]){
+                    CompactHistory::Direct(packet.clone())
+                }else{CompactHistory::Window(registry.windows.get(&ids[i])?.clone())};
+                if history.len()!=count{return None;}
+                histories.push(Some(history));
+            }
+        }
+        let mut owners=floor_bindings().lock().ok()?;
+        if owners.owners.len()>=64{return None;}
+        let token=owners.serial.checked_add(1)?;
+        owners.owners.try_reserve(1).ok()?;
+        owners.owners.insert(token,Arc::new(Mutex::new(BoundFloor{histories,hints:vec![-1;n]})));
+        owners.serial=token;Some(token)
+    })).ok().flatten().unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBoundFloor(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,now:jlong,indices:JIntArray<'_>,validity:JLongArray<'_>)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        let binding=floor_bindings().lock().ok()?.owners.get(&handle)?.clone();
+        let mut owner=binding.lock().ok()?;
+        let n=owner.histories.len();
+        if env.get_array_length(&indices).ok()? as usize!=n||env.get_array_length(&validity).ok()?!=3{return None;}
+        let mut out=[-1i32;MAX_FLOOR_HISTORIES];let mut low=i64::MIN;let mut high:Option<i64>=None;
+        for (i,history) in owner.histories.iter().enumerate(){
+            let Some(packet)=history else{continue;};
+            let count=packet.len();
+            out[i]=hot_path::floor_index_hint(count,now,owner.hints[i],hot_path::adjacent_times(count,|first,values|{
+                for (offset,value) in values.iter_mut().enumerate(){*value=packet.at(first+offset)?;}Some(())
+            }))?;
+            if out[i]>=0{low=low.max(packet.at(out[i] as usize)?);}
+            let next=(out[i]+1) as usize;
+            if next<count{let upper=packet.at(next)?;high=Some(high.map_or(upper,|h|h.min(upper)));}
+        }
+        env.set_long_array_region(&validity,0,&[low,high.unwrap_or(i64::MAX),i64::from(high.is_none())]).ok()?;
+        env.set_int_array_region(&indices,0,&out[..n]).ok()?;
+        owner.hints.copy_from_slice(&out[..n]);Some(())
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeReleaseFloorSampler(
+    _env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong){
+    let _=catch_unwind(AssertUnwindSafe(||{if let Ok(mut bindings)=floor_bindings().lock(){bindings.owners.remove(&handle);}}));
+}
+
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeFloorIndices(
     env:JNIEnv<'_>,_class:JClass<'_>,times:JObjectArray<'_>,
@@ -1237,7 +1309,6 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeFloorIndice
 fn floor_indices(mut env:JNIEnv<'_>,times:JObjectArray<'_>,counts:JIntArray<'_>,
     compact:JLongArray<'_>,now:jlong,indices:JIntArray<'_>,validity:Option<JLongArray<'_>>)->jint {
     // Each driver can contribute lap state, tyre, lap count, speed and gear.
-    const MAX_FLOOR_HISTORIES: usize = 5 * MAX_DRIVERS + 1;
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
         let n=usize::try_from(env.get_array_length(&counts).ok()?).ok()?;
         if n>MAX_FLOOR_HISTORIES||env.get_array_length(&times).ok()? as usize!=n||
