@@ -1736,6 +1736,9 @@ internal fun PlaybackVideoCanvas(
             if (composedGlReady && captureOverlay == null && !app.inPip) {
                 BufferingRing(host, Modifier.align(Alignment.Center), "scene:buffering")
             }
+            if (composedGlReady && app.pendingLocalScenePreparation && captureOverlay == null && !app.inPip) {
+                PendingSceneBadge()
+            }
             if (!composedGlReady) {
                 Box(Modifier.fillMaxSize().background(Color(0xFF101017)),
                     contentAlignment = Alignment.Center) {
@@ -1760,6 +1763,19 @@ internal fun PlaybackVideoCanvas(
             val slot = if (preview === tile) previewSlot(width, height) else tvStartupSlot(app, width, height)
             key(tile.id) { TileView(app, tile, videoOnly = true, presetSlot = slot) }
         }
+        if (preview?.feed?.hasRenderedFirstFrame == true && app.pendingLocalScenePreparation &&
+            captureOverlay == null && !app.inPip) PendingSceneBadge()
+    }
+}
+
+/** Non-blocking truthful status over a visible incumbent. Cold/no-picture
+ * routes keep the existing full-screen readiness state. */
+@Composable
+private fun PendingSceneBadge() {
+    Box(Modifier.fillMaxSize().padding(top = 12.dp), contentAlignment = Alignment.TopCenter) {
+        Text("Updating selected feeds…",
+            modifier = Modifier.background(Color(0xB3101017)).padding(horizontal = 10.dp, vertical = 6.dp),
+            style = Type.subhead.copy(color = Ink.primary))
     }
 }
 

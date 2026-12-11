@@ -453,6 +453,11 @@ class AppState(
     val sceneActivationPreparing: Boolean
         get() = archiveCompositionStarting && decoderMode == DecoderMode.SINGLE &&
             tiles.size > 1 && nativeArchiveTiles.isEmpty() && protectedRollingScene == null
+    /** Requested scene is being prepared while the current installed picture may
+     * still be moving. This is not readiness of the newly selected cameras. */
+    internal val pendingLocalScenePreparation: Boolean
+        get() = archiveCompositionStarting && settings.decoderMode == DecoderMode.SINGLE &&
+            !castingActive && !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested
     internal val awaitingLocalMultiview: Boolean
         get() = settings.decoderMode == DecoderMode.SINGLE && tiles.size > 1 &&
             protectedCompositionHost == null && !castingActive && !castPlaybackHandedOff &&
@@ -9822,6 +9827,8 @@ class AppState(
 
     fun updateMapLabelSize(value: Float) {
         mapLabelSizeSp = value.coerceIn(MIN_MAP_LABEL_SIZE, MAX_MAP_LABEL_SIZE)
+        keepMapOnScreen()
+        storeMapPanel()
         prefs.edit().putFloat(PREF_MAP_LABEL_SIZE, mapLabelSizeSp).apply()
     }
 
