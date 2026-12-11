@@ -91,6 +91,7 @@ internal class HudCombinedRawCoordinator(private val requiredRoles:Set<String> =
         val o=origin
         val panels=roles.mapNotNull{entries[it]}
         val out=ArrayList<OverlaySpritePlacement>()
+        var proofRoles=0
         if(o!=null && panels.size==roles.size && panels.isNotEmpty() && panels.all{it.position!=null&&it.width>0&&it.height>0}){
             val rectangles=panels.map{
                 val p=checkNotNull(it.position)-o
@@ -107,6 +108,7 @@ internal class HudCombinedRawCoordinator(private val requiredRoles:Set<String> =
                 check(frame.width==entry.width&&frame.height==entry.height)
                 if(!frame.ready||frame.sprites.isEmpty())
                     return@OverlaySpriteSource OverlaySpriteFrame(width,height,emptyList(),ready=false)
+                val first=out.size
                 for(sprite in frame.sprites){
                     val moved=sprite.copy(x=sprite.x+rect.left,y=sprite.y+rect.top)
                     val old=sprite.clip
@@ -116,9 +118,14 @@ internal class HudCombinedRawCoordinator(private val requiredRoles:Set<String> =
                     val btm=minOf(rect.bottom,old?.let{it.bottom+rect.top}?:rect.bottom)
                     if(r>l&&btm>t)out+=moved.copy(clip=OverlaySpriteClip(l,t,r,btm))
                 }
+                // A successful combined swap can prove both roles only if
+                // both contributed actual clipped sprites.
+                if(out.size==first)return@OverlaySpriteSource OverlaySpriteFrame(width,height,emptyList(),ready=false)
+                proofRoles=proofRoles or if(roles[index]=="map")OverlayRendererProofWindows.COMBINED_MAP
+                    else OverlayRendererProofWindows.COMBINED_TOWER
             }
         }
-        OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty())
+        OverlaySpriteFrame(width,height,out,ready=out.isNotEmpty(),combinedProofRoles=proofRoles)
     }.withMediaTime{entries["map"]?.let{it.source.mediaTime(it.time)}}
 }
 internal val LocalHudCombinedRaw=compositionLocalOf<HudCombinedRawCoordinator?>{null}

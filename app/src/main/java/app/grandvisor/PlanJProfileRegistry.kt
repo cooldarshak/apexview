@@ -122,6 +122,7 @@ internal object PlanJProfileRegistry {
     // HWUI offscreen layers never changes the map. Fine region comparison
     // uses GLES for BOTH arms, because HWUI cannot emit tower sprites.
     private val towerGles = Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,coordinated=true,atlas=true)
+    private val fullRawHud = Vector(map=MapBackend.GLES,tower=TowerBackend.GLES,raw=true,fullRawMap=true,fullRawTower=true)
     val rendererQualification = atlasQualification + listOf(
         "a2-hwui-no-row-offscreen" to glesHwui.copy(rowOffscreen=false),
         "a2-gles-tower-whole-row" to towerGles,
@@ -129,7 +130,9 @@ internal object PlanJProfileRegistry {
         "a3-gles2-marker-reference" to glesHwui,
         "a3-rust-retained-marker-layer" to rustHud,
         "a3-gles2-tower-reference" to towerBaseline,
-        "a3-rust-retained-tower-sprite-layer" to rustTower
+        "a3-rust-retained-tower-sprite-layer" to rustTower,
+        "a3-separated-hud-surfaces" to fullRawHud,
+        "a3-shared-hud-surface" to fullRawHud.copy(combinedRaw=true)
     )
     /** Finite representative dependency/feature coverage, not an infinite Custom Cartesian product. */
     val representativeCustom:List<Pair<String,Vector>> = listOf(
@@ -150,7 +153,7 @@ internal object PlanJProfileRegistry {
     // The A3 marker reference is the same exact vector as the A2 GLES/HWUI
     // reference above. Keep it in rendererQualification for its paired study,
     // but list the vector once in this distinct-vector coverage set.
-    ) + rendererQualification.filterNot { it.first == "a3-gles2-marker-reference" }
+    ) + rendererQualification.filterNot { it.first in setOf("a3-gles2-marker-reference","a3-separated-hud-surfaces","a3-shared-hud-surface") }
     // Historical explicit Compose is deliberately not the saved legacy choice.
     private val oldCompose = Entry("J-TV-06","Explicit Compose reference","explicit-compose",Kind.FIXED,Vector())
     fun find(id: String?): Entry? = (mobile + tv + oldCompose).firstOrNull { it.id == id }

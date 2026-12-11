@@ -171,7 +171,9 @@ internal class OverlaySpriteTopology private constructor(private val ids: LongAr
 
 internal data class OverlaySpriteFrame(val width: Int, val height: Int, val sprites: List<OverlaySpritePlacement>,
     // Incomplete layout/capture is not an intentional transparent picture.
-    val ready: Boolean = true, val stamp:HudFrameStamp?=null)
+    val ready: Boolean = true, val stamp:HudFrameStamp?=null,
+    // Only the combined raw coordinator declares exact clipped member content.
+    val combinedProofRoles: Int = 0)
 internal class OverlaySpriteSource(val clock: () -> Long, val build: (Long, Int, Int) -> OverlaySpriteFrame) {
     var leasedBuild: ((OverlayPoseSlots, Long, Int, Int) -> OverlaySpriteFrame?)? = null
     var frameClock: HudMediaClock? = null
@@ -752,10 +754,12 @@ internal object OverlayRendererProofWindows {
     private const val STALE=64
     private val owners=java.util.concurrent.atomic.AtomicLong()
     fun ownerId():Long=owners.incrementAndGet()
+    const val COMBINED_MAP = 1
+    const val COMBINED_TOWER = 2
     enum class Role { MAP,TOWER }
     fun role(name:String):Role?=when(name){
-        "map","track","edge"->Role.MAP
-        "tower"->Role.TOWER
+        "map","track","edge","track-full-raw","edge-full-raw","pit-full-raw"->Role.MAP
+        "tower","tower-full-raw"->Role.TOWER
         else->null
     }
     @Volatile private var active:Window?=null
@@ -815,6 +819,7 @@ internal object OverlayRendererProofWindows {
                 return org.json.JSONObject().put("frames",count).put("atlasFrames",atlas)
                     .put("instancedFrames",instancing).put("fineFrames",fine).put("staleFrames",stale)
                     .put("nativeRustFrames",native)
+                    .put("ownerId",if(first>=0&&!ownerChanged)values.owner[first] else org.json.JSONObject.NULL)
                     .put("ownerChanged",ownerChanged).put("overflow",values.overflow)
             }
             return org.json.JSONObject().put("scope","NONEMPTY_GLES_SWAPS_NOT_PHYSICAL_PRESENTATION")
@@ -997,6 +1002,13 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
                             val stale=proofRevision.get()!=revision ||
                                 (pending!=null&&!generation.isCurrent(pending.generation))
                             if(proofRole!=null)proofWindow?.record(proofRole,proofOwnerId,revision,motionGeneration,flags,stale)
+                            else if(role=="combined-full-raw"&&proofWindow!=null){
+                                val swapNs=System.nanoTime()
+                                if(frame.combinedProofRoles and OverlayRendererProofWindows.COMBINED_MAP!=0)
+                                    proofWindow.record(OverlayRendererProofWindows.Role.MAP,proofOwnerId,revision,motionGeneration,flags,stale,swapNs)
+                                if(frame.combinedProofRoles and OverlayRendererProofWindows.COMBINED_TOWER!=0)
+                                    proofWindow.record(OverlayRendererProofWindows.Role.TOWER,proofOwnerId,revision,motionGeneration,flags,stale,swapNs)
+                            }
                             if(notify!=null&&!stale){
                                 val next=effectiveProof.observe(revision,motionGeneration,flags)
                                 if(next!=null)main.post{if(!closed.get()&&!failureReported.get()&&proofRevision.get()==revision &&

@@ -54,7 +54,9 @@ class PlanVOverlayComparisonTest {
                 val composition=if(vector.panel==PlanJProfileRegistry.PanelStrategy.COMBINED)"shared_window_layers" else "embedded_panel"
                 val tower=if(vector.tower==PlanJProfileRegistry.TowerBackend.HWUI)
                     "tower HWUI:embedded_hwui_frame_commit composition=$composition rowOffscreen=${vector.rowOffscreen} fineTower=OFF" else gl("tower",vector.fineTower)
-                val status="ACTIVATED · ${gl("map",false)}, $tower"
+                val rawDetail=if(vector.combinedRaw)"combined_surface_swap flags=0" else "texture_acquired composition=panel_layer flags=0 full=true"
+                val status=if(vector.fullRawMap)"ACTIVATED · map RAW_GLES:$rawDetail, tower RAW_GLES:$rawDetail"
+                    else "ACTIVATED · ${gl("map",false)}, $tower"
                 assertTrue(PlanVOverlayComparison.rendererQualified(status,arm))
                 if(vector.tower==PlanJProfileRegistry.TowerBackend.HWUI){
                     assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("embedded_hwui_frame_commit ",""),arm))
@@ -62,7 +64,9 @@ class PlanVOverlayComparisonTest {
                 }
                 if(vector.nativeRetainedHudCandidate || vector.nativeRetainedTowerCandidate)
                     assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("nativeHud=true","nativeHud=false"),arm))
-                assertTrue(!PlanVOverlayComparison.rendererQualified(status.replace("GLES:swap_observed","GLES swap_observed"),arm))
+                if(vector.fullRawMap)
+                    assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("RAW_GLES:","GLES:"),arm))
+                else assertFalse(PlanVOverlayComparison.rendererQualified(status.replace("GLES:swap_observed","GLES swap_observed"),arm))
                 if(arm==5)assertTrue(!PlanVOverlayComparison.rendererQualified(status.replace("fineSprites=true","fineSprites=false"),arm))
                 if(pair.needsTower)assertTrue(!PlanVOverlayComparison.rendererQualified("ACTIVATED · ${gl("map",false)}",arm,true))
                 if(arm==3)assertTrue(!PlanVOverlayComparison.rendererQualified(status.replace("rowOffscreen=false","rowOffscreen=true"),arm))
@@ -71,7 +75,7 @@ class PlanVOverlayComparisonTest {
                     (if(vector.nativeRetainedHudCandidate)OverlayRendererProofWindows.RUST_HUD else 0)
                 window.record(OverlayRendererProofWindows.Role.MAP,1,0,0,flags,timeNs=100)
                 if(vector.tower==PlanJProfileRegistry.TowerBackend.GLES)
-                    window.record(OverlayRendererProofWindows.Role.TOWER,2,0,0,
+                    window.record(OverlayRendererProofWindows.Role.TOWER,if(vector.combinedRaw)1 else 2,0,0,
                         (flags and OverlayRendererProofWindows.RUST_HUD.inv()) or
                             (if(vector.nativeRetainedTowerCandidate)OverlayRendererProofWindows.RUST_HUD else 0) or
                             (if(vector.fineTower)32 else 0),timeNs=101)
@@ -93,6 +97,27 @@ class PlanVOverlayComparisonTest {
             assertEquals("RENDERER_NOT_VERIFIED",result().getJSONObject(0).optString("status"))
         }
     }
+    @Test fun sharedSurfaceRequiresBothRolesAndSameStableActualOwner() {
+        val vector=PlanJProfileRegistry.rendererQualification
+        assertEquals(vector[10].second.copy(combinedRaw=true),vector[11].second)
+        fun row(map:Long,tower:Long?,replacement:Long?=null):JSONObject {
+            val window=OverlayRendererProofWindows.Window(capacity=4)
+            window.record(OverlayRendererProofWindows.Role.MAP,map,0,0,0,timeNs=100)
+            tower?.let{window.record(OverlayRendererProofWindows.Role.TOWER,it,0,0,0,timeNs=101)}
+            replacement?.let{window.record(OverlayRendererProofWindows.Role.MAP,it,0,0,0,timeNs=102)}
+            return JSONObject().put("windowStartMonoNs",90L).put("windowEndMonoNs",110L)
+                .put("rendererWindowEvidence",window.evidence(90L,110L))
+        }
+        assertTrue(PlanVOverlayComparison.rendererWindowQualified(row(1,1),11))
+        assertTrue(PlanVOverlayComparison.rendererWindowQualified(row(1,2),10))
+        assertFalse(PlanVOverlayComparison.rendererWindowQualified(row(1,1),10))
+        assertFalse(PlanVOverlayComparison.rendererWindowQualified(row(1,2),11))
+        assertFalse(PlanVOverlayComparison.rendererWindowQualified(row(1,null),11))
+        assertFalse(PlanVOverlayComparison.rendererWindowQualified(row(1,1,2),11))
+        assertEquals(OverlayRendererProofWindows.Role.MAP,OverlayRendererProofWindows.role("track-full-raw"))
+        assertEquals(OverlayRendererProofWindows.Role.TOWER,OverlayRendererProofWindows.role("tower-full-raw"))
+    }
+
     @Test fun rustHudActivationRequiresActualNativeDrawAndGlesBackend() {
         val rust = OverlayRendererProofWindows.RUST_HUD
         assertTrue(rustHudActivationMatches(false, 0))

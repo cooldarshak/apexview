@@ -5,8 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
-internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2), ROW_OFFSCREEN(0,3), FINE_TOWER(4,5), RUST_RETAINED_HUD(6,7), RUST_RETAINED_TOWER(8,9);
-    val needsTower get()=this==ROW_OFFSCREEN||this==FINE_TOWER||this==RUST_RETAINED_TOWER
+internal enum class A2RendererPair(val reference:Int,val candidate:Int) { ATLAS(0,1), INSTANCING(1,2), ROW_OFFSCREEN(0,3), FINE_TOWER(4,5), RUST_RETAINED_HUD(6,7), RUST_RETAINED_TOWER(8,9), SHARED_HUD_SURFACE(10,11);
+    val needsTower get()=this==ROW_OFFSCREEN||this==FINE_TOWER||this==RUST_RETAINED_TOWER||this==SHARED_HUD_SURFACE
 }
 internal data class PlanVOverlayConfig(val enduranceFeeds:Int?=null,val detailed:Boolean=false,
                                        val observerFeeds:Int?=null,val rendererFeeds:Int?=null,val rendererPair:A2RendererPair?=null) {
@@ -228,6 +228,10 @@ internal object PlanVOverlayComparison {
         // PlanJScene emits role + backend + colon + detail. Match the
         // actual role segment, not unrelated flags found in the other role.
         val roles=status.removePrefix("ACTIVATED · ").split(", ")
+        if(arm==10||arm==11){
+            val detail=if(vector.combinedRaw)"combined_surface_swap flags=0" else "texture_acquired composition=panel_layer flags=0 full=true"
+            return listOf("map","tower").all{role->roles.count{it=="$role RAW_GLES:$detail"}==1}
+        }
         fun gl(role:String,fine:Boolean):Boolean {
             val receipt=roles.singleOrNull{it.startsWith("$role GLES:swap_observed ")}?:return false
             return receipt.contains(" atlas=${vector.atlas} instancing=${vector.instancing} ")&&
@@ -289,6 +293,11 @@ internal object PlanVOverlayComparison {
             if(if(hasFrames)frames<=0 else frames!=0)return false
             return facts.optInt("nativeRustFrames",-1)==(if(rustEnabled)frames else 0)
         }
+        if(arm==10||arm==11){
+            val mapOwner=evidence.optJSONObject("map")?.optLong("ownerId",-1L)?:-1L
+            val towerOwner=evidence.optJSONObject("tower")?.optLong("ownerId",-1L)?:-1L
+            if(mapOwner<=0||towerOwner<=0||(mapOwner==towerOwner)!=vector.combinedRaw)return false
+        }
         return role("map",true,false)&&role("tower",vector.tower==PlanJProfileRegistry.TowerBackend.GLES,vector.fineTower)&&
             hudRole("map",true,vector.nativeRetainedHudCandidate)&&hudRole("tower",
                 vector.tower==PlanJProfileRegistry.TowerBackend.GLES,vector.nativeRetainedTowerCandidate)
@@ -325,7 +334,9 @@ internal object PlanVOverlayComparison {
             results.put(row)
         }
         return JSONObject().put("comparison",pair.name).put("pairs",results).put("physicalPictureWitness","UNKNOWN")
-            .put("scope","SINGLE_RENDERER_FEATURE_INTERNAL_SCREEN_NOT_PROMOTION")
+            .put("scope",if(pair==A2RendererPair.SHARED_HUD_SURFACE)
+                "SHARED_RAW_SURFACE_VS_SEPARATE_PANEL_TEXTURES_INTERNAL_SCREEN_NOT_PROMOTION"
+                else "SINGLE_RENDERER_FEATURE_INTERNAL_SCREEN_NOT_PROMOTION")
     }
 
     fun effects(rows:JSONArray): JSONArray {
