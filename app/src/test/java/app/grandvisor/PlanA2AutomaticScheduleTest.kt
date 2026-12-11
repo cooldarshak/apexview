@@ -183,6 +183,19 @@ class PlanA2AutomaticScheduleTest {
             receipt("DESCRIPTOR_CREATED" to 1),factor,true))
     }
 
+    @Test fun nativeLaneRequiresEventsInsideCpuWindow() {
+        val factor=PlanA2AutomaticSchedule.Factor.NATIVE_LANE
+        fun row(inWindow:Boolean,fallback:Boolean=false)=JSONObject()
+            .put("nativeActivation",JSONObject().put("counts",JSONObject()
+                .put("LANE_APPLIED",4).put("LANE_FALLBACK",if(fallback)1 else 0)))
+            .put("windowStartMonoNs",1L).put("windowEndMonoNs",100L)
+            .put("nativeActivationWindow",JSONObject().put("startMonoNs",2L).put("endMonoNs",99L)
+                .put("counts",JSONObject().put("LANE_APPLIED",if(inWindow)1 else 0)))
+        assertEquals("LANE_ACTIVE_OUTSIDE_MEASUREMENT_WINDOW",PlanA2AutomaticRunner.activation(row(false),factor,true))
+        assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED",PlanA2AutomaticRunner.activation(row(true),factor,true))
+        assertEquals("NATIVE_FALLBACK_OBSERVED",PlanA2AutomaticRunner.activation(row(true,true),factor,true))
+    }
+
     @Test fun screenCompletionRejectsObservedButUnactivatedCandidatesAndDuplicateArms() {
         val pair=PlanA2AutomaticSchedule.Pairing(PlanA2AutomaticSchedule.Factor.NATIVE_LANE,4,false)
         fun row(candidate:Boolean,proof:String)=JSONObject().put("cell",pair.armId(candidate))

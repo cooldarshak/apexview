@@ -138,8 +138,14 @@ internal object PlanA2AutomaticRunner {
                     configure(pair.factor,candidate)
                     row.put("retainedFlagsAtStart",Flags.read(app).json()).put("rendererRequestAtStart",app.settings.planJSelection.canonicalized().vector.toString())
                     if(Flags.read(app)!=flags){result="NOT_RUN_OPTION_UNAVAILABLE";continue}
+                    val transitionStart=SystemClock.elapsedRealtime()
+                    val transitionCpuStart=android.os.Process.getElapsedCpuTime()
                     if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
                     else select(channels.take(pair.count),"A2_SELECT_$id")
+                    row.put("selectionTransitionObservation",JSONObject()
+                        .put("scope","PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
+                        .put("elapsedMs",SystemClock.elapsedRealtime()-transitionStart)
+                        .put("processCpuMs",android.os.Process.getElapsedCpuTime()-transitionCpuStart))
                     seek(anchor,"A2_SEEK_$id")
                     if(pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD){
                         // Same exact authorized source and anchor in both arms.
@@ -261,13 +267,16 @@ internal object PlanA2AutomaticRunner {
             PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD ->
                 (any("INDEX_CANDIDATE_HIT")&&any("METADATA_NATIVE_PAYLOAD_READ")&&any("METADATA_NATIVE_MUTATION_APPLIED")) to
                     any("INDEX_CANDIDATE_FALLBACK","METADATA_PAYLOAD_FALLBACK")
-            PlanA2AutomaticSchedule.Factor.NATIVE_LANE -> any("LANE_APPLIED") to any("LANE_FALLBACK")
+            PlanA2AutomaticSchedule.Factor.NATIVE_LANE -> inWindow("LANE_APPLIED") to any("LANE_FALLBACK")
             PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY -> any("DESCRIPTOR_CREATED") to false
             PlanA2AutomaticSchedule.Factor.MAP_POSE -> any("MAP_NATIVE_DRAW") to any("MAP_FALLBACK")
             PlanA2AutomaticSchedule.Factor.A3_FUSED_MAP_POSE ->
                 inWindow("MAP_FUSED_DRAW") to any("MAP_FALLBACK","MAP_LEGACY_PACKET_DRAW")
             else -> false to false
         }
+        if(factor==PlanA2AutomaticSchedule.Factor.NATIVE_LANE && !fallback &&
+            any("LANE_APPLIED") && !match)
+            return "LANE_ACTIVE_OUTSIDE_MEASUREMENT_WINDOW"
         if(factor==PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY&&!any("DESCRIPTOR_CREATED"))
             return if(any("DESCRIPTOR_ELIGIBLE"))"ELIGIBLE_ROUTE_NOT_ACTIVATED" else "NOT_EXERCISED_NO_ELIGIBLE_ROUTE"
         // A native miss proves a lookup occurred, but does not exercise the
