@@ -943,7 +943,9 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCompactTimi
                 let count=owners.len() as i64;
                 let bytes=owners.iter().try_fold(0i64,|total,owner|{
                     let drivers=owner.try_lock().ok()?;
-                    total.checked_add(i64::try_from(drivers.capacity().checked_mul(std::mem::size_of::<BoundDriver>())?).ok()?)
+                    let cursors=drivers.iter().filter(|d|d.prediction_cursors.is_some()).count().checked_mul(std::mem::size_of::<[PositionCursor;6]>())?;
+                    let bytes=drivers.capacity().checked_mul(std::mem::size_of::<BoundDriver>())?.checked_add(cursors)?;
+                    total.checked_add(i64::try_from(bytes).ok()?)
                 })?;Some((count,bytes))
             })().unwrap_or((-1,-1));
             words[16]=position_snapshot.0;words[17]=position_snapshot.1;
@@ -1078,6 +1080,7 @@ struct BoundDriver {
     point_cache: [(usize,(f32,f32));2],
     time_next:usize,
     point_next:usize,
+    prediction_cursors:Option<Box<[PositionCursor;6]>>,
 }
 impl BoundDriver {
     fn sample(&mut self,now:i64,cursor:&mut PositionCursor)->Option<Option<(f32,f32)>>{
@@ -1132,7 +1135,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeBindPositio
                 let point=registry.positions.get(&p[i])?.clone();
                 if count>MAX_HISTORY || time.len()!=count || point.len()!=count{return None;}
                 drivers.push(BoundDriver{times:time,points:point,time_cache:[(usize::MAX,0);6],
-                    point_cache:[(usize::MAX,(0.0,0.0));2],time_next:0,point_next:0});
+                    point_cache:[(usize::MAX,(0.0,0.0));2],time_next:0,point_next:0,prediction_cursors:None});
             }
         }
         let mut bindings=position_bindings().lock().ok()?;
@@ -1172,6 +1175,40 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
         env.set_long_array_region(&state,0,&cursors[..3*n]).ok()?;
         env.set_float_array_region(&xy,0,&coords[..2*n]).ok()?;
         env.set_int_array_region(&active,0,&visible[..n]).ok()?;Some(())
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+
+/// All receiver prediction endpoints share one immutable bound history
+/// owner. Cursor hints are independent by step and remain entirely Rust-owned.
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBoundPrediction(
+    env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,now:jlong,step_ms:jlong,steps:jint,
+    xy:JFloatArray<'_>,active:JIntArray<'_>)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        let steps=usize::try_from(steps).ok()?;
+        if !(1..=6).contains(&steps)||!(1..=1000).contains(&step_ms){return None;}
+        let binding=position_bindings().lock().ok()?.owners.get(&handle)?.clone();
+        let mut drivers=binding.lock().ok()?;
+        let n=drivers.len();let used=n.checked_mul(steps)?;
+        let xy_len=env.get_array_length(&xy).ok()? as usize;let active_len=env.get_array_length(&active).ok()? as usize;
+        if xy_len<2*used||xy_len>12*n||active_len<used||active_len>6*n{return None;}
+        let mut times=[0i64;6];
+        for(step,time)in times[..steps].iter_mut().enumerate(){*time=now.checked_add(step_ms.checked_mul((step+1) as i64)?)?;}
+        let mut coords=[0f32;12*MAX_DRIVERS];let mut visible=[0i32;6*MAX_DRIVERS];
+        for(i,driver)in drivers.iter_mut().enumerate(){
+            let mut cursors=driver.prediction_cursors.take().unwrap_or_else(||Box::new([PositionCursor::default();6]));
+            for (step,&time) in times[..steps].iter().enumerate(){
+                let index=step*n+i;
+                if let Some((x,y))=driver.sample(time,&mut cursors[step])?{
+                    if !x.is_finite()||!y.is_finite(){return None;}
+                    coords[2*index]=x;coords[2*index+1]=y;visible[index]=1;
+                }
+            }
+            driver.prediction_cursors=Some(cursors);
+        }
+        env.set_float_array_region(&xy,0,&coords[..2*used]).ok()?;
+        env.set_int_array_region(&active,0,&visible[..used]).ok()?;Some(())
     }));
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
@@ -1581,6 +1618,83 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeMapPoseFram
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCircuitOwnerOpen(
+    env:JNIEnv<'_>,_class:JClass<'_>,outline:JFloatArray<'_>)->jlong{
+    catch_unwind(AssertUnwindSafe(||->Option<i64>{
+        let n=usize::try_from(env.get_array_length(&outline).ok()?).ok()?;
+        if !n.is_multiple_of(2)||n>crate::overlay_geometry::MAX_VERTICES*2{return None;}
+        let mut points=Vec::new();points.try_reserve_exact(n).ok()?;points.resize(n,0f32);
+        env.get_float_array_region(&outline,0,&mut points).ok()?;
+        crate::overlay_geometry::open(&points)
+    })).ok().flatten().unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCircuitOwnerClose(
+    _env:JNIEnv<'_>,_class:JClass<'_>,owner:jlong)->jint{
+    catch_unwind(AssertUnwindSafe(||i32::from(crate::overlay_geometry::close(owner)))).unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCircuitOwnerSnapshot(
+    env:JNIEnv<'_>,_class:JClass<'_>,out:JLongArray<'_>)->jint{
+    catch_unwind(AssertUnwindSafe(||->Option<()>{
+        if env.get_array_length(&out).ok()?!=2{return None;}
+        let (count,bytes)=crate::overlay_geometry::snapshot()?;
+        env.set_long_array_region(&out,0,&[count as i64,bytes as i64]).ok()?;Some(())
+    })).ok().flatten().map_or(0,|_|1)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCircuitOwnerProject(
+    env:JNIEnv<'_>,_class:JClass<'_>,owner:jlong,xy:JFloatArray<'_>,count:jint,fractions:JFloatArray<'_>,order:JIntArray<'_>)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        let packet=crate::overlay_geometry::get(owner)?;
+        project_geometry_output(&env,&packet,xy,count,fractions,order)
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCircuitOwnerOutline(
+    env:JNIEnv<'_>,_class:JClass<'_>,owner:jlong,projection:JFloatArray<'_>,out:JFloatArray<'_>)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        let packet=crate::overlay_geometry::get(owner)?;
+        project_outline_output(&env,&packet,projection,out)
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCircuitOwnerPoint(
+    env:JNIEnv<'_>,_class:JClass<'_>,owner:jlong,f:jni::sys::jfloat,out:JFloatArray<'_>)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
+        if env.get_array_length(&out).ok()?!=4{return None;}
+        let packet=crate::overlay_geometry::get(owner)?;
+        let point=crate::overlay_geometry::Geometry::new(&packet)?.point_at(f)?;
+        env.set_float_array_region(&out,0,&point).ok()?;Some(())
+    }));
+    match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+fn project_geometry_output(env:&JNIEnv<'_>,bytes:&[u8],xy:JFloatArray<'_>,count:jint,fractions:JFloatArray<'_>,order:JIntArray<'_>)->Option<()>{
+    let n=usize::try_from(count).ok()?;
+    if n>MAX_DRIVERS||(env.get_array_length(&xy).ok()? as usize)<2*n||
+        (env.get_array_length(&fractions).ok()? as usize)<n||(env.get_array_length(&order).ok()? as usize)<n||env.is_same_object(&xy,&fractions).ok()?{return None;}
+    let geometry=crate::overlay_geometry::Geometry::new(bytes)?;
+    let mut coords=[0f32;2*MAX_DRIVERS];let mut out=[0f32;MAX_DRIVERS];let mut indices=[0i32;MAX_DRIVERS];
+    env.get_float_array_region(&xy,0,&mut coords[..2*n]).ok()?;
+    for i in 0..n{out[i]=geometry.progress(coords[2*i],coords[2*i+1])?;indices[i]=i as i32;}
+    for i in 1..n{let id=indices[i];let mut j=i;while j>0&&out[indices[j-1] as usize]>out[id as usize]{indices[j]=indices[j-1];j-=1;}indices[j]=id;}
+    env.set_float_array_region(&fractions,0,&out[..n]).ok()?;env.set_int_array_region(&order,0,&indices[..n]).ok()?;Some(())
+}
+fn project_outline_output(env:&JNIEnv<'_>,bytes:&[u8],projection:JFloatArray<'_>,out:JFloatArray<'_>)->Option<()>{
+    let n=usize::try_from(env.get_array_length(&out).ok()?).ok()?;
+    if n>2*crate::overlay_geometry::MAX_VERTICES||!n.is_multiple_of(2)||env.get_array_length(&projection).ok()?!=7||
+        env.is_same_object(&projection,&out).ok()?||bytes.len()!=crate::overlay_geometry::packet_size(n/2)?{return None;}
+    let mut values=[0f32;7];env.get_float_array_region(&projection,0,&mut values).ok()?;
+    let transform=crate::map_pose::Projection{cos:values[0],sin:values[1],scale:values[2],left:values[3],top:values[4],min_x:values[5],max_y:values[6]};
+    let geometry=crate::overlay_geometry::Geometry::new(bytes)?;
+    let mut projected=Vec::new();projected.try_reserve_exact(n).ok()?;projected.resize(n,0f32);
+    geometry.projected_outline(transform,&mut projected)?;
+    env.set_float_array_region(&out,0,&projected).ok()?;Some(())
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativePrepareGeometry(
     mut env:JNIEnv<'_>,_class:JClass<'_>,outline:JFloatArray<'_>,output:JByteBuffer<'_>,
 )->jint{
@@ -1608,29 +1722,12 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeProjectGeom
     fractions:JFloatArray<'_>,order:JIntArray<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
-        let n=usize::try_from(count).ok()?;
-        if n>MAX_DRIVERS||(env.get_array_length(&xy).ok()? as usize)<2*n||
-            (env.get_array_length(&fractions).ok()? as usize)<n||
-            (env.get_array_length(&order).ok()? as usize)<n{return None;}
         let length=env.get_direct_buffer_capacity(&packet).ok()?;
         if length>crate::overlay_geometry::packet_size(crate::overlay_geometry::MAX_VERTICES)?{return None;}
         let ptr=env.get_direct_buffer_address(&packet).ok()?;
         if ptr.is_null()||length==0{return None;}
-        // SAFETY: the caller retains a private, prepared immutable direct
-        // packet. No pointer or reference survives this call.
-        let bytes=unsafe{slice::from_raw_parts(ptr.cast_const(),length)};
-        let geometry=crate::overlay_geometry::Geometry::new(bytes)?;
-        let mut coords=[0f32;2*MAX_DRIVERS];let mut out=[0f32;MAX_DRIVERS];
-        let mut indices=[0i32;MAX_DRIVERS];
-        env.get_float_array_region(&xy,0,&mut coords[..2*n]).ok()?;
-        for i in 0..n{out[i]=geometry.progress(coords[2*i],coords[2*i+1])?;indices[i]=i as i32;}
-        for i in 1..n{
-            let id=indices[i];let mut j=i;
-            while j>0&&out[indices[j-1] as usize]>out[id as usize]{indices[j]=indices[j-1];j-=1;}
-            indices[j]=id;
-        }
-        env.set_float_array_region(&fractions,0,&out[..n]).ok()?;
-        env.set_int_array_region(&order,0,&indices[..n]).ok()?;Some(())
+        // SAFETY: private immutable direct packet retained for this call.
+        project_geometry_output(&env,unsafe{slice::from_raw_parts(ptr.cast_const(),length)},xy,count,fractions,order)
     }));
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
@@ -1640,19 +1737,12 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeProjectCirc
     env:JNIEnv<'_>,_class:JClass<'_>,packet:JByteBuffer<'_>,projection:JFloatArray<'_>,out:JFloatArray<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
-        let n=usize::try_from(env.get_array_length(&out).ok()?).ok()?;
-        if n>2*crate::overlay_geometry::MAX_VERTICES||!n.is_multiple_of(2)||env.get_array_length(&projection).ok()?!=7||env.is_same_object(&projection,&out).ok()?{return None;}
         let length=env.get_direct_buffer_capacity(&packet).ok()?;
-        if length!=crate::overlay_geometry::packet_size(n/2)?{return None;}
+        if length>crate::overlay_geometry::packet_size(crate::overlay_geometry::MAX_VERTICES)?{return None;}
         let ptr=env.get_direct_buffer_address(&packet).ok()?;
         if ptr.is_null(){return None;}
-        let mut values=[0f32;7];env.get_float_array_region(&projection,0,&mut values).ok()?;
-        let transform=crate::map_pose::Projection{cos:values[0],sin:values[1],scale:values[2],left:values[3],top:values[4],min_x:values[5],max_y:values[6]};
-        // SAFETY: caller holds the immutable packet during this synchronous revision update.
-        let geometry=crate::overlay_geometry::Geometry::new(unsafe{slice::from_raw_parts(ptr.cast_const(),length)})?;
-        let mut projected=Vec::new();projected.try_reserve_exact(n).ok()?;projected.resize(n,0f32);
-        geometry.projected_outline(transform,&mut projected)?;
-        env.set_float_array_region(&out,0,&projected).ok()?;Some(())
+        // SAFETY: private immutable direct packet retained for this revision.
+        project_outline_output(&env,unsafe{slice::from_raw_parts(ptr.cast_const(),length)},projection,out)
     }));
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }

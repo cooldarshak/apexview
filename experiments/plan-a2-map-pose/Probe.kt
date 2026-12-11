@@ -4,6 +4,7 @@ package app.grandvisor
 // OverlayMotionCar interface. Actual adapter, damping and JNI are compiled
 // directly from their production source, not reimplemented here.
 internal enum class LapState { UNKNOWN }
+internal class TrackGeometry(val outline:FloatArray)
 internal interface OverlayMotionCar { val number:String; val x:Float; val y:Float; val state:LapState }
 internal class OverlayDrawCar(override val number:String):OverlayMotionCar {
     override var x=0f
@@ -81,6 +82,7 @@ fun main(){
     circuitProjectionProbe(projection)
     towerOrderProbe()
     boundFloorProbe()
+    castPredictionProbe()
 }
 
 /** Execute the actual fused native JNI with non-roster source order, retirement,
@@ -148,6 +150,27 @@ private fun circuitProjectionProbe(projection:FloatArray){
     check(out.contentEquals(floatArrayOf(20f,80f,20f,60f,-20f,60f,-10f,90f)))
     check(!app.grandvisor.tiled.NativeHotPath.projectCircuitOutline(packet,projection,FloatArray(6)))
     check(!app.grandvisor.tiled.NativeHotPath.projectCircuitOutline(packet,projection.copyOf().also{it[2]=0f},out))
+    val owner=checkNotNull(app.grandvisor.tiled.NativeHotPath.createCircuitGeometry(outline))
+    val nativeOut=FloatArray(outline.size)
+    check(owner.outline(projection,nativeOut));check(nativeOut.contentEquals(out))
+    val coords=floatArrayOf(1f,0f,10f,10f,0f,15f);val fractions=FloatArray(3);val ranks=IntArray(3)
+    val reference=FloatArray(3);val refOrder=IntArray(3)
+    check(owner.project(coords,3,fractions,ranks))
+    check(app.grandvisor.tiled.NativeHotPath.projectGeometry(packet.asReadOnlyBuffer(),coords,3,reference,refOrder))
+    check(fractions.contentEquals(reference)&&ranks.contentEquals(refOrder))
+    check(!owner.project(coords,3,coords,ranks))
+    val point=FloatArray(4);check(owner.point(0.5f,point));check(point.all{it.isFinite()})
+    val ledger=checkNotNull(app.grandvisor.tiled.NativeHotPath.circuitOwnerSnapshot())
+    check(ledger[0]>=1&&ledger[1]>=8+outline.size*8L)
+    val geometry=TrackGeometry(outline)
+    val sharedBefore=checkNotNull(app.grandvisor.tiled.NativeHotPath.circuitOwnerSnapshot())
+    val first=NativeCircuitProjection(geometry);val second=NativeCircuitProjection(geometry)
+    val sharedAfter=checkNotNull(app.grandvisor.tiled.NativeHotPath.circuitOwnerSnapshot())
+    check(sharedAfter[0]==sharedBefore[0]+1&&sharedAfter[1]==sharedBefore[1]+8+outline.size*8L)
+    check(first.projectOutline(projection)!!.contentEquals(out))
+    check(second.projectOutline(projection)!!.contentEquals(out))
+    java.lang.ref.Reference.reachabilityFence(arrayOf(owner,first,second))
+    println("A3_CIRCUIT_NATIVE_OWNER_HOST_JNI_PASS projection=EXACT progress=EXACT alias=REJECTED geometry_jvm_direct_packets=0")
     println("A3_CIRCUIT_OUTLINE_HOST_JNI_PASS vertices=4 projection=EXACT invalid=REJECTED scope=STRUCTURAL_REVISION")
 }
 
@@ -220,4 +243,35 @@ private fun boundFloorProbe(){
         owners.add(checkNotNull(app.grandvisor.tiled.NativeHotPath.bindFloorSampler(handles,counts,graph)))
     }finally{owners.forEach{it.close()}}
     println("A3_BOUND_FLOOR_HOST_JNI_PASS parity=EXACT duplicate=EXACT backwards=EXACT max_timestamp=EXACT retired=REJECTED capacity=RETIRES kotlin_hint_words=0")
+}
+
+private fun castPredictionProbe(){
+    val count=128
+    val times=LongArray(count){i->i*100L+if(i>=64)8000L else 0L}
+    val t=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimes(times,count))
+    val a=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactCoordinates(FloatArray(count){it*2f},FloatArray(count){-it*3f},count))
+    val b=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactCoordinates(FloatArray(count){it*7f},FloatArray(count){it*5f},count))
+    val handles=longArrayOf(t.handle(),t.handle());val points=longArrayOf(a.handle(),b.handle());val sizes=intArrayOf(count,count)
+    val graph=arrayOf(t,a,b)
+    val owner=checkNotNull(app.grandvisor.tiled.NativeHotPath.bindPositionSampler(handles,points,sizes,graph))
+    val ref=checkNotNull(app.grandvisor.tiled.NativeHotPath.bindPositionSampler(handles,points,sizes,graph))
+    val xy=FloatArray(24);val active=IntArray(12)
+    val refXy=FloatArray(4);val refActive=IntArray(2)
+    val states=Array(6){longArrayOf(-1,Long.MIN_VALUE,0,-1,Long.MIN_VALUE,0)}
+    try{
+        for((index,now)in listOf(-200L,0L,100L,6300L,6500L,14500L,21000L,1000L,1300L).withIndex()){
+            val steps=if(index%2==0)3 else 6
+            check(owner.samplePrediction(now,200L,steps,xy,active))
+            for(step in 0 until steps){
+                check(ref.sample(now+(step+1)*200L,states[step],refXy,refActive))
+                check(xy.copyOfRange(step*4,step*4+4).contentEquals(refXy))
+                check(active.copyOfRange(step*2,step*2+2).contentEquals(refActive))
+            }
+        }
+        check(!owner.samplePrediction(0,200,7,xy,active))
+        check(!owner.samplePrediction(Long.MAX_VALUE,200,3,xy,active))
+        check(!owner.samplePrediction(0,200,6,FloatArray(1),active))
+    }finally{owner.close();ref.close()}
+    check(!owner.samplePrediction(0,200,3,xy,active))
+    println("A3_CAST_PREDICTION_HOST_JNI_PASS endpoints=EXACT gap_seek=EXACT steps=3,6 kotlin_cursor_words=0 retired=REJECTED")
 }

@@ -1,5 +1,6 @@
 package app.grandvisor.tiled
 
+import app.grandvisor.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -70,6 +71,8 @@ class NativePlanVTimingAndroidTest {
         sampler.close()
         verifyFusedMapPose()
         verifyRetainedTowerOwner()
+        verifyTowerIntervalRetention()
+        verifyCastPrediction()
         verifyNativeMetadataPayload()
         val outline=floatArrayOf(0f,0f,10f,0f,10f,20f,-5f,15f)
         val packet=java.nio.ByteBuffer.allocateDirect(8+8*outline.size)
@@ -77,6 +80,16 @@ class NativePlanVTimingAndroidTest {
         val projected=FloatArray(outline.size)
         assertTrue(NativeHotPath.projectCircuitOutline(packet.asReadOnlyBuffer(),floatArrayOf(0f,1f,2f,10f,20f,-5f,30f),projected))
         assertArrayEquals(floatArrayOf(20f,80f,20f,60f,-20f,60f,-10f,90f),projected,0f)
+        val geometry=TrackGeometry(outline)
+        val sharedA=checkNotNull(NativeCircuitOwners.acquire(geometry))
+        assertSame(sharedA,NativeCircuitOwners.acquire(geometry))
+        val owner=NativeCircuitProjection(geometry)
+        assertArrayEquals(projected,owner.projectOutline(floatArrayOf(0f,1f,2f,10f,20f,-5f,30f)),0f)
+        assertEquals(geometry.progress(5f,0f),owner.progress(5f,0f)!!,0.000001f)
+        assertArrayEquals(geometry.pointAt(0.15f),owner.pointAt(0.15f),0.000001f)
+        val bytes=checkNotNull(NativeHotPath.circuitOwnerSnapshot())
+        assertTrue(bytes[0]>=1L&&bytes[1]>=8+outline.size*8L)
+        java.lang.ref.Reference.reachabilityFence(sharedA)
     }
 
     /** Actual Rust-backed cache admission, read and retirement. */
@@ -99,6 +112,54 @@ class NativePlanVTimingAndroidTest {
             assertNull(scope.initialization(key))
             assertEquals(0L,cache.lookupTotals()["NATIVE_METADATA_PAYLOAD_RETIRE_FAILED"])
         }finally{cache.clear()}
+    }
+
+    private fun verifyCastPrediction(){
+        val n=128
+        val times=LongArray(n){i->i*100L+if(i>=64)8000L else 0L}
+        val t=checkNotNull(TimingTimestamps.packed(times,n))
+        val coordinates=checkNotNull(TimingCoordinates.packed(FloatArray(n){it*2f},FloatArray(n){-it*3f},n))
+        val track=DriverTrack(t,coordinates,n)
+        val timing=SessionTiming(type="Race",drivers=emptyMap(),tracks=mapOf("1" to track),states=emptyMap(),
+            outline=floatArrayOf(0f,0f,1f,0f,1f,1f),hasStartFinish=true,corners=emptyList(),startUtcMs=0L)
+        val evidence=PlanA2ActivationEvidence.begin()
+        try{
+            val owner=app.grandvisor.cast.NativeCastPrediction(timing)
+            try{
+                for((i,now)in listOf(0L,1000L,6200L,6500L,14400L,20000L,1000L).withIndex()){
+                    val steps=if(i%2==0)3 else 6
+                    assertNotNull(owner.sample(now,steps))
+                    for(step in 1..steps){
+                        val ref=track.atOrFirst(now+step*200L)
+                        assertEquals(ref?.first?:-99f,owner.x("1",step,-99f),0f)
+                        assertEquals(ref?.second?:-99f,owner.y("1",step,-99f),0f)
+                    }
+                    assertEquals(-99f,owner.x("1",steps+1,-99f),0f)
+                }
+            }finally{owner.close()}
+            assertNull(owner.sample(1000L,3))
+            val rows=evidence.boundaryRows().filter{it.op==PlanA2ActivationEvidence.BoundaryOp.CAST_PREDICTION_JNI}
+            assertEquals(7L,rows.sumOf{it.accepted})
+        }finally{PlanA2ActivationEvidence.end(evidence)}
+    }
+
+    private fun verifyTowerIntervalRetention(){
+        fun row(rank:Int)=DriverLaps.Snapshot(position=rank,sectors=emptyList(),lapSectors=emptyList(),
+            lastLap=null,gap=null,inPit=false,toLeader=null,ahead=null)
+        val timing=SessionTiming(type="Race",drivers=mapOf("44" to DriverInfo("44","HAM",0xFF22CCAA.toInt())),
+            tracks=emptyMap(),states=emptyMap(),outline=floatArrayOf(0f,0f,1f,0f,1f,1f),hasStartFinish=true,
+            corners=emptyList(),startUtcMs=1000L,
+            laps=linkedMapOf("44" to DriverLaps(longArrayOf(1000,2000),listOf(row(2),row(1)),longArrayOf()),
+                "1" to DriverLaps(longArrayOf(1000,2000),listOf(row(1),row(2)),longArrayOf())),
+            tyres=mapOf("44" to TyreLog(longArrayOf(1000),listOf(Tyre("SOFT",5)))))
+        timing.speeds=mapOf("44" to SpeedLog(longArrayOf(1000),shortArrayOf(260),1,shortArrayOf(6)))
+        OverlayTowerSampler(timing).use{reference->
+            OverlayTowerSampler(timing,nativeRequested=true,nativeTowerOrderCandidate=true).use{candidate->
+                for(now in listOf(1100L,1200L,2100L,2200L,6000L,6001L,1000L,1100L))
+                    assertEquals(reference.sample(now),candidate.sample(now))
+                assertTrue(candidate.retainedRowIntervalHits>=3)
+            }
+        }
     }
 
     private fun verifyRetainedTowerOwner(){

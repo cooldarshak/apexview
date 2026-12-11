@@ -1,41 +1,29 @@
 package app.grandvisor
 
 import app.grandvisor.tiled.NativeHotPath
-import java.nio.ByteBuffer
 
-/** Shared immutable Rust-prepared geometry for simultaneous map, edge-map
- * and Cast consumers of the exact same TrackGeometry. Weak keys AND weak
- * packet references prevent this registry retaining retired timing sessions
- * or an unused direct allocation after the last projection is released. */
-internal object NativeCircuitPackets {
-    private val packets = java.util.WeakHashMap<TrackGeometry, java.lang.ref.WeakReference<ByteBuffer>>()
-
-    @Synchronized
-    fun acquire(geometry: TrackGeometry): ByteBuffer? {
-        packets[geometry]?.get()?.let { return it }
-        if (geometry.outline.size % 2 != 0 || geometry.outline.size / 2 > 16_384 ||
-            !NativeHotPath.available()) return null
-        return try {
-            val storage = ByteBuffer.allocateDirect(8 + 8 * geometry.outline.size)
-            if (!NativeHotPath.prepareGeometry(geometry.outline, storage)) null
-            else storage.asReadOnlyBuffer().also {
-                packets[geometry] = java.lang.ref.WeakReference(it)
-            }
-        } catch (_: OutOfMemoryError) { null }
+/** One immutable native vertex/index owner per exact TrackGeometry, shared
+ * by map/edge-map/Cast. Weak keys and weak handles avoid retaining a timing
+ * session or its native owner after the last projection retires. */
+internal object NativeCircuitOwners {
+    private val owners=java.util.WeakHashMap<TrackGeometry,java.lang.ref.WeakReference<NativeHotPath.CircuitGeometry>>()
+    @Synchronized fun acquire(geometry:TrackGeometry):NativeHotPath.CircuitGeometry? {
+        owners[geometry]?.get()?.let{return it}
+        return try{NativeHotPath.createCircuitGeometry(geometry.outline)?.also{owners[geometry]=java.lang.ref.WeakReference(it)}}
+        catch(_:OutOfMemoryError){null}
     }
 }
 
-/** Each projection owns only its mutable scratch, not a second circuit packet.
- * The read-only direct packet is strongly held for every synchronous JNI call.
- */
+/** Each projection owns only mutable result scratch; the immutable circuit
+ * vertex/index allocation is retained in the shared Rust registry. */
 internal class NativeCircuitProjection(geometry: TrackGeometry) {
-    private val packet: ByteBuffer? = NativeCircuitPackets.acquire(geometry)
+    private val owner=NativeCircuitOwners.acquire(geometry)
     private val outlineCount = geometry.outline.size
     private val xy = FloatArray(128)
     val fractions = FloatArray(64)
     val order = IntArray(64)
     private val point = FloatArray(4)
-    private var failed = packet == null
+    private var failed = owner == null
     private var reported: Boolean? = null
 
     private fun result(success: Boolean): Boolean {
@@ -52,7 +40,7 @@ internal class NativeCircuitProjection(geometry: TrackGeometry) {
         if (failed) return null
         val out = FloatArray(outlineCount)
         val callStart=PlanA2ActivationEvidence.boundaryStart()
-        val accepted=NativeHotPath.projectCircuitOutline(requireNotNull(packet),projection,out)
+        val accepted=requireNotNull(owner).outline(projection,out)
         PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CIRCUIT_OUTLINE_JNI,
             callStart,accepted,projection.size*4L,out.size*4L)
         if(!result(accepted))return null
@@ -65,17 +53,17 @@ internal class NativeCircuitProjection(geometry: TrackGeometry) {
             xy[2*i] = cars[i].x
             xy[2*i+1] = cars[i].y
         }
-        return result(NativeHotPath.projectGeometry(requireNotNull(packet), xy, cars.size, fractions, order))
+        return result(requireNotNull(owner).project(xy,cars.size,fractions,order))
     }
     fun progress(x: Float, y: Float): Float? {
         if (failed) { result(false); return null }
         xy[0] = x; xy[1] = y
-        return if (result(NativeHotPath.projectGeometry(requireNotNull(packet), xy, 1, fractions, order)))
+        return if (result(requireNotNull(owner).project(xy,1,fractions,order)))
             fractions[0] else null
     }
     /** Scratch valid only until the next call, consumed synchronously by draw. */
     fun pointAt(fraction: Float): FloatArray? {
         if (failed) { result(false); return null }
-        return if (result(NativeHotPath.pointAt(requireNotNull(packet), fraction, point))) point else null
+        return if (result(requireNotNull(owner).point(fraction,point))) point else null
     }
 }

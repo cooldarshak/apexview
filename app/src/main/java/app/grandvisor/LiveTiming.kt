@@ -273,14 +273,14 @@ class TrackFlags(
  */
 class TrackGeometry(val outline: FloatArray) {
     private val n = outline.size / 2
-    private val along = FloatArray(n)
+    private val along by lazy { FloatArray(n).also{values->for(i in 1 until n)values[i]=values[i-1]+dist(i-1,i)} }
     // Exact nearest-point queries now use a retained balanced spatial index.
     // The result is identical to the prior linear scan, including vertex ties.
     // Do not allocate the JVM fallback index merely because a Rust-owned
     // session published new geometry. Other consumers still get the exact
     // retained reference index lazily when they actually request it.
     private val vertexIndex by lazy { OverlayVertexIndex(outline) }
-    val length: Float
+    val length: Float by lazy { if(n>1)along[n-1]+dist(n-1,0) else 0f }
 
     /**
      * True when the lap runs counter-clockwise as the track map draws it. The map keeps the
@@ -289,8 +289,6 @@ class TrackGeometry(val outline: FloatArray) {
     val counterClockwise: Boolean
 
     init {
-        for (i in 1 until n) along[i] = along[i - 1] + dist(i - 1, i)
-        length = if (n > 1) along[n - 1] + dist(n - 1, 0) else 0f
         var area = 0.0
         for (i in 0 until n) {
             val j = (i + 1) % n

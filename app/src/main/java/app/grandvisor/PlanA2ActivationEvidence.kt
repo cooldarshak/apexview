@@ -24,13 +24,13 @@ internal object PlanA2ActivationEvidence {
     enum class Metric {
         HUD_PRESENCE_JNI_CALLS, HUD_PRESENCE_INPUT_BYTES, HUD_PRESENCE_OUTPUT_BYTES,
         HUD_UPLOAD_JNI_CALLS, HUD_UPLOAD_PIXEL_COPY_BYTES,
-        HUD_DRAW_JNI_CALLS, HUD_PLACEMENT_PACKET_BYTES, HUD_KOTLIN_PLACEMENT_RECORDS
+        HUD_DRAW_JNI_CALLS, HUD_PLACEMENT_PACKET_BYTES, HUD_KOTLIN_PLACEMENT_RECORDS, TOWER_ROW_INTERVAL_REUSE
     }
     /** Bounded diagnostic-only boundary clocks; payload bytes are declared
      * lengths, not allocator or total copy counts. JNI wall time includes
      * native lock waits, not separately attributed contention. */
     enum class BoundaryOp { MAP_FUSED_JNI, MAP_LEGACY_JNI, CIRCUIT_OUTLINE_JNI, TOWER_ORDER_JNI,
-        SEEK_JNI, CONTROL_JNI, SELECTION_JNI, LANE_JNI, INDEX_JNI, METADATA_DIRECT_READ, METADATA_DIRECT_WRITE, HUD_GL_POSE_JNI, HUD_GL_FULL_JNI, HUD_GL_PRESENCE_JNI, HUD_GL_UPLOAD_JNI, TIMING_BOUND_FLOOR_JNI, ARCHIVE_DEMAND_JNI }
+        SEEK_JNI, CONTROL_JNI, SELECTION_JNI, LANE_JNI, INDEX_JNI, METADATA_DIRECT_READ, METADATA_DIRECT_WRITE, HUD_GL_POSE_JNI, HUD_GL_FULL_JNI, HUD_GL_PRESENCE_JNI, HUD_GL_UPLOAD_JNI, TIMING_BOUND_FLOOR_JNI, ARCHIVE_DEMAND_JNI, CAST_PREDICTION_JNI }
     internal data class BoundaryRow(val threadId:Long,val op:BoundaryOp,val calls:Long,val accepted:Long,
         val inputBytes:Long,val outputBytes:Long,val wallNs:Long)
     private const val BOUNDARY_WORDS=5

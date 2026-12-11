@@ -51,6 +51,7 @@ internal object ProcessMemoryDiagnostic {
             } + Media3MemoryOwners.ownerFields() + app.grandvisor.scene.SceneGraphicsOwners.process.fields() +
             MediaMemoryAccounting.process.diagnosticFields() + OverlayRasterOwnership.fields() + OverlayGpuAdmission.fields()+HudWorkerAdmission.fields() + " hudRawSurfaceOwners=${HudRawSurfaceAdmission.count()} " +
             compactTimingFields(app.grandvisor.tiled.NativeHotPath.compactTimingSnapshot()) + " " +
+            circuitFields(app.grandvisor.tiled.NativeHotPath.circuitOwnerSnapshot()) + " " +
             DmaBufFdInventory.sample().fields() + " " + replayDiskFields(context.cacheDir)
     }
 
@@ -138,6 +139,11 @@ internal object ProcessMemoryDiagnostic {
             positions+floors+" nativeTimingBindingScope=VECTOR_CAPACITY_NOT_TOTAL_HEAP"
     }
 
+    fun circuitFields(values:LongArray?):String {
+        if(values==null||values.size!=2||values[0] !in 0L..32L||values[1] !in 0L..(8L*1024*1024)||
+            (values[0]==0L)!=(values[1]==0L)||values[1]<8*values[0])return "nativeCircuitOwner=UNAVAILABLE"
+        return "nativeCircuitOwners=${values[0]} nativeCircuitPayloadBytes=${values[1]} nativeCircuitScope=REGISTERED_VERTEX_INDEX_PAYLOAD"
+    }
     fun engineFields(values: LongArray?): String {
         if (values == null || values.size !in setOf(9, 10, 12) || values.any { it < 0L } ||
             values[2] > values[1] || values[3] > values[1] - values[2] || values[5] < values[2] || values[5] > values[1] ||

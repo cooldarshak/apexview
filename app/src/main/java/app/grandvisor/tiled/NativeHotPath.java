@@ -121,6 +121,12 @@ public final class NativeHotPath {
             catch (LinkageError | RuntimeException failed) { return false; }
             finally { Reference.reachabilityFence(this); }
         }
+        public synchronized boolean samplePrediction(long now,long stepMs,int steps,float[] xy,int[] active){
+            if(handle==0)return false;
+            try{return nativeSampleBoundPrediction(handle,now,stepMs,steps,xy,active)==1;}
+            catch(LinkageError|RuntimeException failed){return false;}
+            finally{Reference.reachabilityFence(this);}
+        }
         /** One native frame samples compact histories and applies the retained
          * map pose owner. Kotlin receives both raw draw coordinates and the
          * projected output for the current indexed roster. */
@@ -167,6 +173,7 @@ public final class NativeHotPath {
     }
     private static native long nativeBindPositionSampler(long[] times,long[] coordinates,int[] counts);
     private static native int nativeSampleBoundPositions(long handle,long now,long[] state,float[] xy,int[] active);
+    private static native int nativeSampleBoundPrediction(long handle,long now,long stepMs,int steps,float[] xy,int[] active);
     private static native int nativeSampleBoundMapPose(long handle,long pose,long now,long epoch,float lag,
             long[] state,int[] slots,int[] poseEligible,float[] xy,int[] active,float[] projected);
     private static native void nativeReleasePositionSampler(long handle);
@@ -257,7 +264,7 @@ public final class NativeHotPath {
             for (;;) {
                 try {
                     CompactRef ref = (CompactRef) compactQueue.remove();
-                    try { if(ref.bindingKind==1) nativeReleasePositionSampler(ref.token); else if(ref.bindingKind==2) nativeReleaseFloorSampler(ref.token); else nativeReleaseCompactTimes(ref.token); }
+                    try { if(ref.bindingKind==1) nativeReleasePositionSampler(ref.token); else if(ref.bindingKind==2) nativeReleaseFloorSampler(ref.token); else if(ref.bindingKind==3) nativeCircuitOwnerClose(ref.token); else nativeReleaseCompactTimes(ref.token); }
                     catch (LinkageError | RuntimeException unavailable) { /* process teardown */ }
                     finally { compactRefs.remove(ref); ref.retained = null; ref.clear(); }
                 } catch (InterruptedException ignored) { /* process lifetime owner */ }
@@ -628,6 +635,49 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return false; }
     }
     private static native int nativeHudGlAbandon(long owner,int contextDestroyed);
+    /** Immutable, shared native circuit owner. Each projection has its own
+     * result scratch; the final live Java reference retires the Rust packet. */
+    public static final class CircuitGeometry {
+        private final long token;
+        private CircuitGeometry(long token){this.token=token;}
+        public boolean project(float[] xy,int count,float[] fractions,int[] order){
+            try{return nativeCircuitOwnerProject(token,xy,count,fractions,order)==1;}
+            catch(LinkageError|RuntimeException unavailable){return false;}
+            finally{Reference.reachabilityFence(this);}
+        }
+        public boolean outline(float[] projection,float[] out){
+            try{return nativeCircuitOwnerOutline(token,projection,out)==1;}
+            catch(LinkageError|RuntimeException unavailable){return false;}
+            finally{Reference.reachabilityFence(this);}
+        }
+        public boolean point(float fraction,float[] out){
+            try{return nativeCircuitOwnerPoint(token,fraction,out)==1;}
+            catch(LinkageError|RuntimeException unavailable){return false;}
+            finally{Reference.reachabilityFence(this);}
+        }
+    }
+    public static CircuitGeometry createCircuitGeometry(float[] outline){
+        if(!available()||outline.length%2!=0||outline.length>32768)return null;
+        long token=0;boolean registered=false;
+        try{
+            token=nativeCircuitOwnerOpen(outline);if(token<=0)return null;
+            CircuitGeometry owner=new CircuitGeometry(token);
+            ensureCompactReaper();compactRefs.add(new CompactRef(owner,token,null,3));registered=true;return owner;
+        }catch(LinkageError|RuntimeException unavailable){return null;}
+        finally{if(!registered&&token>0)try{nativeCircuitOwnerClose(token);}catch(LinkageError|RuntimeException ignored){}}
+    }
+    public static long[] circuitOwnerSnapshot(){
+        if(!available())return null;
+        long[] out=new long[2];try{return nativeCircuitOwnerSnapshot(out)==1?out:null;}
+        catch(LinkageError|RuntimeException unavailable){return null;}
+    }
+    private static native long nativeCircuitOwnerOpen(float[] outline);
+    private static native int nativeCircuitOwnerClose(long owner);
+    private static native int nativeCircuitOwnerSnapshot(long[] out);
+    private static native int nativeCircuitOwnerProject(long owner,float[] xy,int count,float[] fractions,int[] order);
+    private static native int nativeCircuitOwnerOutline(long owner,float[] projection,float[] out);
+    private static native int nativeCircuitOwnerPoint(long owner,float fraction,float[] out);
+
     public static boolean prepareGeometry(float[] outline, ByteBuffer packet) {
         if (!available()) return false;
         try { return nativePrepareGeometry(outline,packet)==1; }

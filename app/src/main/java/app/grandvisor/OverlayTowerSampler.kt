@@ -34,6 +34,9 @@ internal class OverlayTowerSampler(
     private val permutation = IntArray(lapEntries.size)
     private var priorCount = -1
     private var priorNativeOrder = false
+    private var retainedRankAccepted=false
+    internal var retainedRowIntervalHits=0L
+        private set
     // Reusable position/row index: the previous O(n²) instrumentation scan
     // allocated closures and repeatedly searched the entire tower on each
     // changed polling epoch. This map never escapes the single owner worker.
@@ -64,62 +67,72 @@ internal class OverlayTowerSampler(
         if(!sampled&&previousRowsByNumber.isNotEmpty())previousRowsByNumber.clear()
         val started = if(sampled)System.nanoTime()else 0L
         val nativeIndices = nativeLookup?.sample(now, speedSource) == true
-        scratchRows.clear()
-        lapEntries.forEachIndexed { slot, (number, source) ->
-            val index = if (nativeIndices) nativeLookup!!.lapIndex(slot) else source.snapshotTimeline.floorIndex(now)
-            if (index < 0) {
-                rowCache.remove(number)
-                return@forEachIndexed
+        // Same exact native floor interval means the immutable row, rank,
+        // tyre and sector state did not change. Header clock and telemetry
+        // expiry still update independently at the current media time.
+        val reuseRows=nativeTowerOrderCandidate&&nativeIndices&&nativeLookup!!.reusedInterval&&retainedRankAccepted&&last!=null
+        if(reuseRows){
+            retainedRowIntervalHits++
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_ROW_INTERVAL_REUSE)
+        }else {
+            scratchRows.clear()
+            lapEntries.forEachIndexed { slot, (number, source) ->
+                val index = if (nativeIndices) nativeLookup!!.lapIndex(slot) else source.snapshotTimeline.floorIndex(now)
+                if (index < 0) {
+                    rowCache.remove(number)
+                    return@forEachIndexed
+                }
+                val cached = rowCache[number]
+                val row = if (cached?.source === source && cached.index == index) cached.row else {
+                    val raw = requireNotNull(source.atSnapshot(index, now))
+                    val value = timedLaps.state(number,source,index,raw,timing.isRace)
+                    (number to value).also { rowCache[number] = LapSnapshot(source, index, it) }
+                }
+                scratchSlots[scratchRows.size] = slot
+                scratchRows += row
             }
-            val cached = rowCache[number]
-            val row = if (cached?.source === source && cached.index == index) cached.row else {
-                val raw = requireNotNull(source.atSnapshot(index, now))
-                val value = timedLaps.state(number,source,index,raw,timing.isRace)
-                (number to value).also { rowCache[number] = LapSnapshot(source, index, it) }
-            }
-            scratchSlots[scratchRows.size] = slot
-            scratchRows += row
-        }
-        // The permutation depends on source order (stable ties) and rank only.
-        // Changes to sectors, laps and speeds can reuse it.
-        // Candidate route delegates the entire rank/identity dirty decision and
-        // stable permutation to Rust in one batch. Kotlin's retained rank
-        // arrays and comparison execute only on fallback/reference paths.
-        val nativeOrder = nativeTowerOrderCandidate && nativeIndices &&
-            nativeLookup!!.retainedOrder(scratchRows, scratchSlots)
-        if (nativeTowerOrderCandidate) {
-            if (nativeOrder) {
-                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.TOWER_ORDER_APPLIED)
-                for (i in scratchRows.indices) permutation[i] = nativeLookup!!.orderedIndex(i)
-                // Any later fallback must rebuild its own reference cache.
-                priorNativeOrder = true
-                priorCount = -1
-            } else {
-                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.TOWER_ORDER_FALLBACK)
-            }
-        }
-        if (!nativeOrder) {
-            val orderChanged = priorCount != scratchRows.size || scratchRows.indices.any { i ->
-                priorNumbers[i] != scratchRows[i].first || priorPositions[i] != (scratchRows[i].second.position ?: 99)
-            }
-            if (orderChanged) {
-                priorCount = scratchRows.size
-                priorNativeOrder = nativeIndices && nativeLookup!!.order(scratchRows)
-                val fallback = if (priorNativeOrder) null else scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
-                for (i in scratchRows.indices) {
-                    priorNumbers[i] = scratchRows[i].first
-                    priorPositions[i] = scratchRows[i].second.position ?: 99
-                    permutation[i] = fallback?.get(i) ?: nativeLookup!!.orderedIndex(i)
+            // The permutation depends on source order (stable ties) and rank only.
+            // Changes to sectors, laps and speeds can reuse it.
+            // Candidate route delegates the entire rank/identity dirty decision and
+            // stable permutation to Rust in one batch. Kotlin's retained rank
+            // arrays and comparison execute only on fallback/reference paths.
+            val nativeOrder = nativeTowerOrderCandidate && nativeIndices &&
+                nativeLookup!!.retainedOrder(scratchRows, scratchSlots)
+            retainedRankAccepted=nativeOrder
+            if (nativeTowerOrderCandidate) {
+                if (nativeOrder) {
+                    PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.TOWER_ORDER_APPLIED)
+                    for (i in scratchRows.indices) permutation[i] = nativeLookup!!.orderedIndex(i)
+                    // Any later fallback must rebuild its own reference cache.
+                    priorNativeOrder = true
+                    priorCount = -1
+                } else {
+                    PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.TOWER_ORDER_FALLBACK)
                 }
             }
+            if (!nativeOrder) {
+                val orderChanged = priorCount != scratchRows.size || scratchRows.indices.any { i ->
+                    priorNumbers[i] != scratchRows[i].first || priorPositions[i] != (scratchRows[i].second.position ?: 99)
+                }
+                if (orderChanged) {
+                    priorCount = scratchRows.size
+                    priorNativeOrder = nativeIndices && nativeLookup!!.order(scratchRows)
+                    val fallback = if (priorNativeOrder) null else scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
+                    for (i in scratchRows.indices) {
+                        priorNumbers[i] = scratchRows[i].first
+                        priorPositions[i] = scratchRows[i].second.position ?: 99
+                        permutation[i] = fallback?.get(i) ?: nativeLookup!!.orderedIndex(i)
+                    }
+                }
+            }
+            orderedRows.clear()
+            for (i in scratchRows.indices) orderedRows.add(scratchRows[permutation[i]])
         }
-        orderedRows.clear()
-        for (i in scratchRows.indices) orderedRows.add(scratchRows[permutation[i]])
-        val rows = orderedRows
+        val rows = if(reuseRows)requireNotNull(last).rows else orderedRows
         nativeLookup?.report(nativeIndices && priorNativeOrder)
         val tyres = scratchTyres
         // Fixed session keys: update existing nodes rather than recreate every poll.
-        tyreEntries.forEachIndexed { slot, (number, log) ->
+        if(!reuseRows)tyreEntries.forEachIndexed { slot, (number, log) ->
             val tyre = if (nativeIndices) log.atSnapshot(nativeLookup!!.tyreIndex(slot)) else log.at(now)
             val old = last?.tyres?.get(number)
             tyres[number] = if (old != null && tyre != null &&
@@ -148,19 +161,21 @@ internal class OverlayTowerSampler(
         // actually changed; reuse previous immutable maps and rows otherwise.
         val previousSample = last
         // Seeking before a driver's first snapshot must remove its old sector strips.
-        scratchSectors.keys.retainAll(rowCache.keys)
-        for ((number, row) in rows) scratchSectors[number] = sectorNormalizer.sample(number, row)
-        sectorNormalizer.retainOnly(scratchSectors.keys)
-        val publishedRows = previousSample?.rows?.takeIf { it == rows } ?: rows.toList()
+        if(!reuseRows){
+            scratchSectors.keys.retainAll(rowCache.keys)
+            for ((number, row) in rows) scratchSectors[number] = sectorNormalizer.sample(number, row)
+            sectorNormalizer.retainOnly(scratchSectors.keys)
+        }
+        val publishedRows = if(reuseRows)requireNotNull(previousSample).rows else previousSample?.rows?.takeIf { it == rows } ?: rows.toList()
         val publishedHeader = previousSample?.header?.takeIf { it == header } ?: header
-        val publishedTyres = previousSample?.tyres?.takeIf { old ->
+        val publishedTyres = if(reuseRows)requireNotNull(previousSample).tyres else previousSample?.tyres?.takeIf { old ->
             old.size == tyres.size && tyres.all { (number, tyre) ->
                 val prior = old[number]
                 old.containsKey(number) && prior?.compound == tyre?.compound && prior?.laps == tyre?.laps
             }
         } ?: HashMap(tyres)
         val publishedSpeeds = previousSample?.speeds?.takeIf { it == speeds } ?: HashMap(speeds)
-        val publishedSectors = previousSample?.normalizedSectors?.takeIf { it == scratchSectors } ?: HashMap(scratchSectors)
+        val publishedSectors = if(reuseRows)requireNotNull(previousSample).normalizedSectors else previousSample?.normalizedSectors?.takeIf { it == scratchSectors } ?: HashMap(scratchSectors)
         // All components are the previous immutable values: no candidate
         // allocation or second deep comparison on an unchanged poll.
         if (previousSample != null && publishedRows === previousSample.rows &&
@@ -222,6 +237,8 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     private var reported: Boolean? = null
     private val validity = LongArray(3)
     private var indicesValid = false
+    var reusedInterval=false
+        private set
     internal var floorBatches = 0L
         private set
     internal var intervalHits = 0L
@@ -238,6 +255,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     fun weather(): WeatherReading? = weatherLog.atSnapshot(indices[speedOffset - 1])
 
     fun sample(now: Long, source: Map<String, SpeedLog>): Boolean {
+        reusedInterval=false
         if (failed) return false
         if (source !== speedSource) {
             indicesValid = false
@@ -270,6 +288,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
         }
         val inInterval = indicesValid && now >= validity[0] && (validity[2] != 0L || now < validity[1])
         val found = if (inInterval) {
+            reusedInterval=true
             intervalHits++
             true
         } else try {

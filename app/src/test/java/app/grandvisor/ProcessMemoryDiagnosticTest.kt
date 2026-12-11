@@ -34,6 +34,11 @@ class ProcessMemoryDiagnosticTest {
         v[31]=0
         assertEquals("nativeFragmentArena=UNAVAILABLE",ProcessMemoryDiagnostic.fragmentFields(v))
     }
+    @Test fun circuitOwnerBytesAreSeparateAndBounded(){
+        assertTrue(ProcessMemoryDiagnostic.circuitFields(longArrayOf(1,72)).contains("nativeCircuitPayloadBytes=72"))
+        assertEquals("nativeCircuitOwner=UNAVAILABLE",ProcessMemoryDiagnostic.circuitFields(longArrayOf(33,72)))
+        assertEquals("nativeCircuitOwner=UNAVAILABLE",ProcessMemoryDiagnostic.circuitFields(longArrayOf(0,72)))
+    }
     @Test fun splitCompactTimingLedgerCountsSharedWindowsAndDenseTelemetryWithoutDoubleCharge(){
         val v=longArrayOf(2,28,3,1,264,64,1,128,64,1,48,3,2,1,45,10,1,256,2,512)
         val actual=ProcessMemoryDiagnostic.compactTimingFields(v)

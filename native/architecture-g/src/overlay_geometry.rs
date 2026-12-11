@@ -1,7 +1,34 @@
-//! Retained native circuit index encoded in caller-owned immutable storage.
+//! Retained native circuit vertex/index model; legacy direct packets remain for parity.
 //! Setup may allocate bounded scratch; queries allocate nothing. The packet
 //! contains only public geometry, not media or credentials.
 pub const MAX_VERTICES:usize=16_384;
+const MAX_OWNERS:usize=32;
+const MAX_OWNER_BYTES:usize=8*1024*1024;
+use std::collections::HashMap;
+use std::sync::{Arc,Mutex,OnceLock};
+#[derive(Default)]
+struct CircuitRegistry{serial:i64,bytes:usize,owners:HashMap<i64,Arc<[u8]>>}
+static CIRCUITS:OnceLock<Mutex<CircuitRegistry>>=OnceLock::new();
+fn registry()->&'static Mutex<CircuitRegistry>{CIRCUITS.get_or_init(||Mutex::new(CircuitRegistry::default()))}
+pub fn open(xy:&[f32])->Option<i64>{
+    if !xy.len().is_multiple_of(2){return None;}
+    let len=packet_size(xy.len()/2)?;
+    let mut packet=Vec::new();packet.try_reserve_exact(len).ok()?;packet.resize(len,0);
+    prepare(xy,&mut packet)?;
+    let mut table=registry().lock().ok()?;
+    let total=table.bytes.checked_add(len)?;
+    if table.owners.len()>=MAX_OWNERS||total>MAX_OWNER_BYTES{return None;}
+    let token=table.serial.checked_add(1)?;table.owners.try_reserve(1).ok()?;
+    table.owners.insert(token,Arc::from(packet.into_boxed_slice()));table.serial=token;table.bytes=total;Some(token)
+}
+pub fn get(token:i64)->Option<Arc<[u8]>>{registry().lock().ok()?.owners.get(&token).cloned()}
+pub fn close(token:i64)->bool{
+    let Ok(mut owner)=registry().lock()else{return false;};
+    let Some(packet)=owner.owners.remove(&token)else{return false;};
+    owner.bytes-=packet.len();true
+}
+pub fn snapshot()->Option<(usize,usize)>{let owner=registry().lock().ok()?;Some((owner.owners.len(),owner.bytes))}
+
 const HEADER:usize=8;
 pub fn packet_size(n:usize)->Option<usize>{
     if n>MAX_VERTICES{return None;}
@@ -142,6 +169,19 @@ impl<'a> Geometry<'a>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn native_circuit_registry_capacity_and_retirement_are_exact(){
+        let outline=[0f32,0.,1.,0.,1.,1.,0.,1.];
+        let mut tokens=Vec::new();
+        for _ in 0..MAX_OWNERS{tokens.push(open(&outline).unwrap());}
+        assert_eq!(snapshot(),Some((MAX_OWNERS,MAX_OWNERS*packet_size(4).unwrap())));
+        assert!(open(&outline).is_none());
+        let first=tokens.remove(0);assert!(close(first));assert!(get(first).is_none());assert!(!close(first));
+        let next=open(&outline).unwrap();assert_ne!(next,first);tokens.push(next);
+        for t in tokens{assert!(close(t));}
+        assert_eq!(snapshot(),Some((0,0)));
+        assert!(open(&[f32::NAN,0.]).is_none());
+    }
     #[test]
     fn ties_and_exact_square_geometry(){
         let points=[0.,0.,100.,0.,100.,100.,0.,100.];
