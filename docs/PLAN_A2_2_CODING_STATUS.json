@@ -6,91 +6,119 @@
   "plan": "GRANDVISOR_PLAN_A2_2_POST_1180_2026-12-11.md",
   "items": {
     "A2.2-01": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Explicit expected selection outcome, error revision and terminal fallback; focused test passed; safe next-pair recovery in unified commit. Device ART reproduction pending."
     },
     "A2.2-02": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Isolated app playback process, stage watchdog, atomic partial report, launcher export, native step journal. First Java compile and four ABI links passed; last retirement follow-up pending verification."
     },
     "A2.2-03": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Existing exact retained selection owner preserved; balanced automatic transition measurement underway. No physical continuity claim."
     },
     "A2.2-04": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Existing exact compatible media/decoder path preserved; new no-copy pinned full initialization equality pending focused tests."
     },
     "A2.2-05": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Existing exact atlas presentation during selection and direct survivor preview reviewed. Further persistent hidden-feed/compatible atlas use conditional on actual cost and parity."
     },
     "A2.2-06": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Delayed pending badge, ring removed immediately upon actual recovery, visibility log; compiled and focused tests pass; duration counter pending verification."
     },
     "A2.2-07": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Polled audio decoder ownership and programme evidence; actual audible gap remains physical."
     },
     "A2.2-08": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Prior real source lease retained opt-in, new balanced transition campaign. Further stage overlap investigation remains."
     },
     "A2.2-09": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Freshness guard retained, no invalid reuse; positive fixture coverage ongoing, actual provider has no freshness."
     },
     "A2.2-10": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Prior native lane window proof retained, transition evidence expansion in progress."
     },
     "A2.2-11": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Prior raw BufferQueue evidence not physical; sampled codec progression and UI intervals in progress."
     },
     "A2.2-12": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Nine-position actual gesture geometry probe, scale/rotation and lock temporary snapshot; compiled; physical touch/orientation/reopen separate."
     },
     "A2.2-13": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Existing native fused/retained map candidate preserved; further duplication attribution pending."
     },
     "A2.2-14": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Corrected factor direction: disabling offscreen is slower. Retain existing default; exact retained row-text identity bypass in progress."
     },
     "A2.2-15": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Atlas and instancing actual separate factors retained, combined/default withheld absent parity."
     },
     "A2.2-16": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Fixed descriptor candidate baseline from direct 1 to installed 2 in both arms; explicit predicate diagnostics. Focused schedule tests passed."
     },
     "A2.2-17": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Actual prior display mode drift identified (60\u2192120); mismatch receipt under test, no weakened match gate."
     },
     "A2.2-18": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Old ledgers mapped in approved plan; scoped corrections and evidence in progress."
     },
     "A2.2-19": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "One-click Complete/Quick/Extended entry, opt-in local logging, all 15 pair inventory; compiled, host focused tests pass."
     },
     "A2.2-20": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Balanced actual 1/4/2/4/8/4/1 selection sequences; same-count replace and sampled motion additions under test. Rapid cancel during prepare remains pending."
     },
     "A2.2-21": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Balanced AB/BA/AB sequence and dedicated factor; compiled."
     },
     "A2.2-22": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Map actual movement and temporary geometry round-trip, physical witness explicit. No persistent settings overwritten."
     },
     "A2.2-23": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "15 pair inventory implemented; A/A and HUD baselines and Extended repeats under test."
     },
     "A2.2-24": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Explicit failure status, partial checkpoint and export, safe fallback; exact resume not implemented."
     },
     "A2.2-25": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Three modes and budgets; complete inventory test passed, Extended repeated arms/endurance under test."
     },
     "A2.2-26": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Automatic ZIP output and last report recovery; additional artifact inventory under test."
     },
     "A2.2-27": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Synthetic A/B retained; pilot journal and watchdog repair, actual device comparison unavailable."
     },
     "A2.2-28": {
       "coding": "CONDITIONAL"
     },
     "A2.2-29": {
-      "coding": "PLANNED"
+      "coding": "IN_PROGRESS",
+      "evidence": "Focused root and pilot checks passed on earlier source; full final regression not run. No CI dispatch."
     },
     "A2.2-30": {
       "coding": "PHYSICAL_GATE"
@@ -98,5 +126,6 @@
   },
   "physical": "PENDING",
   "promotion": "NONE",
-  "ci": "NOT_DISPATCHED"
+  "ci": "NOT_DISPATCHED",
+  "implementationHead": "9ac94aa3"
 }
