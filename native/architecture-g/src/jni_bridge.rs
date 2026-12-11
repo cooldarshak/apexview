@@ -1338,6 +1338,61 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedTow
     match result{Ok(Some(v))=>v,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
 
+// A native generation owns the rank cache; the Kotlin adapter never
+// uploads or downloads the 193-word state. A bounded registry and explicit
+// worker retirement ensure old timing revisions cannot advance a new owner.
+#[derive(Default)]
+struct TowerOrderOwners {
+    serial:i64,
+    owners:HashMap<i64,[i32;hot_path::ROW_ORDER_STATE_WORDS]>,
+}
+static TOWER_ORDER_OWNERS:OnceLock<Mutex<TowerOrderOwners>>=OnceLock::new();
+fn tower_order_owners()->&'static Mutex<TowerOrderOwners>{
+    TOWER_ORDER_OWNERS.get_or_init(||Mutex::new(TowerOrderOwners::default()))
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeTowerOrderOwnerOpen(
+    _env:JNIEnv<'_>,_class:JClass<'_>)->jlong{
+    catch_unwind(AssertUnwindSafe(||->Option<i64>{
+        let mut registry=tower_order_owners().lock().ok()?;
+        if registry.owners.len()>=64{return None;}
+        let id=registry.serial.checked_add(1)?;
+        registry.owners.try_reserve(1).ok()?;
+        let mut state=[0;hot_path::ROW_ORDER_STATE_WORDS];state[0]=-1;
+        registry.owners.insert(id,state);registry.serial=id;Some(id)
+    })).ok().flatten().unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeTowerOrderOwnerFrame(
+    env:JNIEnv<'_>,_class:JClass<'_>,owner:jlong,slots:JIntArray<'_>,positions:JIntArray<'_>,count:jint,order:JIntArray<'_>,
+)->jint{
+    let result=catch_unwind(AssertUnwindSafe(||->Option<jint>{
+        let n=usize::try_from(count).ok()?;
+        if n>MAX_DRIVERS || (env.get_array_length(&slots).ok()? as usize)<n ||
+            (env.get_array_length(&positions).ok()? as usize)<n ||
+            (env.get_array_length(&order).ok()? as usize)<n ||
+            env.is_same_object(&order,&slots).ok()? || env.is_same_object(&order,&positions).ok()? {return None;}
+        let mut ids=[0i32;MAX_DRIVERS];let mut ranks=[0i32;MAX_DRIVERS];let mut out=[0i32;MAX_DRIVERS];
+        env.get_int_array_region(&slots,0,&mut ids[..n]).ok()?;
+        env.get_int_array_region(&positions,0,&mut ranks[..n]).ok()?;
+        let changed={
+            let mut registry=tower_order_owners().lock().ok()?;
+            let state=registry.owners.get_mut(&owner)?;
+            hot_path::retained_row_order(&ids[..n],&ranks[..n],state,&mut out[..n])?
+        };
+        env.set_int_array_region(&order,0,&out[..n]).ok()?;
+        Some(if changed{2}else{1})
+    }));
+    match result{Ok(Some(v))=>v,Ok(None)=>INVALID,Err(_)=>PANIC}
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeTowerOrderOwnerClose(
+    _env:JNIEnv<'_>,_class:JClass<'_>,owner:jlong)->jint{
+    catch_unwind(AssertUnwindSafe(||->Option<jint>{
+        Some(if tower_order_owners().lock().ok()?.owners.remove(&owner).is_some(){1}else{0})
+    })).ok().flatten().unwrap_or(0)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeAvcAnnexB(
     env:JNIEnv<'_>,_class:JClass<'_>,input:JByteBuffer<'_>,offset:jint,len:jint,

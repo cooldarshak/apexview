@@ -28,11 +28,11 @@
     },
     "A3-06": {
       "coding": "PARTIAL",
-      "evidence": "One structural-revision Rust projection of shared retained circuit packet; local platform path built from native source-order vertices, Kotlin fit.map fallback only on rejection. Actual host JNI 4-vertex exact transform and invalid rejection, Rust structural test, four ABI link + complete export check. Platform path submission and fit remain Android; full native GPU circuit/model and physical parity pending."
+      "evidence": "One structural-revision Rust projection of shared retained circuit packet; local platform path built from native source-order vertices, Kotlin fit.map fallback only on rejection. Actual host JNI 4-vertex exact transform and invalid rejection, Rust structural test, four ABI link + complete export check. Platform path submission and fit remain Android; full native GPU circuit/model and physical parity pending. Full Android instrumentation compilation and full JVM regression at bb47fa2c pass (1997/1997)."
     },
     "A3-07": {
       "coding": "PARTIAL",
-      "evidence": "ab1828ae, 781613cd, d2feddf7: opted-in compact local-map route fuses bound Rust position sampling and retained pose in one JNI call; NativeMapPoseCandidate.drawFused skips the Kotlin packet and second pose call, fallback remains guarded. All 4 Android ABI libraries compiled and every declared NativeHotPath symbol validated; selected JVM 49/49; wiring 26/26; host pose 1200 frames/19074 commands/0 px error and fused consumer adapter 1200/19074. Fused JNI not executed in APK/device; pixel/thermal/live route receipts pending. Fresh actual fused host JNI 1200 frames/633 visible commands, zero legacy Kotlin pose packet calls, exact reference projection, gap/seek/retirement, alias and duplicate rejection. Android instrumentation extended, compile verification pending; no packaged runtime yet."
+      "evidence": "ab1828ae, 781613cd, d2feddf7: opted-in compact local-map route fuses bound Rust position sampling and retained pose in one JNI call; NativeMapPoseCandidate.drawFused skips the Kotlin packet and second pose call, fallback remains guarded. All 4 Android ABI libraries compiled and every declared NativeHotPath symbol validated; selected JVM 49/49; wiring 26/26; host pose 1200 frames/19074 commands/0 px error and fused consumer adapter 1200/19074. Fused JNI not executed in APK/device; pixel/thermal/live route receipts pending. Fresh actual fused host JNI 1200 frames/633 visible commands, zero legacy Kotlin pose packet calls, exact reference projection, gap/seek/retirement, alias and duplicate rejection. Android instrumentation extended, compile verification pending; no packaged runtime yet. Android instrumentation source compiles at bb47fa2c, full JVM 1997/1997; actual packaged execution still pending."
     },
     "A3-08": {
       "coding": "PARTIAL",
@@ -44,7 +44,7 @@
     },
     "A3-10": {
       "coding": "PARTIAL",
-      "evidence": "c65df7cd, 0975ed2e: role-specific Rust tower GLES sprite layer and native order/dirty rank decision on eligible route; 11 standalone Rust hot_path tests pass. Kotlin timing/text/dirty-region raster/accessibility remain. Android runtime not qualified."
+      "evidence": "c65df7cd, 0975ed2e: role-specific Rust tower GLES sprite layer and native order/dirty rank decision on eligible route; 11 standalone Rust hot_path tests pass. Kotlin timing/text/dirty-region raster/accessibility remain. Android runtime not qualified. Rust now owns generation-scoped rank cache via bounded native registry; accepted candidate JNI transfers slots/ranks/indices only, no 193-word Kotlin state, exact retirement on timing replacement or worker completion. Actual host JNI stable ties/reuse/reorder/duplicate/alias/retirement/capacity PASS, all four ABI and declared symbol verification PASS. JVM/instrumentation final tests pending; full timing/text/render ownership not complete."
     },
     "A3-11": {
       "coding": "IN_PROGRESS",
@@ -164,7 +164,7 @@
     },
     "A3-40": {
       "coding": "PARTIAL",
-      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback."
+      "evidence": "Selected native scalar/GLES submission plus compact local map fused path skip Kotlin position interpolation/projection and the old pose packet on accepted frames; guarded Kotlin/reference fallback remains for unsupported or rejected frames. Source wiring and host consumer adapter checks pass; packaged runtime negative-work counters and complete duplicate elimination remain unverified. Accepted compact local map fused actual host JNI verifies zero legacy Kotlin pose packet calls; structural circuit projection uses native output with old Kotlin per-vertex transform only on fallback. Native tower rank owner removes 193-word state copies; Kotlin fallback remains."
     },
     "A3-41": {
       "coding": "PLANNED",

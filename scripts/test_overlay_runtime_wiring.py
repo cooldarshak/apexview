@@ -39,6 +39,14 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("close()",block)
         self.assertIn("kotlin_vertex_projection=0",source("NativeCircuitProjection.kt"))
 
+    def test_tower_rank_cache_owned_by_native_generation(self):
+        sampler=source("OverlayTowerSampler.kt")
+        block=sampler.split("fun retainedOrder(",1)[1].split("fun orderedIndex",1)[0]
+        self.assertIn("orderOwner?.order",block)
+        self.assertNotIn("retainedOrderState",sampler)
+        self.assertIn("kotlin_rank_state_words=0",block)
+        self.assertIn("orderOwner?.close()",block)
+
     def test_live_tower_uses_cached_sampler_and_native_rows(self):
         laptop = source("Laptop.kt")
         self.assertIn("var sampler = OverlayTowerSampler(currentTiming", laptop)
@@ -53,7 +61,9 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertNotIn("LaunchedEffect(app, sessionOwner, timing.laps", tower)
         self.assertIn("rememberUpdatedState(timing)", laptop)
         self.assertIn("val refreshed = !sampler.updateSource(source)", laptop)
-        self.assertIn("if (refreshed) sampler = OverlayTowerSampler(source, probe, nativeRequested, nativeTowerOrderCandidate)", laptop)
+        self.assertIn("sampler.close()",tower)
+        self.assertIn("sampler = OverlayTowerSampler(source, probe, nativeRequested, nativeTowerOrderCandidate)", laptop)
+        self.assertIn("finally { sampler.close() }",tower)
         self.assertIn("if(raw===previousRaw && source.drivers===previousDrivers)", laptop)
         self.assertIn("sampler.sample(now, speeds)", laptop)
         self.assertRegex(laptop, r"TimingTowerContents\(timing, visible\.rows")

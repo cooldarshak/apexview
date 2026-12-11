@@ -55,12 +55,26 @@ class NativePlanVTimingAndroidTest {
         assertFalse(sampler.sample(0,boundState,actual,actualActive))
         sampler.close()
         verifyFusedMapPose()
+        verifyRetainedTowerOwner()
         val outline=floatArrayOf(0f,0f,10f,0f,10f,20f,-5f,15f)
         val packet=java.nio.ByteBuffer.allocateDirect(8+8*outline.size)
         assertTrue(NativeHotPath.prepareGeometry(outline,packet))
         val projected=FloatArray(outline.size)
         assertTrue(NativeHotPath.projectCircuitOutline(packet.asReadOnlyBuffer(),floatArrayOf(0f,1f,2f,10f,20f,-5f,30f),projected))
         assertArrayEquals(floatArrayOf(20f,80f,20f,60f,-20f,60f,-10f,90f),projected,0f)
+    }
+
+    private fun verifyRetainedTowerOwner(){
+        val owner=checkNotNull(NativeHotPath.openTowerOrderOwner())
+        val second=checkNotNull(NativeHotPath.openTowerOrderOwner())
+        val ids=intArrayOf(4,1,7,2);val ranks=intArrayOf(2,1,1,99);val out=IntArray(4)
+        try{
+            assertEquals(2,owner.order(ids,ranks,4,out));assertArrayEquals(intArrayOf(1,2,0,3),out)
+            assertEquals(1,owner.order(ids,ranks,4,out));assertEquals(2,second.order(ids,ranks,4,out))
+            assertEquals(0,owner.order(intArrayOf(4,4),intArrayOf(1,2),2,out))
+            assertEquals(1,owner.order(ids,ranks,4,out))
+        }finally{owner.close();second.close()}
+        assertEquals(0,owner.order(ids,ranks,4,out))
     }
 
     /** Execute the packaged bound-map symbol, comparing one fused call to

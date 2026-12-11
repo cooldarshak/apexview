@@ -673,6 +673,32 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return 0; }
     }
     private static native int nativeRetainedTowerOrder(int[] slots,int[] positions,int count,int[] state,int[] order);
+    /** Generation-scoped rank authority. The native cache is never copied across JNI. */
+    public static final class TowerOrderOwner implements AutoCloseable {
+        private long handle;
+        private TowerOrderOwner(long handle){this.handle=handle;}
+        public synchronized int order(int[] slots,int[] positions,int count,int[] order){
+            if(handle<=0 || slots==null || positions==null || order==null ||
+               count<0 || count>64 || slots.length<count || positions.length<count || order.length<count ||
+               order==slots || order==positions) return 0;
+            try { int result=nativeTowerOrderOwnerFrame(handle,slots,positions,count,order); return result==1||result==2?result:0; }
+            catch(LinkageError|RuntimeException failed){return 0;}
+        }
+        @Override public synchronized void close(){
+            if(handle<=0)return;
+            long retired=handle;handle=0;
+            try { if(nativeTowerOrderOwnerClose(retired)!=1) android.util.Log.w("GrandVisorA3HUD","TOWER_ORDER retirement=UNVERIFIED"); }
+            catch(LinkageError|RuntimeException failed){android.util.Log.w("GrandVisorA3HUD","TOWER_ORDER retirement=UNVERIFIED");}
+        }
+    }
+    public static TowerOrderOwner openTowerOrderOwner(){
+        if(!available())return null;
+        try {long handle=nativeTowerOrderOwnerOpen();return handle>0?new TowerOrderOwner(handle):null;}
+        catch(LinkageError|RuntimeException failed){return null;}
+    }
+    private static native long nativeTowerOrderOwnerOpen();
+    private static native int nativeTowerOrderOwnerFrame(long owner,int[] slots,int[] positions,int count,int[] order);
+    private static native int nativeTowerOrderOwnerClose(long owner);
     private static native int nativeAdts(ByteBuffer input,int size,int rate,int channels,byte[] output);
     private static native int nativeScaleUs(long us,long timescale,long[] result);
     /** Only for an opt-in clear overlay EGL owner. 0=unsupported, -1=call failed, 1=success.

@@ -13,7 +13,7 @@ internal class OverlayTowerSampler(
     private val probe: OverlayPerformanceProbe? = null,
     nativeRequested: Boolean = false,
     private val nativeTowerOrderCandidate: Boolean = false,
-) {
+) : AutoCloseable {
     private data class LapSnapshot(val source: DriverLaps, val index: Int, val row: Pair<String, CardState>)
     private val rowCache = HashMap<String, LapSnapshot>()
     private val timedLaps=TowerTimedLapHistory()
@@ -23,7 +23,7 @@ internal class OverlayTowerSampler(
     private val lapEntries = timing.laps.entries.toList()
     private val tyreEntries = timing.tyres.entries.toList()
     private val nativeLookup = if (nativeRequested) NativeTowerLookup(lapEntries.map { it.value },
-        tyreEntries.map { it.value }, timing.weather) else null
+        tyreEntries.map { it.value }, timing.weather, nativeTowerOrderCandidate) else null
     private val scratchRows = ArrayList<Pair<String, CardState>>(lapEntries.size)
     private val scratchSlots = IntArray(lapEntries.size)
     private val scratchTyres = HashMap<String, Tyre?>(tyreEntries.size)
@@ -41,6 +41,8 @@ internal class OverlayTowerSampler(
     private var last: TowerSample? = null
     private var lastMs = Long.MIN_VALUE
     private var lastSpeedSource: Map<String, SpeedLog>? = null
+
+    override fun close() { nativeLookup?.close() }
 
     /** Position-only and circuit-only publications can keep the native indices and row cache. */
     fun updateSource(next: SessionTiming): Boolean {
@@ -194,7 +196,7 @@ internal class OverlayTowerSampler(
  * existing Android session model. Rebuild speed references only when that
  * published source changes; no complete timing-history copy or per-row JNI.
  */
-private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<TyreLog>, private val weatherLog: WeatherLog) {
+private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<TyreLog>, private val weatherLog: WeatherLog, retainNativeOrder:Boolean) {
     private val lapCount = laps.size
     private val headerOffset = lapCount + tyres.size
     private val baseOwners = (laps.map { it.snapshotTimeline } + tyres.map { it.timeline } +
@@ -208,8 +210,10 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     private var indices = IntArray(baseOwners.size) { -1 }
     private val positions = IntArray(lapCount)
     private val order = IntArray(lapCount)
-    private val retainedOrderState = IntArray(193).also { it[0] = -1 }
-    private var retainedOrderFailed = false
+    private var orderOwner = if(retainNativeOrder)NativeHotPath.openTowerOrderOwner() else null
+    private var retainedOrderFailed = retainNativeOrder && orderOwner==null
+    private var nativeOrderFrames = 0L
+    private var nativeOrderRecomputes = 0L
     private var speedSource: Map<String, SpeedLog>? = null
     var speedEntries: List<Map.Entry<String, SpeedLog>> = emptyList()
         private set
@@ -292,9 +296,17 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     fun retainedOrder(rows: List<Pair<String, CardState>>, slots: IntArray): Boolean {
         if (failed || retainedOrderFailed || rows.size > 64) return false
         for (i in rows.indices) positions[i] = rows[i].second.position ?: 99
-        val result = NativeHotPath.retainedTowerOrder(slots, positions, rows.size, retainedOrderState, order)
-        if (result == 0) retainedOrderFailed = true
-        return result != 0
+        val result = orderOwner?.order(slots,positions,rows.size,order)?:0
+        if(result==0){retainedOrderFailed=true;close();return false}
+        nativeOrderFrames++
+        if(result==2)nativeOrderRecomputes++
+        if(nativeOrderFrames==1L||nativeOrderFrames%600L==0L)
+            android.util.Log.i("GrandVisorA3HUD","TOWER_ORDER owner=RUST_RETAINED frames=$nativeOrderFrames recomputes=$nativeOrderRecomputes kotlin_rank_state_words=0")
+        return true
+    }
+    fun close(){
+        orderOwner?.close()
+        orderOwner=null
     }
     fun orderedIndex(i: Int) = order[i]
     fun report(actualNative: Boolean) {

@@ -275,7 +275,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
         var previousRaw:TowerSample?=null
         var previousPrepared:TowerSample?=null
         var previousDrivers:Map<String,DriverInfo>?=null
-        while (true) {
+        try { while (true) {
             val sampleEpoch=app.hudClockEpoch
             if(sharedHudClock!=null && sharedHudClock.epoch.value!=sampleEpoch){delay(16L);continue}
             val now = sharedHudClock?.metadata?.value ?: app.mapTimeMs() ?: 0L
@@ -287,7 +287,10 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
                 android.os.Trace.beginSection("PitwallTowerSampleBuild")
                 try {
                     val refreshed = !sampler.updateSource(source)
-                    if (refreshed) sampler = OverlayTowerSampler(source, probe, nativeRequested, nativeTowerOrderCandidate)
+                    if (refreshed) {
+                        sampler.close()
+                        sampler = OverlayTowerSampler(source, probe, nativeRequested, nativeTowerOrderCandidate)
+                    }
                     val raw=sampler.sample(now, speeds)
                     if(raw===previousRaw && source.drivers===previousDrivers) checkNotNull(previousPrepared) else {
                         tvText.beginFrame()
@@ -320,7 +323,7 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
                 }
             }
             delay(if (app.isTv) 250L else 500L)
-        }
+        } } finally { sampler.close() }
     }
     val visible = sample ?: return
     val onTop = app.tiles.firstOrNull { it.id == app.bigTileIdForUi }?.channel?.racingNumber?.toString()

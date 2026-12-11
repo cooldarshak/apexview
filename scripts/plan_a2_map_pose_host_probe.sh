@@ -34,6 +34,7 @@ for symbol in nativePrepareGeometry nativeProjectCircuitOutline; do
     printf '#[no_mangle]\n' >> "$work/src/lib.rs"
     sed -n "/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_$symbol(/,/^}/p" "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
 done
+sed -n '/^\/\/ A native generation owns the rank cache;/,/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_nativeAvcAnnexB(/p' "$native/src/jni_bridge.rs" | head -n -2 >> "$work/src/lib.rs"
 sed '/^import androidx.annotation.Keep;/d; /^@Keep$/d' "$root/app/src/main/java/app/grandvisor/tiled/NativeHotPath.java" > "$work/NativeHotPath.java"
 cat > "$work/NativeStitchingEngine.java" <<'JAVA'
 package app.grandvisor.tiled;

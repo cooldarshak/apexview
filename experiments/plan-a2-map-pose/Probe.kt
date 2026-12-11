@@ -79,6 +79,7 @@ fun main(){
     invalid.close()
     boundFusedProbe(projection)
     circuitProjectionProbe(projection)
+    towerOrderProbe()
 }
 
 /** Execute the actual fused native JNI with non-roster source order, retirement,
@@ -147,4 +148,29 @@ private fun circuitProjectionProbe(projection:FloatArray){
     check(!app.grandvisor.tiled.NativeHotPath.projectCircuitOutline(packet,projection,FloatArray(6)))
     check(!app.grandvisor.tiled.NativeHotPath.projectCircuitOutline(packet,projection.copyOf().also{it[2]=0f},out))
     println("A3_CIRCUIT_OUTLINE_HOST_JNI_PASS vertices=4 projection=EXACT invalid=REJECTED scope=STRUCTURAL_REVISION")
+}
+
+private fun towerOrderProbe(){
+    val owner=checkNotNull(app.grandvisor.tiled.NativeHotPath.openTowerOrderOwner())
+    val second=checkNotNull(app.grandvisor.tiled.NativeHotPath.openTowerOrderOwner())
+    val ids=intArrayOf(4,1,7,2);val ranks=intArrayOf(2,1,1,99); val out=IntArray(4)
+    try {
+        check(owner.order(ids,ranks,4,out)==2);check(out.contentEquals(intArrayOf(1,2,0,3)))
+        check(owner.order(ids,ranks,4,out)==1)
+        check(second.order(ids,ranks,4,out)==2)
+        check(owner.order(intArrayOf(7,4,2),intArrayOf(1,2,99),3,out)==2)
+        check(out.take(3)==listOf(0,1,2))
+        check(owner.order(intArrayOf(4,4),intArrayOf(1,2),2,out)==0)
+        check(owner.order(ids,ranks,4,ids)==0)
+        check(owner.order(ids,ranks,4,out)==2)
+    }finally{owner.close();second.close()}
+    check(owner.order(ids,ranks,4,out)==0)
+    val owners=ArrayList<app.grandvisor.tiled.NativeHotPath.TowerOrderOwner>()
+    try {
+        repeat(64){owners.add(checkNotNull(app.grandvisor.tiled.NativeHotPath.openTowerOrderOwner()))}
+        check(app.grandvisor.tiled.NativeHotPath.openTowerOrderOwner()==null)
+        owners.removeAt(0).close()
+        owners.add(checkNotNull(app.grandvisor.tiled.NativeHotPath.openTowerOrderOwner()))
+    }finally{owners.forEach{it.close()}}
+    println("A3_TOWER_ORDER_HOST_JNI_PASS stable_ties=EXACT reuse=EXACT generation=ISOLATED duplicate=REJECTED alias=REJECTED retired=REJECTED capacity=RETIRES kotlin_state_words=0")
 }
