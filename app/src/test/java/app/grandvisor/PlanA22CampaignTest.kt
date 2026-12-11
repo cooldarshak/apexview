@@ -21,6 +21,23 @@ class PlanA22CampaignTest {
     @Test fun timelinePairsBalanceOrder() {
         assertEquals(listOf(false,true,true,false,false,true),PlanA22CampaignMode.COMPLETE.timelineOrder())
     }
+    @Test fun skippedArmsAreExcludedFromStartedAndMeasuredCounts() {
+        val rows = org.json.JSONArray()
+            .put(org.json.JSONObject().put("started", true).put("cpuObservationMs", 12000))
+            .put(org.json.JSONObject().put("started", true).put("result", "FAILED_DIAGNOSTIC_ACTION"))
+            .put(org.json.JSONObject().put("result", "NOT_RUN_BUDGET"))
+        val report = org.json.JSONObject().put("continuity", org.json.JSONArray()
+            .put(org.json.JSONObject().put("result", "OBSERVED_INTERNAL_ONLY")))
+        val coverage = PlanA22CampaignMode.COMPLETE.coverage(report, rows)
+        assertEquals(2, coverage.getInt("startedArms"))
+        assertEquals(1, coverage.getInt("measuredArms"))
+        assertEquals(1, coverage.getInt("budgetSkippedArms"))
+        assertEquals(1, coverage.getInt("continuityObserved"))
+        assertEquals(6, coverage.getInt("continuityPlanned"))
+        assertEquals(6, coverage.getInt("hudWindowsPlanned"))
+        assertEquals(0, coverage.getInt("hudWindowsObserved"))
+    }
+
     @Test fun extendedRepeatsAreUniqueAndBalanced() {
         val pairs=PlanA22CampaignMode.EXTENDED.pairs(123)
         assertEquals(45,pairs.size)
