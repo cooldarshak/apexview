@@ -88,7 +88,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         FrameLayout root=new FrameLayout(this);
         TextureView video=new TextureView(this);root.addView(video,new FrameLayout.LayoutParams(-1,-1));
         status=new TextView(this);status.setTextColor(-1);status.setBackgroundColor(0xcc000000);
-        android.widget.LinearLayout chrome=new android.widget.LinearLayout(this);chrome.setOrientation(1);
+        android.widget.LinearLayout chrome=new android.widget.LinearLayout(this);chrome.setOrientation(android.widget.LinearLayout.VERTICAL);
         chrome.addView(status);android.widget.Button stop=new android.widget.Button(this);stop.setText("Stop replay A/B test");
         stop.setOnClickListener(v->abort("USER_STOP"));chrome.addView(stop);
         root.addView(chrome,new FrameLayout.LayoutParams(-1,-2));
