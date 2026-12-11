@@ -1363,7 +1363,7 @@ class ProductionWiringTests(unittest.TestCase):
         decoder=handoff.index("val before = selected.sumOf")
         self.assertEqual(sorted([prepare,observed,matching,failure,confirmed,freeze,pause,release,decoder]),
                          [prepare,observed,matching,failure,confirmed,freeze,pause,release,decoder])
-        self.assertIn("while (attempts < 3 && readyPosition == null)",handoff[:freeze])
+        self.assertIn("while (attempts < 4 && readyPosition == null)",handoff[:freeze])
         self.assertIn("kotlinx.coroutines.withTimeoutOrNull(remaining)",handoff[:freeze])
         self.assertNotIn("prepareHandoffAt(",handoff[freeze:])
         self.assertNotIn("runInterruptible(",handoff[freeze:release])
@@ -2362,7 +2362,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("#![deny(unsafe_code)]", lib)
         unsafe_modules = re.findall(
             r'#\[cfg\(target_os = "android"\)\]\n#\[allow\(unsafe_code\)\]\nmod (\w+);', lib)
-        self.assertEqual(unsafe_modules, ["jni_bridge", "hud_jni", "hud_gl_jni"])
+        self.assertEqual(unsafe_modules, ["jni_bridge", "player_probe", "hud_jni", "hud_gl_jni"])
         self.assertEqual(lib.count("#[allow(unsafe_code)]"), len(unsafe_modules))
         self.assertIn("#[allow(unsafe_code)]\nmod jni_bridge;", lib)
         self.assertIn('fn ATrace_beginSection(name: *const std::ffi::c_char);', bridge)

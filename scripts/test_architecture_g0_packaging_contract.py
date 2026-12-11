@@ -237,7 +237,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
     def test_only_audited_android_jni_modules_can_use_unsafe(self):
         lib=(ROOT/"native/architecture-g/src/lib.rs").read_text()
         self.assertIn("#![deny(unsafe_code)]",lib)
-        expected=("jni_bridge","hud_jni","hud_gl_jni")
+        expected=("jni_bridge","player_probe","hud_jni","hud_gl_jni")
         actual=tuple(line.split("mod ",1)[1].removesuffix(";") for line in lib.splitlines()
             if line.startswith("mod ") and any(name in line for name in expected))
         self.assertEqual(expected,actual)
@@ -246,6 +246,21 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
             self.assertIn(f"#[cfg(target_os = \"android\")]\n#[allow(unsafe_code)]\nmod {module};",lib)
         annex=(ROOT/"native/architecture-g/src/annex_b.rs").read_text()
         self.assertNotIn("unsafe {",annex)
+
+    def test_a23_replay_probe_is_android_only_bounded_and_not_exported(self):
+        rust=(ROOT/"native/architecture-g/src/player_probe.rs").read_text()
+        manifest=(ROOT/"app/src/main/AndroidManifest.xml").read_text()
+        activity=(ROOT/"app/src/main/java/app/grandvisor/PlanA23ReplayProbeActivity.java").read_text()
+        verifier=(ROOT/"scripts/verify_architecture_g0_apk.sh").read_text()
+        self.assertIn('android:name=".PlanA23ReplayProbeActivity" android:exported="false" android:process=":a23_player_probe"',manifest)
+        self.assertIn("AMediaExtractor_getTrackCount(ex.0) != 1",rust)
+        self.assertIn("AMediaExtractor_getSampleFlags(ex.0) & 2 != 0",rust)
+        self.assertIn("Duration::from_secs(15)",rust)
+        self.assertIn("AMediaCodec_stop(codec.0)",rust)
+        self.assertIn("AMediaCodec_delete(codec.0)",rust)
+        self.assertIn("SAMPLE_FLAG_ENCRYPTED",activity)
+        self.assertIn("32_000_000",activity)
+        self.assertEqual(verifier.count("Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay"),2)
 
     def test_retained_hud_jni_is_owner_thread_bounded_and_part_of_the_probe(self):
         rust=(ROOT/"native/architecture-g/src/hud_gl_jni.rs").read_text()
