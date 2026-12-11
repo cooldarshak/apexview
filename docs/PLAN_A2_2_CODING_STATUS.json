@@ -171,5 +171,21 @@
     },
     "physical": "PENDING",
     "promotion": "NONE"
+  },
+  "pilot1181Repair": {
+    "status": "LOCAL_VERIFICATION_PASS",
+    "implementation": "cd8da81127a09ba1c2148e18a883e352a9a4ce9b",
+    "pilotVersion": "0.3",
+    "evidence": "docs/evidence/plan-a2-2-2026-12-11/pilot-1181-repair.md",
+    "localTests": {
+      "standaloneJvm": 11,
+      "python": 656,
+      "lintErrors": 0,
+      "nativeAbiLinks": 4,
+      "freshCheckoutPackage": "PASS",
+      "signature": "V2_VERIFIED"
+    },
+    "physical": "PENDING",
+    "ci": "READY_TO_DISPATCH"
   }
 }
