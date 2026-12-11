@@ -19,6 +19,18 @@ import kotlin.math.sin
  * 7-digit fractional timestamps.
  */
 class LiveTimingTest {
+    @Test fun malformedPositionsDoNotPoisonNativeOrReferenceTrack() {
+        for (native in listOf(false,true)) {
+            val builder=TrackBuilder(native)
+            builder.add(1L,1f,2f)
+            builder.add(2L,Float.NaN,3f)
+            builder.add(3L,4f,Float.POSITIVE_INFINITY)
+            builder.add(4L,5f,6f)
+            assertEquals(2,builder.size)
+            assertEquals(4L,builder.build().endMs)
+        }
+    }
+
     @Test fun outlineScanCooperatesWithCancellation() {
         val track = TrackBuilder()
         repeat(4096) { track.add(it.toLong(), it.toFloat(), 0f) }

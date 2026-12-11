@@ -2963,6 +2963,9 @@ class TrackBuilder(nativeRolling:Boolean=false) {
         private set
 
     fun add(time: Long, px: Float, py: Float) {
+        // A malformed numeric coordinate must never poison either backing
+        // or cause a native rejection to publish NaN through JVM fallback.
+        if (!px.isFinite() || !py.isFinite()) return
         // Samples can repeat or arrive slightly out of order; keep time increasing.
         if(size>0&&time<=timeAt(size-1))return
         rolling?.let{
