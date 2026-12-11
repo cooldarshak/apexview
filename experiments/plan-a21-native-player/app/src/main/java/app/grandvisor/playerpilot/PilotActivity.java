@@ -62,9 +62,12 @@ public final class PilotActivity extends Activity {
         journal=new PilotJournal(this);
         // A fresh run is explicit from the launcher; preserve prior report until
         // this point. The watchdog lives outside the worker and UI threads.
-        journal.events().delete();
+        boolean resumeRequested=getIntent().getBooleanExtra("resume",false);
+        JSONObject previous=resumeRequested?journal.readPrevious():null;
+        if(resumeRequested&&previous==null){finish();return;}
+        if(!resumeRequested)journal.events().delete();
         journal.stage("WAITING_FOR_SURFACE",15_000);
-        try { journal.snapshot(new JSONObject().put("result","IN_PROGRESS").put("stage","WAITING_FOR_SURFACE").put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)); }
+        try { journal.snapshot(previous!=null?previous:new JSONObject().put("result","IN_PROGRESS").put("stage","WAITING_FOR_SURFACE").put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)); }
         catch(Exception ignored){}
         new Thread(()->{
             while(!journal.finished){
@@ -106,7 +109,7 @@ public final class PilotActivity extends Activity {
                 texture.setDefaultBufferSize(320,180);
                 surface = new Surface(texture);
                 final Surface output = surface;
-                new Thread(() -> campaign(output), "a21-player-pilot").start();
+                new Thread(() -> campaign(output,previous), "a21-player-pilot").start();
             }
             @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture,int w,int h) {}
             @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
@@ -132,8 +135,9 @@ public final class PilotActivity extends Activity {
         try { return task.get(5,TimeUnit.SECONDS); }
         catch (java.util.concurrent.TimeoutException failure) { task.cancel(false); throw failure; }
     }
-    private void campaign(Surface output) {
+    private void campaign(Surface output,JSONObject previous) {
         boolean forceRetire=false;
+        boolean preservePrevious=previous!=null;
         JSONArray results = new JSONArray();
         JSONObject report = new JSONObject();
         try {
@@ -146,6 +150,13 @@ public final class PilotActivity extends Activity {
                 .put("processPid",android.os.Process.myPid())
                 .put("scope","SYNTHETIC_AVC_AND_HEVC_VIDEO_ONLY_TEXTURE_UPDATE")
                 .put("physicalPresentation","UNVERIFIED").put("promotion","NONE");
+            if(previous!=null&&!PilotResume.sameIdentity(previous,report)){
+                preservePrevious=true;
+                throw new IllegalStateException("Resume identity mismatch; previous report preserved");
+            }
+            preservePrevious=false;
+            JSONArray resumedPairs=new JSONArray();
+            report.put("resumedPairs",resumedPairs);
             JSONArray unavailable = new JSONArray();
             report.put("unavailableFixtures",unavailable);
             for (String fixtureName : new String[]{"single-feed-motion.mp4","synthetic-hevc-50fps.mp4"}) {
@@ -170,7 +181,21 @@ public final class PilotActivity extends Activity {
             for (byte b : MessageDigest.getInstance("SHA-256").digest(bytes)) sha.append(String.format("%02x",b&255));
 
             boolean[] order = {false,true,true,false,false,true};
-            for (boolean nativeArm:order) {
+            for(int armIndex=0;armIndex<order.length;armIndex++){
+                boolean nativeArm=order[armIndex];
+                if(previous!=null&&armIndex%2==0){
+                    JSONArray priorPair=PilotResume.pair(previous,fixtureName,sha.toString(),codec,armIndex/2,nativeArm);
+                    if(priorPair!=null){
+                        for(int j=0;j<2;j++)results.put(priorPair.getJSONObject(j));
+                        resumedPairs.put(new JSONObject().put("fixture",fixtureName).put("pairIndex",armIndex/2)
+                            .put("originProcessPid",priorPair.getJSONObject(0).optInt("originProcessPid")));
+                        report.put("result","IN_PROGRESS").put("arms",results);
+                        journal.snapshot(report);
+                        journal.event("RESUMED_MATCHED_PAIR "+fixtureName+" pair="+(armIndex/2));
+                        armIndex++;
+                        continue;
+                    }
+                }
                 journal.stage((nativeArm?"RUST":"MEDIA3")+" ARM "+(results.length()+1)+" "+fixtureName,35_000);
                 report.put("result","IN_PROGRESS").put("arms",results).put("activeArm",nativeArm?"B_RUST_NDK":"A_MEDIA3").put("activeFixture",fixtureName);
                 journal.snapshot(report);
@@ -182,6 +207,7 @@ public final class PilotActivity extends Activity {
                 long cpuStart=android.os.Process.getElapsedCpuTime();
                 JSONObject row=new JSONObject().put("arm",nativeArm?"B_RUST_NDK":"A_MEDIA3")
                     .put("fixture",fixtureName).put("fixtureSha256",sha.toString())
+                    .put("pairIndex",armIndex/2).put("originProcessPid",android.os.Process.myPid())
                     .put("mime",expectedMime).put("codecRequested",codec)
                     .put("expectedFrames",expectedFrames).put("thermalStart",thermal())
                     .put("pssBeforeKiB",pss());
@@ -228,6 +254,11 @@ public final class PilotActivity extends Activity {
             try { report.put("result","INCOMPLETE").put("reason",failure.toString()); } catch (Exception ignored) {}
         } finally {
             try {
+                if(preservePrevious){
+                    journal.abort("RESUME_IDENTITY_MISMATCH");
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                    return;
+                }
                 report.put("arms",results);
                 journal.snapshot(report);
                 if(forceRetire){journal.abort("CAMPAIGN_FAILED_RETIRE_WORKER");android.os.Process.killProcess(android.os.Process.myPid());return;}

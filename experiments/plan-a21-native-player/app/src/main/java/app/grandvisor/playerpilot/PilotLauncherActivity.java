@@ -23,6 +23,8 @@ public final class PilotLauncherActivity extends Activity {
         status=new TextView(this);root.addView(status);
         Button run=new Button(this);run.setText("Run automatic benchmark");root.addView(run);
         run.setOnClickListener(v->startActivity(new Intent(this,PilotActivity.class)));
+        Button resume=new Button(this);resume.setText("Resume incomplete benchmark");root.addView(resume);
+        resume.setOnClickListener(v->startActivity(new Intent(this,PilotActivity.class).putExtra("resume",true)));
         Button export=new Button(this);export.setText("Export last benchmark ZIP");root.addView(export);
         export.setOnClickListener(v->{
             Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
@@ -59,7 +61,7 @@ public final class PilotLauncherActivity extends Activity {
                 if(summary.isFile()){
                     try(InputStream in=new android.util.AtomicFile(summary).openRead()){
                         org.json.JSONObject report=new org.json.JSONObject(readReport(in));
-                        entry(zip,"player-pilot-errors.log","result="+report.optString("result")+"\nreason="+report.optString("reason")+"\nlastStage="+report.optString("lastStage")+"\n");
+                        entry(zip,"player-pilot-errors.log","result="+report.optString("result")+"\nreason="+report.optString("reason")+"\nlastStage="+report.optString("lastStage")+"\nlastNativeStage="+report.optString("lastNativeStage")+"\n");
                         entry(zip,"player-pilot-arms.json",report.optJSONArray("arms")==null?"[]":report.getJSONArray("arms").toString(2));
                         entry(zip,"player-pilot-device.json",new org.json.JSONObject()
                             .put("device",report.opt("device")).put("sdk",report.opt("sdk")).put("abi",report.opt("abi")).toString(2));

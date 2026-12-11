@@ -25,6 +25,18 @@ final class PilotJournal {
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IllegalStateException("Journal unavailable");
     }
     File directory() { return directory; }
+    JSONObject readPrevious(){
+        try(java.io.FileInputStream in=new AtomicFile(new File(directory,"player-pilot-summary.json")).openRead()){
+            if(in.getChannel().size()>2_000_000)return null;
+            java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+            byte[] buffer=new byte[8192];
+            for(int n;(n=in.read(buffer))!=-1;){
+                if(out.size()+n>2_000_000)return null;
+                out.write(buffer,0,n);
+            }
+            return new JSONObject(out.toString("UTF-8"));
+        }catch(Exception ignored){return null;}
+    }
     File events() { return new File(directory, "player-pilot-events.log"); }
     synchronized void stage(String name, long timeoutMs) {
         if(finished)return;
