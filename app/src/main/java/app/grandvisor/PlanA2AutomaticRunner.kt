@@ -181,6 +181,8 @@ internal object PlanA2AutomaticRunner {
                         for(key in listOf("INDEX_CANDIDATE_HIT","INDEX_CANDIDATE_MISS","INDEX_CANDIDATE_FALLBACK"))
                             delta.put(key,to.optLong(key)-from.optLong(key))
                         row.put("nativeMetadataDecisionDeltas",delta)
+                        row.put("metadataAdmissionDeltas",JSONObject().put("PLAYLIST_STORE_NO_FRESHNESS",
+                            to.optLong("PLAYLIST_STORE_NO_FRESHNESS")-from.optLong("PLAYLIST_STORE_NO_FRESHNESS")))
                     }
                     row.put("descriptorOwners",app.tiles.count{it.feed.isDescriptorOnly})
 

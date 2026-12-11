@@ -203,7 +203,7 @@ internal class FiniteArchiveMetadataReuse(
         WARMED_PLAYLIST_STORED, WARMED_INIT_STORED, WARMED_PLAYLIST_USED, WARMED_INIT_USED, WARMED_PLAYLIST_DISCARDED, WARMED_INIT_DISCARDED,
         INDEX_CANDIDATE_HIT, INDEX_CANDIDATE_MISS, INDEX_CANDIDATE_FALLBACK,
         NATIVE_METADATA_PAYLOAD_STORED, NATIVE_METADATA_PAYLOAD_READ, NATIVE_METADATA_PAYLOAD_FALLBACK,
-        NATIVE_METADATA_PAYLOAD_RETIRE_FAILED
+        NATIVE_METADATA_PAYLOAD_RETIRE_FAILED, PLAYLIST_STORE_NO_FRESHNESS
     }
 
     private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
@@ -219,6 +219,10 @@ internal class FiniteArchiveMetadataReuse(
             else -> Unit
         }
     }
+
+    /** Actual finite response was not admitted because the response did not
+     * authorize a positive freshness lifetime. Never turn this into a cache hit. */
+    fun notePlaylistStoreNoFreshness() = count(Lookup.PLAYLIST_STORE_NO_FRESHNESS)
 
     /** Lifetime totals. Sampling does not lock the cache or identify any source URL. */
     fun lookupTotals(): Map<String, Long> =

@@ -1153,8 +1153,11 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     "ARCHIVE_PROGRAMME_PLAYLIST_STAGE store=${store.observationId} resource=${store.observationKey(uri)} result=$admission exact=$exact finite=$finite " +
                         "kind=${if (parsed is HlsMultivariantPlaylist) "MASTER" else "MEDIA"}")
             }
-            if(finiteReuse!=null&&response.uri==uri&&response.metadataTtlMs>0&&
-                (parsed is HlsMultivariantPlaylist||parsed is HlsMediaPlaylist&&parsed.hasEndTag)){
+            val exactFinite = response.uri == uri &&
+                (parsed is HlsMultivariantPlaylist || parsed is HlsMediaPlaylist && parsed.hasEndTag)
+            if (finiteReuse != null && exactFinite && response.metadataTtlMs <= 0L)
+                finiteReuse.notePlaylistStoreNoFreshness()
+            if(finiteReuse!=null&&exactFinite&&response.metadataTtlMs>0){
                 synchronized(pendingFiniteMetadata){
                     if(pendingFiniteMetadata.size<24 && response.bytes.size<=512*1024 &&
                         pendingFiniteMetadata.values.sumOf { it.raw.size } + response.bytes.size <= 2*1024*1024)
