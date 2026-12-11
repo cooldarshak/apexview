@@ -6417,8 +6417,12 @@ class AppState(
                                 audioMaster.feed===previousProgrammeFeed)
                             warmedProgramme=true
                             val programme=stagedFiniteOrdinary[audioMaster]?:audioMaster.feed
-                            if(programme===audioMaster.feed)
-                                audioMaster.feed.warmParkedArchiveProgramme(preflightClock().currentPosition.coerceAtLeast(0L))
+                            if(programme===audioMaster.feed) {
+                                // A selected descriptor must be staged under its exact
+                                // authorized owner, never materialized in place on error.
+                                check(!programme.isDescriptorOnly) { "Deferred programme staging was not admitted" }
+                                programme.warmParkedArchiveProgramme(preflightClock().currentPosition.coerceAtLeast(0L))
+                            }
                             // Wait on actual Media3 timeline availability, not a fabricated
                             // manifest origin or a new video decoder. Previous scene plays.
                             val originReady=kotlinx.coroutines.withTimeoutOrNull(8_000L){

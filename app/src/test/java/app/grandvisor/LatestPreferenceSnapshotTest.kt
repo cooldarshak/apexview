@@ -80,6 +80,21 @@ class LatestPreferenceSnapshotTest {
         assertEquals(listOf("7"),written)
     }
 
+    @Test fun failedExplicitFlushDoesNotSuppressAnExactRetry() {
+        val queued=ArrayDeque<Runnable>()
+        val written=mutableListOf<String>()
+        var reject=true
+        val writer=LatestPreferenceSnapshot<Int>(Executor{queued.add(it)},Int::toString,{
+            if(reject)throw IllegalStateException()
+            written.add(it)
+        })
+        org.junit.Assert.assertThrows(IllegalStateException::class.java){writer.flush(9)}
+        reject=false
+        writer.submit(9)
+        queued.removeFirst().run()
+        assertEquals(listOf("9"),written)
+    }
+
     @Test fun newerSnapshotPublishedWhileOldEncodingIsDiscarded() {
         val queued=ArrayDeque<Runnable>()
         val written=mutableListOf<String>()

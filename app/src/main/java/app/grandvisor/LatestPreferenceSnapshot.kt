@@ -72,10 +72,15 @@ internal class LatestPreferenceSnapshot<T>(
             pending=null
             ++version
         }
-        val encoded=encode(value)
-        synchronized(this){
-            if(!closed&&version==stamp)publish(encoded)
-            if(retire){closed=true;pending=null}
+        try {
+            val encoded=encode(value)
+            synchronized(this){
+                if(!closed&&version==stamp)publish(encoded)
+                if(retire){closed=true;pending=null}
+            }
+        } catch(error:Exception) {
+            synchronized(this) { if(version==stamp) hasLastValue=false }
+            throw error
         }
     }
 }
