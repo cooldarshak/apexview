@@ -169,6 +169,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         compactTrialBaseline: ClearCompactAtlasTrial.Baseline? = null,
         startupClock: (suspend () -> ArchiveStartupClock)? = null,
         startupContext: android.content.Context? = null,
+        allowLocalCompatibleRung: Boolean = false,
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
         // A one-owner cache of exact, fresh authorized HLS bytes. Never
@@ -207,7 +208,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             }
             val offersReadyMs = offersReady.get()
             val (selected, playlists, inits) = loadFittingVod(ladders.map { it.first }, preferredHeight, minimumHeight,
-                positionMs, clockLabel, preferredHeights, startupWorkers, ladders.mapNotNull { it.second })
+                positionMs, clockLabel, preferredHeights, startupWorkers, ladders.mapNotNull { it.second }, allowLocalCompatibleRung)
             val videoReadyMs = android.os.SystemClock.elapsedRealtime()
             val probeIndexes = probeSegmentIndexes(selected, playlists, positionMs, clockLabel)
             playlists.forEachIndexed { index, playlist ->
@@ -435,13 +436,14 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         preferredHeights: Map<String, Int> = emptyMap(),
         startupWorkers: Int,
         preparedPlaylists: List<HlsMediaPlaylist>,
+        allowLocalCompatibleRung: Boolean,
     ): Triple<List<Offer>, List<HlsMediaPlaylist>, List<Init>> {
         var offers = perFeed
         val independent = preferredHeights.values.distinct().size > 1
         val manualHeight = preferredHeights.values.distinct().singleOrNull()?.takeIf { it > 0 }
         while (true) {
             val selected = if (independent) chooseIndividual(offers, preferredHeights, preferredHeight, minimumHeight)
-                else chooseCommon(offers, preferredHeight, perFeed.size, minimumHeight, manualHeight)
+                else chooseCommon(offers, preferredHeight, perFeed.size, minimumHeight, manualHeight, allowLocalCompatibleRung)
             val playlists = preparedPlaylists.ifEmpty {
                 mapArchiveFeedsBounded(selected, concurrency = startupWorkers) { offer ->
                     runInterruptible { loadVodPlaylistAndSharedInit(offer) }
@@ -489,10 +491,11 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }, maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT,
                     checkCancelled = { selectionContext.ensureActive() }) != null
             } else sizes.all { shape ->
-                HevcArchiveAtlasPlan.choose(perFeed.size, shape.width, shape.height, maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) != null
+                HevcArchiveAtlasPlan.chooseUniform(perFeed.size, shape.width, shape.height, shape.ctbSize, maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) != null
             }
-            if (fits) return Triple(selected, playlists, inits)
-            if (independent || manualHeight != null) throw PermanentCaptureException(
+            val withinLocalCap=!allowLocalCompatibleRung||manualHeight==null||sizes.all{it.displayHeight<=manualHeight}
+            if (fits&&withinLocalCap) return Triple(selected, playlists, inits)
+            if (independent || manualHeight != null && !allowLocalCompatibleRung) throw PermanentCaptureException(
                 "Selected per-feed HEVC renditions cannot form one decoder-safe atlas. " +
                     "Source SPS/PPS tile boundaries or codec parameters are incompatible: " +
                     sizes.joinToString { "${it.width}x${it.height}" })
@@ -1203,7 +1206,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         }
     }
 
-    private fun chooseCommon(perFeed: List<List<Offer>>, preferredHeight: Int? = null, feedCount: Int = perFeed.size, minimumHeight: Int = 0, manualHeight: Int? = null): List<Offer> {
+    private fun chooseCommon(perFeed: List<List<Offer>>, preferredHeight: Int? = null, feedCount: Int = perFeed.size, minimumHeight: Int = 0, manualHeight: Int? = null, allowLocalCompatibleRung:Boolean=false): List<Offer> {
         // A direct media playlist has no rendition declarations; hvcC validates it later.
         val declared = perFeed.filter { list -> list.any { it.format != null } }
         if (declared.isEmpty()) return perFeed.map { it.first() }
@@ -1212,11 +1215,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             HevcArchiveRenditionPlan.aggregateBitrates(declared.map { variants ->
                 variants.mapNotNull { offer -> offer.format?.let { Triple(it.width, it.height, it.bitrate) } }
             }) else emptyMap()
-        if (manualHeight != null && declared.all { list -> list.any { it.format?.height == manualHeight } } &&
+        if (!allowLocalCompatibleRung && manualHeight != null && declared.all { list -> list.any { it.format?.height == manualHeight } } &&
             common.none { it.second == manualHeight })
             throw PermanentCaptureException("Requested ${manualHeight}p feeds have incompatible advertised geometries")
         val size = (if (manualHeight != null)
-            HevcArchiveRenditionPlan.chooseManual(common, manualHeight, minimumHeight, feedCount, maximumOutputWidth)
+            if(allowLocalCompatibleRung)HevcArchiveRenditionPlan.chooseLocalCompatible(common,manualHeight,minimumHeight,feedCount,maximumOutputWidth)
+            else HevcArchiveRenditionPlan.chooseManual(common, manualHeight, minimumHeight, feedCount, maximumOutputWidth)
         else HevcArchiveRenditionPlan.choose(common, preferredHeight, minimumHeight, feedCount, maximumOutputWidth,
             costs, autoBandwidthBps))
             ?: throw PermanentCaptureException(if (manualHeight != null)
@@ -1224,6 +1228,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 else if (minimumHeight > 0)
                 "No common HEVC rendition of at least ${minimumHeight}p fits $feedCount feeds. Try fewer feeds or select a lower quality."
                 else "No common HEVC rendition fits $feedCount feeds in the composed picture; choose fewer feeds or a lower source rendition")
+        if(allowLocalCompatibleRung&&manualHeight!=null&&size.second<manualHeight)
+            android.util.Log.i("GrandVisorSingleDecoder","LOCAL_ATLAS_COMPATIBLE_RUNG requested=${manualHeight}p selected=${size.second}p feeds=$feedCount preferenceUnchanged=true")
         return perFeed.map { list -> list.filter { it.format == null || it.format.width == size.first && it.format.height == size.second }
             .maxByOrNull { it.format?.bitrate ?: 0 } ?: throw PermanentCaptureException("HLS common HEVC rendition unavailable") }
     }

@@ -5,6 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerSurfacePolicyTest {
+    @Test fun retainedPreviewRemainsSoleDirectPresentationAfterSelectionGrows() {
+        assertTrue(soleDirectPresentation(1,false))
+        assertTrue(soleDirectPresentation(4,true))
+        assertFalse(soleDirectPresentation(4,false))
+    }
     @Test
     fun singleL3FeedUsesSurfaceView() {
         assertFalse(useTextureViewForFeed(usesSoftwareDrm = true, visibleFeedCount = 1))

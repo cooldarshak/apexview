@@ -7,3 +7,8 @@ package app.grandvisor
  */
 internal fun useTextureViewForFeed(usesSoftwareDrm: Boolean, visibleFeedCount: Int): Boolean =
     usesSoftwareDrm && visibleFeedCount > 1
+
+/** The selected count can grow before the new atlas has a picture. The
+ * exact visible incumbent is still the same sole direct output. */
+internal fun soleDirectPresentation(selectedFeeds:Int,retainedPreview:Boolean):Boolean =
+    selectedFeeds==1||retainedPreview

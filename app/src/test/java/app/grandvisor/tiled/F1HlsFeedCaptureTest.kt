@@ -609,6 +609,44 @@ seg.m4s
         finally { session.close(); capture.reset() }
     }
 
+    @Test fun incompatiblePartialCtbEightFeedPreflightFailsBeforeMedia() = runBlocking {
+        val network=network(8)
+        val capture=F1HlsFeedCapture(network.factory,maximumOutputWidth=4096)
+        try{
+            val desired=feeds(8).associate{it.label to 1080}
+            val error=runCatching {
+                capture.prepareVod(feeds(8),0,"channel-0",preferredHeight=1080,preferredHeights=desired,
+                    allowLocalCompatibleRung=true).close()
+            }.exceptionOrNull()
+            assertNotNull(error)
+            assertTrue(error!!.message.orEmpty().contains("No offered HEVC rendition fits"))
+            assertTrue(network.requested.none{it.endsWith(".m4s")})
+        }finally{capture.reset()}
+    }
+
+    @Test fun eightFeedLocalManual1080UsesAuthorizedFittingRungWithoutFetchingImpossibleVariant() = runBlocking {
+        val directory=System.getenv("GRANDVISOR_HEVC_FIXTURE_DIR")?.let(::File)
+        assumeTrue(directory!=null)
+        val aligned=File(directory!!,"feed_aligned.hevc")
+        assumeTrue(aligned.isFile)
+        val original=network(8,annexBFile=aligned)
+        val network=Network(original.files.mapValues { (uri,bytes)->
+            if(uri.endsWith("master.m3u8"))bytes.toString(Charsets.UTF_8).replace("#EXTM3U\n",
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS=\"hvc1.1.6.L123.B0\",RESOLUTION=1920x1080\nhigh.m3u8\n").toByteArray()
+            else bytes
+        })
+        val capture=F1HlsFeedCapture(network.factory,maximumOutputWidth=4096)
+        val desired=feeds(8).associate{it.label to 1080}
+        try{
+            capture.prepareVod(feeds(8),0,"channel-0",preferredHeight=1080,preferredHeights=desired,
+                allowLocalCompatibleRung=true).use { session->
+                assertEquals(8,session.sourceLabels.size)
+                assertEquals(128,session.selectedHeight)
+                assertTrue(network.requested.none{it.contains("high.m3u8")})
+            }
+        }finally{capture.reset()}
+    }
+
     @Test fun choosesCommon540RungInsteadOfHighestAvailable1080ForThreeFeeds() = runBlocking {
         val original = network(3)
         val files = original.files.mapValues { (uri, bytes) -> if (uri.endsWith("master.m3u8")) {

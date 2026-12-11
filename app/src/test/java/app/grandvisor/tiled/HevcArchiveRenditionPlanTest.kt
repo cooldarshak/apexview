@@ -56,6 +56,20 @@ class HevcArchiveRenditionPlanTest {
         assertEquals(1920 to 1080, HevcArchiveRenditionPlan.chooseManual(rungs, 1080, 0, 3, 4096))
     }
 
+    @Test fun actualPartialCtbCannotBePlacedInsideAtlas() {
+        assertNull(HevcArchiveAtlasPlan.chooseUniform(8,960,544,64,4096,2176))
+        assertEquals(HevcArchiveAtlasPlan(4,1),HevcArchiveAtlasPlan.chooseUniform(4,960,544,64,4096,2176))
+        assertNotNull(HevcArchiveAtlasPlan.chooseUniform(8,960,576,64,4096,2176))
+    }
+
+    @Test fun localUniformQualityKeepsExactWhenPossibleAndFallsBackOnlyWithinCap() {
+        assertEquals(1920 to 1080,HevcArchiveRenditionPlan.chooseLocalCompatible(rungs,1080,0,4,4096))
+        assertEquals(960 to 540,HevcArchiveRenditionPlan.chooseLocalCompatible(rungs,1080,0,8,4096))
+        assertNull(HevcArchiveRenditionPlan.chooseLocalCompatible(rungs,1080,1080,8,4096))
+        assertNull(HevcArchiveRenditionPlan.chooseManual(rungs,1080,0,8,4096))
+        assertNull(HevcArchiveRenditionPlan.chooseLocalCompatible(setOf(1920 to 1080),720,0,2,4096))
+    }
+
     @Test fun normalPhonePlaybackKeepsItsExistingLowerRungs() {
         assertEquals(960 to 540, HevcArchiveRenditionPlan.choose(rungs, 540, 0, 4, 4096))
     }

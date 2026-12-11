@@ -41,6 +41,7 @@ internal object PlanA22ContinuityRunner {
         visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
         report.put("mapGeometry",app.planA22MapGeometry(guard))
         val continuity=report.getJSONArray("continuity")
+        val incompatibleCounts=mutableSetOf<Int>()
         for((index,candidate) in mode.timelineOrder().withIndex()){
             configure(null,false)
             select(channels.take(1),"A22_RESET_$index")?.let{return it}
@@ -54,9 +55,20 @@ internal object PlanA22ContinuityRunner {
             val unsupported=org.json.JSONArray()
             var replacementDone=false
             for(n in PlanA22CampaignMode.selectionCounts){
-                if(n>channels.size||n>app.feedSelectionLimit){unsupported.put(n);continue}
+                if(n>channels.size||n>app.feedSelectionLimit||n in incompatibleCounts){unsupported.put(n);continue}
                 val failure=select(channels.take(n),"A22_CONTINUITY_${index}_TO_$n")
-                if(failure!=null){failed=failure;break}
+                if(failure!=null){
+                    if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE" &&
+                        PlanA22SelectionOutcome.incompatibleRendition(app.lastPlaybackActionError)){
+                        incompatibleCounts.add(n);unsupported.put(n)
+                        // Exact settled fallback, reset via ordinary selection.
+                        // The failed action remains recorded; do not label it ready.
+                        val reset=select(channels.take(1),"A22_INCOMPATIBLE_RESET_${index}_$n")
+                        if(reset!=null){failed=reset;break}
+                        continue
+                    }
+                    failed=failure;break
+                }
                 if(n==4&&channels.size>=5&&!replacementDone){
                     replacementDone=true
                     val replaced=channels.take(3)+channels[4]

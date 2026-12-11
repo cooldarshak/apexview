@@ -1452,10 +1452,8 @@ private fun Messages(app: AppState, modifier: Modifier) {
     val incumbent=app.benchmarkPlaybackOwner
     if(text=="Updating selected feeds..." && incumbent?.hasRenderedFirstFrame==true &&
         incumbent.playerOrNull?.isPlaying==true && app.observedActiveVideoDecoders==1){
-        // The general task overlay was a second source of the conspicuous
-        // center message. Keep only the delayed nonblocking badge while a
-        // real incumbent is alive; terminal failures still display normally.
-        if(!app.pendingLocalScenePreparation)PendingSceneBadge()
+        // The installed programme keeps playing: no duplicate status badge
+        // over the map or moving picture. Actual readiness remains measured.
         return
     }
     if(text=="Updating selected feeds...")PlanA22PresentationVisibility("UPDATING_SELECTED_FEEDS_CENTER")
@@ -1744,16 +1742,20 @@ internal fun PlaybackVideoCanvas(
             // Display only actual Media3 cues above the single decoded surface.
             if (!captionsInViewerOverlay) ViewerComposedCaptions(app)
             if (composedGlReady && captureOverlay == null && !app.inPip) {
-                BufferingRing(host, Modifier.align(Alignment.Center), "scene:buffering")
-            }
-            if (composedGlReady && app.pendingLocalScenePreparation && captureOverlay == null && !app.inPip) {
-                PendingSceneBadge()
+                BufferingRing(host, Modifier.align(Alignment.Center), "scene:buffering",
+                    if(!protectedScene&&captureOverlay==null&&app.pendingLocalScenePreparation)2_000L else BUFFERING_SHOW_MS)
             }
             if (!composedGlReady) {
-                PlanA22PresentationVisibility("PREPARING_COMPOSED_VIDEO")
-                Box(Modifier.fillMaxSize().background(Color(0xFF101017)),
-                    contentAlignment = Alignment.Center) {
-                    Text("Preparing composed video", style = Type.subhead.copy(color = Ink.primary))
+                if(!protectedScene && captureOverlay==null && !windowCaptureRequired && !app.inPip){
+                    // The compositor itself gates stale generations. Do not
+                    // paint another opaque layer over an independently ready
+                    // output; report a prolonged wait without hiding video.
+                    DelayedVideoWait()
+                } else {
+                    PlanA22PresentationVisibility("PREPARING_COMPOSED_VIDEO")
+                    Box(Modifier.fillMaxSize().background(Color(0xFF101017)),contentAlignment=Alignment.Center) {
+                        Text("Preparing composed video",style=Type.subhead.copy(color=Ink.primary))
+                    }
                 }
             }
         }
@@ -1772,26 +1774,25 @@ internal fun PlaybackVideoCanvas(
         val preview = app.preparingPreviewTile
         app.tiles.filter { !it.protectedCompositionHidden && (popped == null || it === popped) &&
             (preview == null || it === preview) }.forEach { tile ->
-            val slot = if (preview === tile) previewSlot(width, height) else tvStartupSlot(app, width, height)
+            val slot = if (preview === tile) app.retainedDirectPreviewSlot(tile,width,height) ?: previewSlot(width, height) else tvStartupSlot(app, width, height)
             key(tile.id) { TileView(app, tile, videoOnly = true, presetSlot = slot) }
         }
-        if (preview?.feed?.hasRenderedFirstFrame == true && app.pendingLocalScenePreparation &&
-            captureOverlay == null && !app.inPip) PendingSceneBadge()
     }
 }
 
-/** Non-blocking truthful status over a visible incumbent. Cold/no-picture
- * routes keep the existing full-screen readiness state. */
+/** No message during a moving incumbent's background preparation.
+ * A truly unready local output still exposes prolonged waiting, not a
+ * synthetic first-frame claim or an opaque mask. */
 @Composable
-private fun PendingSceneBadge() {
+private fun DelayedVideoWait() {
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(1_000L);shown=true }
+    LaunchedEffect(Unit) { delay(2_000L);shown=true }
     if(!shown)return
-    PlanA22PresentationVisibility("UPDATING_SELECTED_FEEDS")
-    Box(Modifier.fillMaxSize().padding(top = 12.dp), contentAlignment = Alignment.TopCenter) {
-        Text("Updating selected feeds…",
-            modifier = Modifier.background(Color(0xB3101017)).padding(horizontal = 10.dp, vertical = 6.dp),
-            style = Type.subhead.copy(color = Ink.primary))
+    PlanA22PresentationVisibility("LOCAL_VIDEO_WAIT_BADGE")
+    Box(Modifier.fillMaxSize().padding(bottom=12.dp),contentAlignment=Alignment.BottomCenter) {
+        Text("Waiting for selected video…",
+            modifier=Modifier.background(Color(0xB3101017)).padding(horizontal=10.dp,vertical=6.dp),
+            style=Type.footnote.copy(color=Ink.primary))
     }
 }
 
@@ -1924,7 +1925,7 @@ private fun TileView(
         val textureView = useTextureViewForFeed(tile.feed.usesSoftwareDrm,
             if (app.preparingPreviewTile === tile) 1 else app.tiles.count { !it.protectedCompositionHidden })
         val presentationFeed = tile.feed
-        val reusableDirect = app.tiles.size == 1 && !textureView && !app.inPip &&
+        val reusableDirect = soleDirectPresentation(app.tiles.size,app.preparingPreviewTile===tile) && !textureView && !app.inPip &&
             !app.castingActive && !app.externalDisplayActive && !app.replayClipRunning &&
             !app.replayClipRequested && !app.castControllerOnly && app.settings.decoderMode == DecoderMode.SINGLE
         key(tile.id, textureView, presentationFeed.usesSoftwareDrm, presentationFeed.takeUnless { reusableDirect }) {
@@ -2058,7 +2059,8 @@ private fun TileView(
 
         if (presentedFeed === tile.feed && app.singleDecoderScenePlayer == null && app.protectedRollingScenePlayer == null &&
             presentedFeed.problem == null && !tile.coolingOff && !tile.heldForSpeed && !tile.heldForDecoder) {
-            BufferingRing(presentedFeed, Modifier.align(Alignment.Center),"tile:${tile.id}:buffering")
+            BufferingRing(presentedFeed, Modifier.align(Alignment.Center),"tile:${tile.id}:buffering",
+                if(app.preparingPreviewTile===tile&&app.pendingLocalScenePreparation)2_000L else BUFFERING_SHOW_MS)
         }
 
         presentedFeed.problem?.let { problem ->
@@ -3669,11 +3671,12 @@ private const val BUFFERING_SHOW_MS = 600L
 
 /** A thin spinning ring while [feed] waits on the stream for longer than a moment. */
 @Composable
-private fun BufferingRing(feed: FeedPlayer, modifier: Modifier, role:String) {
+private fun BufferingRing(feed: FeedPlayer, modifier: Modifier, role:String,showAfterMs:Long=BUFFERING_SHOW_MS) {
     var shown by remember(feed,feed.buffering) { mutableStateOf(false) }
-    LaunchedEffect(feed, feed.buffering) {
+    val bufferingStarted=remember(feed,feed.buffering){android.os.SystemClock.elapsedRealtime()}
+    LaunchedEffect(feed, feed.buffering,showAfterMs) {
         if (feed.buffering) {
-            delay(BUFFERING_SHOW_MS)
+            delay((showAfterMs-(android.os.SystemClock.elapsedRealtime()-bufferingStarted)).coerceAtLeast(0L))
             shown = true
         } else {
             shown = false

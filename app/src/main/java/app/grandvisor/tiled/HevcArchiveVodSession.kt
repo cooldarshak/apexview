@@ -548,7 +548,7 @@ internal class HevcArchiveVodSession(
     }
     private val uniformAtlasPlan: HevcArchiveAtlasPlan? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val sps = sourceTiles.first().sps
-        HevcArchiveAtlasPlan.choose(sourceInputs.size, sps.width, sps.height,
+        HevcArchiveAtlasPlan.chooseUniform(sourceInputs.size, sps.width, sps.height, sps.ctbSize,
             maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT)
     }
     // Chosen before the first publication, then frozen for every subsequent

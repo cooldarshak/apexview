@@ -1158,7 +1158,8 @@ internal object PlanRProductionBenchmark {
             if(foregroundReason!=null)throw Stopped(foregroundReason)
             val stopReason=when {
                 !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Diagnostic logging stopped"
-                contentId==null||originalChannel==null||!app.planRScenarioRouteAllowed(contentId)->"Playback route changed"
+                contentId==null||originalChannel==null->"Playback route changed"
+                !app.planRScenarioRouteAllowed(contentId)->app.planRScenarioRouteStopReason(contentId)
                 app.playbackSpeed!=initialSpeed->"Playback speed changed"
                 configurationNow()!=configuration||app.settings.clearSceneSurfaceExperiment!=requestedClearSurface->"Playback configuration changed"
                 rendererExperiment&&(app.settings.planJSelection!=expectedRenderer||app.settings.planJRequestEpoch!=expectedRendererEpoch)->"Renderer request changed"

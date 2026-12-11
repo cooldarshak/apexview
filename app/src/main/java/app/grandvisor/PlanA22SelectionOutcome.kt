@@ -6,6 +6,14 @@ internal enum class PlanA22SelectionOutcome {
     WAITING, READY, TERMINAL_COMPOSITION_FAILURE, SELECTION_TIMEOUT;
 
     companion object {
+        fun incompatibleRendition(error:String?):Boolean =
+            error?.startsWith("PREFLIGHT · ")==true && (
+                error.contains("no compatible common HEVC rendition") ||
+                error.contains("No common HEVC rendition") ||
+                error.contains("No offered HEVC rendition fits") ||
+                error.contains("incompatible advertised geometries") ||
+                error.contains("cannot form one decoder-safe atlas"))
+
         fun observe(ready:Boolean,newFailure:Boolean,settled:Boolean,timedOut:Boolean):PlanA22SelectionOutcome =
             when {
                 ready -> READY

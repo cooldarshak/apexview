@@ -462,6 +462,18 @@ class AppState(
         get() = settings.decoderMode == DecoderMode.SINGLE && tiles.size > 1 &&
             protectedCompositionHost == null && !castingActive && !castPlaybackHandedOff &&
             !externalDisplayActive && !externalDisplayRequested
+    // Preserve the exact ordinary output geometry while its sole rendered
+    // decoder continues during a batch's background preflight. A changed
+    // owner/canvas must fall back to ordinary preview sizing.
+    private data class DirectPreviewGeometry(val owner:java.lang.ref.WeakReference<FeedPlayer>,val id:Int,val canvasW:Float,val canvasH:Float,val slot:Slot)
+    private var directPreviewGeometry:DirectPreviewGeometry?=null
+    private fun rememberDirectPreviewGeometry(tile:Tile?){
+        directPreviewGeometry=tile?.takeIf{it.hasLayoutSlot&&it.w>0f&&canvasW>0f&&canvasH>0f}
+            ?.let{DirectPreviewGeometry(java.lang.ref.WeakReference(it.feed),it.id,canvasW,canvasH,Slot(it.x,it.y,it.w))}
+    }
+    internal fun retainedDirectPreviewSlot(tile:Tile,w:Float,h:Float):Slot? =
+        directPreviewGeometry?.takeIf{it.owner.get()===tile.feed&&it.id==tile.id&&it.canvasW==w&&it.canvasH==h&&preparingPreviewTile===tile}?.slot
+
     val preparingPreviewTile: Tile?
         get() = if (awaitingLocalMultiview)
             tiles.firstOrNull { it.id == singleDecoderFallbackTileId && !it.protectedCompositionHidden }
@@ -5212,6 +5224,7 @@ class AppState(
                     observedActiveVideoDecoders==1) {
                     renderedDirectSurvivor(tiles.filter { it !in changed })
                 } else null
+                rememberDirectPreviewGeometry(preview)
                 singleDecoderFallbackTileId = preview?.id
                 if (single && finalCount>=2 && !keepHost) tiles.forEach {
                     if (it !== preview) {
@@ -5564,7 +5577,13 @@ class AppState(
                                 validateSelection()
                                 autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline, lowMemory) ?: autoBaseline
                             }
-                        val minimumHeight = if (composedQuality == VideoQuality.P1080) 1080 else 0
+                        // Uniform local clear quality is a ceiling when the exact requested
+                        // atlas cannot fit. Never change saved quality or use this for Cast,
+                        // external output, protected rolling or mixed explicit qualities.
+                        val allowLocalCompatibleRung = desired.values.distinct().singleOrNull()?.let{it>0}==true &&
+                            !bakedQualityReplacement&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
+                            !externalDisplayActive&&!externalDisplayRequested&&!replayClipRequested&&!replayClipRunning&&!inPip
+                        val minimumHeight = if (composedQuality == VideoQuality.P1080 && !allowLocalCompatibleRung) 1080 else 0
                         val warmConsumption = consumePromotedPickerMetadata(contentId,sourcePlan.feeds,probePositionMs,preferredHeight,desired)
                         validateSelection()
                         val session = try {
@@ -5577,6 +5596,7 @@ class AppState(
                                 compactTrialBaseline = compactTrialBaseline,
                                 startupContext = context,
                                 expectedWarmReceipt = warmConsumption?.receipt,
+                                allowLocalCompatibleRung = allowLocalCompatibleRung,
                                 startupClock = if (!castingActive && !castPlaybackHandedOff) ({
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                                         validateSelection()
@@ -7632,7 +7652,10 @@ class AppState(
                 protectedCompositionHost == null && observedActiveVideoDecoders == 1)
                 renderedDirectSurvivor(tiles.filter { it.contentId == contentId })
                 else null
-            if (directPreview != null) singleDecoderFallbackTileId = directPreview.id
+            if (directPreview != null) {
+                rememberDirectPreviewGeometry(directPreview)
+                singleDecoderFallbackTileId = directPreview.id
+            }
             if (preparingSingle) tiles.forEach {
                 if (it !== directPreview && !(directPreview != null && it.audible) &&
                     (!keepFiniteHost || it !== protectedCompositionHost && it !== protectedCompositionAudioMaster))
@@ -11608,7 +11631,12 @@ class AppState(
 
     internal fun sourceQualityOfferNotice(label: String): String? =
         tiles.firstOrNull { it.feed.sourceStream.profileLabel == label }?.let {
-            QualityDisclosurePolicy.unavailableManualCap(settings.videoQualityForFeed(label), sourceQualityOffers(it))
+            val requested=settings.videoQualityForFeed(label)
+            val actual=actualSourceRendition(label)
+            if(!sourceQualityPreparing && !composedSourceAwaitingFrame && actual!=null && requested.targetHeight>actual.second &&
+                singleDecoderSceneActive && !castingActive && !castPlaybackHandedOff)
+                "One-decoder composition uses ${actual.second}p for the current feeds (requested ${requested.label}; preference unchanged)."
+            else QualityDisclosurePolicy.unavailableManualCap(requested, sourceQualityOffers(it))
         }
 
     internal val sourceQualityPreparing: Boolean get() = archiveCompositionStarting || qualityRestartPending ||
@@ -12122,6 +12150,23 @@ class AppState(
         !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
         !arranging&&!laptopActive&&focusTileId==null&&activeNamedLayoutId==null&&!radioOpen&&
         !replayClipRunning&&!replayClipRequested
+
+    internal fun planRScenarioRouteStopReason(contentId:Long):String=when {
+        auth!=AuthState.SIGNED_IN->"Sign-in changed"
+        tiles.isEmpty()->"Playback closed"
+        tiles.any{it.contentId!=contentId}->"Replay changed"
+        browsing->"Viewer left for catalogue"
+        inPip->"Picture-in-picture entered"
+        castingActive||castBusy||castPlaybackHandedOff->"Cast route changed"
+        externalDisplayActive||externalDisplayRequested->"External display route changed"
+        settings.decoderMode!=DecoderMode.SINGLE||decoderMode!=DecoderMode.SINGLE->"Decoder mode changed"
+        !settings.nativeRustStitching->"Rust stitching disabled"
+        isLive->"Live route entered"
+        playbackSpeed!=1f&&playbackSpeed!=1.5f->"Playback speed changed"
+        arranging||laptopActive||focusTileId!=null||activeNamedLayoutId!=null||radioOpen->"Layout interaction changed"
+        replayClipRunning||replayClipRequested->"Replay clip started"
+        else->"Playback route changed"
+    }
 
     internal suspend fun planRScenarioChannels(contentId:Long):List<Channel> =
         channelsOf(contentId)

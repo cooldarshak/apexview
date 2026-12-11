@@ -9,6 +9,15 @@ internal data class HevcArchiveAtlasPlan(val columns: Int, val rows: Int) {
         // Two 1080p rows can each carry eight coded padding lines.
         const val MAX_CODED_HEIGHT = 2176
 
+        /** A partial CTB belongs only at the final grid edge. Geometry
+         * declarations alone cannot prove actual coded cell placement. */
+        fun chooseUniform(feeds:Int,width:Int,height:Int,ctb:Int,maxWidth:Int,maxHeight:Int):HevcArchiveAtlasPlan? {
+            if(ctb<=0||width<=0||height<=0)return null
+            return choose(feeds,width,height,
+                if(width%ctb==0)maxWidth else minOf(maxWidth,width),
+                if(height%ctb==0)maxHeight else minOf(maxHeight,height))
+        }
+
         /** Isolated candidate only: return a strictly smaller uniform atlas, or null
          * to retain the existing route. The caller must independently admit exact
          * source partitions and the actual selected codec/rate/protection. The

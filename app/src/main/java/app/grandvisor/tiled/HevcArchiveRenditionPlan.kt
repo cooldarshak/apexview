@@ -32,6 +32,15 @@ internal object HevcArchiveRenditionPlan {
         return choose(allowed, null, minimumHeight, feeds, maximumWidth)
     }
 
+    /** Local clear playback may treat a uniform manual quality as a ceiling
+     * only when its exact rung cannot fit the one-decoder atlas. Cast and
+     * explicit strict callers keep chooseManual's original contract. */
+    fun chooseLocalCompatible(common:Set<Pair<Int,Int>>,requestedHeight:Int,minimumHeight:Int,
+                              feeds:Int,maximumWidth:Int):Pair<Int,Int>? {
+        require(requestedHeight>0)
+        return choose(common.filter{it.second<=requestedHeight}.toSet(),null,minimumHeight,feeds,maximumWidth)
+    }
+
     fun choose(common: Set<Pair<Int, Int>>, preferredHeight: Int?, minimumHeight: Int,
                feeds: Int, maximumWidth: Int,
                bandwidthCosts: Map<Pair<Int, Int>, Long> = emptyMap(),
