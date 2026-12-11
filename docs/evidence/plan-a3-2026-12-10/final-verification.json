@@ -84,24 +84,36 @@
     "reason": "No Android emulator or KVM on selected cloud executor; instrumentation source compiled; candidate CI executes packaged focused gates."
   },
   "qualificationWorkflow": {
-    "runId": 48715935436,
-    "buildNumber": 1176,
-    "url": "https://github.com/cooldarshak/apexview/actions/runs/48715935436",
+    "runId": 48719466170,
+    "buildNumber": 1178,
+    "url": "https://github.com/cooldarshak/apexview/actions/runs/48719466170",
     "event": "workflow_dispatch",
-    "sourceSha": "b3cc9edebfa7733a8b65147c1a7a5b00cc3a5c78",
+    "sourceSha": "b5a909b89a6f488adde2aafca587a51b9d2f9cbb",
     "phase": "plan-v-phone-apk",
     "resumeRunId": 48487756770,
     "fullRegressionBaselineBuild": 1174,
     "separateA3ControlBuild": 1175,
     "separateA3ControlRunId": 48545385681,
-    "observedStatus": "in_progress",
-    "observedUtc": "2026-12-11T04:48:26Z",
+    "observedStatus": "completed",
+    "observedUtc": "2026-12-11T05:30:25Z",
     "namedFocusedCases": 31,
-    "artifactStatus": "PENDING"
+    "artifactStatus": "AVAILABLE_NOT_RELEASE",
+    "conclusion": "success",
+    "artifactId": 16490267485,
+    "packagedInstrumentationPassed": 31
   },
   "physicalQualification": "PENDING",
   "independentPromotionReview": "PENDING",
   "merged": false,
   "promoted": false,
-  "recordScope": "Documentation-only receipt committed after dispatch; build source is exact tested coding SHA, no code change after dispatch."
+  "recordScope": "Documentation-only receipt committed after dispatch; build source is exact tested coding SHA, no code change after dispatch.",
+  "repairVerification": {
+    "build1176": "CI test inherited wrong branch environment; isolated both branch contracts",
+    "build1177": "29/31 packaged cases passed, two obsolete assertions corrected; no production code changed",
+    "build1178": "all four required jobs successful; no acceptance gate weakened",
+    "ciHostPythonTestsWithNativeRustEnv": 128,
+    "focusedJvmTests": 26,
+    "nativeTransportHostTests": 7,
+    "actualMetadataShadowMismatchHostJni": "PASS"
+  }
 }
