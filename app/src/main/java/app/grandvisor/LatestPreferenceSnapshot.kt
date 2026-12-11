@@ -27,7 +27,17 @@ internal class LatestPreferenceSnapshot<T>(
             pending=++version to value
             if(active)false else {active=true;true}
         }
-        if(schedule)executor.execute(::drain)
+        if (schedule) try {
+            executor.execute(::drain)
+        } catch (error: Exception) {
+            // Rejected scheduling has no live drain. Permit retry of the
+            // exact latest unpublished snapshot on the next submission.
+            synchronized(this) {
+                active = false
+                if (pending != null) hasLastValue = false
+            }
+            reportFailure(error)
+        }
     }
     private fun drain(){
         while(true){
@@ -41,9 +51,16 @@ internal class LatestPreferenceSnapshot<T>(
             } catch (error:Exception) {
                 // A malformed optional recent entry must not leave the
                 // writer permanently marked active and strand future saves.
-                failure(error)
+                synchronized(this) {
+                    if (version == item.first) hasLastValue = false
+                }
+                reportFailure(error)
             }
         }
+    }
+    private fun reportFailure(error: Exception) {
+        // Optional diagnostics must not strand a live drain.
+        try { failure(error) } catch (_: Exception) { }
     }
     /** Final lifecycle save. Encoding may be synchronous only on explicit
      * background/close; periodic playback never awaits this writer. */
