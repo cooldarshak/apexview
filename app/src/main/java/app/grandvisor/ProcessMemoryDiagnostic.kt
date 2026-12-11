@@ -42,11 +42,8 @@ internal object ProcessMemoryDiagnostic {
             "osAvailableBytes=${headroom?.available ?: -1} osThresholdBytes=${headroom?.threshold ?: -1} " +
             "lowRam=${headroom?.lowRam} lowMemory=${headroom?.lowMemory} thermal=${thermal ?: -1} effectivePlaybackThermal=${VideoThermalBudget.effectiveStatus(thermal ?: -1)} " +
             fragmentFields(fragments) + " " + engineFields(NativeStitchingEngine.engineMemorySnapshot()) +
-            SpeculativeMemoryAdmission.process.snapshot().let { (reserved, peak) ->
-                " speculativeForecastBytes=$reserved speculativePeakForecastBytes=$peak"
-            } + SpeculativeMemoryAdmission.process.foregroundSnapshot().let { (current, peak) ->
-                " foregroundForecastBytes=$current foregroundPeakForecastBytes=$peak"
-            } + Media3MemoryOwners.snapshot().let { (owners, bytes) ->
+            forecastBudgetFields(SpeculativeMemoryAdmission.process.budgetSnapshot(),headroom,
+                app.grandvisor.tiled.MediaPressurePolicy.process.currentConstrained()) + Media3MemoryOwners.snapshot().let { (owners, bytes) ->
                 " media3AllocatorOwners=$owners media3InUseBytes=$bytes"
             } + Media3MemoryOwners.ownerFields() + app.grandvisor.scene.SceneGraphicsOwners.process.fields() +
             MediaMemoryAccounting.process.diagnosticFields() + OverlayRasterOwnership.fields() + OverlayGpuAdmission.fields()+HudWorkerAdmission.fields() + " hudRawSurfaceOwners=${HudRawSurfaceAdmission.count()} " +
@@ -54,6 +51,19 @@ internal object ProcessMemoryDiagnostic {
             circuitFields(app.grandvisor.tiled.NativeHotPath.circuitOwnerSnapshot()) + " " +
             nativeHudFields(app.grandvisor.tiled.NativeHotPath.hudGlMemorySnapshot()) + " " +
             DmaBufFdInventory.sample().fields() + " " + replayDiskFields(context.cacheDir)
+    }
+
+    /** Atomic forecast ledger endpoint. Resident allocations, PSS and GPU
+     * reservation scopes remain separate; never sum these projections. */
+    internal fun forecastBudgetFields(snapshot:SpeculativeMemoryAdmission.BudgetSnapshot,
+        headroom:NativeStitchingDeviceBudget.Headroom?,constrained:Boolean):String {
+        val limit=headroom?.let{SpeculativeMemoryAdmission.limit(it)}
+        val remaining=limit?.let{snapshot.optionalRemaining(it)}
+        return " speculativeForecastBytes=${snapshot.optional} speculativePeakForecastBytes=${snapshot.optionalPeak}" +
+            " foregroundForecastBytes=${snapshot.mandatory} foregroundPeakForecastBytes=${snapshot.mandatoryPeak}" +
+            " optionalForecastLimitBytes=${limit?:"UNAVAILABLE"} optionalForecastRemainingBytes=${remaining?:"UNAVAILABLE"}" +
+            " mediaPressureConstrained=$constrained memoryBudgetScope=FORECAST_NOT_RESIDENT_MANDATORY_NOT_CAPPED" +
+            " fragmentAdmissionHeadroomBytes=${headroom?.let{NativeStitchingDeviceBudget.fragmentHeadroom(it)}?:"UNAVAILABLE"} "
     }
 
     /** Bounded off-frame diagnostic metadata scan. On any access error or

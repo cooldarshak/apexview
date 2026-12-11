@@ -798,6 +798,9 @@ internal object PlanRProductionBenchmark {
         val system=JSONArray().put(first.json())
         val overlayWindow=PlanROverlayEvidence.begin(detailed=!lean)
         var overlayClosed=false
+        var nativeBoundaryProbe=if(nativeActivationWindow!=null)NativeA3BoundaryReceipt.begin()else null
+        if(nativeActivationWindow!=null&&nativeBoundaryProbe==null)
+            row.put("nativeBoundaryProbe",JSONObject().put("status","UNAVAILABLE"))
         try {
         var nextSystem=begin+5_000L
         while(SystemClock.elapsedRealtime()-begin<windowMs){
@@ -812,6 +815,10 @@ internal object PlanRProductionBenchmark {
         }
         guard()
         val ended=SystemClock.elapsedRealtime()
+        nativeBoundaryProbe?.let{window->
+            row.put("nativeBoundaryProbe",NativeA3BoundaryReceipt.finish(window))
+            nativeBoundaryProbe=null
+        }
         nativeActivationWindow?.let{window->
             PlanA2ActivationEvidence.finishWindow(window)?.let{row.put("nativeActivationWindow",it.json())}
         }
@@ -852,6 +859,10 @@ internal object PlanRProductionBenchmark {
 
             return if (geometry.verdict == PlanSVisualEvidence.Verdict.FAIL) "GEOMETRY_FAILED" else outcome
         } finally {
+            nativeBoundaryProbe?.let{window->
+                row.put("partialNativeBoundaryProbe",NativeA3BoundaryReceipt.finish(window))
+                nativeBoundaryProbe=null
+            }
             if (!overlayClosed) row.put("partialOverlayWork", PlanROverlayEvidence.end(overlayWindow))
         }
     }

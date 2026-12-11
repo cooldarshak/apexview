@@ -25,5 +25,6 @@ internal class MediaPressurePolicy(private val cooldownMs: Long = 30_000,
         if (trim) lastTrimAt = nowMs
         return Decision(constrained, trim)
     }
+    @Synchronized fun currentConstrained()=constrained
     companion object { val process = MediaPressurePolicy() }
 }

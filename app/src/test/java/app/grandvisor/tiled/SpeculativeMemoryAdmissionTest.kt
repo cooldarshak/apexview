@@ -38,4 +38,16 @@ class SpeculativeMemoryAdmissionTest {
         assertEquals(0L to 90L, gate.foregroundSnapshot())
     }
 
+    @Test fun combinedForecastSnapshotCannotOverstateRemainingOptionalHeadroom(){
+        val gate=SpeculativeMemoryAdmission()
+        val optional=checkNotNull(gate.tryReserve(40,100))
+        val mandatory=gate.beginForeground(50)
+        val first=gate.budgetSnapshot()
+        assertEquals(10L,first.optionalRemaining(100))
+        val more=gate.beginForeground(Long.MAX_VALUE-50)
+        assertEquals(0L,gate.budgetSnapshot().optionalRemaining(100))
+        more.close();mandatory.close();optional.close()
+        assertEquals(100L,gate.budgetSnapshot().optionalRemaining(100))
+        assertEquals(40L,first.optional)
+    }
 }

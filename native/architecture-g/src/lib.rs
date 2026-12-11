@@ -46,6 +46,7 @@ pub mod metadata_index;
 pub mod lane_candidate;
 #[cfg(any(target_os = "android", test))]
 mod retirement_fence;
+mod a3_boundary_metrics;
 pub mod map_pose;
 pub use annex_b::{convert_length_prefixed, convert_fixed_batch};
 use std::sync::atomic::{AtomicUsize, Ordering};

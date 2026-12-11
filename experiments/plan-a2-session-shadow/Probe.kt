@@ -536,8 +536,32 @@ fun main(args:Array<String>) {
     println("A2_LANE_CANDIDATE_HOST_JNI_PASS scope=BOUNDED_FIFO_CANCELLATION_AND_CLOSE")
     probeArchiveLaneOwner()
     probeDemandPolicy()
+    probeForegroundWorkerPolicy()
     probeOwnedMetadataMutation()
 
+}
+
+private fun probeForegroundWorkerPolicy(){
+    val old=app.grandvisor.tiled.ArchiveLaneCandidate.enabled
+    val session=PlanA2ActivationEvidence.begin()
+    val p=app.grandvisor.tiled.ArchiveForegroundWorkerPolicy
+    val random=Random(804)
+    try{
+        app.grandvisor.tiled.ArchiveLaneCandidate.enabled=true
+        repeat(4000){
+            val feeds=random.nextInt(1,9);val cores=random.nextInt(1,12)
+            val lowRam=random.nextBoolean();val lowMemory=random.nextBoolean()
+            val thermal=random.nextInt(-1,5)
+            val os=random.nextLong(0,1024L*1024*1024)
+            val jvm=random.nextLong(0,512L*1024*1024)
+            check(p.decide(feeds,cores,lowRam,lowMemory,thermal,os,jvm)==
+                p.reference(feeds,cores,lowRam,lowMemory,thermal,os,jvm))
+        }
+        val rows=session.boundaryRows().filter{it.op==PlanA2ActivationEvidence.BoundaryOp.ARCHIVE_WORKERS_JNI}
+        check(rows.sumOf{it.calls}==4000L&&rows.sumOf{it.accepted}==4000L)
+        check(session.counts.get(PlanA2ActivationEvidence.Event.LANE_FALLBACK.ordinal)==0L)
+        println("A3_FOREGROUND_WORKERS_HOST_JNI_PASS vectors=4000 native_accepted=4000 reference_policy=PARITY_ONLY_TEST")
+    }finally{PlanA2ActivationEvidence.end(session);app.grandvisor.tiled.ArchiveLaneCandidate.enabled=old}
 }
 
 private fun probeDemandPolicy(){

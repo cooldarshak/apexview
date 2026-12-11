@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src" "$work/classes"
 native="$root/native/architecture-g"
 cp "$native/src/map_pose.rs" "$work/src/"
-cp "$native/src/hud_jni.rs" "$work/src/"
+cp "$native/src/hud_jni.rs" "$native/src/a3_boundary_metrics.rs" "$work/src/"
 cp "$native/src/jni_buffers.rs" "$work/src/"
 cp "$native/src/compact_timing.rs" "$native/src/hot_path.rs" "$native/src/overlay_geometry.rs" "$work/src/"
 cp "$native/Cargo.lock" "$work/"
@@ -17,6 +17,7 @@ sed 's/\[target\.\x27cfg(target_os = "android")\x27\.dependencies\]/[dependencie
 cat > "$work/src/lib.rs" <<'RS'
 mod map_pose;
 mod hud_jni;
+mod a3_boundary_metrics;
 mod jni_buffers;
 mod compact_timing;
 mod hot_path;

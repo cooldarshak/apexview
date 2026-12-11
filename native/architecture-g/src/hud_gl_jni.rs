@@ -324,7 +324,7 @@ impl Renderer {
             false
         }
     }
-    fn upload(&mut self, id: i64, w: i32, h: i32, pixels: &[i32], premultiply:bool) -> Option<bool> {
+    fn upload(&mut self, id: i64, w: i32, h: i32, pixels: &[i32], premultiply:bool,probe:&mut crate::a3_boundary_metrics::Scope) -> Option<bool> {
         if !self.current()
             || id <= 0
             || w <= 0
@@ -357,7 +357,7 @@ impl Renderer {
             // the next frame still validates each texture before clearing.
         }
         let mut rgba = Vec::new();
-        rgba.try_reserve_exact(need).ok()?;
+        rgba.try_reserve_exact(need).ok()?;probe.alloc(rgba.capacity());
         for p in pixels {
             let v = *p as u32;
             let alpha=(v>>24)&255;
@@ -712,6 +712,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTextur
     count: jint,
     output: JByteBuffer<'_>,
 ) -> jint {
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::HudPresence);
     catch_unwind(AssertUnwindSafe(|| -> Option<()> {
         let input_len = env.get_direct_buffer_capacity(&ids).ok()?;
         let output_len = env.get_direct_buffer_capacity(&output).ok()?;
@@ -750,18 +751,18 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTextur
         // exact extents are validated and neither pointer escapes JNI.
         let input = unsafe { slice::from_raw_parts(input_ptr, input_needed) };
         let output = unsafe { slice::from_raw_parts_mut(output_ptr, output_needed) };
-        let mut table = owners().lock().ok()?;
+        let mut table = probe.lock(owners()).ok()?;
         let renderer = table.get_mut(&id)?;
         for index in 0..n {
             let at = index * 8;
-            let asset = i64::from_le_bytes(input[at..at + 8].try_into().ok()?);
+            let asset = i64::from_le_bytes(input[at..at + 8].try_into().ok()?);probe.direct_read(8);
             if asset <= 0 {
                 return None;
             }
             let present = i32::from(renderer.has_texture(asset));
-            output[index * 4..index * 4 + 4].copy_from_slice(&present.to_le_bytes());
+            output[index * 4..index * 4 + 4].copy_from_slice(&present.to_le_bytes());probe.direct_write(4);
         }
-        Some(())
+        probe.accept();Some(())
     }))
     .ok()
     .flatten()
@@ -786,6 +787,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUpload
     upload_texture(env,id,asset,width,height,pixels,true)
 }
 fn upload_texture(mut env:JNIEnv<'_>,id:jlong,asset:jlong,width:jint,height:jint,pixels:JIntArray<'_>,premultiply:bool)->jint{
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::HudUpload);
     catch_unwind(AssertUnwindSafe(|| -> Option<bool> {
         let n = usize::try_from(env.get_array_length(&pixels).ok()?).ok()?;
         if n != usize::try_from(width)
@@ -795,13 +797,11 @@ fn upload_texture(mut env:JNIEnv<'_>,id:jlong,asset:jlong,width:jint,height:jint
         {
             return None;
         }
-        let mut raw = vec![0i32; n];
-        env.get_int_array_region(&pixels, 0, &mut raw).ok()?;
-        owners()
-            .lock()
-            .ok()?
-            .get_mut(&id)?
-            .upload(asset, width, height, &raw,premultiply)
+        let mut raw = vec![0i32; n];probe.alloc(raw.capacity()*4);
+        env.get_int_array_region(&pixels, 0, &mut raw).ok()?;probe.read(n*4);
+        let mut owners=probe.lock(owners()).ok()?;
+        let result=owners.get_mut(&id)?.upload(asset,width,height,&raw,premultiply,&mut probe)?;
+        probe.accept();Some(result)
     }))
     .ok()
     .flatten()
@@ -817,6 +817,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDraw(
     packet: JByteBuffer<'_>,
     count: jint,
 ) -> jint {
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::HudFull);
     let result = catch_unwind(AssertUnwindSafe(|| -> Option<i32> {
         let n = usize::try_from(count).ok()?;
         if n > MAX_PLACEMENTS {
@@ -825,11 +826,9 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDraw(
         let (ptr, len) = check_id(&mut env, &packet, MAX_PLACEMENTS * SPRITE_BYTES)?;
         // SAFETY: exact-capacity private direct frame buffer; consumed synchronously on EGL owner thread.
         let bytes = unsafe { slice::from_raw_parts(ptr.cast_const(), len) };
-        owners()
-            .lock()
-            .ok()?
-            .get_mut(&id)?
-            .draw(width, height, bytes, n)
+        let mut owners=probe.lock(owners()).ok()?;
+        let result=owners.get_mut(&id)?.draw(width,height,bytes,n)?;
+        probe.direct_read(n*SPRITE_BYTES);probe.accept();Some(result)
     }));
     result.ok().flatten().unwrap_or(-1)
 }
@@ -837,12 +836,15 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDraw(
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDrawPoses(
     mut env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,width:jint,height:jint,poses:JByteBuffer<'_>,count:jint
 )->jint{
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::HudPose);
     catch_unwind(AssertUnwindSafe(||->Option<i32>{
         let n=usize::try_from(count).ok()?;
         if n>MAX_PLACEMENTS{return None;}
         let (ptr,len)=check_id(&mut env,&poses,MAX_PLACEMENTS*8)?;
         // SAFETY: private direct pose frame, consumed synchronously on exact EGL owner.
-        owners().lock().ok()?.get_mut(&id)?.draw_poses(width,height,unsafe{slice::from_raw_parts(ptr.cast_const(),len)},n)
+        let mut owners=probe.lock(owners()).ok()?;
+        let result=owners.get_mut(&id)?.draw_poses(width,height,unsafe{slice::from_raw_parts(ptr.cast_const(),len)},n)?;
+        probe.direct_read(n*8);probe.accept();Some(result)
     })).ok().flatten().unwrap_or(-1)
 }
 #[no_mangle]

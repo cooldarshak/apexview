@@ -90,7 +90,7 @@ internal object OverlayRasterOwnership {
             if(entry.readers==0){iterator.remove();bytes-=entry.bytes;entry.bitmap.recycle()}
         }
     }
-    @Synchronized fun fields()=" hudRasterBytes=$bytes hudRasterPinnedBytes=$pinned hudRasterPeakBytes=$peak hudRasterPeakPinnedBytes=$peakPinned hudRasterEntries=${entries.size}"
+    @Synchronized fun fields()=" hudRasterBytes=$bytes hudRasterPinnedBytes=$pinned hudRasterPeakBytes=$peak hudRasterPeakPinnedBytes=$peakPinned hudRasterEntries=${entries.size} hudRasterCapBytes=$MAX_BYTES hudRasterCapEntries=$MAX_ENTRIES"
 }
 
 internal class OverlayRasterFrame private constructor(val frame:OverlaySpriteFrame,
@@ -170,5 +170,5 @@ internal object OverlayGpuAdmission {
     private const val LEGACY_GEOMETRY_BYTES=OVERLAY_MAX_PLACEMENTS*6L*32L
     private const val INSTANCE_GEOMETRY_BYTES=OVERLAY_MAX_PLACEMENTS*56L
     private const val GEOMETRY_WORST_CASE=(LEGACY_GEOMETRY_BYTES+INSTANCE_GEOMETRY_BYTES)*2L
-    @Synchronized fun fields()=" hudGpuReservedOwners=${owners.size} hudGpuPeakOwners=$peak hudGpuReservedBytes=${owners.size*OVERLAY_SPRITE_BYTE_BUDGET*2L} hudGeometryReservedBytes=${owners.size*GEOMETRY_WORST_CASE} hudGpuReservationScope=LOGICAL"
+    @Synchronized fun fields()=" hudGpuReservedOwners=${owners.size} hudGpuPeakOwners=$peak hudGpuReservedBytes=${owners.size*OVERLAY_SPRITE_BYTE_BUDGET*2L} hudGeometryReservedBytes=${owners.size*GEOMETRY_WORST_CASE} hudGpuOwnerCap=$MAX_OWNERS hudGpuReservationScope=LOGICAL"
 }

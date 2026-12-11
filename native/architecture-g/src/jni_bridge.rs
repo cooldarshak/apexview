@@ -1238,14 +1238,29 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
 /// All receiver prediction endpoints share one immutable bound history
 /// owner. Cursor hints are independent by step and remain entirely Rust-owned.
 #[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeA3BoundaryProbeBegin(
+    _env:JNIEnv<'_>,_class:JClass<'_>)->jlong{
+    catch_unwind(AssertUnwindSafe(||crate::a3_boundary_metrics::begin().unwrap_or(0))).unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeA3BoundaryProbeFinish(
+    env:JNIEnv<'_>,_class:JClass<'_>,token:jlong,out:JLongArray<'_>)->jint{
+    catch_unwind(AssertUnwindSafe(||->Option<jint>{
+        if env.get_array_length(&out).ok()? as usize!=crate::a3_boundary_metrics::WORDS{return None;}
+        let values=crate::a3_boundary_metrics::finish(token)?;
+        env.set_long_array_region(&out,0,&values).ok()?;Some(1)
+    })).ok().flatten().unwrap_or(0)
+}
+#[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBoundPrediction(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,now:jlong,step_ms:jlong,steps:jint,
     xy:JFloatArray<'_>,active:JIntArray<'_>)->jint{
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::CastPrediction);
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
         let steps=usize::try_from(steps).ok()?;
         if !(1..=6).contains(&steps)||!(1..=1000).contains(&step_ms){return None;}
-        let binding=position_bindings().lock().ok()?.owners.get(&handle)?.clone();
-        let mut drivers=binding.lock().ok()?;
+        let binding=probe.lock(position_bindings()).ok()?.owners.get(&handle)?.clone();
+        let mut drivers=probe.lock(&binding).ok()?;
         let n=drivers.len();let used=n.checked_mul(steps)?;
         let xy_len=env.get_array_length(&xy).ok()? as usize;let active_len=env.get_array_length(&active).ok()? as usize;
         if xy_len<2*used||xy_len>12*n||active_len<used||active_len>6*n{return None;}
@@ -1253,7 +1268,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
         for(step,time)in times[..steps].iter_mut().enumerate(){*time=now.checked_add(step_ms.checked_mul((step+1) as i64)?)?;}
         let mut coords=[0f32;12*MAX_DRIVERS];let mut visible=[0i32;6*MAX_DRIVERS];
         for(i,driver)in drivers.iter_mut().enumerate(){
-            let mut cursors=driver.prediction_cursors.take().unwrap_or_else(||Box::new([PositionCursor::default();6]));
+            let mut cursors=driver.prediction_cursors.take().unwrap_or_else(||{probe.alloc(std::mem::size_of::<[PositionCursor;6]>());Box::new([PositionCursor::default();6])});
             for (step,&time) in times[..steps].iter().enumerate(){
                 let index=step*n+i;
                 if let Some((x,y))=driver.sample(time,&mut cursors[step])?{
@@ -1263,8 +1278,8 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
             }
             driver.prediction_cursors=Some(cursors);
         }
-        env.set_float_array_region(&xy,0,&coords[..2*used]).ok()?;
-        env.set_int_array_region(&active,0,&visible[..used]).ok()?;Some(())
+        env.set_float_array_region(&xy,0,&coords[..2*used]).ok()?;probe.write(8*used);
+        env.set_int_array_region(&active,0,&visible[..used]).ok()?;probe.write(4*used);probe.accept();Some(())
     }));
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
@@ -1283,9 +1298,10 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
 )->jint{
     use crate::map_pose::{Command,Input,MAX_DRIVERS};
     use crate::hot_path::PositionCursor;
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::MapFused);
     let result=catch_unwind(AssertUnwindSafe(||->Option<()> {
-        let binding=position_bindings().lock().ok()?.owners.get(&handle)?.clone();
-        let mut drivers=binding.lock().ok()?;
+        let binding=probe.lock(position_bindings()).ok()?.owners.get(&handle)?.clone();
+        let mut drivers=probe.lock(&binding).ok()?;
         let n=drivers.len();
         if n==0||n>MAX_DRIVERS||pose<=0||now<0||epoch<0||!lag.is_finite()||lag<0.0||
             env.get_array_length(&state).ok()? as usize!=3*n||
@@ -1300,9 +1316,9 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
         let mut cursors=[0i64;3*MAX_DRIVERS];
         let mut slot_values=[0i32;MAX_DRIVERS];
         let mut eligible=[0i32;MAX_DRIVERS];
-        env.get_long_array_region(&state,0,&mut cursors[..3*n]).ok()?;
-        env.get_int_array_region(&slots,0,&mut slot_values[..n]).ok()?;
-        env.get_int_array_region(&eligibility,0,&mut eligible[..n]).ok()?;
+        env.get_long_array_region(&state,0,&mut cursors[..3*n]).ok()?;probe.read(24*n);
+        env.get_int_array_region(&slots,0,&mut slot_values[..n]).ok()?;probe.read(4*n);
+        env.get_int_array_region(&eligibility,0,&mut eligible[..n]).ok()?;probe.read(4*n);
         let mut seen=0u32;
         let mut source_by_slot=[usize::MAX;MAX_DRIVERS];
         let mut coords=[0f32;2*MAX_DRIVERS];
@@ -1327,18 +1343,18 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
         }
         let mut commands=[Command::default();MAX_DRIVERS];
         let command_count=crate::hud_jni::retained_pose_frame(pose,now,epoch as u64,lag,
-            &inputs[..n],&mut commands[..n])?;
+            &inputs[..n],&mut commands[..n],&mut probe)?;
         let mut projected_values=[0f32;2*MAX_DRIVERS];
         for command in &commands[..command_count]{
             let source=*source_by_slot.get(usize::from(command.slot))?;
             if source>=n{return None;}
             projected_values[2*source]=command.x;projected_values[2*source+1]=command.y;
         }
-        env.set_long_array_region(&state,0,&cursors[..3*n]).ok()?;
-        env.set_float_array_region(&xy,0,&coords[..2*n]).ok()?;
-        env.set_int_array_region(&active,0,&visible[..n]).ok()?;
-        env.set_float_array_region(&projected,0,&projected_values[..2*n]).ok()?;
-        Some(())
+        env.set_long_array_region(&state,0,&cursors[..3*n]).ok()?;probe.write(24*n);
+        env.set_float_array_region(&xy,0,&coords[..2*n]).ok()?;probe.write(8*n);
+        env.set_int_array_region(&active,0,&visible[..n]).ok()?;probe.write(4*n);
+        env.set_float_array_region(&projected,0,&projected_values[..2*n]).ok()?;probe.write(8*n);
+        probe.accept();Some(())
     }));
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
@@ -1394,9 +1410,10 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeBindFloorSa
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBoundFloor(
     env:JNIEnv<'_>,_class:JClass<'_>,handle:jlong,now:jlong,indices:JIntArray<'_>,validity:JLongArray<'_>)->jint{
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::BoundFloor);
     let result=catch_unwind(AssertUnwindSafe(||->Option<()>{
-        let binding=floor_bindings().lock().ok()?.owners.get(&handle)?.clone();
-        let mut owner=binding.lock().ok()?;
+        let binding=probe.lock(floor_bindings()).ok()?.owners.get(&handle)?.clone();
+        let mut owner=probe.lock(&binding).ok()?;
         let n=owner.histories.len();
         if env.get_array_length(&indices).ok()? as usize!=n||env.get_array_length(&validity).ok()?!=3{return None;}
         let mut out=[-1i32;MAX_FLOOR_HISTORIES];let mut low=i64::MIN;let mut high:Option<i64>=None;
@@ -1410,9 +1427,9 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeSampleBound
             let next=(out[i]+1) as usize;
             if next<count{let upper=packet.at(next)?;high=Some(high.map_or(upper,|h|h.min(upper)));}
         }
-        env.set_long_array_region(&validity,0,&[low,high.unwrap_or(i64::MAX),i64::from(high.is_none())]).ok()?;
-        env.set_int_array_region(&indices,0,&out[..n]).ok()?;
-        owner.hints.copy_from_slice(&out[..n]);Some(())
+        env.set_long_array_region(&validity,0,&[low,high.unwrap_or(i64::MAX),i64::from(high.is_none())]).ok()?;probe.write(24);
+        env.set_int_array_region(&indices,0,&out[..n]).ok()?;probe.write(4*n);
+        owner.hints.copy_from_slice(&out[..n]);probe.accept();Some(())
     }));
     match result{Ok(Some(()))=>1,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
@@ -1569,6 +1586,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeTowerOrderO
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeTowerOrderOwnerFrame(
     env:JNIEnv<'_>,_class:JClass<'_>,owner:jlong,slots:JIntArray<'_>,positions:JIntArray<'_>,count:jint,order:JIntArray<'_>,
 )->jint{
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::TowerOrder);
     let result=catch_unwind(AssertUnwindSafe(||->Option<jint>{
         let n=usize::try_from(count).ok()?;
         if n>MAX_DRIVERS || (env.get_array_length(&slots).ok()? as usize)<n ||
@@ -1576,15 +1594,15 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeTowerOrderO
             (env.get_array_length(&order).ok()? as usize)<n ||
             env.is_same_object(&order,&slots).ok()? || env.is_same_object(&order,&positions).ok()? {return None;}
         let mut ids=[0i32;MAX_DRIVERS];let mut ranks=[0i32;MAX_DRIVERS];let mut out=[0i32;MAX_DRIVERS];
-        env.get_int_array_region(&slots,0,&mut ids[..n]).ok()?;
-        env.get_int_array_region(&positions,0,&mut ranks[..n]).ok()?;
+        env.get_int_array_region(&slots,0,&mut ids[..n]).ok()?;probe.read(4*n);
+        env.get_int_array_region(&positions,0,&mut ranks[..n]).ok()?;probe.read(4*n);
         let changed={
-            let mut registry=tower_order_owners().lock().ok()?;
+            let mut registry=probe.lock(tower_order_owners()).ok()?;
             let state=registry.owners.get_mut(&owner)?;
             hot_path::retained_row_order(&ids[..n],&ranks[..n],state,&mut out[..n])?
         };
-        env.set_int_array_region(&order,0,&out[..n]).ok()?;
-        Some(if changed{2}else{1})
+        env.set_int_array_region(&order,0,&out[..n]).ok()?;probe.write(4*n);
+        probe.accept();Some(if changed{2}else{1})
     }));
     match result{Ok(Some(v))=>v,Ok(None)=>INVALID,Err(_)=>PANIC}
 }
@@ -2695,4 +2713,12 @@ pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeArchiveWarm
     now:jlong,observed:jlong,buffered:jlong,speed:jni::sys::jfloat,high:jlong,allocator:jlong,budget:jlong,cache:jlong,forecast:jlong)->jint{
     catch_unwind(AssertUnwindSafe(||if version==1{crate::demand_scheduler::warm_limit(op,limit,local!=0,advancing!=0,
         now,observed,buffered,speed,high,allocator,budget,cache,forecast).unwrap_or(-1)}else{-1})).unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeArchiveForegroundWorkers(
+    _env:JNIEnv<'_>,_class:JClass<'_>,version:jint,feeds:jint,cores:jint,low_ram:jboolean,low_memory:jboolean,
+    thermal:jint,os_surplus:jlong,jvm_headroom:jlong)->jint{
+    catch_unwind(AssertUnwindSafe(||if version==1{crate::demand_scheduler::foreground_workers(
+        feeds,cores,low_ram!=0,low_memory!=0,thermal,os_surplus,jvm_headroom).unwrap_or(-1)}else{-1})).unwrap_or(-1)
 }

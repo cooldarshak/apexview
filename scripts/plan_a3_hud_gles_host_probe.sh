@@ -8,10 +8,14 @@ root="$PWD"; work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src" "$work/classes"
 native="$root/native/architecture-g"
-cp "$native/src/hud_gl_jni.rs" "$native/src/jni_buffers.rs" "$work/src/"
+cp "$native/src/hud_gl_jni.rs" "$native/src/jni_buffers.rs" "$native/src/a3_boundary_metrics.rs" "$work/src/"
 cp "$native/Cargo.lock" "$work/"
 sed 's/\[target\.\x27cfg(target_os = "android")\x27\.dependencies\]/[dependencies]/' "$native/Cargo.toml" > "$work/Cargo.toml"
-printf 'mod hud_gl_jni;\nmod jni_buffers;\n' > "$work/src/lib.rs"
+printf 'mod hud_gl_jni;\nmod jni_buffers;\nmod a3_boundary_metrics;\nuse jni::{JNIEnv,objects::{JClass,JLongArray},sys::{jlong,jint}};\nuse std::panic::{catch_unwind,AssertUnwindSafe};\n' > "$work/src/lib.rs"
+for symbol in nativeA3BoundaryProbeBegin nativeA3BoundaryProbeFinish; do
+    printf '#[no_mangle]\n' >> "$work/src/lib.rs"
+    sed -n "/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_$symbol(/,/^}/p" "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
+done
 sed '/^import androidx.annotation.Keep;/d; /^@Keep$/d' "$root/app/src/main/java/app/grandvisor/tiled/NativeHotPath.java" > "$work/NativeHotPath.java"
 cat > "$work/NativeStitchingEngine.java" <<'JAVA'
 package app.grandvisor.tiled;
@@ -38,6 +42,7 @@ public final class Probe {
     public static void main(String[] args){
         check(open());
         long owner=0;
+        long probe=NativeHotPath.beginA3BoundaryProbe();check(probe>0);
         try{
             owner=NativeHotPath.createHudGl(64,64);check(owner>0);
             ByteBuffer packet=ByteBuffer.allocateDirect(1024*52).order(ByteOrder.LITTLE_ENDIAN);
@@ -86,6 +91,12 @@ public final class Probe {
             check(NativeHotPath.destroyHudGl(owner));owner=0;
             check(Arrays.equals(NativeHotPath.hudGlMemorySnapshot(),new long[5]));
             System.out.println("A3_HUD_MEMORY_HOST_JNI_PASS resident_texture_bytes=EXACT VBO_LOGICAL=196608 trim=ZERO_TEXTURES retirement=ZERO_OWNERS");
+            long[] receipt=NativeHotPath.finishA3BoundaryProbe(probe);check(receipt!=null&&receipt.length==74&&receipt[1]==0);
+            int full=2+4*9,poseAt=2+5*9,upload=2+6*9;
+            check(receipt[full+1]==4&&receipt[full+2]==0&&receipt[full+4]==4*52);
+            check(receipt[poseAt+1]==1&&receipt[poseAt+2]==0&&receipt[poseAt+4]==8);
+            check(receipt[upload+1]==3&&receipt[upload+2]==192&&receipt[upload+8]>=384&&receipt[upload+6]==3);
+            System.out.println("A3_HUD_NATIVE_BOUNDARY_HOST_JNI_PASS upload_region_bytes=192 observed_alloc_capacity=MEASURED full_direct_bytes=208 compact_direct_bytes=8 mutex_acquisition=MEASURED");
             System.out.println("A3_HUD_GLES_HOST_JNI_PASS pixels=16384 parity=EXACT retained=ACTIVE invalid=REJECTED trim=RETIRED scope=SYNTHETIC_HOST_EGL_NOT_ANDROID_DISPLAY");
         }finally{
             if(owner>0)check(NativeHotPath.destroyHudGl(owner));

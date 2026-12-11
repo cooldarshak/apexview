@@ -78,12 +78,27 @@ fun main(){
     println("A2_MAP_POSE_HOST_JNI_PASS frames=1200 commands=$commands fusedAdapterFrames=1200 fusedAdapterCommands=$fusedAdapterCommands maxErrorPx=$maxError duplicate=REJECTED invalid=REJECTED scope=JNI_POSE_AND_FUSED_CONSUMER_ADAPTER_NOT_ANDROID_DISPLAY")
     candidate.close()
     invalid.close()
+    val probe=app.grandvisor.tiled.NativeHotPath.beginA3BoundaryProbe()
+    check(probe>0)
     boundFusedProbe(projection)
     circuitProjectionProbe(projection)
     towerOrderProbe()
     boundFloorProbe()
     coordinateWindowProbe()
     castPredictionProbe()
+    val actual=checkNotNull(app.grandvisor.tiled.NativeHotPath.finishA3BoundaryProbe(probe))
+    check(actual.size==74&&actual[0]==probe&&actual[1]==0L)
+    val mapAt=2
+    check(actual[mapAt+1]>0&&actual[mapAt+2]>0&&actual[mapAt+3]>0&&actual[mapAt+6]>=actual[mapAt+1]*3)
+    val floorAt=2+9
+    check(actual[floorAt+1]>0&&actual[floorAt+2]==0L&&actual[floorAt+3]==actual[floorAt+1]*36)
+    check(actual[floorAt+6]>=actual[floorAt+1]*2)
+    val towerAt=2+18
+    check(actual[towerAt+1]>0&&actual[towerAt+2]>=2*actual[towerAt+3])
+    val castAt=2+27
+    check(actual[castAt+1]>0&&actual[castAt+2]==0L&&actual[castAt+3]>0&&actual[castAt+8]>0)
+    check(app.grandvisor.tiled.NativeHotPath.finishA3BoundaryProbe(probe)==null)
+    println("A3_NATIVE_BOUNDARY_HOST_JNI_PASS floor_copied_bytes=EXACT map_locks=MEASURED tower_regions=EXACT prediction_allocations=MEASURED")
 }
 
 /** Execute the actual fused native JNI with non-roster source order, retirement,

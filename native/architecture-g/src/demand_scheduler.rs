@@ -675,3 +675,35 @@ mod warm_demand_tests {
         assert_eq!(f(2,2000,30_000,1.0,15,-1),Some(2));
     }
 }
+
+/// Actual finite foreground provider worker limit. Android snapshots platform
+/// capability/pressure before this decision; speculation and decoder limits
+/// are not controlled by this policy. Invalid source counts reject to adapter.
+pub fn foreground_workers(feeds:i32,cores:i32,low_ram:bool,low_memory:bool,thermal:i32,
+                          os_surplus:i64,jvm_headroom:i64)->Option<i32>{
+    if !(1..=8).contains(&feeds) {return None;}
+    let baseline=feeds.min(4);
+    if low_ram||low_memory||!(0..=2).contains(&thermal)||cores<6||
+        os_surplus<512*1024*1024||jvm_headroom<192*1024*1024 {Some(baseline)}
+    else {Some(feeds)}
+}
+#[cfg(test)]
+mod foreground_worker_tests{
+    use super::foreground_workers;
+    #[test]
+    fn only_capable_foreground_uses_more_than_four_workers(){
+        let mib=1024*1024;
+        for feeds in 1..=8 {
+            assert_eq!(foreground_workers(feeds,6,false,false,2,512*mib,192*mib),Some(feeds));
+            assert_eq!(foreground_workers(feeds,5,false,false,2,512*mib,192*mib),Some(feeds.min(4)));
+            assert_eq!(foreground_workers(feeds,6,false,false,2,512*mib-1,192*mib),Some(feeds.min(4)));
+            assert_eq!(foreground_workers(feeds,6,false,false,2,512*mib,192*mib-1),Some(feeds.min(4)));
+            assert_eq!(foreground_workers(feeds,6,false,true,2,512*mib,192*mib),Some(feeds.min(4)));
+            assert_eq!(foreground_workers(feeds,6,true,false,2,512*mib,192*mib),Some(feeds.min(4)));
+            assert_eq!(foreground_workers(feeds,6,false,false,-1,512*mib,192*mib),Some(feeds.min(4)));
+            assert_eq!(foreground_workers(feeds,6,false,false,3,512*mib,192*mib),Some(feeds.min(4)));
+        }
+        assert_eq!(foreground_workers(0,8,false,false,0,i64::MAX,i64::MAX),None);
+        assert_eq!(foreground_workers(9,8,false,false,0,i64::MAX,i64::MAX),None);
+    }
+}

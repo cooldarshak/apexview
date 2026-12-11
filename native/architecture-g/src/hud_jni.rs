@@ -47,11 +47,12 @@ pub(crate) fn retained_pose_frame(
     lag: f32,
     inputs: &[Input],
     output: &mut [Command],
+    probe:&mut crate::a3_boundary_metrics::Scope,
 ) -> Option<usize> {
     if id <= 0 || inputs.len() > MAX_DRIVERS {
         return None;
     }
-    let mut table = owners().lock().ok()?;
+    let mut table = probe.lock(owners()).ok()?;
     let owner = table.get_mut(&id)?;
     owner.owner.frame(time, epoch, lag, inputs, output)
 }

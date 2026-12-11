@@ -23,6 +23,20 @@ public final class NativeHotPath {
         return loadAttempted ? available : loadOnce();
     }
 
+    /** Diagnostic-only endpoint, no extra calls on default hot paths. */
+    public static long beginA3BoundaryProbe(){
+        if(!available())return 0;
+        try{return nativeA3BoundaryProbeBegin();}catch(LinkageError|RuntimeException unavailable){return 0;}
+    }
+    public static long[] finishA3BoundaryProbe(long token){
+        if(token<=0)return null;
+        long[] out=new long[74];
+        try{return nativeA3BoundaryProbeFinish(token,out)==1?out:null;}
+        catch(LinkageError|RuntimeException unavailable){return null;}
+    }
+    private static native long nativeA3BoundaryProbeBegin();
+    private static native int nativeA3BoundaryProbeFinish(long token,long[] out);
+
     private static synchronized boolean loadOnce() {
         if (!loadAttempted) {
             try {

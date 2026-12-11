@@ -5,6 +5,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProcessMemoryDiagnosticTest {
+    @Test fun forecastLedgerSeparatesMandatoryAndOptionalAndUnknownLimit(){
+        val snapshot=app.grandvisor.tiled.SpeculativeMemoryAdmission.BudgetSnapshot(20,40,25,100)
+        val unknown=ProcessMemoryDiagnostic.forecastBudgetFields(snapshot,null,true)
+        assertTrue(unknown.contains("optionalForecastLimitBytes=UNAVAILABLE"))
+        assertTrue(unknown.contains("foregroundForecastBytes=25"))
+        val h=app.grandvisor.tiled.NativeStitchingDeviceBudget.Headroom(false,false,1000,200,100)
+        val known=ProcessMemoryDiagnostic.forecastBudgetFields(snapshot,h,false)
+        assertTrue(known.contains("optionalForecastLimitBytes=50"))
+        assertTrue(known.contains("optionalForecastRemainingBytes=5"))
+    }
     @Test fun fragmentAgeAndSuccessfulCopyAreSeparateFromCapacity() {
         val v=LongArray(38).apply {
             this[0]=100;this[1]=80;this[2]=70;this[3]=2;this[20]=100

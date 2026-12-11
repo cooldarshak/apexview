@@ -21,6 +21,12 @@ internal class SpeculativeMemoryAdmission {
             }
         }
     }
+    data class BudgetSnapshot(val optional:Long,val optionalPeak:Long,val mandatory:Long,val mandatoryPeak:Long) {
+        /** Forecast headroom only, never actual resident memory or a mandatory cap. */
+        fun optionalRemaining(limit:Long):Long =
+            if(limit<mandatory||optional>limit-mandatory)0L else limit-mandatory-optional
+    }
+    @Synchronized fun budgetSnapshot()=BudgetSnapshot(reserved,peak,foreground,peakForeground)
     @Synchronized fun foregroundSnapshot() = foreground to peakForeground
     @Synchronized fun tryReserve(charge: Long, limit: Long): AutoCloseable? {
         if (charge <= 0 || limit < foreground || reserved > limit - foreground ||
