@@ -100,7 +100,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         try{
             checkpoint(new JSONObject().put("result","IN_PROGRESS").put("scope","ACTUAL_CLEAR_REPLAY_ENCODED_VIDEO_SAMPLE_ONLY")
                 .put("token",token).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)
-                .put("requestedCodec",codec).put("physicalPresentation","UNVERIFIED").put("promotion","NONE"));
+                .put("requestedCodec",codec).put("feedCount",getIntent().getIntExtra("feedCount",-1))
+                .put("replayPositionMs",getIntent().getLongExtra("replayPositionMs",-1)).put("group",getIntent().getIntExtra("group",-1))
+                .put("physicalPresentation","UNVERIFIED").put("promotion","NONE"));
         }catch(Exception e){raw.delete();finish();return;}
         admitted=true;phase("Waiting for output surface",15000);
         new Thread(()->{while(!finished.get()){
@@ -158,7 +160,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             phase("Preparing actual clear replay sample",20000);
             System.loadLibrary("pitwall_g0");
             int count=normalize();raw.delete();
-            JSONObject report=new JSONObject(snapshot).put("sampleFrames",count)
+            JSONObject report=new JSONObject(snapshot).put("apkSha256",sha(new File(getApplicationInfo().sourceDir))).put("sampleFrames",count)
                 .put("sampleBytes",normalized.length()).put("sampleSha256",sha(normalized));
             JSONArray rows=new JSONArray();report.put("arms",rows);
             boolean[] order={false,true,true,false,false,true};
@@ -168,14 +170,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 Thread.sleep(300);
                 Observation obs=new Observation();current=obs;
                 long cpu=android.os.Process.getElapsedCpuTime();
-                int thermal=thermal();long decoded;String actual;
+                int thermal=thermal();long pssBefore=android.os.Debug.getPss();long decoded;String actual;long firstRelease=-1;
                 if(rust){
                     long[] r;
                     try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(normalized,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
                         r=nativePlay(fd.getFd(),normalized.length(),surface,codec,events.getAbsolutePath());
                     }
                     if(r==null||r.length!=4||r[0]!=0)throw new IOException("Rust decoder failed "+java.util.Arrays.toString(r));
-                    decoded=r[2];actual=codec;
+                    decoded=r[2];actual=codec;firstRelease=r[1];
                 }else{
                     JSONObject result=media3(surface,codec);decoded=result.getLong("decoded");actual=result.optString("actual");
                 }
@@ -185,6 +187,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     .put("elapsedMs",SystemClock.elapsedRealtime()-obs.start)
                     .put("processCpuMs",android.os.Process.getElapsedCpuTime()-cpu)
                     .put("thermalStart",thermal).put("thermalEnd",thermal())
+                    .put("pssBeforeKiB",pssBefore).put("pssAfterKiB",android.os.Debug.getPss()).put("nativeFirstReleaseRequestMs",firstRelease)
                     .put("result",codec.equals(actual)&&obs.first>=0&&decoded>=count*9/10&&obs.frames>=count*9/10?"OBSERVED":"UNVERIFIED"));
                 checkpoint(report);
             }
@@ -204,7 +207,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             boolean qualified=true;for(int i=0;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             report.put("pairs",pairs).put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
             phase("Retiring output",10000);surface.release();checkpoint(report);
-            if(finished.compareAndSet(false,true)){cleanup();exportReport();main.post(()->{
+            if(finished.compareAndSet(false,true)){cleanup();
+                new Thread(()->{SystemClock.sleep(10_000);if(!isFinishing())android.os.Process.killProcess(android.os.Process.myPid());},"a23-export-watchdog").start();
+                exportReport();main.post(()->{
                 finish();
             });}
         }catch(Throwable error){abort(error.getClass().getSimpleName()+": "+String.valueOf(error.getMessage()));}

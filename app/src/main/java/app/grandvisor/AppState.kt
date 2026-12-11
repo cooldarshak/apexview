@@ -12222,6 +12222,7 @@ class AppState(
                 PlanA23ReplayProbeReturn.pendingToken=token
                 context.startActivity(android.content.Intent(context,PlanA23ReplayProbeActivity::class.java)
                     .putExtra("token",token).putExtra("codec",exactCodec)
+                    .putExtra("feedCount",selected.size).putExtra("replayPositionMs",position).putExtra("group",number)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 launched=true
             }catch(error:Exception){
