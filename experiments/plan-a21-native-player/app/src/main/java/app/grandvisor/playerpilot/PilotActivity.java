@@ -36,7 +36,8 @@ import org.json.JSONObject;
 @UnstableApi
 public final class PilotActivity extends Activity {
     static { System.loadLibrary("grandvisor_player_pilot"); }
-    private static native long[] nativePlay(int fd, long length, Surface surface, String codec);
+    private static native long[] nativePlay(int fd, long length, Surface surface, String codec, String logPath);
+    private PilotJournal journal;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean destroyed;
     private boolean started;
@@ -58,6 +59,22 @@ public final class PilotActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        journal=new PilotJournal(this);
+        // A fresh run is explicit from the launcher; preserve prior report until
+        // this point. The watchdog lives outside the worker and UI threads.
+        journal.events().delete();
+        journal.stage("WAITING_FOR_SURFACE",15_000);
+        try { journal.snapshot(new JSONObject().put("result","IN_PROGRESS").put("stage","WAITING_FOR_SURFACE")); }
+        catch(Exception ignored){}
+        new Thread(()->{
+            while(!journal.finished){
+                if(journal.stopIfExpired(SystemClock.elapsedRealtime())){
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                    return;
+                }
+                SystemClock.sleep(200);
+            }
+        },"pilot-watchdog").start();
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
         TextureView video = new TextureView(this);
@@ -73,6 +90,13 @@ public final class PilotActivity extends Activity {
         shareReport.setText("Share benchmark report");
         shareReport.setEnabled(false);
         chrome.addView(shareReport,new android.widget.LinearLayout.LayoutParams(-2,-2));
+        android.widget.Button stop=new android.widget.Button(this);
+        stop.setText("Stop benchmark");
+        stop.setOnClickListener(v->{
+            if(!journal.finished){journal.abort("USER_STOP");android.os.Process.killProcess(android.os.Process.myPid());}
+            else finish();
+        });
+        chrome.addView(stop,new android.widget.LinearLayout.LayoutParams(-2,-2));
         root.addView(chrome,new FrameLayout.LayoutParams(-1,-2));
         setContentView(root);
         video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
@@ -109,15 +133,22 @@ public final class PilotActivity extends Activity {
         catch (java.util.concurrent.TimeoutException failure) { task.cancel(false); throw failure; }
     }
     private void campaign(Surface output) {
+        boolean forceRetire=false;
         JSONArray results = new JSONArray();
         JSONObject report = new JSONObject();
         try {
+            journal.stage("FIXTURE_SETUP",20_000);
             report.put("device",android.os.Build.FINGERPRINT)
+                .put("sdk",android.os.Build.VERSION.SDK_INT)
+                .put("abi",android.os.Build.SUPPORTED_ABIS[0])
+                .put("apkSha256",hashApk())
+                .put("processPid",android.os.Process.myPid())
                 .put("scope","SYNTHETIC_AVC_AND_HEVC_VIDEO_ONLY_TEXTURE_UPDATE")
                 .put("physicalPresentation","UNVERIFIED").put("promotion","NONE");
             JSONArray unavailable = new JSONArray();
             report.put("unavailableFixtures",unavailable);
             for (String fixtureName : new String[]{"single-feed-motion.mp4","synthetic-hevc-50fps.mp4"}) {
+            journal.stage("OPEN_FIXTURE "+fixtureName,20_000);
             String expectedMime = fixtureName.equals("single-feed-motion.mp4") ? "video/avc" : "video/hevc";
             int expectedFrames = expectedMime.equals("video/avc") ? 40 : 200;
             String codec = hardwareCodec(expectedMime);
@@ -139,9 +170,12 @@ public final class PilotActivity extends Activity {
 
             boolean[] order = {false,true,true,false,false,true};
             for (boolean nativeArm:order) {
+                journal.stage((nativeArm?"RUST":"MEDIA3")+" ARM "+(results.length()+1)+" "+fixtureName,35_000);
+                report.put("result","IN_PROGRESS").put("arms",results).put("activeArm",nativeArm?"B_RUST_NDK":"A_MEDIA3").put("activeFixture",fixtureName);
+                journal.snapshot(report);
                 if (destroyed || !output.isValid()) throw new IllegalStateException("Surface unavailable");
                 Thread.sleep(300); // settle callbacks from previously released decoder
-                onMain(() -> { status.setText(nativeArm?"B: Rust NDK":"A: Media3"); return null; });
+                onMain(() -> { status.setText("Arm "+(results.length()+1)+" of 12 · "+(nativeArm?"B: Rust NDK":"A: Media3")+" · "+fixtureName); return null; });
                 Observation observation = new Observation();
                 current = observation;
                 long cpuStart=android.os.Process.getElapsedCpuTime();
@@ -156,7 +190,7 @@ public final class PilotActivity extends Activity {
                         long[] nativeResult;
                         try (android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(fixture,
                                 android.os.ParcelFileDescriptor.MODE_READ_ONLY)) {
-                            nativeResult=nativePlay(fd.getFd(),fixture.length(),output,codec);
+                            nativeResult=nativePlay(fd.getFd(),fixture.length(),output,codec,journal.events().getAbsolutePath());
                         }
                         if (nativeResult==null || nativeResult.length!=4 || nativeResult[0]!=0)
                             throw new IllegalStateException("Native arm failed: "+java.util.Arrays.toString(nativeResult));
@@ -178,6 +212,8 @@ public final class PilotActivity extends Activity {
                         .put("elapsedMs",SystemClock.elapsedRealtime()-observation.start)
                         .put("thermalEnd",thermal()).put("pssAfterKiB",pss());
                     results.put(row);
+                    journal.snapshot(report);
+                    journal.event("ARM_COMPLETE "+row.optString("result"));
                 }
             }
             }
@@ -187,10 +223,13 @@ public final class PilotActivity extends Activity {
             for (int i=0;i<pairs.length();i++) complete &= "MATCHED_SCREEN_ONLY".equals(pairs.getJSONObject(i).optString("status"));
             report.put("result",complete?"COMPLETE_SCREEN_ONLY":"INCOMPLETE_OR_UNQUALIFIED");
         } catch (Throwable failure) {
+            forceRetire=failure instanceof java.util.concurrent.TimeoutException;
             try { report.put("result","INCOMPLETE").put("reason",failure.toString()); } catch (Exception ignored) {}
         } finally {
             try {
                 report.put("arms",results);
+                if(forceRetire){journal.snapshot(report);journal.abort("MAIN_DISPATCH_TIMEOUT");android.os.Process.killProcess(android.os.Process.myPid());return;}
+                journal.complete(report);
                 String json=report.toString(2);
                 try(FileOutputStream file=openFileOutput("player-pilot.json",MODE_PRIVATE)) { file.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
                 Log.i(TAG,json);
@@ -216,6 +255,7 @@ public final class PilotActivity extends Activity {
         long[] first={-1};
         String[] actualCodec={null};
         long start=SystemClock.elapsedRealtime();
+        journal.stage("MEDIA3_CREATE_CONFIGURE_PREPARE",15_000);
         ExoPlayer player=onMain(() -> {
             DefaultRenderersFactory factory=new DefaultRenderersFactory(this).setMediaCodecSelector((mime,secure,tunnel) -> {
                 ArrayList<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> list=new ArrayList<>();
@@ -242,6 +282,7 @@ public final class PilotActivity extends Activity {
             } catch (RuntimeException e) { p.release(); throw e; }
         });
         try {
+            journal.stage("MEDIA3_DECODE",20_000);
             if (!completed.await(15,TimeUnit.SECONDS)) throw new IllegalStateException("Media3 completion timeout");
             if (error[0]!=null) throw error[0];
             row.put("firstRenderedCallbackMs",first[0])
@@ -252,7 +293,17 @@ public final class PilotActivity extends Activity {
                     counters.ensureUpdated();
                     return counters.renderedOutputBufferCount;
                 }));
-        } finally { onMain(() -> { player.release(); return null; }); }
+        } finally { journal.stage("MEDIA3_RELEASE",10_000); onMain(() -> { player.release(); return null; }); }
+    }
+    private String hashApk() throws Exception {
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new java.io.FileInputStream(getApplicationInfo().sourceDir)){
+            byte[] bytes=new byte[65536];int n;
+            while((n=in.read(bytes))!=-1)digest.update(bytes,0,n);
+        }
+        StringBuilder text=new StringBuilder();
+        for(byte b:digest.digest())text.append(String.format("%02x",b&255));
+        return text.toString();
     }
     private int thermal() {
         android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
@@ -265,6 +316,7 @@ public final class PilotActivity extends Activity {
     }
     @Override public void onDestroy() {
         destroyed=true;
+        if(journal!=null&&!journal.finished){journal.abort("PLAYBACK_ACTIVITY_DESTROYED");android.os.Process.killProcess(android.os.Process.myPid());}
         super.onDestroy();
     }
 }

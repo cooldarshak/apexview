@@ -8,6 +8,8 @@ mod android {
     };
     use std::{
         ffi::{c_char, c_int, c_long, c_void, CStr, CString},
+        fs::OpenOptions,
+        io::Write,
         ptr,
         time::{Duration, Instant},
     };
@@ -108,11 +110,18 @@ mod android {
 
     // Only the bundled fixture is supplied by the isolated app. Refuse other
     // track layouts, encrypted samples, out-of-range PTS and oversized input.
-    unsafe fn run(fd: i32, length: i64, window: &Window, name: &CStr) -> Result<[i64; 4], i64> {
+    unsafe fn run(
+        fd: i32,
+        length: i64,
+        window: &Window,
+        name: &CStr,
+        stage: &impl Fn(&str),
+    ) -> Result<[i64; 4], i64> {
         let started = Instant::now();
         if fd < 0 || !(1..=2_000_000).contains(&length) {
             return Err(-1);
         }
+        stage("NATIVE_EXTRACTOR_OPEN");
         let raw = AMediaExtractor_new();
         if raw.is_null() {
             return Err(-2);
@@ -138,6 +147,7 @@ mod android {
         if AMediaExtractor_selectTrack(ex.0, 0) != 0 {
             return Err(-6);
         }
+        stage("NATIVE_CODEC_CREATE");
         let raw = AMediaCodec_createCodecByName(name.as_ptr());
         if raw.is_null() {
             return Err(-7);
@@ -155,9 +165,12 @@ mod android {
         if !matched {
             return Err(-24);
         }
-        if AMediaCodec_configure(codec.0, format.0, window.0, ptr::null_mut(), 0) != 0
-            || AMediaCodec_start(codec.0) != 0
-        {
+        stage("NATIVE_CODEC_CONFIGURE");
+        if AMediaCodec_configure(codec.0, format.0, window.0, ptr::null_mut(), 0) != 0 {
+            return Err(-8);
+        }
+        stage("NATIVE_CODEC_START");
+        if AMediaCodec_start(codec.0) != 0 {
             return Err(-8);
         }
         codec.1 = true;
@@ -165,6 +178,7 @@ mod android {
         let mut frames = 0i64;
         let mut first = -1i64;
         let mut clock: Option<(Instant, i64)> = None;
+        stage("NATIVE_DECODE");
         while started.elapsed() < Duration::from_secs(15) {
             if !input_done {
                 let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
@@ -214,6 +228,7 @@ mod android {
                     }
                     if first < 0 {
                         first = started.elapsed().as_millis() as i64;
+                        stage("NATIVE_FIRST_FRAME_RELEASE_REQUEST");
                     }
                     frames += 1;
                 }
@@ -222,11 +237,13 @@ mod android {
                 }
                 if info.flags & 4 != 0 {
                     // Require confirmed synchronous codec stop before next arm.
+                    stage("NATIVE_CODEC_STOP");
                     let stopped = AMediaCodec_stop(codec.0);
                     codec.1 = false;
                     if stopped != 0 {
                         return Err(-16);
                     }
+                    stage("NATIVE_CODEC_DELETE");
                     let deleted = AMediaCodec_delete(codec.0);
                     codec.0 = ptr::null_mut();
                     if deleted != 0 {
@@ -250,16 +267,25 @@ mod android {
         length: jlong,
         surface: JObject,
         codec: JString,
+        log_path: JString,
     ) -> jlongArray {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
             let name = CString::new(name).map_err(|_| -19i64)?;
+            let path: String = env.get_string(&log_path).map_err(|_| -19i64)?.into();
+            let stage = |message: &str| {
+                if let Ok(mut file) = OpenOptions::new().append(true).open(&path) {
+                    let _ = writeln!(file, "native {message}");
+                    let _ = file.sync_data();
+                }
+            };
+            stage("NATIVE_SURFACE_ACQUIRE");
             let raw = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
             if raw.is_null() {
                 return Err(-20);
             }
             let window = Window(raw);
-            unsafe { run(fd, length, &window, &name) }
+            unsafe { run(fd, length, &window, &name, &stage) }
         }))
         .unwrap_or(Err(-21));
         let values = result.unwrap_or_else(|code| [code, -1, 0, -1]);
