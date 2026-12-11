@@ -170,8 +170,14 @@ class PlanVPhoneApkTest(unittest.TestCase):
         self.assertEqual(("12", "34"), v.split_runs("12:34"))
         self.assertEqual(("12", ""), v.split_runs("12"))
         self.assertEqual(("12", "34"), v.split_runs("12:34:inputs-only"))
-        with self.assertRaisesRegex(ValueError, "fresh native compilation"):
-            v.retry(Path("/unused"), "native", "12:34:inputs-only")
+        # Exercise the legacy architecture branch explicitly; CI's ambient
+        # GITHUB_REF may be native-rust, where every retry is forbidden first.
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/" + v.ci.BRANCH}, clear=True):
+            with self.assertRaisesRegex(ValueError, "fresh native compilation"):
+                v.retry(Path("/unused"), "native", "12:34:inputs-only")
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/native-rust"}, clear=True):
+            with self.assertRaisesRegex(ValueError, "fresh prerequisites"):
+                v.retry(Path("/unused"), "native", "12:34:inputs-only")
         for invalid in ("12:12", "12:", ":34", "12:34:56", "a2345"):
             with self.assertRaises(ValueError):
                 v.split_runs(invalid)
