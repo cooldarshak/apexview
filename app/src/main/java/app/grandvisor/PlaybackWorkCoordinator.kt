@@ -34,6 +34,7 @@ internal class PlaybackWorkCoordinator(
     val captureJob: Job? get() = currentCapture?.job
     val capture: CmafCaptureLifecycle? get() = currentCapture?.source
     private var retryJob: Job? = null
+    val retryPending get()=retryJob?.isActive==true
     private var seekJob: Job? = null
     private var pendingSeekCommit: ((Long) -> Unit)? = null
     private var pendingSeekReady: (() -> Boolean)? = null

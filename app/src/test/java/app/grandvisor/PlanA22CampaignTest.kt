@@ -11,6 +11,11 @@ class PlanA22CampaignTest {
         assertTrue(pairs.any{it.factor==PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW&&it.count==8})
         assertTrue(pairs.any{it.factor==PlanA2AutomaticSchedule.Factor.MAP_POSE&&it.count==1})
     }
+    @Test fun sequenceIncludesOriginalContinuityAndFiveToOne() {
+        val counts=PlanA22CampaignMode.selectionCounts
+        assertEquals(listOf(4,2,4,8,4,1),counts.take(6))
+        assertTrue(counts.zipWithNext().contains(5 to 1))
+    }
     @Test fun timelinePairsBalanceOrder() {
         assertEquals(listOf(false,true,true,false,false,true),PlanA22CampaignMode.COMPLETE.timelineOrder())
     }

@@ -12274,6 +12274,20 @@ class AppState(
     }
 
     internal val planRPreparationActive get()=archiveCompositionStarting||compositionHandoffOwner!=null||qualityRestartPending
+    /** A recoverable diagnostic fallback is settled only once the ordinary
+     * selection/retry/release owners have no more pending effects. */
+    internal val planA22SelectionSettled get()=!busy&&!planRPreparationActive&&!benchmarkSeekPending&&
+        compositionReleaseGateOwner==null&&selectionTransitions.pending==null&&!playbackWork.retryPending
+    internal fun planA22AcknowledgeSettledSingle(contentId:Long,revision:Long):Boolean {
+        if(!PlanRBenchmarkRequest.running||!planRScenarioRouteAllowed(contentId)||!planA22SelectionSettled||
+            playbackActionErrorRevision!=revision||singleDecoderSceneActive||protectedRollingSceneActive||
+            !planRScenarioPlaybackReady(1,true))return false
+        // Error revision and lastPlaybackActionError remain observable. The
+        // diagnostic may re-enter a normal single-feed baseline, not claim the
+        // failed composition succeeded or hide the user-facing error.
+        singleDecoderFailure=null
+        return true
+    }
     internal var planRHostGeneration=0L
         private set
     internal var planRHostInstalledAtMs=0L

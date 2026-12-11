@@ -24,7 +24,7 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
         if(it%2==0)listOf(false,true) else listOf(true,false)
     }
     companion object {
-        val selectionCounts = listOf(4,2,4,8,4,1)
+        val selectionCounts = listOf(4,2,4,8,4,1,2,4,5,1)
     }
 }
 
@@ -52,11 +52,13 @@ internal object PlanA22ContinuityRunner {
             while(android.os.SystemClock.elapsedRealtime()<until){guard();kotlinx.coroutines.delay(250)}
             var failed:String?=null
             val unsupported=org.json.JSONArray()
+            var replacementDone=false
             for(n in PlanA22CampaignMode.selectionCounts){
                 if(n>channels.size||n>app.feedSelectionLimit){unsupported.put(n);continue}
                 val failure=select(channels.take(n),"A22_CONTINUITY_${index}_TO_$n")
                 if(failure!=null){failed=failure;break}
-                if(n==4&&channels.size>=5){
+                if(n==4&&channels.size>=5&&!replacementDone){
+                    replacementDone=true
                     val replaced=channels.take(3)+channels[4]
                     val replacedFailure=select(replaced,"A22_REPLACE_$index")
                     if(replacedFailure!=null){failed=replacedFailure;break}

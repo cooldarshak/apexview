@@ -1076,9 +1076,10 @@ internal object PlanRProductionBenchmark {
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
             if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,app.rustArchiveLaneCandidateEnabled,
-            app.settings.descriptorOnlyClearTrial,app.settings.archiveTimelinePreflightExperiment,app.settings.planA22QualitySignature()).joinToString("|")
+            app.settings.descriptorOnlyClearTrial,app.settings.archiveTimelinePreflightExperiment).joinToString("|")
         var configuration=configurationNow()
         val originalA2Flags=PlanA2AutomaticRunner.Flags.read(app)
+        val resumeQualitySignature=if(a22!=null)app.settings.planA22QualitySignature()else null
         var expectedA2Flags=originalA2Flags
         val requestedClearSurface=app.settings.clearSceneSurfaceExperiment
         val overlay=overlaySuite
@@ -1328,7 +1329,7 @@ internal object PlanRProductionBenchmark {
                                 (owner===priorOwner&&owner.renderedVideoFrames>priorFrames)
                              else owner.planRFirstFrameAtMs>=started&&app.planRHostGeneration>priorGeneration)
                         val verdict=PlanA22SelectionOutcome.observe(ready,app.playbackActionErrorRevision!=failureRevision,
-                            !app.busy&&!app.planRPreparationActive,SystemClock.elapsedRealtime()>=deadline)
+                            app.planA22SelectionSettled,SystemClock.elapsedRealtime()>=deadline)
                         if(verdict!=PlanA22SelectionOutcome.WAITING) {
                             if(verdict!=PlanA22SelectionOutcome.READY)
                                 explicitActionFailure=verdict.name
@@ -1341,13 +1342,14 @@ internal object PlanRProductionBenchmark {
                 if(explicitActionFailure==null) {
                     expected=channels.toSet();alternateSelection=null
                 } else if(explicitActionFailure=="TERMINAL_COMPOSITION_FAILURE" &&
-                    !app.busy&&!app.planRPreparationActive&&app.observedActiveVideoDecoders==1&&
+                    app.planA22SelectionSettled&&app.observedActiveVideoDecoders==1&&
                     app.benchmarkPlaybackOwner?.playerOrNull?.isPlaying==true) {
                     // Exact fallback is settled; adopt the observed selection only
                     // for guarded restoration, never as a successful requested scene.
                     expected=app.tiles.map{it.channel}.toSet()
                     alternateSelection=null
-                    explicitActionFailure="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE"
+                    if(expected.size!=1||app.planA22AcknowledgeSettledSingle(checkNotNull(contentId),app.playbackActionErrorRevision))
+                        explicitActionFailure="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE"
                 }
             }
             return explicitActionFailure
@@ -1762,7 +1764,7 @@ internal object PlanRProductionBenchmark {
                     .put("content",contentId).put("configuration",configuration).put("mode",a22.name)
                     .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)
                     .put("channels",JSONArray(channels.map{it.channelId?.toString()?:it.title}))
-                    .put("layout",originalVisual.first.name).put("speed",initialSpeed))
+                    .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature))
                 val receipts=if(prior==null)JSONArray()else{
                     if(!PlanA22Resume.matches(prior,report)){
                         result="PARTIAL: Resume identity or replay scope does not match; previous checkpoint preserved"
@@ -1809,7 +1811,8 @@ internal object PlanRProductionBenchmark {
                             val pair=a2Pairs.firstOrNull{row.optString("cell") in setOf(it.armId(false),it.armId(true))}
                             val stable=startingNetwork?.validated==true&&startingNetwork==PlanSProgressiveNetwork.observe(context)&&
                                 DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
-                            val verified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))
+                            val verified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))&&
+                                resumeQualitySignature==app.settings.planA22QualitySignature()
                             if(pair!=null)PlanA22Resume.seal(report.getJSONArray("sealedPairReceipts"),rows,pair,run,stable,verified)
                             PlanA22Zip.checkpoint(context,report)
                         }
