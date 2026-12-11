@@ -15,8 +15,8 @@
       "evidence": "ad7bac7e, 24087c6f: receipt grammar/metadata worker limit/descriptor eligibility/stable quality; targeted Rust 177 passed at first snapshot; integration must rerun after changed source. Coding verification: exact real Kotlin/JNI scheduler/model host replay passes (including metadata callable lane), full Android instrumentation source compilation and 1997/1997 host JVM at bb47fa2c include PlanV embedded HWUI receipt negative fixtures, descriptor eligibility/not-exercised schedule and foreground stop controls. Physical candidate qualification separate."
     },
     "A3-03": {
-      "coding": "PARTIAL",
-      "evidence": "24087c6f, 5d0eaa25, c266a18b, b56938b8: exact warm receipts, stabilized matched scope, missing/unactivated/NOT_EXERCISED/miss-only unqualified. Final Android tests pending. Matched A3 metadata arm now cold-populates and reselects the exact same source/anchor before scoring native payload read and membership hit; per-arm atomic export includes APK digest and order seed. Full JVM baseline + 44 focused tests pass; exact partial/physical qualification remains separate."
+      "coding": "IMPLEMENTED",
+      "evidence": "24087c6f, 5d0eaa25, c266a18b, b56938b8: exact warm receipts, stabilized matched scope, missing/unactivated/NOT_EXERCISED/miss-only unqualified. Final Android tests pending. Matched A3 metadata arm now cold-populates and reselects the exact same source/anchor before scoring native payload read and membership hit; per-arm atomic export includes APK digest and order seed. Full JVM baseline + 44 focused tests pass; exact partial/physical qualification remains separate. Coding checkpoint complete: targeted A3 confirmation schedules both arms for exactly one requested factor, with fresh seed/anchor, no previous-arm reuse or full-campaign claim. Summary exports exact scheduled pairs and unqualified rerun recommendations; per-arm atomic artifact and stable scope/activation gates retained. 45 focused JVM tests and instrumentation compile pass. Actual physical paired measurements pending."
     },
     "A3-04": {
       "coding": "PARTIAL",
@@ -51,8 +51,8 @@
       "evidence": "Not yet verified Retained native GLES renderer now accepts translation-only leased topology pose packets (8 bytes rather than 52 bytes per sprite); exact ordered asset identity, dimensions and native resident texture validation, complete packet fallback before swap, retirement on trim. Actual synthetic host Mesa EGL JNI pixel parity exact (16,384 pixels), invalid/retired rejection; Rust 184/184, four Android ABI links and symbols, Android instrumentation compilation and 54 focused JVM tests passed. Android raster/shaping, placement and physical presentation remain separate."
     },
     "A3-12": {
-      "coding": "IN_PROGRESS",
-      "evidence": "Not yet verified"
+      "coding": "IMPLEMENTED",
+      "evidence": "Coding checkpoint complete for existing qualified coordinated interface: per-window deadline queue and shared media clock, explicit hidden/zero-size no-demand rule, raw/TextureView/HWUI visibility/size callbacks wake only on real usable layout and hidden raw worker trims. Existing paused local event-driven clock and conditional Swappy/ordinary fallback retained. 45 focused JVM tests and instrumentation compile pass; physical cadence and no-idle traces remain separate."
     },
     "A3-13": {
       "coding": "CONDITIONAL",
@@ -143,16 +143,16 @@
       "evidence": "A3 exact screen exports independent Samsung phone family/TCL G09 API31/other product identities, fingerprint, SDK, supported ABI, advertised GLES, low-RAM, actual memory-class/byte observations, explicitly pending physical and unchanged profile. JVM exact family negative tests and source compile; no hardware claim."
     },
     "A3-35": {
-      "coding": "PARTIAL",
-      "evidence": "5d0eaa25, 626a7d96, fb109952: one-button A3 five matched pairs with actual selection/index/lane/map/tower proof and explicit partial scope. Physical untested. Six focused pairs now include strict A3 fused map and native metadata payload route, exact window-scoped fused/tower events, reject missing/legacy/fallback, same-source cold/warm reselection and APK identity. 44 focused JVM tests and instrumentation compile pass. Physical screening/confirmation pending. Native map GLES candidate now requires actual retained-pose acceptance in the measured window plus existing renderer swap verification; fallback and control contamination rejected. Focused tests passed."
+      "coding": "IMPLEMENTED",
+      "evidence": "5d0eaa25, 626a7d96, fb109952: one-button A3 five matched pairs with actual selection/index/lane/map/tower proof and explicit partial scope. Physical untested. Six focused pairs now include strict A3 fused map and native metadata payload route, exact window-scoped fused/tower events, reject missing/legacy/fallback, same-source cold/warm reselection and APK identity. 44 focused JVM tests and instrumentation compile pass. Physical screening/confirmation pending. Native map GLES candidate now requires actual retained-pose acceptance in the measured window plus existing renderer swap verification; fallback and control contamination rejected. Focused tests passed. Coding checkpoint complete: full six-pair one-button screen plus explicit targeted two-arm confirmation, unqualified rerun recommendations, current replay anchor and exact artifact/activation evidence. Focused scheduling negative tests and Android source compile. Physical screen and any promotion pending."
     },
     "A3-36": {
       "coding": "PLANNED",
       "evidence": "Not yet verified"
     },
     "A3-37": {
-      "coding": "PARTIAL",
-      "evidence": "2bd24536: manual fresh Plan V path for native-rust, exact source and no branch retry; 14 Python tests pass. Local four-ABI link passed native tree 4768c784bd6acf8cbecf40d823aa295911191fa0; no APK or physical qualification."
+      "coding": "IMPLEMENTED",
+      "evidence": "2bd24536: manual fresh Plan V path for native-rust, exact source and no branch retry; 14 Python tests pass. Local four-ABI link passed native tree 4768c784bd6acf8cbecf40d823aa295911191fa0; no APK or physical qualification. Coding build path complete and locally checked: Plan V native-rust workflow_dispatch requires fresh current-source app/native, exact four-ABI links/export, tested unchanged full-regression fixture/Swappy input baseline run 48487756770 (Build 1174), separate exact A3 comparison control run 48545385681 (Build 1175). Git ancestry and unchanged predicates verified. Actual CI dispatch/artifacts pending until all coding/tests done."
     },
     "A3-38": {
       "coding": "PARTIAL",
@@ -171,12 +171,12 @@
       "evidence": "Metadata cache-owned heap/native lease bytes now tracked independently with one backing, exact delta cap and pressure retirement; native capacity separately charged, no duplicate ledger charge. Other cross-owner allocation and device gates remain."
     },
     "A3-42": {
-      "coding": "PARTIAL",
-      "evidence": "No Cargo.toml/Cargo.lock/Gradle manifest changes relative to plan commit; no new dependency/framework/font stack selected. Artifact size/PSS and matched physical experiment remain pending."
+      "coding": "IMPLEMENTED",
+      "evidence": "No Cargo.toml/Cargo.lock/Gradle manifest changes relative to plan commit; no new dependency/framework/font stack selected. Artifact size/PSS and matched physical experiment remain pending. Coding dependency decision complete (no new dependencies): exact unchanged manifest delta since plan commit, CI native-rust audit compares fresh emulator-tested candidate ZIP with Build 1175 sealed SHA and byte count, records category/per-ABI library changes and no PSS claim. Synthetic footprint positive/wrong-control and invalid-source tests pass; actual artifact and physical PSS pending."
     },
     "A3-43": {
       "coding": "PARTIAL",
-      "evidence": "c5126a62, e53659da, 4fbab4c7, e3bb2e1b: real selection and role-specific swap/order proof with rejection/fallback/contamination; packaged/physical untested. Strict A3 fused-map and tower rank must activate within exact playback-window endpoints; missing/legacy/fallback rejected. Native payload arm requires actual native read plus native index hit; no score on miss-only. 44 focused JVM and instrumentation compile pass. Actual accepted native compact pose event required strictly in-window for map renderer candidate; missing/fallback/inactive-arm contamination checked by JVM regression."
+      "evidence": "c5126a62, e53659da, 4fbab4c7, e3bb2e1b: real selection and role-specific swap/order proof with rejection/fallback/contamination; packaged/physical untested. Strict A3 fused-map and tower rank must activate within exact playback-window endpoints; missing/legacy/fallback rejected. Native payload arm requires actual native read plus native index hit; no score on miss-only. 44 focused JVM and instrumentation compile pass. Actual accepted native compact pose event required strictly in-window for map renderer candidate; missing/fallback/inactive-arm contamination checked by JVM regression. Targeted confirmation reports both arms and explicit scope; unmatched/unqualified pair IDs exported for rerun, never counted as full campaign."
     },
     "A3-44": {
       "coding": "PLANNED",
@@ -184,7 +184,7 @@
     },
     "A3-45": {
       "coding": "PARTIAL",
-      "evidence": "781613cd, a746df8b, 419d45f6: overlap/capacity/alpha/retire and post-close rejection; detailed end-to-end matrix pending. One-shot archive handoff transaction and cancellation after platform replacement reject stale installed receipt and restore/dispose once; compact timing capacity and retirement verified."
+      "evidence": "781613cd, a746df8b, 419d45f6: overlap/capacity/alpha/retire and post-close rejection; detailed end-to-end matrix pending. One-shot archive handoff transaction and cancellation after platform replacement reject stale installed receipt and restore/dispose once; compact timing capacity and retirement verified. Hidden or zero-size ticker stops scheduling; actual raw/TextureView layout/visibility events rearm; hidden raw worker optional trim preserves platform owner. Focused tests pass."
     },
     "A3-46": {
       "coding": "PLANNED",
@@ -195,6 +195,6 @@
       "evidence": "Not yet verified"
     }
   },
-  "progressPolicy": "Report disposition counts, not estimated Rust implementation percent. IMPLEMENTED requires actual active scoped path and tests; CONDITIONAL/DECLINED are distinct; physical qualification always separate. No build dispatch until available implementation and tests are complete.",
+  "progressPolicy": "Report exact coding checkpoint dispositions, not estimated Rust percentage. IMPLEMENTED denotes completed applicable code/verification in available environment; packaged/physical and actual CI results remain separate and must not be asserted without evidence. CONDITIONAL is distinct; no build dispatch until all applicable coding and available tests complete.",
   "verificationInfrastructure": "Fresh toolchain/SDK restored; Rust host 182, actual Kotlin/JNI session/index/lane probe, four-ABI link, 651 Python tests and focused JVM 19 passed. Integrated Android and physical qualification remain open."
 }

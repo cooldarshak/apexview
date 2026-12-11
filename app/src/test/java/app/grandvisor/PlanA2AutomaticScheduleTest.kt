@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA2AutomaticScheduleTest {
+    @Test fun targetedA3AlwaysRunsBothArmsOfExactlyOnePair(){
+        val full=PlanA2AutomaticSchedule.focusedA3Pairs(4,123L)
+        for(pair in full){
+            assertEquals(listOf(pair),PlanA2AutomaticSchedule.focusedA3Pairs(4,123L,pair.factor))
+            assertEquals(setOf(false,true),pair.arms().toSet())
+        }
+        assertThrows(IllegalArgumentException::class.java){PlanA2AutomaticSchedule.focusedA3Pairs(4,123L,PlanA2AutomaticSchedule.Factor.ATLAS)}
+    }
+
     @Test fun firstPassContainsEveryFactorBeforeExtraCountsAndUniquePairs() {
         val pairs=PlanA2AutomaticSchedule.pairs(4,123L)
         val a2Factors=PlanA2AutomaticSchedule.Factor.entries.filterNot{it.a3Only}

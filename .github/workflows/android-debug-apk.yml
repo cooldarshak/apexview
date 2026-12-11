@@ -4588,6 +4588,9 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_hud_swappy_packaging.py' -v 2>&1 | tee "$report/swappy-packaging.txt"
           python3 -m unittest discover -s scripts -p 'test_pitwall_strict_native_routes.py' -v 2>&1 | tee "$report/strict-native.txt"
           python3 -m unittest discover -s scripts -p 'test_pitwall_production_wiring.py' -v 2>&1 | tee "$report/production-wiring.txt"
+          if [[ "$GITHUB_REF" == "refs/heads/native-rust" ]]; then
+            PYTHONPATH=scripts python3 -m unittest discover -s scripts -p 'test_plan_a3_footprint.py' -v 2>&1 | tee "$report/a3-footprint.txt"
+          fi
           echo "$GITHUB_SHA" > "$report/source-sha.txt"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -4739,6 +4742,11 @@ jobs:
           for name in CastHandoffTest.diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline CastHandoffTest.protectedExternalOutputRequiresBothSecureAndProtectedBufferFlags SelectionPresentationTraceTest PerFeedQualityPolicyTest B972R4PolicyTest HudPresentationProbeTest ViewerOutputTest PlanVTransportComparisonTest PlanVOverlayComparisonTest PlanROverlayEvidenceTest OverlayPerformanceProbeTest PlanSProgressiveFaultTest PlanSTransitionEvidenceTest PlanRScenarioScheduleTest PlanRNativeFallbackPolicyTest PlanRProductionProfileTest DriverTimingTest DriverTimingSnapshotOwnershipTest FlagsTest LatestPreferenceSnapshotTest LiveTimingTest LiveTimingNegotiationTest SharedPlayOfferTest F1TvApiConnectionOwnershipTest CatalogueGenerationOwnerTest DefaultNetworkEpochTest DeferredFeedPlayerTest MediaRequestRoleTest OriginRecoveryDataSourceTest OriginRecoveryGateTest PlanAActionTraceTest PlanAPhysicalGateMatrixTest PlanAThreadCpuSamplerTest PlanJWorkloadKeyTest PlanVExportWorkerTest PlanVTransportSealedAttemptTest PlanVTransportAttemptExportTest PlanVTransportPendingExportsTest SelectionTransitionCoordinatorTest OverlayMotionAdmissionTest OverlayRetiredSnapshotCacheTest tiled.CodecInventoryCacheTest tiled.OptionalGroupReceiptTest tiled.ProgressiveReuseGateTest MediaMemoryAccountingTest OvertakeEngineTest TowerRegionVisualKeysTest TrackMapControlsTest OverlayPositionSamplerTest cast.BakedCastSegmentQueueTest cast.RelayResourceStoreTest cast.CastSidecarMetadataTest CastTimingProtocolTest scene.BakedSupplementalRevisionsTest scene.ClearSceneOwnerReusePolicyTest scene.SceneAtlasFrameFenceTest scene.SceneCodecTimestampCorrelationTest scene.SceneQuadBufferCacheTest scene.SceneOutputReadinessTest tiled.ArchiveCompositionStartupTest tiled.ArchiveSegmentDeliveryTest tiled.ArchiveDashSegmentSelectorTest tiled.FiniteArchiveMetadataReuseTest tiled.F1ArchiveCaptureRetirementTest tiled.NativePlanVGeometryTest tiled.PreparedArchivePlaylistStoreTest tiled.F1HlsFeedCaptureTest.speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia tiled.F1HlsFeedCaptureTest.noStoreMetadataCannotReportASuccessfulWarmup tiled.F1HlsFeedCaptureTest.obsoleteWarmupStopsBeforeTheNextRequest A2MediaAdmissionClassificationTest PlanA2QualificationTest PlanA2ActivationEvidenceTest PlanA2ForegroundStopTest PlanA2AutomaticScheduleTest PlanA2SessionCoreParityTest PlaybackTimingWorkCoordinatorTest TimingOverlayKeyTest InstalledClearTileBindingTest ProcessMemoryDiagnosticTest NativeSeekCandidateTest ControllerSecurityOwnerTest ControllerAttachmentTest tiled.ArchivePreparedHandoffTest tiled.ArchiveLaneCandidateTest tiled.CmafHttpReaderTest tiled.MetadataIndexCandidateTest; do
             tests+=(--tests "app.grandvisor.$name")
           done
+          if [[ "$GITHUB_REF" == "refs/heads/native-rust" ]]; then
+            for name in A3DeviceQualificationTest NativeRetainedHudGlTest HudDeadlineQueueTest OverlayTowerSamplerTest RollingTimingIndexTest PickerWarmSelectionPolicyTest tiled.ArchiveBufferPolicyTest; do
+              tests+=(--tests "app.grandvisor.$name")
+            done
+          fi
           ./gradlew "${flags[@]}" :app:checkDebugAarMetadata :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
           test -s "$sdk/platforms/android-37.0/android.jar" || test -s "$sdk/platforms/android-37/android.jar"
@@ -4769,6 +4777,22 @@ jobs:
           mkdir -p "$RUNNER_TEMP/plan-v-phone"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/plan-v-candidate/candidate.json" "$RUNNER_TEMP/plan-v-candidate/phone-tests.txt" "$RUNNER_TEMP/plan-v-candidate/phone-apk-identities.sha256" "$RUNNER_TEMP/plan-v-phone/"
           echo 'Plan U/V focused signed phone candidate. Current Rust tree verified against original compiler proof for all four ABIs. Full release matrix, physical moving-picture, CPU, thermal and transport qualification still pending.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Download immutable A3 Build 1175 control (read only)
+        if: github.ref == 'refs/heads/native-rust'
+        uses: actions/download-artifact@v4
+        with:
+          name: pitwall-plan-u-v-phone-candidate-NOT-RELEASE
+          run-id: 48545385681
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/plan-a3-control-1175
+      - name: Compare exact A3 control and candidate footprint
+        if: github.ref == 'refs/heads/native-rust'
+        run: |
+          set -euo pipefail
+          control="$RUNNER_TEMP/plan-a3-control-1175/app-debug.apk"
+          report="$RUNNER_TEMP/plan-v-phone"
+          python3 scripts/plan_a3_footprint.py --control "$control" --candidate app/build/outputs/apk/debug/app-debug.apk --control-manifest docs/evidence/plan-a3-2026-12-10/control-1175.json --source-sha "$GITHUB_SHA" --output "$report/a3-control-footprint.json"
+          git diff --name-only 4d51b9863c251e888787d7d5c3f18e4440402ba8 "$GITHUB_SHA" -- '*.gradle' '*.gradle.kts' 'gradle/libs.versions.toml' '**/Cargo.toml' '**/Cargo.lock' > "$report/a3-dependency-manifest-delta.txt"
       - name: Seal measured candidate duration before artifact upload
         run: python3 scripts/plan_v_phone_apk.py timing-finish "$RUNNER_TEMP/plan-v-candidate" "$RUNNER_TEMP/plan-v-phone" --timing-start "$RUNNER_TEMP/plan-v-phone-timing-start.json"
       - uses: actions/upload-artifact@v4

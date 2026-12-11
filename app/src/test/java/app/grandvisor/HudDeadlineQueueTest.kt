@@ -3,6 +3,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HudDeadlineQueueTest {
+    @Test fun noDeadlineWhenAnyVisibilityOrSizePrerequisiteIsAbsent(){
+        assertTrue(hudTickerHasDemand(true,true,true,true,100,100))
+        assertFalse(hudTickerHasDemand(false,true,true,true,100,100))
+        assertFalse(hudTickerHasDemand(true,false,true,true,100,100))
+        assertFalse(hudTickerHasDemand(true,true,false,true,100,100))
+        assertFalse(hudTickerHasDemand(true,true,true,false,100,100))
+        assertFalse(hudTickerHasDemand(true,true,true,true,0,100))
+        assertFalse(hudTickerHasDemand(true,true,true,true,100,0))
+    }
+
     @Test fun sameDeadlineDispatchedTogetherAndCancelledNotDispatched() {
         val q=HudDeadlineQueue<String>()
         q.schedule("map",10);q.schedule("tower",10);q.schedule("hidden",12)

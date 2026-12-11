@@ -98,6 +98,14 @@ class PlanA2NativeSessionShadowAndroidTest {
 
     @Test fun schedulerShadowRetiresExactGroupAcrossSeekGeneration() {
         val v=NativeSessionShadow.VERSION
+        fun limit(op:Int,now:Long,buffered:Long,speed:Float,cache:Long,forecast:Long)=
+            NativeSessionShadow.nativeArchiveWarmLimit(v,op,2,true,true,now,1000,buffered,speed,25000,45,60,cache,forecast)
+        assertEquals(1,limit(1,3000,28000,1.5f,0,0))
+        assertEquals(2,limit(1,3000,27999,1.5f,0,0))
+        assertEquals(0,limit(2,2000,30000,1f,6,10))
+        assertEquals(2,limit(2,2000,30000,1f,5,10))
+        assertEquals(2,limit(2,3001,60000,1f,15,10))
+        assertEquals(-1,limit(3,2000,30000,1f,6,10))
         assertEquals(0L,NativeSessionShadow.nativeSchedulerOpen(v+1,1))
         val owner=NativeSessionShadow.nativeSchedulerOpen(v,1)
         assertTrue(owner>0)

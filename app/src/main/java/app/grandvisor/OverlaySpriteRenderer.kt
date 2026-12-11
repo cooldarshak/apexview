@@ -356,8 +356,10 @@ internal class OverlayFrameTicker(private val view: View,
             dirty=true
         }else invalidateScene()
     }
+    private fun hasDemand()=hudTickerHasDemand(attached,visible,view.isShown,
+        view.windowVisibility==View.VISIBLE,view.width,view.height)
     private fun schedule(delayMs:Long) {
-        if(!attached||!visible)return
+        if(!hasDemand())return
         val shared=scheduler
         if(shared!=null) shared.schedule(this,delayMs)
         else {
@@ -463,7 +465,7 @@ internal class OverlayFrameTicker(private val view: View,
             Log.w("PitwallOverlayPerf", "OVERLAY_SCENE_FAILED owner=$owner", error)
             detach(); failure()
         } finally {
-            if (attached && visible) {
+            if (hasDemand()) {
                 val current = source
                 val clock = current?.frameClock
                 if (clock != null && clock.paused && current.hasIndependentMotion == false &&
@@ -638,6 +640,12 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
         super.onVisibilityAggregated(isVisible)
         ticker.visibilityChanged(isVisible)
         if(!isVisible){if(motionAdmissionEnabled)worker?.advanceGeneration();worker?.trimHidden()}
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+        super.onSizeChanged(w,h,oldw,oldh)
+        // A zero-size pause has no polling ticker. The real layout callback
+        // explicitly wakes a newly usable surface even at a stationary clock.
+        if(w>0&&h>0&&(oldw<=0||oldh<=0))ticker.invalidateScene()
     }
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         if (released || width<=0 || height<=0 || activeSurface === surface) return

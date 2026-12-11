@@ -2952,7 +2952,16 @@ private fun LayoutSheet(app: AppState) {
                         PlayerSecondaryButton("Run automatic Plan A2 Rust benchmark"){PlanRProductionBenchmark.startA2(app)}
                         Text("Start with one audible recorded replay feed at 1×, Track map and tower enabled. Compares the ordinary path with eligible Rust candidates, using matched replay windows and actual activation logs. Keep the network and layout unchanged; physical picture verification remains separate.",style=Type.footnote)
                         PlayerSecondaryButton("Run focused Plan A3 Rust candidate screen"){PlanRProductionBenchmark.startA3(app)}
-                        Text("With the Track map and timing tower on, one bounded run compares current Rust selection, metadata-index, archive-lane, map-marker and tower-sprite candidates against matched controls. It temporarily selects four feeds and restores the original selection. The renderer candidates cover sprite layers; the tower trial may also exercise Rust rank/order. Circuit and tower data/row ownership remain on their existing paths. This is a screening run, not phone/TV qualification.",style=Type.footnote)
+                        Text("With the Track map and timing tower on, one bounded run compares current Rust selection, native metadata payload/index, archive-lane, fused-map pose, map-marker and tower-sprite candidates against matched controls. It temporarily selects four feeds and restores the original selection. The renderer candidates cover sprite layers; the tower trial may also exercise Rust rank/order. Circuit and tower data/row ownership remain on their existing paths. This is a screening run, not phone/TV qualification.",style=Type.footnote)
+                        var showA3PairChoices by remember { mutableStateOf(false) }
+                        PlayerSecondaryButton(if(showA3PairChoices)"Hide A3 pair confirmations" else "Confirm a single A3 pair") {showA3PairChoices=!showA3PairChoices}
+                        if(showA3PairChoices){
+                            Text("Run both matched arms of one pair using the current replay anchor. No earlier arm is reused, and this does not qualify the full campaign.",style=Type.footnote)
+                            val choices=listOf("Selection authority","Metadata payload","Archive lane","Fused map pose","Retained map GLES","Retained tower GLES")
+                            PlanA2AutomaticSchedule.focusedA3Factors.forEachIndexed{index,factor->
+                                PlayerSecondaryButton("Confirm A3 · ${choices[index]}"){PlanRProductionBenchmark.startA3(app,factor)}
+                            }
+                        }
                         // The focused Plan S run must be available from the active
                         // player, not just the main Settings screen.
                         PlayerSecondaryButton("Run automatic progressive Rust playback test"){PlanRProductionBenchmark.startProgressiveScenarios(app)}

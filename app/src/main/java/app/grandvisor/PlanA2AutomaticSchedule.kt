@@ -50,12 +50,17 @@ internal object PlanA2AutomaticSchedule {
         available>=4->4
         else->1
     }
-    fun focusedA3Pairs(count:Int,seed:Long):List<Pairing> {
+    val focusedA3Factors=listOf(Factor.SELECTION_CANDIDATE,Factor.A3_METADATA_PAYLOAD,Factor.NATIVE_LANE,
+        Factor.A3_FUSED_MAP_POSE,Factor.A3_RUST_RETAINED_HUD,Factor.A3_RUST_RETAINED_TOWER)
+    fun focusedA3Pairs(count:Int,seed:Long,target:Factor?=null):List<Pairing> {
         require(count in PlanRScenarioSchedule.counts)
         val rng=java.util.Random(seed)
-        return listOf(Factor.SELECTION_CANDIDATE,Factor.A3_METADATA_PAYLOAD,Factor.NATIVE_LANE,
-            Factor.A3_FUSED_MAP_POSE,Factor.A3_RUST_RETAINED_HUD,Factor.A3_RUST_RETAINED_TOWER).mapIndexed{index,factor->Pairing(factor,
+        require(target==null||target in focusedA3Factors)
+        // Generate the same seeded order before filtering, so a targeted
+        // pair is an exact two-arm schedule, never a lone candidate rerun.
+        return focusedA3Factors.map{factor->Pairing(factor,
                 if((factor==Factor.SELECTION_CANDIDATE||factor.multiOnly)&&count==1)4 else count,rng.nextBoolean())}
+            .filter{target==null||it.factor==target}
     }
     val excluded=mapOf(
         "SLINT" to "NO_ELIGIBLE_ANDROID_PRODUCTION_OWNER",

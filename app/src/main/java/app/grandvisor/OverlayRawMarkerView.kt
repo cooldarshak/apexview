@@ -81,6 +81,15 @@ internal class OverlayRawMarkerView(context:Context,private val role:String,
     fun release(){if(released)return;released=true;holder.removeCallback(this);ticker.release();retire()}
     override fun onAttachedToWindow(){super.onAttachedToWindow();if(!released)ticker.attach()}
     override fun onDetachedFromWindow(){ticker.detach();retire();super.onDetachedFromWindow()}
+    override fun onVisibilityAggregated(isVisible:Boolean){
+        super.onVisibilityAggregated(isVisible)
+        ticker.visibilityChanged(isVisible)
+        if(!isVisible)owner?.trimHidden()
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+        super.onSizeChanged(w,h,oldw,oldh)
+        if(w>0&&h>0&&(oldw<=0||oldh<=0))ticker.invalidateScene()
+    }
     override fun surfaceCreated(holder:SurfaceHolder)=Unit
     override fun surfaceChanged(holder:SurfaceHolder,format:Int,width:Int,height:Int) {
         if(released||!isAttachedToWindow || width<=0 || height<=0)return
@@ -264,6 +273,7 @@ private class HostedHudOwner(private val context:Context,private val display:Dis
         return true
     }
     fun submit(frame:OverlaySpriteFrame):Boolean=!closing.get()&&worker?.submit(frame)==true
+    fun trimHidden(){if(!closing.get())worker?.trimHidden()}
     fun atlasProof()=worker?.atlasProof()?:OverlayAtlasProof()
     fun close(){
         if(!closing.compareAndSet(false,true))return

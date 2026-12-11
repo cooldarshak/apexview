@@ -4,6 +4,11 @@ import android.view.Choreographer
 import android.view.View
 import java.util.WeakHashMap
 
+/** A hidden/unlaid-out ticker has no optional wake deadline. Visibility and
+ * size callbacks invalidate the scene and explicitly wake the next frame. */
+internal fun hudTickerHasDemand(attached:Boolean,visible:Boolean,shown:Boolean,windowVisible:Boolean,width:Int,height:Int):Boolean =
+    attached&&visible&&shown&&windowVisible&&width>0&&height>0
+
 /** Main-thread deadline owner, at most one pending request per panel. */
 internal class HudDeadlineQueue<T:Any> {
     private val deadlines=LinkedHashMap<T,Long>(4)
