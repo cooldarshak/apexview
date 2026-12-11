@@ -12,7 +12,7 @@ class PlanA2AutomaticScheduleTest {
             assertEquals(listOf(pair),PlanA2AutomaticSchedule.focusedA3Pairs(4,123L,pair.factor))
             assertEquals(setOf(false,true),pair.arms().toSet())
         }
-        assertThrows(IllegalArgumentException::class.java){PlanA2AutomaticSchedule.focusedA3Pairs(4,123L,PlanA2AutomaticSchedule.Factor.ATLAS)}
+        assertThrows(IllegalArgumentException::class.java){PlanA2AutomaticSchedule.focusedA3Pairs(8,123L,PlanA2AutomaticSchedule.Factor.ATLAS)}
     }
 
     @Test fun firstPassContainsEveryFactorBeforeExtraCountsAndUniquePairs() {
