@@ -908,19 +908,58 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCompactTimi
     env: JNIEnv<'_>, _class: JClass<'_>, out: JLongArray<'_>,
 ) -> jint {
     let result = catch_unwind(AssertUnwindSafe(|| -> Option<()> {
-        if env.get_array_length(&out).ok()? != 9 { return None; }
-        let registry = compact_registry().lock().ok()?;
-        let samples = registry.entries.values().try_fold(0i64, |total, packet| total.checked_add(packet.len() as i64))?;
-        let position_bytes = registry.positions.values().try_fold(0usize, |total, packet| total.checked_add(packet.bytes().len()))?;
-        let position_samples = registry.positions.values().try_fold(0i64, |total, packet| total.checked_add(packet.len() as i64))?;
-        let telemetry_bytes = registry.telemetry.values().try_fold(0usize, |total, packet| total.checked_add(packet.bytes().len()))?;
-        let telemetry_bytes = registry.snapshot_deltas.values().try_fold(telemetry_bytes, |total, packet| total.checked_add(packet.bytes().len()))?;
-        let telemetry_samples = registry.telemetry.values().try_fold(0i64, |total, packet| total.checked_add(packet.len() as i64))?;
-        let telemetry_samples = registry.snapshot_deltas.values().try_fold(telemetry_samples, |total, packet| total.checked_add((packet.len() * CompactSnapshotDeltas::FIELDS) as i64))?;
-        let time_bytes = registry.bytes.checked_sub(position_bytes)?.checked_sub(telemetry_bytes)?;
-        env.set_long_array_region(&out, 0, &[(registry.entries.len() + registry.windows.len()) as i64, time_bytes as i64, samples,
-            registry.positions.len() as i64, position_bytes as i64, position_samples,
-            (registry.telemetry.len() + registry.snapshot_deltas.len()) as i64, telemetry_bytes as i64, telemetry_samples]).ok()?;
+        let n=env.get_array_length(&out).ok()?;
+        if n!=9&&n!=20{return None;}
+        let mut words=[0i64;20];
+        {
+            let registry=compact_registry().lock().ok()?;
+            let samples=registry.entries.values().try_fold(0usize,|total,p|total.checked_add(p.len()))?;
+            let time_bytes=registry.entries.values().try_fold(0usize,|total,p|total.checked_add(p.bytes().len()))?;
+            let position_bytes=registry.positions.values().try_fold(0usize,|total,p|total.checked_add(p.bytes().len()))?;
+            let position_samples=registry.positions.values().try_fold(0usize,|total,p|total.checked_add(p.len()))?;
+            let telemetry_bytes=registry.telemetry.values().try_fold(0usize,|total,p|total.checked_add(p.bytes().len()))?;
+            let telemetry_samples=registry.telemetry.values().try_fold(0usize,|total,p|total.checked_add(p.len()))?;
+            let window_bytes=registry.windows.values().try_fold(0usize,|total,p|total.checked_add(p.index_bytes()))?;
+            let window_samples=registry.windows.values().try_fold(0usize,|total,p|total.checked_add(p.len()))?;
+            let window_spans=registry.windows.values().try_fold(0usize,|total,p|total.checked_add(p.span_count()))?;
+            let delta_bytes=registry.snapshot_deltas.values().try_fold(0usize,|total,p|total.checked_add(p.bytes().len()))?;
+            let delta_rows=registry.snapshot_deltas.values().try_fold(0usize,|total,p|total.checked_add(p.len()))?;
+            if time_bytes.checked_add(position_bytes)?.checked_add(telemetry_bytes)?.checked_add(window_bytes)?.checked_add(delta_bytes)?!=registry.bytes{return None;}
+            let packed=[registry.entries.len(),time_bytes,samples,registry.positions.len(),position_bytes,position_samples,
+                registry.telemetry.len(),telemetry_bytes,telemetry_samples,registry.windows.len(),window_bytes,window_samples,window_spans,
+                registry.snapshot_deltas.len(),delta_bytes,delta_rows];
+            for(i,value)in packed.into_iter().enumerate(){words[i]=i64::try_from(value).ok()?;}
+            if n==9{
+                // Preserve the historical aggregate ABI for old callers.
+                words[0]+=words[9];words[1]+=words[10];words[6]+=words[13];words[7]+=words[14];
+                words[8]=words[8].checked_add(words[15].checked_mul(CompactSnapshotDeltas::FIELDS as i64)?)?;
+            }
+        }
+        if n==20{
+            // Separately measured binding-owned vectors, not duplicate timing
+            // payload and not an estimate of allocator/registry/PSS overhead.
+            let position_snapshot=(||->Option<(i64,i64)>{
+                let owners=position_bindings().try_lock().ok()?.owners.values().cloned().collect::<Vec<_>>();
+                let count=owners.len() as i64;
+                let bytes=owners.iter().try_fold(0i64,|total,owner|{
+                    let drivers=owner.try_lock().ok()?;
+                    total.checked_add(i64::try_from(drivers.capacity().checked_mul(std::mem::size_of::<BoundDriver>())?).ok()?)
+                })?;Some((count,bytes))
+            })().unwrap_or((-1,-1));
+            words[16]=position_snapshot.0;words[17]=position_snapshot.1;
+            let floor_snapshot=(||->Option<(i64,i64)>{
+                let owners=floor_bindings().try_lock().ok()?.owners.values().cloned().collect::<Vec<_>>();
+                let count=owners.len() as i64;
+                let bytes=owners.iter().try_fold(0i64,|total,binding|{
+                    let owner=binding.try_lock().ok()?;
+                    let bytes=owner.histories.capacity().checked_mul(std::mem::size_of::<Option<CompactHistory>>())?
+                        .checked_add(owner.hints.capacity().checked_mul(std::mem::size_of::<i32>())?)?;
+                    total.checked_add(i64::try_from(bytes).ok()?)
+                })?;Some((count,bytes))
+            })().unwrap_or((-1,-1));
+            words[18]=floor_snapshot.0;words[19]=floor_snapshot.1;
+        }
+        env.set_long_array_region(&out,0,&words[..n as usize]).ok()?;
         Some(())
     }));
     match result { Ok(Some(())) => 1, Ok(None) => INVALID, Err(_) => PANIC }

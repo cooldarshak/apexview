@@ -182,11 +182,23 @@ private fun boundFloorProbe(){
     val ta=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimesBlock(a,a.size))
     val tb=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimesBlock(b,b.size))
     val handles=longArrayOf(ta.handle(),0L,tb.handle());val counts=intArrayOf(a.size,0,b.size)
+    val window=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimeWindow(arrayOf(ta,tb),intArrayOf(0,0),intArrayOf(a.size,b.size)))
+    val telemetry=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTelemetry(ShortArray(64){it.toShort()},64,16))
+    val delta=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactSnapshotDeltas(ShortArray(64*9){(it%9).toShort()},64))
     val graph=arrayOf(ta,tb)
     val sampler=checkNotNull(app.grandvisor.tiled.NativeHotPath.bindFloorSampler(handles,counts,graph))
     val indices=IntArray(3);val validity=LongArray(3)
     val histories=listOf(a,longArrayOf(),b)
     try {
+        val memory=checkNotNull(app.grandvisor.tiled.NativeHotPath.compactTimingSnapshot())
+        check(memory.size==20&&memory[1]==memory[0]*8+memory[2]*4)
+        check(memory[7]>=128&&memory[8]>=64)
+        check(memory[9]>=1&&memory[10]>=2*12&&memory[11]>=6&&memory[12]>=2)
+        check(memory[13]>=1&&memory[14]>0&&memory[15]>=64)
+        check(memory[18]>=1&&memory[19]>0)
+        check(memory[1]+memory[4]+memory[7]+memory[10]+memory[14]<=64L*1024*1024)
+        java.lang.ref.Reference.reachabilityFence(arrayOf(window,telemetry,delta))
+        println("A3_COMPACT_TIMING_LEDGER_HOST_JNI_PASS schema=20 shared_window_index=SEPARATE dense_telemetry=EXACT snapshot_delta=SEPARATE floor_binding=CHARGED")
         for(now in listOf(Long.MIN_VALUE,0L,100L,101L,200L,201L,1000L,Long.MAX_VALUE-4,Long.MAX_VALUE-1,Long.MAX_VALUE,200L,0L)){
             indices.fill(Int.MAX_VALUE) // output is not a cursor input
             check(sampler.sample(now,indices,validity))

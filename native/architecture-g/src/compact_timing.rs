@@ -400,6 +400,7 @@ impl CompactTimeWindow {
     pub fn len(&self) -> usize { self.count }
     pub fn is_empty(&self) -> bool { self.count == 0 }
     pub fn index_bytes(&self) -> usize { std::mem::size_of_val(self.spans.as_ref()) }
+    pub fn span_count(&self)->usize {self.spans.len()}
     pub fn at(&self, index: usize) -> Option<i64> {
         if index >= self.count { return None; }
         let slot = self.spans.partition_point(|span| span.end <= index);

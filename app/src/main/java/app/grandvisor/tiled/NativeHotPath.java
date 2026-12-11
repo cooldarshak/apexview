@@ -457,8 +457,10 @@ public final class NativeHotPath {
 
     public static long[] compactTimingSnapshot() {
         if (!available()) return null;
-        long[] out = new long[9];
-        try { return nativeCompactTimingSnapshot(out) == 1 ? out : null; }
+        long[] out = new long[20];
+        try { if(nativeCompactTimingSnapshot(out)==1)return out;
+            // Older signed fallback APKs expose only the legacy aggregate.
+            out=new long[9];return nativeCompactTimingSnapshot(out)==1?out:null; }
         catch (LinkageError | RuntimeException unavailable) { return null; }
     }
     private static native int nativeCompactTimingSnapshot(long[] out);

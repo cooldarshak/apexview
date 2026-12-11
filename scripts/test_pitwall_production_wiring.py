@@ -818,24 +818,27 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("ArchiveBufferPolicy.speculativeWarmLimit(status)", session)
         # M19 combines the thermal cap with fresh local playback demand before
         # applying memory admission. Shared Cast owners retain the original cap.
-        self.assertRegex(session, r"val localLimit = ArchiveBufferPolicy\.localWarmLimit\(warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
+        self.assertRegex(session, r"val localLimit = ArchiveBufferPolicy\.demandWarmLimit\(1,warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
         self.assertRegex(session, r"val memoryWarmLimit = if \(constrained\s*\|\|\s*!app\.grandvisor\.PlanRProduction\.prefetch\) 0 else\s+ArchiveBufferPolicy\.memoryWarmLimit\(localLimit, headroom, observed\.input, observed\.output\)")
         self.assertIn("NativeStitchingDeviceBudget.observePressure(headroom)", session)
         self.assertIn("if (NativeStitchingDeviceBudget.observePressure(currentMemory)) break", session)
         self.assertRegex(session, r"delivery\.obtain\(candidate, copyForCaller = false, owner = receipt\)\s*\{\s*!closed && requestEpoch == productionEpoch\s*\}")
-        self.assertIn("val budgetWarmLimit = ArchiveBufferPolicy.optionalWarmLimit(memoryWarmLimit", session)
-        self.assertIn("ArchiveBufferPolicy.optionalWarmLimit(currentLimit", session)
+        self.assertIn("val budgetWarmLimit = ArchiveBufferPolicy.demandWarmLimit(2,memoryWarmLimit", session)
+        self.assertIn("ArchiveBufferPolicy.demandWarmLimit(2,currentLimit", session)
         self.assertIn("ArchiveBufferPolicy.warmFollowing(number, groups.lastIndex, budgetWarmLimit)", session)
         # An already scheduled second group must recheck the live local
         # demand, not just reuse the limit captured by the scheduling thread.
         worker = session.split("for (candidate in next)", 1)[1].split("private fun preemptUnrelatedWarmup", 1)[0]
-        self.assertRegex(worker, r"val currentLimit = ArchiveBufferPolicy\.localWarmLimit\(warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
+        self.assertRegex(worker, r"val currentLimit = ArchiveBufferPolicy\.demandWarmLimit\(1,warmLimit, nativeDemand,\s*android\.os\.SystemClock\.elapsedRealtime\(\), owners\.get\(\) == 1 && !baseReleased\.get\(\)\)")
         self.assertIn("if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit) break", worker)
         owner_delivery="delivery.obtain(candidate, copyForCaller = false, owner = receipt)"
         self.assertLess(worker.index("candidate - number > currentLimit"), worker.index(owner_delivery))
         self.assertLess(worker.index("if (!app.grandvisor.PlanRProduction.prefetch) break"), worker.index(owner_delivery))
         self.assertRegex(session, r"if \(candidate - number > ArchiveBufferPolicy\.memoryWarmLimit\(warmLimit, currentMemory,\s*currentSizes\.input, currentSizes\.output\)\) break")
         policy = contents(prefix + "tiled/ArchiveBufferPolicy.kt")
+        self.assertIn("nativeArchiveWarmLimit", policy)
+        self.assertIn("if(accepted)return actual", policy)
+        self.assertIn("return if(op==1)localWarmLimit(limit,demand,nowMs,localOnly)", policy)
         self.assertIn("if (headroom == null) return thermalLimit", policy)
         self.assertIn("if (headroom.lowMemory || headroom.available <= headroom.threshold) return 0", policy)
         self.assertIn("return minOf(thermalLimit, (spare / charge)", policy)

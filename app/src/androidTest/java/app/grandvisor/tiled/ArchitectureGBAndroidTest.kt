@@ -85,7 +85,10 @@ class ArchitectureGBAndroidTest {
         assertFalse(window.matches(expected, 21))
         assertFalse(window.matches(expected, 20))
         for (i in 0 until 21) assertEquals(if (i < 8) (2040 + i) / 3L else 682L + (i - 8) / 3L, window.at(i))
+        assertEquals(20,after.size)
         assertTrue(after[1] - before[1] < 256L)
+        assertTrue(after[9]>=1L && after[10]>=24L && after[11]>=21L && after[12]>=2L)
+        assertTrue(app.grandvisor.ProcessMemoryDiagnostic.compactTimingFields(after).contains("nativeCompactWindowIndexBytes="))
         assertTrue(after[2] <= before[2]) // Other unreachable histories may retire concurrently.
         val result = IntArray(1) { -1 }
         assertTrue(NativeHotPath.floorIndicesWithCompactTimes(arrayOfNulls<LongArray>(1), intArrayOf(21),

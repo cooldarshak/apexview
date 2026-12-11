@@ -24,7 +24,7 @@
     },
     "A3-05": {
       "coding": "PARTIAL",
-      "evidence": "Map and tower now share the `RetainedFloorLookup` compact-history bridge and exact immutable Rust registry. All-compact consumers bind once per history roster; Rust keeps floor-search hints, no handle/count/history or hint inputs per frame. Empty rows accepted; mixed/JVM fallback stays exact. Explicit retirement on source replacement/worker close and reference-queue safety. Actual host JNI exact duplicate, backward seek, max timestamp, capacity/retirement tests; 4 Android ABI links/export and 99 selected JVM tests; Android instrumentation compiles. Full native live timing/domain fields and physical memory/parity remain open."
+      "evidence": "Map and tower now share the `RetainedFloorLookup` compact-history bridge and exact immutable Rust registry. All-compact consumers bind once per history roster; Rust keeps floor-search hints, no handle/count/history or hint inputs per frame. Empty rows accepted; mixed/JVM fallback stays exact. Explicit retirement on source replacement/worker close and reference-queue safety. Actual host JNI exact duplicate, backward seek, max timestamp, capacity/retirement tests; 4 Android ABI links/export and 99 selected JVM tests; Android instrumentation compiles. Full native live timing/domain fields and physical memory/parity remain open. New exact compact timing memory schema separates direct backing, shared window index/alias rows, coordinates, dense 4/9/16-bit telemetry and snapshot delta rows. Registry payload reconciles exactly against 64MiB cap; separately reports actual bound position/floor vector capacities without recharging shared histories. Busy binding sampling is explicit unavailable without waiting on render owner. Actual host JNI schema=20 with all kinds active passed; Android four ABI links/export, 45 focused JVM and instrumentation compilation pass; external GPU/decoder/PSS and phone/TV plateau remain physical."
     },
     "A3-06": {
       "coding": "PARTIAL",
@@ -88,7 +88,7 @@
     },
     "A3-21": {
       "coding": "PARTIAL",
-      "evidence": "Exact logical, heap and native lease metadata payload accounting, existing native fragment capacity and heap ledger, pressure retirement of optional Rust metadata payloads; actual focused JVM 78/78 and Android instrumentation compile pass. Full cross-owner budget, TV pressure, plateau and physical retirement proof remain."
+      "evidence": "Exact logical, heap and native lease metadata payload accounting, existing native fragment capacity and heap ledger, pressure retirement of optional Rust metadata payloads; actual focused JVM 78/78 and Android instrumentation compile pass. Full cross-owner budget, TV pressure, plateau and physical retirement proof remain. New exact compact timing memory schema separates direct backing, shared window index/alias rows, coordinates, dense 4/9/16-bit telemetry and snapshot delta rows. Registry payload reconciles exactly against 64MiB cap; separately reports actual bound position/floor vector capacities without recharging shared histories. Busy binding sampling is explicit unavailable without waiting on render owner. Actual host JNI schema=20 with all kinds active passed; Android four ABI links/export, 45 focused JVM and instrumentation compilation pass; external GPU/decoder/PSS and phone/TV plateau remain physical."
     },
     "A3-22": {
       "coding": "PARTIAL",
@@ -168,7 +168,7 @@
     },
     "A3-41": {
       "coding": "PARTIAL",
-      "evidence": "Metadata cache-owned heap/native lease bytes now tracked independently with one backing, exact delta cap and pressure retirement; native capacity separately charged, no duplicate ledger charge. Other cross-owner allocation and device gates remain."
+      "evidence": "Metadata cache-owned heap/native lease bytes now tracked independently with one backing, exact delta cap and pressure retirement; native capacity separately charged, no duplicate ledger charge. Other cross-owner allocation and device gates remain. New exact compact timing memory schema separates direct backing, shared window index/alias rows, coordinates, dense 4/9/16-bit telemetry and snapshot delta rows. Registry payload reconciles exactly against 64MiB cap; separately reports actual bound position/floor vector capacities without recharging shared histories. Busy binding sampling is explicit unavailable without waiting on render owner. Actual host JNI schema=20 with all kinds active passed; Android four ABI links/export, 45 focused JVM and instrumentation compilation pass; external GPU/decoder/PSS and phone/TV plateau remain physical."
     },
     "A3-42": {
       "coding": "IMPLEMENTED",
@@ -179,8 +179,8 @@
       "evidence": "c5126a62, e53659da, 4fbab4c7, e3bb2e1b: real selection and role-specific swap/order proof with rejection/fallback/contamination; packaged/physical untested. Strict A3 fused-map and tower rank must activate within exact playback-window endpoints; missing/legacy/fallback rejected. Native payload arm requires actual native read plus native index hit; no score on miss-only. 44 focused JVM and instrumentation compile pass. Actual accepted native compact pose event required strictly in-window for map renderer candidate; missing/fallback/inactive-arm contamination checked by JVM regression. Targeted confirmation reports both arms and explicit scope; unmatched/unqualified pair IDs exported for rerun, never counted as full campaign."
     },
     "A3-44": {
-      "coding": "PLANNED",
-      "evidence": "Not yet verified"
+      "coding": "PARTIAL",
+      "evidence": "A3 device memory/capability snapshot now on IO dispatcher, bounded per-thread JNI boundary clocks and process CPU endpoints; exact physical main-thread stacks/run-queue/SurfaceFlinger attribution via existing diagnostics remains pending."
     },
     "A3-45": {
       "coding": "PARTIAL",

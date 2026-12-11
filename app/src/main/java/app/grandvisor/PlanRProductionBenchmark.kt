@@ -1069,8 +1069,7 @@ internal object PlanRProductionBenchmark {
             .put("originalTransientFlags",originalA2Flags.json())
             .put("excluded",JSONArray().also{out->PlanA2AutomaticSchedule.excluded.forEach{(name,reason)->
                 out.put(JSONObject().put("factor",name).put("result","NOT_RUN").put("reason",reason))}})
-        if(a3)report.put("deviceQualification",A3DeviceQualification.snapshot(context,app.isTv))
-            .put("targetPairFactor",a3Pair?.name?:JSONObject.NULL)
+        if(a3)report.put("targetPairFactor",a3Pair?.name?:JSONObject.NULL)
             .put("campaignScope",if(a3Pair==null)"FULL_FOCUSED_SCREEN" else "TWO_ARM_TARGETED_SCREEN_NOT_FULL_CAMPAIGN")
             .put("scheduledPairs",JSONArray(a2Pairs.map{it.id}))
         if(a3)report.put("a3CandidateScope",JSONArray().put("Rust selection reducer authority")
@@ -1454,6 +1453,11 @@ internal object PlanRProductionBenchmark {
         try{
             checkNotNull(contentId);checkNotNull(originalChannel)
             guard()
+            if(a3){
+                val tv=app.isTv
+                report.put("deviceQualification",withContext(Dispatchers.IO){A3DeviceQualification.snapshot(context,tv)})
+                guard()
+            }
             observerApkSha=if(overlay?.observerFeeds!=null||rendererExperiment)withContext(Dispatchers.IO){
                 if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
                     val digest=java.security.MessageDigest.getInstance("SHA-256")

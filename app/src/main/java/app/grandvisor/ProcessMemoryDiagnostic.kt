@@ -82,6 +82,7 @@ internal object ProcessMemoryDiagnostic {
     /** Packed payload is already included in native heap/PSS. Do not add it
      * again or report it as a measured total process saving. */
     fun compactTimingFields(values: LongArray?): String {
+        if(values?.size==20)return compactTimingSplitFields(values)
         if (values == null || values.size !in setOf(3, 6, 9) || values.any { it < 0 } ||
             values[1] > 64L * 1024 * 1024 || values[0] > values[2] ||
             values[0] > values[1] / 8 || values[2] > values[1] / 4 ||
@@ -101,6 +102,40 @@ internal object ProcessMemoryDiagnostic {
         } else " nativeCompactTelemetryBytes=UNAVAILABLE"
         return "nativeCompactTimingOwners=${values[0]} nativeCompactTimingBytes=${values[1]} " +
             "nativeCompactTimingSamples=${values[2]} nativeCompactTimingScope=REGISTERED_PAYLOAD" + positions + telemetry
+    }
+
+    /** New schema separates shared window indices and snapshot-delta packets.
+     * Their bytes cannot satisfy the historical direct-times/9-bit equation.
+     * Binding vector capacity is additional logical owner memory, not PSS. */
+    private fun compactTimingSplitFields(v:LongArray):String {
+        val unavailable="nativeCompactTiming=UNAVAILABLE"
+        val cap=64L*1024*1024
+        if((0..15).any{v[it]<0} || listOf(1,4,7,10,14).any{v[it]>cap})return unavailable
+        val payload=v[1]+v[4]+v[7]+v[10]+v[14]
+        if(payload>cap || v[0]>v[2] || v[0]>v[1]/8 || v[2]>v[1]/4 || v[0]*8+v[2]*4!=v[1])return unavailable
+        if(v[3]>v[5] || v[3]>v[4]/8 || v[5]>v[4]/4 || v[4]-v[5]*4<v[3]*8 || (v[4]-v[5]*4)%8!=0L)return unavailable
+        if(v[6]>v[8] || v[8]>v[7]*2 || v[7]>v[8]*2 || (v[6]==0L)!=(v[7]==0L))return unavailable
+        // Every nonempty window span is one native pointer and two sizes
+        // (12 bytes on 32-bit; 24 on 64-bit). Logical alias rows are
+        // deliberately not charged as another timestamp payload.
+        if(v[9]>v[12]||v[12]>v[11]||v[12]>cap/12 ||
+            (v[12]==0L&&v[10]!=0L)||(v[12]>0L&&v[10]!=v[12]*12&&v[10]!=v[12]*24)||
+            (v[9]==0L)!=(v[12]==0L)||v[12]>v[9]*1024)return unavailable
+        if(v[13]>v[15]||v[15]>v[14]/2||v[14]>v[15]*18||(v[13]==0L)!=(v[14]==0L))return unavailable
+        fun binding(index:Int,name:String):String? {
+            val count=v[index];val bytes=v[index+1]
+            if(count==-1L&&bytes==-1L)return " ${name}Owners=UNAVAILABLE ${name}VectorBytes=UNAVAILABLE"
+            if(count !in 0L..64L||bytes !in 0L..cap||(count==0L)!=(bytes==0L))return null
+            return " ${name}Owners=$count ${name}VectorBytes=$bytes"
+        }
+        val positions=binding(16,"nativePositionBinding")?:return unavailable
+        val floors=binding(18,"nativeFloorBinding")?:return unavailable
+        return "nativeCompactTimingOwners=${v[0]+v[9]} nativeCompactTimingBytes=${v[1]+v[10]} nativeCompactTimingSamples=${v[2]} nativeCompactTimingScope=REGISTERED_PAYLOAD_AND_WINDOW_INDEX " +
+            "nativeCompactDirectTimingBytes=${v[1]} nativeCompactWindowOwners=${v[9]} nativeCompactWindowIndexBytes=${v[10]} nativeCompactWindowLogicalSamples=${v[11]} nativeCompactWindowSpans=${v[12]} " +
+            "nativeCompactCoordinateOwners=${v[3]} nativeCompactCoordinateBytes=${v[4]} nativeCompactCoordinateSamples=${v[5]} " +
+            "nativeCompactTelemetryOwners=${v[6]} nativeCompactTelemetryBytes=${v[7]} nativeCompactTelemetrySamples=${v[8]} " +
+            "nativeCompactSnapshotDeltaOwners=${v[13]} nativeCompactSnapshotDeltaBytes=${v[14]} nativeCompactSnapshotDeltaRows=${v[15]} nativeCompactRegistryPayloadBytes=$payload" +
+            positions+floors+" nativeTimingBindingScope=VECTOR_CAPACITY_NOT_TOTAL_HEAP"
     }
 
     fun engineFields(values: LongArray?): String {

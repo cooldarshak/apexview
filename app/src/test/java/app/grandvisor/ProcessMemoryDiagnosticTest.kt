@@ -34,6 +34,21 @@ class ProcessMemoryDiagnosticTest {
         v[31]=0
         assertEquals("nativeFragmentArena=UNAVAILABLE",ProcessMemoryDiagnostic.fragmentFields(v))
     }
+    @Test fun splitCompactTimingLedgerCountsSharedWindowsAndDenseTelemetryWithoutDoubleCharge(){
+        val v=longArrayOf(2,28,3,1,264,64,1,128,64,1,48,3,2,1,45,10,1,256,2,512)
+        val actual=ProcessMemoryDiagnostic.compactTimingFields(v)
+        assertTrue(actual.contains("nativeCompactTimingBytes=76"))
+        assertTrue(actual.contains("nativeCompactDirectTimingBytes=28"))
+        assertTrue(actual.contains("nativeCompactWindowLogicalSamples=3"))
+        assertTrue(actual.contains("nativeCompactTelemetryBytes=128"))
+        assertTrue(actual.contains("nativeCompactSnapshotDeltaBytes=45"))
+        assertTrue(actual.contains("nativeCompactRegistryPayloadBytes=513"))
+        assertTrue(actual.contains("nativeFloorBindingVectorBytes=512"))
+        v[18]=-1;v[19]=-1
+        assertTrue(ProcessMemoryDiagnostic.compactTimingFields(v).contains("nativeFloorBindingOwners=UNAVAILABLE"))
+        v[10]=47
+        assertEquals("nativeCompactTiming=UNAVAILABLE",ProcessMemoryDiagnostic.compactTimingFields(v))
+    }
     @Test fun packedTelemetryIsNotDoubleCountedWithCoordinatesOrTimestamps() {
         val valid = longArrayOf(1, 264, 64, 1, 264, 64, 2, 104, 128)
         assertTrue(ProcessMemoryDiagnostic.compactTimingFields(valid).contains("nativeCompactTelemetryBytes=104"))
