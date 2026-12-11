@@ -231,6 +231,25 @@ class PlanA2AutomaticScheduleTest {
         assertEquals(-400L,score.getLong("selectionTransitionElapsedDeltaMs"))
         assertEquals(-100L,score.getLong("selectionTransitionCpuDeltaMs"))
         assertTrue(score.isNull("cpuPercentagePointDelta"))
+        val receipts=JSONArray()
+        PlanA22Resume.seal(receipts,JSONArray().put(row(false)),pair,123L,true,true)
+        assertEquals(0,receipts.length())
+        PlanA22Resume.seal(receipts,JSONArray().put(row(false)).put(row(true)),pair,123L,false,true)
+        assertEquals(0,receipts.length())
+        PlanA22Resume.seal(receipts,JSONArray().put(row(false)).put(row(true)),pair,123L,true,true)
+        assertEquals(1,receipts.length())
+        val prior=JSONObject().put("sealedPairReceipts",receipts)
+        assertEquals(setOf(pair.id),PlanA22Resume.ids(PlanA22Resume.validReceipts(prior,listOf(pair))))
+        receipts.getJSONObject(0).getJSONArray("arms").getJSONObject(1).remove("selectionTransitionObservation")
+        assertEquals(0,PlanA22Resume.validReceipts(prior,listOf(pair)).length())
+        val changed=row(true).apply {
+            getJSONArray("systemSamples").put(JSONObject().put("thermalStatus",0).put("deviceEvidence",JSONObject()
+                .put("displayEvidenceScope","ATTACHED_VIDEO_OUTPUT").put("displayId",0)
+                .put("displayModeId",2).put("displayRefreshHz",120.0)))
+        }
+        assertEquals("DISPLAY_MODE_CHANGED_DURING_WINDOW",compare(row(false),changed).getString("candidateDisplayMismatch"))
+        assertEquals("UNVERIFIED_OR_INCOMPLETE",compare(row(false),changed).getString("status"))
+
         assertEquals("UNVERIFIED_OR_INCOMPLETE",compare(row(false),row(true).apply{remove("selectionTransitionObservation")}).getString("status"))
     }
 

@@ -302,6 +302,7 @@ class Settings(context: Context) {
 
     /** Null means inherit the default; an explicit AUTO asks Media3 to adapt this feed. */
     fun feedVideoQualityOverride(label: String): VideoQuality? = feedQualityOverrides[label]
+    internal fun planA22QualitySignature()=org.json.JSONArray(feedQualityOverrides.toSortedMap().map{(key,value)->org.json.JSONArray().put(key).put(value.name)}).toString()
     // Diagnostic quality is scoped to the actual in-app scenario runner.
     // It is never serialized or restored after process death.
     private val planRQualityOverrides=androidx.compose.runtime.mutableStateMapOf<String,VideoQuality>()

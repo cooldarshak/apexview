@@ -12105,8 +12105,8 @@ class AppState(
     }
     /** Explicit production diagnostic only. Do not edit saved presets or
      * force a remote receiver, alternate session or unsupported rendition. */
-    internal fun planRScenarioAdmission():String?=when {
-        tiles.size!=1 || tiles.singleOrNull()?.audible!=true -> "Start with one audible feed"
+    internal fun planRScenarioAdmission(allowSetup:Boolean=false):String?=when {
+        (if(allowSetup) tiles.count{it.audible}!=1 else tiles.size!=1 || tiles.singleOrNull()?.audible!=true) -> "Start with one audible feed"
         activeNamedLayoutId!=null||handPlaced||arranging||laptopActive||focusTileId!=null||radioOpen ->
             "Use an ordinary unmodified layout without radio or full-screen focus"
         layoutMode !in listOf(LayoutMode.GRID,LayoutMode.FEATURED,LayoutMode.TV) ->

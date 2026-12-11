@@ -53,6 +53,7 @@ internal object PlanRProductionBenchmark {
     private var a3Target:PlanA2AutomaticSchedule.Factor?=null
     private var a3TargetCount=4
     private var a22Suite:PlanA22CampaignMode?=null
+    private var a22Resume:JSONObject?=null
     internal val automaticProfileComparison get()=running&&!observeOnly&&!scenariosOnly
 
     fun selectManual(app:AppState,value:PlanRProductionProfile){
@@ -141,9 +142,14 @@ internal object PlanRProductionBenchmark {
         startScenarios(app,false,a3=true,a3Pair=target,a3Count=count)
     fun startA22(app:AppState,mode:PlanA22CampaignMode=PlanA22CampaignMode.COMPLETE)=
         startScenarios(app,false,a3=true,a22=mode)
+    fun resumeA22(app:AppState,prior:JSONObject?) {
+        val mode=prior?.optString("campaignMode")?.let{runCatching{PlanA22CampaignMode.valueOf(it)}.getOrNull()}
+        if(mode==null){status="No resumable Plan A2.2 report";return}
+        startScenarios(app,false,a3=true,a22=mode,a22Prior=prior)
+    }
     private fun startScenarios(app:AppState,progressive:Boolean,deviceWindows:Boolean=false,
                                overlay:PlanVOverlayConfig?=null,picker:Boolean=false,a2:Boolean=false,a3:Boolean=false,
-                               a3Pair:PlanA2AutomaticSchedule.Factor?=null,a3Count:Int=4,a22:PlanA22CampaignMode?=null){
+                               a3Pair:PlanA2AutomaticSchedule.Factor?=null,a3Count:Int=4,a22:PlanA22CampaignMode?=null,a22Prior:JSONObject?=null){
         if(running)return
         val overlaySpeed=app.playbackSpeed.takeIf { overlay!=null && it in listOf(1f,1.5f) }
         PlanRBenchmarkRequest.overlayComparisonSpeed=overlaySpeed
@@ -152,7 +158,7 @@ internal object PlanRProductionBenchmark {
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
             a22==null && (overlay?.observerFeeds!=null||overlay?.rendererPair!=null||a3) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustSelectionCandidateEnabled||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.rustArchiveLaneCandidateEnabled||app.settings.descriptorOnlyClearTrial||app.settings.archiveTimelinePreflightExperiment)->
                 "Turn off other experimental playback/map/selection options before the controlled comparison"
-            a3&&(app.tiles.size!=1||app.tiles.singleOrNull()?.audible!=true)->"Start with exactly one audible replay feed"
+            a3&&a22==null&&(app.tiles.size!=1||app.tiles.singleOrNull()?.audible!=true)->"Start with exactly one audible replay feed"
             a3&&a22==null&&(app.mapMode!=MapMode.TRACK||!app.towerOpen)->"Enable the Track map and timing tower for the matched A3 screen"
             overlay?.rendererPair?.needsTower==true&&!app.towerOpen->"Enable the timing tower before comparing tower features"
             overlay?.rendererPair!=null&&app.mapMode!=MapMode.TRACK->"Enable the Track map before comparing renderer features"
@@ -161,13 +167,13 @@ internal object PlanRProductionBenchmark {
             a3&&app.playbackSpeed!=1f->"Set playback speed to 1x for the focused A3 comparison"
             !app.playing||app.durationMs<120_000L||app.isLive->"Start a recorded replay"
             app.tiles.firstOrNull()?.let{!app.planRScenarioRouteAllowed(it.contentId)}!=false->"Use local Rust single-decoder playback"
-            else->app.planRScenarioAdmission()
+            else->app.planRScenarioAdmission(a22!=null)
         }
         if(reason!=null){PlanRBenchmarkRequest.overlayComparisonSpeed=null;status=reason;return}
         if(a22!=null&&!app.settings.diagnosticLogging)app.settings.updateDiagnosticLogging(true)
         disable();stopRequested=false;running=true
         observeOnly=false;observeWithTrace=false;scenariosOnly=true;progressiveScenarios=progressive;deviceWindowsOnly=deviceWindows
-        overlaySuite=overlay;pickerSuite=picker;a2Suite=a2;a3Suite=a3;a3Target=a3Pair;a3TargetCount=a3Count;a22Suite=a22
+        overlaySuite=overlay;pickerSuite=picker;a2Suite=a2;a3Suite=a3;a3Target=a3Pair;a3TargetCount=a3Count;a22Suite=a22;a22Resume=a22Prior
         if(progressive)profile=PlanRProductionProfile.PROGRESSIVE_NATIVE
         status=when{a22!=null->"Preparing Plan A2.2 "+a22.label;a3->"Preparing focused Plan A3 Rust candidate screen";a2->"Preparing automatic Plan A2 Rust screening";progressive->"Preparing automatic progressive Rust playback test"
             deviceWindows->"Preparing matched device windows"
@@ -1045,7 +1051,8 @@ internal object PlanRProductionBenchmark {
     private suspend fun executeScenarios(app:AppState,view:View){
         val context=view.context.applicationContext
         val run=SystemClock.elapsedRealtime()
-        val origin=app.tiles.singleOrNull()
+        val origin=if(a22Suite!=null)app.tiles.singleOrNull{it.audible}else app.tiles.singleOrNull()
+        val originalChannels=app.tiles.map{it.channel}
         val contentId=origin?.contentId
         val originalChannel=origin?.channel
         val originalPosition=app.castFramePositionMs
@@ -1055,6 +1062,8 @@ internal object PlanRProductionBenchmark {
         val a3Pair=a3Target
         val a3Count=a3TargetCount
         val a22=a22Suite
+        val prior=a22Resume
+        var resumeAdmitted=prior==null
         val budgetMs=a22?.budgetMs?:PlanA2AutomaticSchedule.TOTAL_MS
         val automatic=a2||a3
         val rendererExperiment=overlaySuite?.rendererPair!=null||automatic
@@ -1067,7 +1076,7 @@ internal object PlanRProductionBenchmark {
             app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
             if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,app.rustArchiveLaneCandidateEnabled,
-            app.settings.descriptorOnlyClearTrial,app.settings.archiveTimelinePreflightExperiment).joinToString("|")
+            app.settings.descriptorOnlyClearTrial,app.settings.archiveTimelinePreflightExperiment,app.settings.planA22QualitySignature()).joinToString("|")
         var configuration=configurationNow()
         val originalA2Flags=PlanA2AutomaticRunner.Flags.read(app)
         var expectedA2Flags=originalA2Flags
@@ -1692,7 +1701,7 @@ internal object PlanRProductionBenchmark {
                         else->"NOT_EXERCISED"
                     })
             }
-            overlaySuite=null;pickerSuite=false;a2Suite=false;a3Suite=false;a3Target=null;a3TargetCount=4;a22Suite=null;PlanRBenchmarkRequest.overlayComparisonSpeed=null
+            overlaySuite=null;pickerSuite=false;a2Suite=false;a3Suite=false;a3Target=null;a3TargetCount=4;a22Suite=null;a22Resume=null;PlanRBenchmarkRequest.overlayComparisonSpeed=null
             running=false;stopRequested=false;scenariosOnly=false;progressiveScenarios=false;deviceWindowsOnly=false
             if(progressive)profile=PlanRProductionProfile.STANDARD
             status=(when{a22!=null->"Plan A2.2 unified campaign ";a3->"Plan A3 focused Rust candidate screen ";a2->"Plan A2 Rust screening ";overlay!=null->"Overlay CPU ";picker->"Ordinary picker ";progressive->"Progressive actions ";deviceWindows->"Matched device windows ";else->"Scenario matrix "})+result+
@@ -1703,7 +1712,7 @@ internal object PlanRProductionBenchmark {
                 val saved=runCatching{save(context,run,report,if(a22!=null)"-a22-summary" else if(a3)"-a3-summary" else if(a2)"-a2-summary" else "")}.isSuccess
                 android.util.Log.i("PitwallPlanR","PLAN_R_SCENARIO_REPORT run=$run saved=$saved")
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
-                if(a22!=null)runCatching{PlanA22Zip.checkpoint(context,report);PlanA22Zip.save(context,run,report)}.onFailure{android.util.Log.w("PitwallPlanR","A22 ZIP export failed: ${it.javaClass.simpleName}")}
+                if(a22!=null&&resumeAdmitted)runCatching{PlanA22Zip.checkpoint(context,report);PlanA22Zip.save(context,run,report)}.onFailure{android.util.Log.w("PitwallPlanR","A22 ZIP export failed: ${it.javaClass.simpleName}")}
             }
         }
         var cancellation:CancellationException?=null
@@ -1744,8 +1753,33 @@ internal object PlanRProductionBenchmark {
             val channels=(listOf(originalChannel)+catalog).distinct()
             report.put("availableChannels",channels.size)
             val tail=overlay?.replayRequiredMs(initialSpeed) ?: 90_000L
-            val anchor=minOf(originalPosition,(app.durationMs-tail).coerceAtLeast(0L))
+            val anchor=prior?.optLong("anchorMs",-1)?.takeIf{it in 0..(app.durationMs-tail).coerceAtLeast(0L)}
+                ?:minOf(originalPosition,(app.durationMs-tail).coerceAtLeast(0L))
             report.put("anchorMs",anchor)
+            if(a22!=null){
+                report.put("resumeScope",JSONObject().put("sourceSha",BuildConfig.SOURCE_SHA)
+                    .put("apkSha256",observerApkSha?:JSONObject.NULL).put("device",Build.FINGERPRINT)
+                    .put("content",contentId).put("configuration",configuration).put("mode",a22.name)
+                    .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)
+                    .put("channels",JSONArray(channels.map{it.channelId?.toString()?:it.title}))
+                    .put("layout",originalVisual.first.name).put("speed",initialSpeed))
+                val receipts=if(prior==null)JSONArray()else{
+                    if(!PlanA22Resume.matches(prior,report)){
+                        result="PARTIAL: Resume identity or replay scope does not match; previous checkpoint preserved"
+                        return
+                    }
+                    PlanA22Resume.validReceipts(prior,a2Pairs)
+                }
+                resumeAdmitted=true
+                report.put("sealedPairReceipts",receipts)
+                    .put("resumedPairIds",JSONArray(PlanA22Resume.ids(receipts).sorted()))
+                    .put("originalRun",prior?.optLong("run")?:JSONObject.NULL)
+                    .put("totalRequestedPairs",a2Pairs.size).put("resumedPairCount",receipts.length())
+                a2Pairs=a2Pairs.filterNot{it.id in PlanA22Resume.ids(receipts)}
+                if(expected!=setOf(originalChannel)){
+                    selectOutcome(listOf(originalChannel),"A22_INITIAL_SINGLE")?.let{result="PARTIAL: "+it;return}
+                }
+            }
             await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
             if(automatic){
                 if(a22!=null){
@@ -1771,7 +1805,14 @@ internal object PlanRProductionBenchmark {
                             .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
                             .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
                             .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a22!=null)"-a22-$index" else if(a3)"-a3-$index" else "-a2-$index")
-                        if(a22!=null)PlanA22Zip.checkpoint(context,report)
+                        if(a22!=null){
+                            val pair=a2Pairs.firstOrNull{row.optString("cell") in setOf(it.armId(false),it.armId(true))}
+                            val stable=startingNetwork?.validated==true&&startingNetwork==PlanSProgressiveNetwork.observe(context)&&
+                                DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
+                            val verified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))
+                            if(pair!=null)PlanA22Resume.seal(report.getJSONArray("sealedPairReceipts"),rows,pair,run,stable,verified)
+                            PlanA22Zip.checkpoint(context,report)
+                        }
                     }},budgetMs=budgetMs)
                 if(!finished){
                     result="PARTIAL: "+PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
@@ -1811,9 +1852,12 @@ internal object PlanRProductionBenchmark {
                 rows,reported,actions,::guard,::select,::coldSelect,{target->coldSingle(target)},::seek,::networkFault,::qualityTransition)
             else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,::resume,::qualityTransition,{visual})
+            if(a22!=null&&expected!=originalChannels.toSet()){
+                selectOutcome(originalChannels,"A22_RESTORE_ORIGINAL_SELECTION")?.let{result="PARTIAL: "+it;return}
+            }
             visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
             seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
-            restored=expected==setOf(originalChannel)&&visual==originalVisual
+            restored=expected==originalChannels.toSet()&&visual==originalVisual
             if(automatic){
                 guard()
                 originalA2Flags.apply(app)

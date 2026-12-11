@@ -8,6 +8,9 @@ import org.json.JSONObject
 /** Observe the actual OS default route; no process binding or radio toggles. */
 internal data class PlanSProgressiveNetwork(val transport:String,val validated:Boolean,private val routeIdentity:Long?=null){
     fun json()=JSONObject().put("transport",transport).put("validated",validated)
+    fun resumeKey():String?=routeIdentity?.takeIf{validated}?.let{ handle->
+        java.security.MessageDigest.getInstance("SHA-256").digest("$transport:$handle".toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
+    }
     companion object{
         fun observe(context:Context):PlanSProgressiveNetwork=runCatching{
             val cm=context.getSystemService(ConnectivityManager::class.java)

@@ -78,6 +78,13 @@ class Media3TimelinePreflightTest {
             assertEquals(1,candidate.prepared.get())
             assertEquals(1,candidate.released.get())
             assertEquals(0,player.mediaItemCount)
+            // Reprepare the exact object after confirmed source-only retirement,
+            // not a second constructed Media3 child graph.
+            player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,true).setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,true).build()
+            player.setMediaSource(lease.source,1500);player.prepare()
+            await { candidate.prepared.get()==2 && player.currentMediaItem==candidate.mediaItem }
+            assertEquals(1,candidate.released.get())
         } finally { lease.retire();player.release() }
     }
 }

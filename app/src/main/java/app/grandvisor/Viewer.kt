@@ -2971,6 +2971,12 @@ private fun LayoutSheet(app: AppState) {
                         exportStatus=if(exported)"Plan A2.2 ZIP saved in Download/Pitwall/Benchmark/PlanR" else "No recoverable Plan A2.2 report available"
                     }
                 }
+                PlayerSecondaryButton("Resume incomplete Plan A2.2 benchmark"){
+                    exportScope.launch {
+                        val prior=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){PlanA22Zip.readLast(exportContext.applicationContext)}
+                        PlanRProductionBenchmark.resumeA22(app,prior)
+                    }
+                }
                 PlayerSecondaryButton("Run complete Plan A2.2 automatic benchmark"){PlanRProductionBenchmark.startA22(app)}
                 PlayerSecondaryButton("Run quick Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.QUICK)}
                 PlayerSecondaryButton("Run extended Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.EXTENDED)}

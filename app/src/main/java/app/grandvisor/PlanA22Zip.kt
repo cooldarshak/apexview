@@ -22,12 +22,14 @@ internal object PlanA22Zip {
         try{output.write(envelope.toString().toByteArray(Charsets.UTF_8));file.finishWrite(output)}
         catch(error:Exception){file.failWrite(output);throw error}
     }
-    @Synchronized fun exportLast(context:Context):Boolean {
-        val envelope=runCatching{journal(context).openRead().use{stream->
+    private fun readEnvelope(context:Context):JSONObject? =runCatching{journal(context).openRead().use{stream->
             check(stream.channel.size()<=64*1024*1024){"Diagnostic checkpoint too large"}
             val bytes=stream.readBytes()
             JSONObject(bytes.toString(Charsets.UTF_8))
-        }}.getOrNull()?:return false
+        }}.getOrNull()
+    @Synchronized fun readLast(context:Context):JSONObject?=readEnvelope(context)?.optJSONObject("report")
+    @Synchronized fun exportLast(context:Context):Boolean {
+        val envelope=readEnvelope(context)?:return false
         val report=envelope.getJSONObject("report")
         val segments=envelope.getJSONArray("segments")
         save(context,report.getLong("run"),report,(0 until segments.length()).map{Uri.parse(segments.getString(it))})
@@ -48,7 +50,7 @@ internal object PlanA22Zip {
                 }
                 entry("summary.json",report.toString(2))
                 for((name,key) in listOf("comparison-results.json" to "comparisons",
-                    "playback-continuity.json" to "continuity","playback-transition-timings.json" to "actions",
+                    "resumed-whole-pair-receipts.json" to "sealedPairReceipts","playback-continuity.json" to "continuity","playback-transition-timings.json" to "actions",
                     "map-position-results.json" to "mapGeometry","native-activation-results.json" to "cells")){
                     entry(name,report.opt(key)?.toString()?:"null")
                 }
