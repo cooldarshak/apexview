@@ -1147,7 +1147,7 @@ internal object PlanRProductionBenchmark {
         var transientQualityLabel:String?=null
         val persistentQuality=mutableMapOf<String,VideoQuality?>()
         fun guard(){
-            if(automatic && SystemClock.elapsedRealtime()-run>=budgetMs)
+            if(automatic && SystemClock.elapsedRealtime()-run>=budgetMs-(if(a22!=null)15_000L else 0L))
                 throw Stopped("${if(a3)"Plan A3" else "Plan A2"} time budget exhausted")
             // Activity stop pauses playback and retires the viewer. Diagnose
             // that first, rather than misreporting an automatic lifecycle
@@ -1597,7 +1597,7 @@ internal object PlanRProductionBenchmark {
                 report.put("physicalAcceptance","UNVERIFIED").put("promotion","NONE")
                     .put("networkAtEnd",endingNetwork.json()).put("networkRouteStable",networkStable)
                     .put("artifactIdentityVerified",identityVerified)
-                    .put("scheduledArms",a2Pairs.size*2).put("attemptedArms",reported.size)
+                    .put("scheduledArms",a2Pairs.size*2).put("attemptedArms",(0 until rows.length()).count{rows.optJSONObject(it)?.optBoolean("started")==true})
                     .put("comparisons",comparisonRows)
                     .put("observedArms",(0 until rows.length()).count{rows.optJSONObject(it)?.optString("result")=="OBSERVED"})
             }
@@ -1810,7 +1810,7 @@ internal object PlanRProductionBenchmark {
 
                 }
                 if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
-                var continuityStarted=false
+                var continuityCompletedSlots=0
                 var baselineStarted=false
                 var phaseFailure:String?=null
                 suspend fun continuitySlice(indices:List<Int>):Boolean {
@@ -1845,14 +1845,20 @@ internal object PlanRProductionBenchmark {
                                 DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
                             val verified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))&&
                                 resumeQualitySignature==app.settings.planA22QualitySignature()
-                            if(pair!=null)PlanA22Resume.seal(report.getJSONArray("sealedPairReceipts"),rows,pair,run,stable,verified)
-                            PlanA22Zip.checkpoint(context,report)
+                            val receipts=report.getJSONArray("sealedPairReceipts")
+                            val previousCount=receipts.length()
+                            if(pair!=null)PlanA22Resume.seal(receipts,rows,pair,run,stable,verified)
+                            if(receipts.length()!=previousCount)PlanA22Zip.checkpoint(context,report)
                         }
                     }},budgetMs=budgetMs,reserveMs=if(a22!=null)30_000L else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
                     beforePair={index->
                         when {
-                            a22==PlanA22CampaignMode.COMPLETE&&index==5->{continuityStarted=true;continuitySlice(listOf(0,1))}
-                            a22==PlanA22CampaignMode.COMPLETE&&index==10->baselineSlice()
+                            a22==PlanA22CampaignMode.COMPLETE&&index in listOf(3,7,11)->{
+                                val first=continuityCompletedSlots
+                                continuityCompletedSlots+=2
+                                continuitySlice(listOf(first,first+1))
+                            }
+                            a22==PlanA22CampaignMode.COMPLETE&&index==5->baselineSlice()
                             else->true
                         }
                     })
@@ -1866,7 +1872,7 @@ internal object PlanRProductionBenchmark {
                     val pairResult=result
                     result="PARTIAL: continuity or HUD screening not finished"
                     if(!baselineStarted&&!baselineSlice()){result="PARTIAL: "+phaseFailure;return}
-                    if(!continuitySlice(a22.timelineOrder().indices.drop(if(continuityStarted)2 else 0))){
+                    if(continuityCompletedSlots<a22.timelineOrder().size&&!continuitySlice(a22.timelineOrder().indices.drop(continuityCompletedSlots))){
                         result="PARTIAL: "+phaseFailure;return
                     }
                     val continuity=report.optJSONArray("continuity")?:JSONArray()

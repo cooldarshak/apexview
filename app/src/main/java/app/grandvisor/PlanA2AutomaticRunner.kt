@@ -116,6 +116,7 @@ internal object PlanA2AutomaticRunner {
                     guard()
                     if(budgetExhausted){result="NOT_RUN_BUDGET";continue}
                     if(channels.size<pair.count||app.feedSelectionLimit<pair.count){result="NOT_RUN_CHANNELS";continue}
+                    row.put("started",true)
                     configure(null,false)
                     val baselineCount=selectionCandidateBaseline(pair.factor,pair.count)
                     select(channels.take(baselineCount),"A2_RESET_$id")?.let { result=it;return false }
@@ -123,7 +124,7 @@ internal object PlanA2AutomaticRunner {
                     val tower=if(pair.factor.overlayOnly)true else original.third
                     row.put("map",map.name).put("tower",tower).put("layout",original.first.name)
                     visuals(Triple(original.first,map,tower),"A2_VISUALS_$id")
-                    seek(anchor,"A2_ANCHOR_$id")
+                    if(!pair.factor.overlayOnly)seek(anchor,"A2_ANCHOR_$id")
                     if(pair.factor.metadataCandidate){
                         guard()
                         if(!app.planA2ResetIdleMetadata(app.tiles.single().contentId)){
@@ -239,9 +240,10 @@ internal object PlanA2AutomaticRunner {
                 }
             }
         }
+        if(budgetExhausted)return false
         configure(null,false)
         if(select(channels.take(1),"A2_RESTORE_ONE")!=null)return false
-        return !budgetExhausted
+        return true
     }
 
     internal fun activation(row:JSONObject,factor:PlanA2AutomaticSchedule.Factor,candidate:Boolean):String {

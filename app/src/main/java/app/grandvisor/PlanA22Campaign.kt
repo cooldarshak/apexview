@@ -14,7 +14,10 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,
             PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW,
             PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE) } else all
-        val first=selected.map{(factor,count)->PlanA2AutomaticSchedule.Pairing(factor,count,rng.nextBoolean())}
+        val ordered=if(this==COMPLETE)selected.sortedBy { (factor,_) ->
+            if(factor==PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE) 0 else 1
+        } else selected
+        val first=ordered.map{(factor,count)->PlanA2AutomaticSchedule.Pairing(factor,count,rng.nextBoolean())}
         return if(this!=EXTENDED)first else first+
             first.map{it.copy(comparisonFirst=!it.comparisonFirst,repetition=1)}+
             first.map{it.copy(repetition=2)}
@@ -51,7 +54,9 @@ internal object PlanA22ContinuityRunner {
             configure(PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,candidate)
             val arm=org.json.JSONObject().put("candidate",candidate).put("index",index).put("actionStart",actions.length())
             continuity.put(arm)
-            val until=android.os.SystemClock.elapsedRealtime()+15_000
+            // Retain the initial ordinary-playback baseline for each setting.
+            // Later repetitions reuse that baseline and still run every action.
+            val until=android.os.SystemClock.elapsedRealtime()+if(mode==PlanA22CampaignMode.COMPLETE&&index>=2) 0L else 15_000L
             while(android.os.SystemClock.elapsedRealtime()<until){guard();kotlinx.coroutines.delay(250)}
             var failed:String?=null
             val unsupported=org.json.JSONArray()

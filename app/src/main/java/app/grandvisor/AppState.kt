@@ -5435,6 +5435,15 @@ class AppState(
         val clearHandoff=app.grandvisor.tiled.ClearHandoffBoundary()
         val previousScene=host.feed.archiveSceneSession
         val previousBinding=clearSceneBinding
+        fun compatibleHostHandoff(session: app.grandvisor.tiled.HevcArchiveVodSession): Boolean =
+            replacingActiveScene && previousScene != null &&
+            host.feed.archiveSceneSession === previousScene && compactTrialBaseline == null &&
+            !bakedQualityReplacement && !castingActive && !castBusy && !castPlaybackHandedOff &&
+            !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
+            !replayClipRequested && !browsing &&
+            observedActiveVideoDecoders == 1 && selected.all { it === host || it.feed.activeVideoDecoderCount == 0 } &&
+            host.feed.canRetainArchiveDecoder(session,requireNotNull(preparedProgramme))
+
         var clearRestored=false
         fun resumeNativeFallback() {
             if (singleDecoderSceneActive || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
@@ -5756,6 +5765,12 @@ class AppState(
                             check(session.hasRetainedHandoffAt(exactTarget)) { "Prepared handoff lease expired" }
                             exactTarget
                             }
+                            val livePosition = programmeClockFeed.player.currentPosition.coerceAtLeast(0L)
+                            if (compatibleHostHandoff(session) && session.tryRetainCachedHandoffAt(livePosition)) {
+                                preparedHandoffPosition = livePosition
+                                session.startupStage("HANDOFF_LEASE_CONFIRMED")
+                                session.startupStage("INCUMBENT_RUNNING_UNTIL_COMPATIBLE_INSTALL")
+                            } else {
                             val freezeStarted = android.os.SystemClock.elapsedRealtime()
                             session.startupStage("HANDOFF_LEASE_CONFIRMED")
                             clearHandoff.freezeClock()
@@ -5778,16 +5793,16 @@ class AppState(
                                     "movingPrepareMs=${freezeStarted - prepareStarted} attempts=$attempts " +
                                     "frozenDeltaMs=${frozenPosition-target} proof=EXACT_FROZEN_RETAINED_LEASE")
                             }
+                            }
                         }
                         if (bakedQualityReplacement && bakedCastSession != null)
                             releaseCastRelay(preserveQualityRestart = true)
-                        retainCompatibleHostDecoder = replacingActiveScene && previousScene != null &&
-                            host.feed.archiveSceneSession === previousScene && compactTrialBaseline == null &&
-                            !bakedQualityReplacement && !castingActive && !castBusy && !castPlaybackHandedOff &&
-                            !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
-                            !replayClipRequested && !browsing && preparedHandoffPosition != null &&
-                            observedActiveVideoDecoders == 1 && selected.all { it === host || it.feed.activeVideoDecoderCount == 0 } &&
-                            host.feed.canRetainArchiveDecoder(session,requireNotNull(preparedProgramme))
+                        if (preparedHandoffPosition!=null && !clearHandoff.clockFrozen) {
+                            check(compatibleHostHandoff(session)) { "Running handoff owner changed" }
+                            retainCompatibleHostDecoder = true
+                        } else {
+                            retainCompatibleHostDecoder = preparedHandoffPosition!=null && compatibleHostHandoff(session)
+                        }
                         if (retainCompatibleHostDecoder) {
                             // No suspend point between admission and replacement:
                             // the single existing player is the sole video owner.

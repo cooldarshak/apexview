@@ -108,6 +108,11 @@ final class PilotJournal {
     }
     synchronized void complete(JSONObject report) {
         if(finished)return;
+        try {
+            report.put("stage", "CAMPAIGN_COMPLETE");
+        } catch (org.json.JSONException error) {
+            android.util.Log.e("GrandVisorPlayerPilot", "Could not record terminal stage", error);
+        }
         snapshot(report);
         event("CAMPAIGN_COMPLETE");
         finished=true;
