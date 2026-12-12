@@ -47,7 +47,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private volatile boolean thermalChanged;
     private android.os.PowerManager power;
     private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
-    private File raw,normalized,events,reportFile;
+    private File raw,normalized,extraRaw,extraNormalized,events,reportFile;
     private TextView status;
     private String snapshot="{}";
     private boolean started,admitted;
@@ -94,6 +94,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         if(token==null||!token.matches("[0-9a-f-]{36}")||codec==null||codec.isEmpty()){finish();return;}
         raw=new File(getCacheDir(),"a23-"+token+".fmp4");
         normalized=new File(getCacheDir(),"a23-"+token+".mp4");
+        extraRaw=new File(getCacheDir(),"a23-"+token+"-extra.fmp4");
+        extraNormalized=new File(getCacheDir(),"a23-"+token+"-extra.mp4");
         events=new File(getFilesDir(),"a23-"+token+"-events.log");
         reportFile=new File(getFilesDir(),"a23-last.json");
         if(!raw.isFile()||raw.length()>32_000_000){finish();return;}
@@ -140,16 +142,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     /** Remux exact clear samples to a zero-time local MP4. Never decrypt,
      * transcode or store the replay outside private temporary cache. */
-    private int normalize()throws Exception{
+    private int normalize(File input,File output)throws Exception{
+        sampleDurationUs=0;
         MediaExtractor ex=new MediaExtractor();MediaMuxer mux=null;boolean begun=false;
         try{
-            ex.setDataSource(raw.getAbsolutePath());
+            ex.setDataSource(input.getAbsolutePath());
             if(ex.getTrackCount()!=1)throw new IOException("Expected video-only composed sample");
             MediaFormat format=ex.getTrackFormat(0);
             if(!"video/hevc".equals(format.getString(MediaFormat.KEY_MIME)))throw new IOException("Not clear HEVC video");
             if(format.containsKey("drm-init-data"))throw new IOException("Protected sample not admitted");
             ex.selectTrack(0);
-            mux=new MediaMuxer(normalized.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            mux=new MediaMuxer(output.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             int track=mux.addTrack(format);mux.start();begun=true;
             ByteBuffer buffer=ByteBuffer.allocateDirect(8_000_000);
             long origin=-1;int count=0;
@@ -166,11 +169,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 info.set(0,size,relative,(flags&MediaExtractor.SAMPLE_FLAG_SYNC)!=0?MediaCodec.BUFFER_FLAG_KEY_FRAME:0);
                 mux.writeSampleData(track,buffer,info);count++;
                 sampleDurationUs=Math.max(sampleDurationUs,relative);
-                if(count>1200||normalized.length()>32_000_000)throw new IOException("Sample budget exceeded");
+                if(count>1200||output.length()>32_000_000)throw new IOException("Sample budget exceeded");
                 if(!ex.advance())break;
             }
             mux.stop();begun=false;
-            if(count<10||normalized.length()>32_000_000)throw new IOException("Incomplete sample");
+            if(count<10||output.length()>32_000_000)throw new IOException("Incomplete sample");
             return count;
         }finally{ex.release();if(mux!=null){if(begun)try{mux.stop();}catch(Exception ignored){}mux.release();}}
     }
@@ -178,7 +181,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         try{
             phase("Preparing actual clear replay sample",20000);
             System.loadLibrary("pitwall_g0");
-            int count=normalize();raw.delete();
+            int count=normalize(raw,normalized);raw.delete();
             JSONObject report=new JSONObject(snapshot).put("apkSha256",sha(new File(getApplicationInfo().sourceDir))).put("sampleFrames",count)
                 .put("sampleBytes",normalized.length()).put("sampleSha256",sha(normalized));
             JSONArray rows=new JSONArray();
@@ -220,6 +223,35 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }
             JSONArray httpPairs=pairedRows(httpRows,false,false);
             report.put("httpPairs",httpPairs);
+            if(extraRaw.isFile()){
+                phase("Preparing second cached replay sample",20000);
+                JSONObject extra=new JSONObject();
+                int extraCount=0;
+                try{
+                    extraCount=normalize(extraRaw,extraNormalized);
+                }catch(Exception rejected){
+                    extra.put("availability","CACHED_SAMPLE_REMUX_REJECTED").put("reason",rejected.getClass().getSimpleName());
+                }finally{extraRaw.delete();}
+                report.put("secondSample",extra);
+                if(extraCount>0){
+                    String extraSha=sha(extraNormalized);
+                    if(extraSha.equals(report.getString("sampleSha256")))extra.put("availability","DUPLICATE_SAMPLE");
+                    else{
+                        normalized.delete();
+                        normalized=extraNormalized;
+                        JSONArray extraRows=new JSONArray();
+                        extra.put("availability","AVAILABLE").put("sampleSha256",extraSha)
+                            .put("sampleFrames",extraCount).put("sampleDurationUs",sampleDurationUs).put("arms",extraRows);
+                        boolean[] extraOrder=PlanA25PlayerComparison.order(!rustFirst,2);
+                        for(int i=0;i<extraOrder.length;i++){
+                            phase("Second sample arm "+(i+1)+"/"+extraOrder.length,35000);
+                            extraRows.put(runArm(surface,codec,extraOrder[i],extraCount,false,null));
+                            checkpoint(report);
+                        }
+                        extra.put("pairs",pairedRows(extraRows,false,false));
+                    }
+                }
+            }else report.put("secondSample",new JSONObject().put("availability","NO_CACHED_NEIGHBOUR"));
             report.put("playerCapabilityGaps",new JSONArray().put("FEED_SWITCH").put("PROGRAMME_AUDIO")
                 .put("AUTHORISED_STREAMING").put("DRM").put("CAST"));
             boolean qualified=seekRows.length()==4;
@@ -420,7 +452,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         new Thread(()->{SystemClock.sleep(3000);android.os.Process.killProcess(android.os.Process.myPid());},"a23-hard-stop").start();
         exportReport();android.os.Process.killProcess(android.os.Process.myPid());
     }
-    private void cleanup(){if(raw!=null)raw.delete();if(normalized!=null)normalized.delete();}
+    private void cleanup(){
+        for(File file:new File[]{raw,normalized,extraRaw,extraNormalized}) if(file!=null)file.delete();
+    }
     private void exportReport(){
         try{
             android.content.ContentValues v=new android.content.ContentValues();

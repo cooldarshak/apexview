@@ -14,6 +14,8 @@ internal object PlanA23ReplayProbeReturn {
         val report=runCatching{JSONObject(File(context.filesDir,"a23-last.json").readText())}.getOrNull()
         File(context.cacheDir,"a23-$token.fmp4").delete()
         File(context.cacheDir,"a23-$token.mp4").delete()
+        File(context.cacheDir,"a23-$token-extra.fmp4").delete()
+        File(context.cacheDir,"a23-$token-extra.mp4").delete()
         val message=resultMessage(token,report)
         Toast.makeText(context,message,Toast.LENGTH_LONG).show()
     }

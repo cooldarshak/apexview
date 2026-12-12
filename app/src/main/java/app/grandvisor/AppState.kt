@@ -12229,6 +12229,7 @@ class AppState(
         val selected=tiles.map{it.id to it.feed}
         val token=java.util.UUID.randomUUID().toString()
         val sample=java.io.File(context.cacheDir,"a23-$token.fmp4")
+        val extraSample=java.io.File(context.cacheDir,"a23-$token-extra.fmp4")
         planA23ReplayProbePreparing=true
         layoutSheetOpen=false
         scope.launch {
@@ -12246,6 +12247,19 @@ class AppState(
                                 sample.outputStream().use{out->
                                     init.writeTo(out,0,init.size);media.writeTo(out,0,media.size)
                                 }
+                            }
+                            for (extraGroup in listOf(number+1,number-1,number+2)) {
+                                val cached=exactSession.cachedProbeSegment(extraGroup)?:continue
+                                cached.use{media->
+                                    if(init.size.toLong()+media.size in 1L..32_000_000L){
+                                        try{
+                                            extraSample.outputStream().use{out->
+                                                init.writeTo(out,0,init.size);media.writeTo(out,0,media.size)
+                                            }
+                                        }catch(_:java.io.IOException){extraSample.delete()}
+                                    }
+                                }
+                                if(extraSample.isFile)break
                             }
                         }
                     }
@@ -12265,7 +12279,7 @@ class AppState(
                 if(tiles.map{it.id to it.feed}==selected)stopAll()
                 toast("Replay player comparison could not start: "+error.javaClass.simpleName)
             }finally{
-                if(!launched){sample.delete();PlanA23ReplayProbeReturn.pendingToken=null}
+                if(!launched){sample.delete();extraSample.delete();PlanA23ReplayProbeReturn.pendingToken=null}
                 planA23ReplayProbePreparing=false
             }
         }

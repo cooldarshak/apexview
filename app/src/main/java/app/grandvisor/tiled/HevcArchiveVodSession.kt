@@ -496,6 +496,11 @@ internal class HevcArchiveVodSession(
 
     /** Pin the actual advancing playhead from the already verified cache.
      * No I/O, composition, speculative cancellation or new byte array. */
+    /** Probe diversity is opportunistic and must not cause another archive download. */
+    internal fun cachedProbeSegment(number: Int): ArchiveFragmentLease? = synchronized(cacheLock) {
+        if (closed || number !in groups.indices) null else cache.readLease(number)
+    }
+
     internal fun tryRetainCachedHandoffAt(positionMs: Long): Boolean = synchronized(cacheLock) {
         if (closed || baseReleased.get() || owners.get() != 1 || positionMs < 0L) return@synchronized false
         val number = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
