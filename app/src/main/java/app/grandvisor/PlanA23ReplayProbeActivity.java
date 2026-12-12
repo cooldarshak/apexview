@@ -39,6 +39,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static native long[] nativeSeek(int fd,long length,Surface surface,String codec,String logPath,long durationUs);
     private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url,long cutoverUs);
     private static native boolean nativeHigherRendition(long estimateBps,long demandBps,boolean alreadyHigh);
+    private static native long[] nativeAdaptive(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeReplayCutover(int fd,long length,Surface surface,String codec,String logPath,long cutoverUs);
     private static native long[] nativeProgrammeAudio(int fd,long length,String codec);
     private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs,String loopbackUrl);
@@ -285,7 +286,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 "MATCHED_CAMERA_CUTOVER_SCREEN".equals(cutover.optString("result"))&&
                 "MATCHED_PROGRAMME_AV_SCREEN".equals(sync.optString("result"))&&
                 "MATCHED_FORCED_RENDITION_SCREEN".equals(report.getJSONObject("renditionChange").optString("result"))&&
-                "MATCHED_ADAPTIVE_REPLAY_SCREEN".equals(adaptive.optString("result"));
+                "MATCHED_ADAPTIVE_REPLAY_SCREEN".equals(adaptive.optString("result")) &&
+                adaptive.optBoolean("continuousAdaptation");
             for(int i=1;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONArray seekPairs=report.optJSONArray("seekPairs");
             if(seekPairs!=null)for(int i=0;i<seekPairs.length();i++)qualified&=seekPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
@@ -342,6 +344,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
 
     private static int writeCutoverSequence(MediaExtractor extractor,MediaMuxer mux,int track,
                                              ByteBuffer buffer,long start,long end)throws IOException{
+        return writeCutoverSequence(extractor,mux,track,buffer,start,end,null);
+    }
+
+    private static int writeCutoverSequence(MediaExtractor extractor,MediaMuxer mux,int track,ByteBuffer buffer,
+                                             long start,long end,ByteBuffer parameterSets)throws IOException{
         long origin=extractor.getSampleTime();
         if(origin<0)throw new IOException("Camera sample empty");
         MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
@@ -354,8 +361,16 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 (flags&MediaExtractor.SAMPLE_FLAG_ENCRYPTED)!=0||extractor.getSampleSize()>buffer.capacity())
                 throw new IOException("Camera sample outside the clear random access boundary");
             buffer.clear();
-            int size=extractor.readSampleData(buffer,0);
-            if(size<=0||size>buffer.capacity()||count>=600)throw new IOException("Camera sample overflow");
+            int prefix=count==0&&parameterSets!=null?parameterSets.remaining():0;
+            if(prefix>buffer.capacity()-extractor.getSampleSize())throw new IOException("Parameter set overflow");
+            int size=extractor.readSampleData(buffer,prefix);
+            if(size<=0||size>buffer.capacity()-prefix||count>=600)throw new IOException("Camera sample overflow");
+            if(prefix>0){
+                buffer.clear();
+                buffer.put(parameterSets.duplicate());
+                size+=prefix;
+                buffer.position(0).limit(size);
+            }
             info.set(0,size,outputPts,(flags&MediaExtractor.SAMPLE_FLAG_SYNC)!=0?MediaCodec.BUFFER_FLAG_KEY_FRAME:0);
             mux.writeSampleData(track,buffer,info);
             count++;
@@ -872,8 +887,77 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             checkpoint(report);
         }
         result.put("result",qualified?"MATCHED_ADAPTIVE_REPLAY_SCREEN":"UNVERIFIED_ADAPTIVE_REPLAY_PAIRS");
+        JSONObject continuous = new JSONObject().put("scope","LOCAL_IN_BAND_HEVC_HIGH_LOW_HIGH_ONE_CODEC")
+            .put("result","IN_PROGRESS");
+        result.put("continuousDecoder",continuous);
+        runContinuousResize(report,continuous,clips,surface,codec,!rustFirst);
+        result.put("continuousAdaptation","MATCHED_SCREEN_ONLY".equals(continuous.optString("result")));
         checkpoint(report);
         return result;
+    }
+
+    /** The paced screen measures transfer policy. This independent screen
+     * changes parameters on the same decoder and checks its actual output. */
+    private void runContinuousResize(JSONObject report,JSONObject result,AdaptiveClip[][] clips,Surface surface,
+                                     String codec,boolean rustFirst)throws Exception {
+        phase("Preparing continuous high-low-high replay",20000);
+        File file = new File(adaptiveDirectory,"continuous.mp4");
+        int[] expected = new int[3];
+        int frames=0;
+        long time=0;
+        try {
+            ByteBuffer buffer=ByteBuffer.allocateDirect(8_000_000);
+            MediaMuxer mux=new MediaMuxer(file.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            try {
+                int track=-1;
+                for(int i=0;i<3;i++){
+                    AdaptiveClip clip=clips[i==1?0:1][i];
+                    MediaExtractor extractor=new MediaExtractor();
+                    try {
+                        extractor.setDataSource(clip.file().getAbsolutePath());
+                        MediaFormat format=extractor.getTrackFormat(0);
+                        if(extractor.getTrackCount()!=1 || !"video/hevc".equals(format.getString(MediaFormat.KEY_MIME))
+                                || format.containsKey("drm-init-data")) throw new IOException("Unexpected resize format");
+                        expected[i]=format.getInteger(MediaFormat.KEY_WIDTH);
+                        ByteBuffer config=format.getByteBuffer("csd-0");
+                        if(config==null || config.remaining()<8 || config.remaining()>65536 ||
+                                config.duplicate().order(java.nio.ByteOrder.BIG_ENDIAN).getInt(config.position())!=1) throw new IOException("Missing Annex B parameter sets");
+                        if(i==0){track=mux.addTrack(format);mux.start();}
+                        extractor.selectTrack(0);
+                        int written=writeCutoverSequence(extractor,mux,track,buffer,time,time+clip.durationUs(),i==0?null:config);
+                        if(written!=clip.frames())throw new IOException("Incomplete resize clip");
+                        frames+=written;
+                        time+=clip.durationUs();
+                    } finally { extractor.release(); }
+                }
+                mux.stop();
+            } finally { mux.release(); }
+            if(file.length()<=0 || file.length()>32_000_000 || time>18_000_000 ||
+                    expected[0]<=expected[1] || expected[0]!=expected[2]) throw new IOException("Resize outside probe limits");
+        } catch(IOException|RuntimeException rejected) {
+            result.put("result","UNAVAILABLE").put("reason","CONTINUOUS_FIXTURE_UNSUPPORTED")
+                .put("fixtureFailure",fixtureFailure(rejected));
+            return;
+        }
+        JSONArray arms=new JSONArray(),pairs=new JSONArray();
+        result.put("sha256",sha(file)).put("frames",frames).put("expectedWidths",new JSONArray(expected))
+            .put("durationUs",time).put("arms",arms).put("pairs",pairs);
+        boolean[] order=PlanA25PlayerComparison.order(rustFirst,2);
+        boolean valid=true;
+        for(int i=0;i<order.length;i++){
+            phase("Continuous decoder resize "+(i+1)+"/"+order.length,35000);
+            JSONObject arm=runArm(surface,codec,order[i],frames,false,null,file,-1,true,expected);
+            arms.put(arm);
+            if(i%2==1){
+                JSONObject first=arms.getJSONObject(i-1);
+                String reason=PlanA25PlayerComparison.rejection(order[i]?first:arm,order[i]?arm:first);
+                valid &= reason==null;
+                pairs.put(new JSONObject().put("status",reason==null?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
+                    .put("reason",reason==null?JSONObject.NULL:reason));
+            }
+            checkpoint(report);
+        }
+        result.put("result",valid?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
     }
 
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,PlanA25LoopbackOrigin origin)throws Exception{
@@ -896,6 +980,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
 
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,
                               PlanA25LoopbackOrigin origin,File input,long cutoverUs,boolean settle)throws Exception{
+        return runArm(surface,codec,rust,count,seek,origin,input,cutoverUs,settle,null);
+    }
+
+    private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,
+                              PlanA25LoopbackOrigin origin,File input,long cutoverUs,boolean settle,int[] resize)throws Exception{
+        long[] widths=resize==null?null:new long[4];
         if(finished.get())throw new InterruptedException("Comparison stopped");
         if(settle)Thread.sleep(300);
         long pssBefore=android.os.Debug.getPss();
@@ -921,7 +1011,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         nativeResult=cutoverUs>=0?nativeReplayCutover(proxy.fd(),input.length(),surface,codec,events.getAbsolutePath(),cutoverUs):
                             nativePlay(proxy.fd(),input.length(),surface,codec,events.getAbsolutePath());
                     }else try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(input,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    nativeResult=origin!=null?nativeHttp(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),origin.getUrl(),cutoverUs):
+                    nativeResult=resize!=null?nativeAdaptive(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath()):
+                        origin!=null?nativeHttp(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),origin.getUrl(),cutoverUs):
                         cutoverUs>=0?nativeReplayCutover(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),cutoverUs):
                         seek?nativeSeek(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),sampleDurationUs):
                         nativePlay(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath());
@@ -940,18 +1031,24 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         .put("nativeStatus",nativeResult[0]).put("reason","REQUESTED_CODEC_OR_FORMAT_UNAVAILABLE");
                     return origin==null?failure:transportEvidence(failure,origin);
                 }
-                if(nativeResult==null||nativeResult.length!=(seek||cutoverUs>=0?8:4)||nativeResult[0]!=0)
+                if(resize!=null&&nativeResult!=null&&nativeResult.length==8&&nativeResult[0]!=0){
+                    if(nativeResult[0]==-16 || nativeResult[0]==-22)throw new IOException("Decoder retirement unconfirmed");
+                    return new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
+                        .put("nativeStatus",nativeResult[0]).put("reason","ADAPTIVE_DECODE_UNAVAILABLE");
+                }
+                if(nativeResult==null||nativeResult.length!=(seek||cutoverUs>=0||resize!=null?8:4)||nativeResult[0]!=0)
                     throw new IOException("Rust decoder failed "+java.util.Arrays.toString(nativeResult));
                 decoded=nativeResult[2];actual=codec;firstRelease=nativeResult[1];
+                if(resize!=null)System.arraycopy(nativeResult,4,widths,0,4);
                 if(cutoverUs>=0)System.arraycopy(nativeResult,4,cutReceipt,0,4);
                 if(seek){
                     System.arraycopy(nativeResult,4,seekTiming,0,2);
                     System.arraycopy(nativeResult,6,seekPts,0,2);
                 }
             }else{
-                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt);
+                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths);
                 decoded=result.getLong("decoded");actual=result.optString("actual");
-                if(cutoverUs>=0)rowDecoderInitializations=result.optInt("decoderInitializations",-1);
+                if(cutoverUs>=0||resize!=null)rowDecoderInitializations=result.optInt("decoderInitializations",-1);
             }
         }catch(PlaybackException error){
             JSONObject failure=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("result","UNVERIFIED")
@@ -971,6 +1068,13 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("pssBeforeKiB",pssBefore).put("pssAfterKiB",android.os.Debug.getPss()).put("nativeFirstReleaseRequestMs",firstRelease);
         if(origin!=null)row.put("httpSource",rust?rustSource:"MEDIA3_HTTP");
         boolean observed=codec.equals(actual)&&observation.first>=0;
+        if(resize!=null){
+            boolean reached=PlanA25PlayerComparison.continuousResize(widths,resize[0],resize[1],rowDecoderInitializations);
+            row.put("decoderInitializations",rowDecoderInitializations).put("outputWidthRuns",widths[3])
+                .put("firstThreeOutputWidths",new JSONArray(java.util.Arrays.copyOf(widths,3)));
+            if(!reached)row.put("reason","CONTINUOUS_OUTPUT_SIZES_OR_DECODER_UNVERIFIED");
+            observed &= reached;
+        }
         if(seek){
             JSONArray steps=new JSONArray();
             long[] targets=PlanA25PlayerComparison.seekTargets(sampleDurationUs);
@@ -1088,7 +1192,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
     }
 
-    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt)throws Exception{
+    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths)throws Exception{
         CountDownLatch ended=new CountDownLatch(1);String[] actual={""};PlaybackException[] error={null};
         int[] initializations={0};
         long startedAt=SystemClock.elapsedRealtime();
@@ -1101,7 +1205,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             });
             ExoPlayer p=new ExoPlayer.Builder(this,factory).build();
             try{
-                if(seek){
+                if(widths!=null){
+                    p.setVideoFrameMetadataListener((pts,release,format,output)->{
+                        if(output!=null&&output.containsKey(MediaFormat.KEY_WIDTH))
+                            PlanA25PlayerComparison.observeWidth(widths,output.getInteger(MediaFormat.KEY_WIDTH));
+                    });
+                }else if(seek){
                     Media3SeekScript script=new Media3SeekScript(seekTiming,seekPts);
                     p.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT);
                     p.setVideoFrameMetadataListener((pts,release,format,mediaFormat)->script.frame(p,pts));
@@ -1130,7 +1239,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }catch(RuntimeException e){p.release();throw e;}
         });
         try{
-            if(!ended.await(18,TimeUnit.SECONDS))throw new IOException("Media3 timeout");if(error[0]!=null)throw error[0];
+            if(!ended.await(widths!=null?25:18,TimeUnit.SECONDS))throw new IOException("Media3 timeout");if(error[0]!=null)throw error[0];
             return onMain(()->{var counters=player.getVideoDecoderCounters();if(counters==null)throw new IOException("No decoder counters");
                 counters.ensureUpdated();return new JSONObject().put("decoded",counters.renderedOutputBufferCount).put("actual",actual[0]).put("decoderInitializations",initializations[0]);});
         }finally{onMain(()->{player.release();return null;});}

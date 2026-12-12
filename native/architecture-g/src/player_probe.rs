@@ -62,6 +62,9 @@ mod android {
         fn AMediaExtractor_advance(h: Handle) -> bool;
         fn AMediaExtractor_seekTo(h: Handle, seek_pos_us: i64, mode: c_int) -> i32;
         fn AMediaFormat_delete(h: Handle) -> i32;
+        fn AMediaCodec_getOutputFormat(codec: Handle) -> Handle;
+        fn AMediaFormat_getInt32(format: Handle, key: *const c_char, value: *mut i32) -> bool;
+        fn AMediaFormat_setInt32(format: Handle, key: *const c_char, value: i32);
         fn AMediaFormat_getString(h: Handle, key: *const c_char, out: *mut *const c_char) -> bool;
         fn AMediaCodec_createCodecByName(name: *const c_char) -> Handle;
         fn AMediaCodec_getName(h: Handle, name: *mut *mut c_char) -> i32;
@@ -316,16 +319,20 @@ mod android {
         }
     }
 
+    use super::record_width;
+
     struct Input {
         fd: i32,
         length: i64,
         replay_sample: bool,
+        observe_resize: bool,
         loopback: Option<HttpReader>,
     }
 
     enum ProbeMode<'a> {
         Pilot,
         Replay,
+        Adaptive,
         Seek(i64),
         Cutover(i64),
         Loopback(JString<'a>, i64),
@@ -342,7 +349,7 @@ mod android {
         cutover_us: Option<i64>,
         mut programme_clock: Option<&mut dyn FnMut(i64) -> Result<(), i64>>,
     ) -> Result<[i64; 8], i64> {
-        let Input { fd, length, replay_sample, loopback } = input;
+        let Input { fd, length, replay_sample, observe_resize, loopback } = input;
         let started = Instant::now();
         if fd < 0 || !(1..=if replay_sample {32_000_000} else {2_000_000}).contains(&length) {
             return Err(-1);
@@ -395,6 +402,21 @@ mod android {
         if !matched {
             return Err(-24);
         }
+        // Only the dedicated high-low-high fixture is eligible. It begins at
+        // the largest resolution and includes new VPS/SPS/PPS at each IDR.
+        let mut sizes = [0i64; 4];
+        let mut output_width = 0;
+        if observe_resize {
+            let (mut w, mut h) = (0, 0);
+            if !AMediaFormat_getInt32(format.0, c"width".as_ptr(), &mut w)
+                || !AMediaFormat_getInt32(format.0, c"height".as_ptr(), &mut h)
+                || !(1..=4096).contains(&w) || !(1..=2176).contains(&h)
+            {
+                return Err(-34);
+            }
+            AMediaFormat_setInt32(format.0, c"max-width".as_ptr(), w);
+            AMediaFormat_setInt32(format.0, c"max-height".as_ptr(), h);
+        }
         stage("NATIVE_CODEC_CONFIGURE");
         if AMediaCodec_configure(codec.0, format.0, window.0, ptr::null_mut(), 0) != 0 {
             return Err(-8);
@@ -412,7 +434,9 @@ mod android {
         let mut before_cut = None;
         let mut cut_receipt = [-1i64; 4];
         stage("NATIVE_DECODE");
-        while started.elapsed() < Duration::from_secs(15) {
+        let timeout = if observe_resize { 24 } else { 15 };
+        let max_pts = if observe_resize { 18_000_000 } else { 10_000_000 };
+        while started.elapsed() < Duration::from_secs(timeout) {
             let mut queued_input = false;
             if !input_done {
                 let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
@@ -430,7 +454,7 @@ mod android {
                         let relative = if replay_sample && programme_clock.is_none() {
                             pts.saturating_sub(*input_origin.get_or_insert(pts))
                         } else { pts };
-                        if !(0..=10_000_000).contains(&relative) || AMediaExtractor_getSampleFlags(ex.0) & 2 != 0 {
+                        if !(0..=max_pts).contains(&relative) || AMediaExtractor_getSampleFlags(ex.0) & 2 != 0 {
                             return Err(-10);
                         }
                         let read = AMediaExtractor_readSampleData(ex.0, buf, cap);
@@ -456,6 +480,16 @@ mod android {
             let seek_preroll = script.as_ref().is_some_and(|state| state.pending.is_some());
             let output = AMediaCodec_dequeueOutputBuffer(codec.0, &mut info,
                 if seek_preroll && queued_input { 0 } else { 2_000 });
+            if observe_resize && output == -2 {
+                let raw = AMediaCodec_getOutputFormat(codec.0);
+                if raw.is_null() { return Err(-34); }
+                let changed = Format(raw);
+                if !AMediaFormat_getInt32(changed.0, c"width".as_ptr(), &mut output_width)
+                    || output_width <= 0
+                {
+                    return Err(-34);
+                }
+            }
             if output >= 0 {
                 let awaiting_target = script.as_ref()
                     .filter(|script| script.pending.is_some())
@@ -463,6 +497,9 @@ mod android {
                 let render = info.size > 0 && info.flags & 2 == 0
                     && awaiting_target.is_none_or(|target| info.pts >= target);
                 if render {
+                    if observe_resize {
+                        record_width(&mut sizes, output_width);
+                    }
                     if let Some(pace_video) = programme_clock.as_mut() {
                         pace_video(info.pts)?;
                     } else {
@@ -546,6 +583,8 @@ mod android {
                     if let Some(script) = script {
                         result[4..6].copy_from_slice(&script.elapsed_ms);
                         result[6..8].copy_from_slice(&script.first_pts_us);
+                    } else if observe_resize {
+                        result[4..8].copy_from_slice(&sizes);
                     } else if cutover_us.is_some() {
                         result[4..8].copy_from_slice(&cut_receipt);
                     }
@@ -596,9 +635,18 @@ mod android {
         play(env, fd, length, surface, codec, log_path, ProbeMode::Cutover(cutover_us))
     }
 
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeAdaptive(
+        env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
+        codec: JString, log_path: JString,
+    ) -> jlongArray {
+        play(env, fd, length, surface, codec, log_path, ProbeMode::Adaptive)
+    }
+
     fn play(mut env: JNIEnv, fd:jint,length:jlong,surface:JObject,codec:JString,log_path:JString,
             mode:ProbeMode<'_>) -> jlongArray {
-        let extended = matches!(mode, ProbeMode::Seek(_) | ProbeMode::Cutover(_)) ||
+        let observe_resize = matches!(mode, ProbeMode::Adaptive);
+        let extended = observe_resize || matches!(mode, ProbeMode::Seek(_) | ProbeMode::Cutover(_)) ||
             matches!(&mode, ProbeMode::Loopback(_, pts) if *pts >= 0);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
@@ -637,7 +685,7 @@ mod android {
                 ProbeMode::Cutover(_) | ProbeMode::Loopback(_, _) => return Err(-28),
                 _ => None,
             };
-            let input = Input { fd, length, replay_sample, loopback };
+            let input = Input { fd, length, replay_sample, observe_resize, loopback };
             unsafe { run(input, &window, &name, &stage, script, cutover_us, None) }
         }))
         .unwrap_or(Err(-21));
@@ -648,4 +696,30 @@ mod android {
             _ => ptr::null_mut(),
         }
     }
+}
+
+
+/// Count changes on rendered video buffers. A fourth size invalidates the
+/// exact recovery sequence even when the first three observations matched.
+#[cfg(any(target_os = "android", test))]
+fn record_width(sizes: &mut [i64; 4], width: i32) {
+    let count = sizes[3] as usize;
+    if count > 3 || width <= 0 || (count != 0 && sizes[count - 1] == i64::from(width)) {
+        return;
+    }
+    if count < 3 {
+        sizes[count] = i64::from(width);
+    }
+    sizes[3] += 1;
+}
+
+#[test]
+fn adaptive_width_evidence_requires_exactly_three_runs() {
+    let mut sizes = [0; 4];
+    for width in [0, 1920, 1920, 960, 960, 1920, 1920] {
+        record_width(&mut sizes, width);
+    }
+    assert_eq!(sizes, [1920, 960, 1920, 3]);
+    record_width(&mut sizes, 960);
+    assert_eq!(sizes[3], 4);
 }

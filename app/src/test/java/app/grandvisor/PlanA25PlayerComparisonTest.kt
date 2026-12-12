@@ -31,6 +31,15 @@ class PlanA25PlayerComparisonTest {
         assertEquals("INVALID_TIMER", PlanA25PlayerComparison.rejection(arm(), arm().put("elapsedMs", 0)))
     }
 
+    @Test fun adaptiveProbeRequiresThreeOrderedOutputSizesWithoutReopening() {
+        val runs = LongArray(4)
+        for(width in listOf(1920,1920,960,960,1920)) PlanA25PlayerComparison.observeWidth(runs,width)
+        assertTrue(PlanA25PlayerComparison.continuousResize(runs,1920,960,1))
+        assertFalse(PlanA25PlayerComparison.continuousResize(runs,1920,960,2))
+        PlanA25PlayerComparison.observeWidth(runs,960)
+        assertFalse(PlanA25PlayerComparison.continuousResize(runs,1920,960,1))
+    }
+
     @Test fun rendererOriginIsRemovedExactlyOnce() {
         assertEquals(15605L,PlanA25PlayerComparison.audioStreamUs(1_000_000_015_605L,1_000_000_000_000L))
         assertEquals(15605L,PlanA25PlayerComparison.audioStreamUs(15605L,0L))

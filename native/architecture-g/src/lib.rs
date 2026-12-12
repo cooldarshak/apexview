@@ -59,7 +59,7 @@ static NEXT_ARENA_ID: AtomicUsize = AtomicUsize::new(1);
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod jni_bridge;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 #[allow(unsafe_code)]
 mod player_probe;
 #[cfg(any(test, all(target_os = "android", feature = "programme-audio-probe")))]

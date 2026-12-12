@@ -423,7 +423,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
                 }
                 Err(-31)
             };
-            let input = Input { fd, length, replay_sample: true, loopback };
+            let input = Input { fd, length, replay_sample: true, observe_resize: false, loopback };
             let video_result = unsafe { run(input, &window, &video, &stage, None, cutover, Some(&mut pace)) };
             if video_result.is_err() { programme.stopped.store(true, Ordering::Release); }
             let audio_result = audio_task.join().unwrap_or(Err(-21));

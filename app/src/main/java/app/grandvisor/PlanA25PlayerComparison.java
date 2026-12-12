@@ -17,6 +17,18 @@ final class PlanA25PlayerComparison {
         return arms;
     }
 
+    static void observeWidth(long[] widths, int width) {
+        int count = (int)widths[3];
+        if (width <= 0 || count > 3 || (count > 0 && widths[count - 1] == width)) return;
+        if (count < 3) widths[count] = width;
+        widths[3]++;
+    }
+
+    static boolean continuousResize(long[] widths, int high, int low, int initializations) {
+        return initializations == 1 && high > low && low > 0 && widths[3] == 3 &&
+            widths[0] == high && widths[1] == low && widths[2] == high;
+    }
+
     static String rejection(JSONObject media, JSONObject rust) {
         if (!"OBSERVED".equals(media.optString("result")) || !"OBSERVED".equals(rust.optString("result"))) {
             return "ARM_EVIDENCE_INCOMPLETE";
