@@ -374,6 +374,9 @@ internal class HevcArchiveVodSession(
      * process-wide speculative admission. No extra thread, decoder or cache.
      * The foreground handoff joins only its actual target or cancels this work. */
     internal fun startStartupWarmup(clock: ArchiveStartupClock) {
+        // The incumbent supplies the current group. Do not fetch it again
+        // or evict the validated future group with a speculative older one.
+        if (clock.upcomingCameraChange && adaptiveVideoEligible) return
         if(!app.grandvisor.PlanRProduction.prefetch)return
         if (!clock.advancing || closed || warmLimit <= 0 || ahead.hasWork()) return
         val positionUs = ArchiveTimelineSearch.msToUs(clock.positionMs)
@@ -879,7 +882,11 @@ internal class HevcArchiveVodSession(
             if (track.encrypted) throw ProtectedArchiveBackendRequired()
             require(track.hevcConfiguration != null) { "Archive input is not HEVC CMAF" }
         }
-        val probe = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
+        val clock = startupSourceClock?.first
+        val probe = if (clock != null && clock.advancing && clock.upcomingCameraChange && adaptiveVideoEligible)
+            unopenedVideoGroup(positionMs, clock.speed)
+                ?: throw IOException("No further independent camera group in this replay")
+        else segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         actionProbe = probe to productionEpoch
         val coldNativeRequested = nativeClear.requested
         // Prepare and verify the manifest without borrowing a full extra CMAF copy.
@@ -1051,11 +1058,11 @@ internal class HevcArchiveVodSession(
         return matchesInitialization(next)
     }
 
-    private fun unopenedVideoGroup(positionMs: Long): Int? {
+    private fun unopenedVideoGroup(positionMs: Long, speed: Float = 1f): Int? {
         val positionUs = ArchiveTimelineSearch.msToUs(positionMs)
         if (adaptiveVideoEligible) {
             // Leave time to queue the new parameter sets before the first IDR.
-            val future = positionUs + 350_000L
+            val future = positionUs + ArchiveCameraChange.queueLeadUs(speed)
             val next = segmentAt(future) + 1
             return next.takeIf { it in groups.indices }
         }
@@ -1074,9 +1081,9 @@ internal class HevcArchiveVodSession(
     }
 
     internal fun nextSplice(
-        next: HevcArchiveVodSession, positionMs: Long, retainedSlots: Set<Int>,
+        next: HevcArchiveVodSession, positionMs: Long, retainedSlots: Set<Int>, speed: Float = 1f,
     ): ArchiveVideoSplice.Spec<HevcArchiveVodSession>? {
-        val number = unopenedVideoGroup(positionMs) ?: return null
+        val number = unopenedVideoGroup(positionMs, speed) ?: return null
         val group = groups[number]
         return ArchiveVideoSplice.Spec(next, number, group.startUs, group.startUs + group.durationUs, retainedSlots, adaptiveVideoEligible)
     }

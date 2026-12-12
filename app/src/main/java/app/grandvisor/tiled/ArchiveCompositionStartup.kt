@@ -45,7 +45,10 @@ internal fun frozenArchiveHandoffPosition(actualPositionMs:Long,
     actualPositionMs.takeIf { it>=0 && retainExactCached(it) }
 
 /** Immutable main-looper clock observation; no player access from capture I/O. */
-internal data class ArchiveStartupClock(val positionMs: Long, val speed: Float, val advancing: Boolean)
+internal data class ArchiveStartupClock(
+    val positionMs: Long, val speed: Float, val advancing: Boolean,
+    val upcomingCameraChange: Boolean = false,
+)
 
 /** Predict at most one following group. This is a prefetch hint, never a seek
  * or a permission to publish a group at a different media position. */

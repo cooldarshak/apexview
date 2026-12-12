@@ -309,6 +309,9 @@ class Settings(context: Context) {
     internal fun setPlanRQuality(label:String,value:VideoQuality?){
         if(value==null)planRQualityOverrides.remove(label) else planRQualityOverrides[label]=value
     }
+    internal fun hasQualityOverride(label: String): Boolean =
+        label in planRQualityOverrides || label in feedQualityOverrides
+
     fun videoQualityForFeed(label: String): VideoQuality =
         planRQualityOverrides[label] ?: feedQualityOverrides[label] ?: videoQuality
 

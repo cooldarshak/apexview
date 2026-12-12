@@ -924,7 +924,13 @@ seg.m4s
         val expandedCapture = F1HlsFeedCapture(dynamic.factory)
         try {
             directCapture.prepareVod(feeds(1), 0, "channel-0", commentary = "en").use { direct ->
-                expandedCapture.prepareVod(feeds(2), 2_000, "channel-0", commentary = "en").use { expanded ->
+                // The existing camera owns group zero. Check that the new source
+                // validates the future boundary itself, even with a moving clock.
+                expandedCapture.prepareVod(feeds(2), 0, "channel-0", commentary = "en",
+                    startupClock = { ArchiveStartupClock(0, 1f, true, upcomingCameraChange = true) }).use { expanded ->
+                    assertFalse(expanded.hasPreparedSeek(0L))
+                    assertTrue(expanded.tryRetainCachedHandoffAt(2_000L))
+                    assertTrue(expanded.hasRetainedHandoffAt(2_000L))
                     assertEquals(1, direct.encodedSlotCount)
                     assertEquals(2, expanded.encodedSlotCount)
                     assertEquals(2 * direct.width, expanded.width)

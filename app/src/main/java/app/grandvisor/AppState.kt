@@ -5526,31 +5526,35 @@ class AppState(
             else graph.spliceCompatible(candidate, programme)
         }
         if (!compatible) return null
-        val deadline = android.os.SystemClock.elapsedRealtime() + 2_500L
-        repeat(2) {
-            current()
-            val spec = graph.nextSplice(candidate, host.player.currentPosition, retained) ?: return null
-            val left = deadline - android.os.SystemClock.elapsedRealtime()
-            if (left <= 0) return null
-            val exactPosition = (spec.startUs + 999L) / 1_000L
-            val ready = try {
-                kotlinx.coroutines.withTimeoutOrNull(left) {
-                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                        candidate.prepareHandoffAt(exactPosition, retainForDecoder = true)
-                    }
-                    true
+        val speed = host.player.playbackParameters.speed
+        return app.grandvisor.tiled.ArchiveCameraChange.prepare(
+            next = { graph.nextSplice(candidate, host.player.currentPosition, retained, speed) },
+            speed = speed,
+            current = {
+                current()
+                if (host.archiveVideoGraph !== graph || host.player.playbackParameters.speed != speed)
+                    throw kotlinx.coroutines.CancellationException("Camera preparation superseded")
+            },
+            load = { spec ->
+                val exactPosition = (spec.startUs + 999L) / 1_000L
+                try {
+                    if (!candidate.tryRetainCachedHandoffAt(exactPosition)) {
+                        kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                            candidate.prepareHandoffAt(exactPosition, retainForDecoder = true)
+                        }
+                    } else candidate.startupStage("FINAL_FRAGMENT_READY")
+                    candidate.hasRetainedHandoffAt(exactPosition)
+                } catch (error: IOException) {
+                    android.util.Log.w("GrandVisorSingleDecoder",
+                        "CAMERA_HANDOFF group=${spec.group} load=${error.javaClass.simpleName}")
+                    false
                 }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: IOException) {
-                false
-            }
-            current()
-            if (ready != true || !candidate.hasRetainedHandoffAt(exactPosition)) return null
-            val available = graph.nextSplice(candidate,host.player.currentPosition,retained) ?: return null
-            if (available.group == spec.group) return spec
-        }
-        return null
+            },
+            report = { result, group, budget ->
+                android.util.Log.i("GrandVisorSingleDecoder",
+                    "CAMERA_HANDOFF group=$group result=$result budgetMs=$budget")
+            },
+        )
     }
 
     private fun startArchiveSingleDecoderComposition(
@@ -5909,9 +5913,21 @@ class AppState(
                         // Preserve all explicit camera resolutions through the admission check.
                         if (reservedHeight != null && desired.values.any { it != 0 && it != reservedHeight })
                             throw IOException("Selected camera quality does not fit the running archive atlas")
-                        val captureHeights = if (reservedHeight != null) desired.mapValues { reservedHeight } else desired
-                        val allowLocalCompatibleRung = reservedSlots == null && desired.values.all { it == 0 }
-                        val minimumHeight = reservedHeight ?: if (composedQuality == VideoQuality.P1080 && !allowLocalCompatibleRung) 1080 else 0
+                        val local = reservedSlots == null && !bakedQualityReplacement && !castingActive &&
+                            !castBusy && !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested
+                        val pinned = desired.keys.filterTo(mutableSetOf(), settings::hasQualityOverride)
+                        val captureHeights = when {
+                            reservedHeight != null -> desired.mapValues { reservedHeight }
+                            local && pinned.isNotEmpty() -> app.grandvisor.tiled.ArchiveCameraChange.localHeights(desired, pinned)
+                            else -> desired
+                        }
+                        val allowLocalCompatibleRung = reservedSlots == null && (desired.values.all { it == 0 } ||
+                            local && pinned.isEmpty() && selected.size > 4 && desired.values.all { it == 1080 })
+                        val minimumHeight = reservedHeight ?: if (composedQuality == VideoQuality.P1080 &&
+                            !allowLocalCompatibleRung && captureHeights == desired) 1080 else 0
+                        if (captureHeights != desired && local)
+                            android.util.Log.i("GrandVisorSingleDecoder",
+                                "LOCAL_CAMERA_HEIGHTS feeds=${selected.size} fixed=${pinned.size} inheritedCap=540")
                         val warmConsumption = consumePromotedPickerMetadata(contentId,sourcePlan.feeds,probePositionMs,preferredHeight,captureHeights)
                         validateSelection()
                         val capturePosition = warmConsumption?.upcoming?.takeIf { window ->
@@ -5937,7 +5953,9 @@ class AppState(
                                             diagnosticAnchorMs ?: programmeClockFeed.player.currentPosition.coerceAtLeast(0L),
                                             playbackSpeed, diagnosticAnchorMs == null && (host.feed.hasRenderedFirstFrame ||
                                                 renderedPreview?.feed?.player?.isPlaying == true) &&
-                                                programmeClockFeed.player.isPlaying && playing)
+                                                programmeClockFeed.player.isPlaying && playing,
+                                            upcomingCameraChange = preserveProgramme &&
+                                                previousVideoGraph?.adaptiveVideoEligible == true)
                                     }
                                 }) else null)
                         } finally {
@@ -6536,11 +6554,12 @@ class AppState(
                     else { selected.forEach { it.feed.playerOrNull?.playWhenReady = false }; applyVideoBudget() }
                 }
                 diagnostic()
-                message = "Single decoder could not start: $failure. " +
+                message = if (preserveProgramme && runningOwner?.playerOrNull?.isPlaying == true &&
+                    !clearHandoff.decoderReleaseStarted && singleDecoderSceneActive)
+                    "Camera change could not finish. $failure. Current feeds are playing. Use Retry."
+                else "Single decoder could not start: $failure. " +
                     (if (singleDecoderFallbackTileId != null && !singleDecoderSceneActive)
                         "Showing one feed while you retry."
-                    else if (preserveProgramme && runningOwner?.playerOrNull?.isPlaying == true && !clearHandoff.decoderReleaseStarted)
-                        "The current programme is still playing. Use Retry to apply the change."
                     else "Use Retry or select Multiple decoders in Settings.")
                 android.util.Log.w("GrandVisorSingleDecoder", "ARCHIVE_VOD_FAILED stage=$failedAt " +
                     "retryable=$retryableFailure fallback=${singleDecoderFallbackTileId != null} reason=$failure")

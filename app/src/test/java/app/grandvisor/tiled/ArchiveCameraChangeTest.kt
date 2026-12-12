@@ -1,0 +1,64 @@
+package app.grandvisor.tiled
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class ArchiveCameraChangeTest {
+    private fun group(i: Int) = ArchiveVideoSplice.Spec("candidate", i, i * 5_760_000L,
+        (i + 1) * 5_760_000L, setOf(0), true)
+
+    @Test fun missedBoundaryGetsItsOwnBudgetAndOnlyTheCurrentLeaseCanBeArmed() = runBlocking<Unit> {
+        val reports = mutableListOf<Triple<String, Int, Long>>()
+        var index = 674
+        val result = ArchiveCameraChange.prepare({ group(index) }, 1f, {}, {
+            if (it.group == 674) index++
+            true
+        }) { status, number, ms -> reports.add(Triple(status, number, ms)) }
+        assertEquals(675, result?.group)
+        assertEquals(listOf(Triple("BOUNDARY_MOVED", 674, 5760L), Triple("READY", 675, 5760L)), reports)
+    }
+
+    @Test fun boundedWhenMediaAdvancesOrSeekGoesBackwards() = runBlocking<Unit> {
+        for (step in listOf(-1, 1)) {
+            var loads = 0
+            assertNull(ArchiveCameraChange.prepare({ group(680 + loads * step) }, 1f, {},
+                { loads++; true }) { _, _, _ -> })
+            assertEquals(if (step < 0) 1 else 2, loads)
+        }
+    }
+
+    @Test fun failedLeaseAndCancellationCannotCommit() = runBlocking<Unit> {
+        assertNull(ArchiveCameraChange.prepare({ group(679) }, 1f, {}, { false }) { _, _, _ -> })
+        var cancelled = false
+        try {
+            ArchiveCameraChange.prepare({ group(679) }, 1f,
+                { if (cancelled) throw CancellationException("selection changed") },
+                { cancelled = true; true }) { _, _, _ -> fail("published after cancel") }
+            fail("lost cancellation")
+        } catch (_: CancellationException) { assertTrue(cancelled) }
+    }
+
+    @Test fun leadAndBudgetsRespectSpeedAndBounds() {
+        assertEquals(525_000L, ArchiveCameraChange.queueLeadUs(1.5f))
+        assertEquals(3840L, ArchiveCameraChange.preparationMs(5_760_000L, 1.5f))
+        assertEquals(3000L, ArchiveCameraChange.preparationMs(400_000L, 1f))
+        assertEquals(6000L, ArchiveCameraChange.preparationMs(99_000_000L, 1f))
+    }
+
+    @Test fun pinnedMainStaysFullSizeAndInheritedFeedsReturnToFullSizeWhenRemoved() {
+        val original = (0..7).associate { "camera-$it" to 1080 }
+        val pinned = setOf("camera-0")
+        for (n in 1..8) {
+            val requested = original.entries.take(n).associate { it.toPair() }
+            val actual = ArchiveCameraChange.localHeights(requested, pinned)
+            assertEquals(1080, actual["camera-0"])
+            assertEquals(if (n > 4) n - 1 else 0, actual.values.count { it == 540 })
+        }
+        assertTrue(original.values.all { it == 1080 })
+        assertEquals(original, ArchiveCameraChange.localHeights(original, original.keys))
+        val mixed = original + ("camera-1" to 720)
+        assertEquals(mixed, ArchiveCameraChange.localHeights(mixed, pinned))
+    }
+}
