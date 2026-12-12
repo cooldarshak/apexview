@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "plan": "GRANDVISOR_PLAN_A2_5.md",
+  "branch": "native-rust",
+  "baseline": "ff03142aadef990f1aeee224e6ff92a22a973504",
+  "items": {
+    "A2.5-01": {
+      "topic": "Instant clear replay selection",
+      "coding": "PARTIAL",
+      "implemented": "Reuse the installed decoder and programme source for exact mapped removals and reauthorized re-additions. Limit hidden feeds to two and keep explicit or automatic rendition policy. Require actual submitted scene evidence in continuity rounds.",
+      "pending": "Unseen and replacement feeds, transitions to the ordinary single feed, and changes in rendition still use a prepared handoff. A persistent one-decoder source switch with a validated media boundary and programme clock is open."
+    },
+    "A2.5-02": {
+      "topic": "Continuity evidence",
+      "coding": "IMPLEMENTED",
+      "implemented": "Record Media3 AudioTrack lifecycle, decoder lifecycle, underruns, sink errors, programme attribution, per-action output and displayed status receipts.",
+      "physical": "Measure motion, first correct feed frame, and acoustic continuity on phone and TV."
+    },
+    "A2.5-03": {
+      "topic": "Complete 20-minute benchmark",
+      "coding": "IMPLEMENTED",
+      "implemented": "Retain 30 arms and 15 pairs, six continuity rounds, six HUD windows and 108 map positions. Reuse the composed route for renderer-only comparisons, retain exact pair and partial geometry evidence, publish terminal ZIP timing and return an owned replay to the catalogue with a toast.",
+      "physical": "Verify complete inventory, ZIP publication within 20 minutes, terminal behavior and whole-pair resume on device. An interrupted run reports partial coverage and retains qualified whole pairs."
+    },
+    "A2.5-04": {
+      "topic": "Native map and tower CPU",
+      "coding": "IMPLEMENTED",
+      "implemented": "Use actual renderer activations and exact matched CPU windows. Export clean A/A drift and MAP_ONLY, TOWER_ONLY and HUD_BOTH process CPU deltas for matched route, rendition, display, thermal state and replay range. Reject a projected atlas whose decoded feed count exceeds the comparison's visible feed count.",
+      "physical": "Repeat phone and TV paired renderer windows, geometry and saved layout checks before making performance or promotion claims."
+    },
+    "A2.5-05": {
+      "topic": "Media3 and Rust NDK comparison",
+      "coding": "PARTIAL",
+      "implemented": "Prepare an exact clear replay sample from one-tap setup, compare the same hardware HEVC codec, video-only decode, forward and backward seeks and loopback HTTP with delay and truncated-response recovery. Persist completed pairs, arm rejections and available second samples.",
+      "pending": "Matched actual programme audio, feed changes, authorized adaptive streaming and rendition recovery on a Rust player. Test supported DRM and Cast routes separately. Production defaults to Media3."
+    },
+    "A2.5-06": {
+      "topic": "Outstanding A2 screening",
+      "coding": "IMPLEMENTED_AUTOMATION",
+      "implemented": "Complete campaign includes descriptor-only 4/8, atlas, instancing, offscreen rows, one-feed selection shadow and map pose, eight-feed scheduler shadow, source-timeline preflight, Native Lane and fresh-cache metadata coverage. The extended campaign includes endurance.",
+      "physical": "Repeat any missing native activation or unqualified scope. Independent promotion review follows matched device evidence."
+    }
+  },
+  "physical": "PENDING",
+  "promotion": "NONE"
+}

@@ -16,3 +16,12 @@ Keep the exact HEVC decoder screen, balance order across pairs, separate first-p
 
 ## Remaining A2 evidence
 Reconcile individual checkpoints. Verify fresh metadata reuse without relaxing freshness, repeat Native Lane and eight-feed Scheduler Shadow with separate transition and steady CPU, isolate map/tower/HUD A/B with A/A controls, repeat instancing, atlas, descriptor-only and offscreen rows, attribute archive interruptions, verify Pilot terminal stage and resource teardown, and keep endurance and independent promotion review outstanding until qualified.
+
+## Run the automated checks on a device
+
+1. Open a long recorded race and start the main broadcast at 1× using single-decoder playback.
+2. Open **Layout → Diagnostics → Run complete Plan A2.5 benchmark (20 min)**. Leave GrandVisor in the foreground. The test manages the feeds, map, timing tower and experimental settings.
+3. When the toast appears and playback returns to the catalogue, find the latest `GrandVisor-A22-*.zip` in `Download/Pitwall/Benchmark/PlanR`. If the toast reports an incomplete run, the ZIP contains the observed results. **Export last Plan A2.2 benchmark ZIP** includes the original terminal publication receipt. **Resume incomplete Plan A2.2 benchmark** can reuse qualified pairs when the replay, device, build, settings, and network match.
+4. Reopen the race and select **Layout → Diagnostics → Compare Media3 and Rust NDK (decode, seek, streaming recovery)**. The comparison sets up an additional feed if needed and exports its own `GrandVisor-A23-player-*.zip` in the same directory. Share both ZIPs to qualify the campaign and player screen.
+
+The [coding status](PLAN_A2_5_CODING_STATUS.json) records the remaining implementation and device gates. The archive measures elapsed time through ZIP publication in the terminal receipt. CPU effects are measured per process and percentage values can exceed 100% when work spans cores. The player screen uses an isolated clear video sample and a private HTTP origin.
