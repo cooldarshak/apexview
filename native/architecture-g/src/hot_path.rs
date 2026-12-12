@@ -351,7 +351,7 @@ pub fn scale_us(us: i64, timescale: i64) -> Option<i64> {
 mod tests {
     #[test]
     fn retained_tower_order_uses_exact_stable_ids_and_ties_across_seek() {
-        let mut state=[0;super::ROW_ORDER_STATE_WORDS]; state[0]=-1;
+        let mut state=[0;super::ROW_ORDER_STATE_WORDS]; state[0] = -1;
         let mut out=[0;4];
         assert_eq!(super::retained_row_order(&[4,1,7,2], &[2,1,1,99], &mut state, &mut out),Some(true));
         assert_eq!(out,[1,2,0,3]);

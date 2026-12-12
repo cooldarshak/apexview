@@ -5,6 +5,7 @@
 mod annex_b;
 #[cfg(any(all(target_os = "android", feature = "programme-audio-probe"), test))]
 mod av_probe_clock;
+#[cfg(any(target_os = "android", test))]
 mod jni_buffers;
 mod atlas_job;
 #[cfg(any(target_os="android",test))]
@@ -48,6 +49,7 @@ pub mod metadata_index;
 pub mod lane_candidate;
 #[cfg(any(target_os = "android", test))]
 mod retirement_fence;
+#[cfg(any(target_os = "android", test))]
 mod a3_boundary_metrics;
 pub mod map_pose;
 pub use annex_b::{convert_length_prefixed, convert_fixed_batch};

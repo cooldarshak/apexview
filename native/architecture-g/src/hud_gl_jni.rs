@@ -22,6 +22,7 @@ const MAX_PLACEMENTS: usize = crate::jni_buffers::MAX_PLACEMENTS;
 const MAX_ASSETS: usize = 128;
 const MAX_TEXTURE_BYTES: usize = 4 * 1024 * 1024;
 
+#[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Default)]
 struct BitmapInfo {
@@ -32,6 +33,7 @@ struct BitmapInfo {
     flags: u32,
 }
 
+#[cfg(target_os = "android")]
 #[link(name = "jnigraphics")]
 extern "C" {
     fn AndroidBitmap_getInfo(env: *mut jni::sys::JNIEnv, bitmap: jobject, info: *mut BitmapInfo) -> i32;
@@ -39,7 +41,9 @@ extern "C" {
     fn AndroidBitmap_unlockPixels(env: *mut jni::sys::JNIEnv, bitmap: jobject) -> i32;
 }
 
+#[cfg(target_os = "android")]
 struct BitmapLock(*mut jni::sys::JNIEnv, jobject);
+#[cfg(target_os = "android")]
 impl Drop for BitmapLock {
     fn drop(&mut self) { unsafe { AndroidBitmap_unlockPixels(self.0,self.1); } }
 }
@@ -130,6 +134,10 @@ unsafe extern "C" {
         kind: u32,
         pixels: *const c_void,
     );
+    fn glTexSubImage2D(
+        target: u32, level: i32, x: i32, y: i32, width: i32, height: i32,
+        format: u32, kind: u32, pixels: *const c_void,
+    );
     fn glEnable(cap: u32);
     fn glBlendFunc(src: u32, dst: u32);
     fn glViewport(x: i32, y: i32, width: i32, height: i32);
@@ -153,6 +161,7 @@ struct Sprite {
 #[derive(Clone, Copy)]
 struct Texture {
     name: u32,
+    size: (i32, i32),
     bytes: usize,
     last: u64,
 }
@@ -378,6 +387,7 @@ impl Renderer {
         if need > MAX_TEXTURE_BYTES {
             return None;
         }
+        let mut recycled = None;
         while self.textures.len() >= MAX_ASSETS || need > MAX_TEXTURE_BYTES - self.bytes {
             let oldest = self
                 .textures
@@ -385,37 +395,39 @@ impl Renderer {
                 .min_by_key(|(_, t)| t.last)
                 .map(|(id, _)| *id)?;
             let entry = self.textures.remove(&oldest)?;
-            unsafe {
-                glDeleteTextures(1, &entry.name);
+            // Reuse only the storage of the exact LRU victim, never an asset
+            // that is still addressable. Tower labels often have equal bounds.
+            if entry.size == (w, h) {
+                recycled = Some(entry.name);
+            } else {
+                unsafe { glDeleteTextures(1, &entry.name) };
             }
             self.bytes -= entry.bytes;
             // Texture eviction invalidates topology-independent draw state only;
             // the next frame still validates each texture before clearing.
         }
-        let mut name = 0;
+        let mut name = recycled.unwrap_or(0);
         unsafe {
-            glGenTextures(1, &mut name);
-        }
-        if name == 0 {
-            return None;
-        }
-        unsafe {
-            glBindTexture(GL_TEXTURE_2D, name);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexImage2D(
-                GL_TEXTURE_2D,
-                0,
-                GL_RGBA as i32,
-                w,
-                h,
-                0,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                pixels.as_ptr().cast(),
-            );
+            if recycled.is_some() {
+                glBindTexture(GL_TEXTURE_2D, name);
+                glTexSubImage2D(
+                    GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.as_ptr().cast(),
+                );
+            } else {
+                glGenTextures(1, &mut name);
+                if name == 0 {
+                    return None;
+                }
+                glBindTexture(GL_TEXTURE_2D, name);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexImage2D(
+                    GL_TEXTURE_2D, 0, GL_RGBA as i32, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                    pixels.as_ptr().cast(),
+                );
+            }
         }
         if unsafe { glGetError() } != GL_NO_ERROR {
             unsafe { glDeleteTextures(1, &name) };
@@ -426,6 +438,7 @@ impl Renderer {
             id,
             Texture {
                 name,
+                size: (w, h),
                 bytes: need,
                 last: self.tick,
             },
@@ -793,6 +806,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTextur
     .flatten()
     .map_or(0, |_| 1)
 }
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadBitmap(
     env: JNIEnv<'_>, _class: JClass<'_>, id: jlong, asset: jlong, bitmap: JObject<'_>,

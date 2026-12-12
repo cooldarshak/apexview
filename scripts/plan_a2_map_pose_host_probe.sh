@@ -67,7 +67,9 @@ cat > "$work/Process.java" <<'JAVA'
 package android.os;
 public final class Process { public static int myTid(){return -1;} }
 JAVA
-javac -d "$work/classes" "$work/NativeHotPath.java" "$work/NativeStitchingEngine.java" "$work/Log.java" "$work/Process.java"
+# The host JVM needs the signature only. Android device tests exercise bitmap locking.
+printf 'package android.graphics; public final class Bitmap {}\n' > "$work/Bitmap.java"
+javac -d "$work/classes" "$work/Bitmap.java" "$work/NativeHotPath.java" "$work/NativeStitchingEngine.java" "$work/Log.java" "$work/Process.java"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--cfg reqwest_unstable"
 cargo +1.91.1 build --locked --lib --manifest-path "$work/Cargo.toml"

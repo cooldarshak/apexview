@@ -437,6 +437,7 @@ impl CompactCoordinateWindow {
         Some(Self { spans: spans.into_boxed_slice(), count: size })
     }
     pub fn len(&self) -> usize { self.count }
+    pub fn is_empty(&self) -> bool { self.count == 0 }
     pub fn index_bytes(&self) -> usize { std::mem::size_of_val(self.spans.as_ref()) }
     pub fn span_count(&self) -> usize { self.spans.len() }
     pub fn at(&self, index: usize) -> Option<(f32,f32)> {

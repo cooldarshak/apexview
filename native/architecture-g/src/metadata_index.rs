@@ -28,7 +28,7 @@ impl Index {
     #[allow(clippy::too_many_arguments)]
     fn command(&mut self,op:i32,kind:i32,key:i64,scope:i64,at:i64,weight:i64,flags:i32,keys:&[i64])->Option<i32>{
         let mut result=1;
-        let owned=matches!(op,7|8|9);
+        let owned=matches!(op,7..=9);
         let effective=match op{7=>1,8=>3,9=>4,_=>op};
         if owned&&!keys.is_empty(){return None;}
         match effective{
@@ -88,8 +88,9 @@ impl Index {
     }
     /// Transactional candidate mutation; return only retired opaque keys and
     /// the next expiry. No Kotlin-supplied expected membership or LRU scan.
+    #[allow(clippy::too_many_arguments)] // Same fields as the JNI command above.
     fn mutate(&mut self,op:i32,kind:i32,key:i64,scope:i64,at:i64,weight:i64,flags:i32)->Option<[i64;35]>{
-        if !matches!(op,7|8|9){return None;}
+        if !matches!(op,7..=9){return None;}
         let mut staged=self.clone();
         staged.command(op,kind,key,scope,at,weight,flags,&[])?;
         if op==7&&!staged.entries.iter().flatten().any(|e|e.key==key){return None;}

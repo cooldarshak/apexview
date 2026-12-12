@@ -647,6 +647,7 @@ mod shadow_tests {
 /// observations. This cannot admit a network request or change quality.
 /// Unknown/stale or unqualified observations keep the existing optional
 /// limit; the platform still enforces pressure, cache and request admission.
+#[allow(clippy::too_many_arguments)] // Flat JNI observation fields.
 pub fn warm_limit(op:i32,limit:i32,local:bool,advancing:bool,now:i64,observed:i64,
     buffered:i64,speed:f32,high:i64,allocator:i64,budget:i64,cache:i64,forecast:i64)->Option<i32>{
     if !(0..=2).contains(&limit)||!(1..=2).contains(&op){return None;}

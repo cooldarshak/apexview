@@ -93,7 +93,20 @@ mod tests{
             let _guard=s.lock(&lock).unwrap();
             s.write(28);s.accept();
         }
+        for op in [Op::CastPrediction, Op::HudFull, Op::HudPose, Op::HudUpload, Op::HudPresence] {
+            let mut receipt = Scope::new(op);
+            receipt.read(8);
+            receipt.direct_read(16);
+            receipt.direct_write(32);
+            receipt.alloc(64);
+            receipt.accept();
+        }
         let out=finish(token).unwrap();
+        for index in 3..OPS {
+            let at = 2 + index * ROW_WORDS;
+            assert_eq!(&out[at..at+6], &[1,1,8,0,16,32]);
+            assert_eq!(out[at+8], 64);
+        }
         let at=2+ROW_WORDS;
         assert_eq!(&out[at..at+7],&[1,1,0,28,0,0,1]);
         assert_eq!(out[at+9],0);

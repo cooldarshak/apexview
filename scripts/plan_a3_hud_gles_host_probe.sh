@@ -88,10 +88,18 @@ public final class Probe {
             check(trimmed!=null&&trimmed[0]==1&&trimmed[1]==0&&trimmed[2]==0&&trimmed[3]==firstMemory[3]);
             pose.putFloat(0,20);
             check(NativeHotPath.hudGlDrawPoses(owner,64,64,pose,1)==-1);
+            long[] receipt=NativeHotPath.finishA3BoundaryProbe(probe);check(receipt!=null&&receipt.length==82&&receipt[1]==0);
+            // Fill the LRU, replace the first texture with different pixels, then
+            // read the replacement back from GLES and check the retired ID.
+            for (int id=200;id<328;id++) check(NativeHotPath.hudGlUploadTexture(owner,id,4,4,pixels));
+            check(NativeHotPath.hudGlUploadTexture(owner,328,4,4,premultiplied));
+            packet.putLong(0,328);check(NativeHotPath.hudGlDraw(owner,64,64,packet,1)==1);
+            check(Arrays.equals(oldUpload,image()));
+            packet.putLong(0,200);check(NativeHotPath.hudGlDraw(owner,64,64,packet,1)==-1);
+            System.out.println("A26_HUD_TEXTURE_REUSE_PASS replacement=EXACT retired=REJECTED");
             check(NativeHotPath.destroyHudGl(owner));owner=0;
             check(Arrays.equals(NativeHotPath.hudGlMemorySnapshot(),new long[5]));
             System.out.println("A3_HUD_MEMORY_HOST_JNI_PASS resident_texture_bytes=EXACT VBO_LOGICAL=196608 trim=ZERO_TEXTURES retirement=ZERO_OWNERS");
-            long[] receipt=NativeHotPath.finishA3BoundaryProbe(probe);check(receipt!=null&&receipt.length==82&&receipt[1]==0);
             int full=2+4*10,poseAt=2+5*10,upload=2+6*10;
             check(receipt[full+1]==4&&receipt[full+2]==0&&receipt[full+4]==4*52);
             check(receipt[poseAt+1]==1&&receipt[poseAt+2]==0&&receipt[poseAt+4]==8);
@@ -156,7 +164,9 @@ JNIEXPORT jboolean JNICALL Java_Probe_close(JNIEnv *env,jclass cls){
         eglDestroySurface(display,surface)&&eglTerminate(display);
 }
 C
-javac -d "$work/classes" "$work/NativeHotPath.java" "$work/NativeStitchingEngine.java" "$work/Log.java" "$work/Probe.java"
+# The host JVM needs the signature only. Android device tests exercise bitmap locking.
+printf 'package android.graphics; public final class Bitmap {}\n' > "$work/Bitmap.java"
+javac -d "$work/classes" "$work/Bitmap.java" "$work/NativeHotPath.java" "$work/NativeStitchingEngine.java" "$work/Log.java" "$work/Probe.java"
 cc -fPIC -shared -I"${JAVA_HOME:?}/include" -I"$JAVA_HOME/include/linux" "$work/context.c" -lEGL -lGLESv2 -o "$work/libgv_hud_host_context.so"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="${RUSTFLAGS:---cfg reqwest_unstable}"
