@@ -1061,7 +1061,7 @@ class ProductionWiringTests(unittest.TestCase):
         archive=feed.split("internal fun startArchiveVodPlayback(",1)[1].split("private fun applyArchiveAudioTrack(",1)[0]
         self.assertIn("sourceBoundary.install { player.setMediaSource(mediaSource",archive)
         self.assertLess(archive.index("sourceBoundary.install"),archive.index("player.prepare()"))
-        self.assertLess(archive.index("rollbackMediaSource(sourceBoundary,priorMedia,failure)"),archive.index("previousArchive?.close()"))
+        self.assertLess(archive.index("rollbackMediaSource(sourceBoundary,priorMedia,failure)"),archive.index("previousArchive?.closeAfterReplacingGraph(session)"))
         self.assertIn("restoredArchiveOwner=previousArchive",archive)
         protected=feed.split("internal fun installPreparedProtectedPlayback(",1)[1].split("internal suspend fun startProtectedComposedPlayback(",1)[0]
         self.assertLess(protected.index("rollbackMediaSource(sourceBoundary,priorMedia,error)"),protected.index("nextSource.release()"))
@@ -1333,7 +1333,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("host.feed.playerOrNull?.playWhenReady=playing",restore)
         # S-25: the old owner keeps playing during catch-up. A pinned,
         # exact, current lease (not cache presence) is required before freeze.
-        handoff=finite.split("releaseSources = {",1)[1].split("replaceHost = { session ->",1)[0]
+        handoff=finite.split("releaseSources = release@{",1)[1].split("replaceHost = { session ->",1)[0]
         fixed=handoff.split("if(diagnosticAnchorMs!=null){",1)[1].split("}else{",1)[0]
         self.assertLess(fixed.index("session.prepareHandoffAt(diagnosticAnchorMs"),fixed.index("check(session.hasRetainedHandoffAt(diagnosticAnchorMs))"))
         self.assertLess(fixed.index("check(session.hasRetainedHandoffAt(diagnosticAnchorMs))"),fixed.index("clearHandoff.freezeClock()"))
@@ -2112,7 +2112,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("val previousArchive = archiveVodSession", clear)
         self.assertIn("if (archiveVodSession === session) {", clear)
         self.assertIn("archiveVodSession = previousArchive", clear)
-        self.assertLess(clear.index("player.prepare()"), clear.index("previousArchive?.close()"))
+        self.assertLess(clear.index("player.prepare()"), clear.index("previousArchive?.closeAfterReplacingGraph(session)"))
         restore = player.split("    fun stopProtectedComposedPlayback(", 1)[1].split(
             "    /** Clears only the source-tile video lock", 1)[0]
         self.assertIn("val priorProtected = protectedLiveDashSource", restore)
