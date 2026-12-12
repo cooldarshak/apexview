@@ -51,6 +51,7 @@ internal class SceneAtlasFrameFence {
         previous: InstalledAtlasDescriptor, next: InstalledAtlasDescriptor, firstCandidatePtsUs: Long,
     ): Boolean {
         if (firstCandidatePtsUs !in 0..(Long.MAX_VALUE / 1000L) ||
+            firstCandidatePtsUs * 1000L < compatibleFloorPtsNs ||
             installed !== previous || next.owner !== previous.owner ||
             next.generation != previous.generation || !outputAcknowledged ||
             next.codedWidth != previous.codedWidth || next.codedHeight != previous.codedHeight ||

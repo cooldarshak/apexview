@@ -2985,7 +2985,7 @@ private fun LayoutSheet(app: AppState) {
                 PlayerSecondaryButton("Run complete Plan A2.5 benchmark (20 min)"){PlanRProductionBenchmark.startA22(app)}
                 if(BuildConfig.DEBUG){
                 Text("Compares both players on a clear replay. The test sets up a second feed if needed and stops ordinary playback before measuring.",style=Type.footnote)
-                PlayerSecondaryButton("Compare Media3 and Rust NDK (video, audio, seeks, and recovery)"){app.startPlanA23ReplayProbe()}
+                PlayerSecondaryButton("Compare Media3 and Rust NDK playback"){app.startPlanA23ReplayProbe()}
                 }
                 PlayerSecondaryButton("Run quick Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.QUICK)}
                 PlayerSecondaryButton("Run extended Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.EXTENDED)}

@@ -1,36 +1,46 @@
 package app.grandvisor.tiled
 
-/** One in-place video change for a finite Media3 graph. A segment already opened
- * by the loader keeps its source. Publication requires output from the new
- * boundary with a timestamp obtained after the new data was opened. */
+import java.io.IOException
+
+/** Routes unopened segments through a stable Media3 video graph. Publication
+ * requires a submitted frame from the exact new boundary. */
 internal class ArchiveVideoSplice<T : Any> {
     data class Spec<T>(val source: T, val group: Int, val startUs: Long, val endUs: Long,
                        val retainedSlots: Set<Int>)
+    data class Publication<T>(val retiredSource: T?)
+
     private var highestOpened = -1
     private var pending: Spec<T>? = null
     private var claimed = false
     private var openedAtNs = 0L
     private var firstSubmittedUs = -1L
-    @Volatile private var publishedSource: T? = null
+    private var publishedSeekFloorUs = -1L
+    @Volatile private var published: Spec<T>? = null
     private var retired = false
 
     @Synchronized fun nextAfter(group: Int): Int? =
         if (retired || pending != null) null else maxOf(group, highestOpened) + 1
 
     @Synchronized fun arm(spec: Spec<T>): Boolean {
-        if (retired || pending != null || spec.group <= highestOpened || spec.startUs >= spec.endUs ||
-            spec.retainedSlots.isEmpty()) return false
+        if (retired || pending != null || spec.source === published?.source || spec.group <= highestOpened ||
+            spec.startUs <= publishedSeekFloorUs || spec.startUs >= spec.endUs || spec.retainedSlots.isEmpty()) return false
         pending = spec
         return true
     }
 
     @Synchronized fun sourceFor(group: Int): T? {
-        check(!retired)
+        if (retired) throw IOException("Archive video graph retired")
+        val incumbent = published
+        // A backwards seek crossing the current mapping must reopen a complete
+        // graph, so bytes from a retired mapping can never enter this decoder.
+        if (incumbent != null && group < incumbent.group) throw IOException("Archive video group precedes installed mapping")
         highestOpened = maxOf(highestOpened, group)
-        val route = pending ?: return null
-        if (group < route.group) return null
-        claimed = true
-        return route.source
+        val route = pending
+        if (route != null && group >= route.group) {
+            claimed = true
+            return route.source
+        }
+        return incumbent?.source
     }
 
     @Synchronized fun opened(source: T, group: Int, atNs: Long) {
@@ -50,30 +60,40 @@ internal class ArchiveVideoSplice<T : Any> {
     @Synchronized fun firstSubmission(source: T): Long? =
         firstSubmittedUs.takeIf { it >= 0 && pending?.source === source }
 
-    @Synchronized fun publish(source: T): Boolean {
-        if (firstSubmission(source) == null || publishedSource != null) return false
-        publishedSource = source
-        return true
+    @Synchronized fun publish(source: T): Publication<T>? {
+        val first = firstSubmission(source) ?: return null
+        val old = published?.source
+        published = pending
+        publishedSeekFloorUs = first
+        resetPending()
+        return Publication(old)
     }
 
-    @Synchronized fun visibleOldSlots(): Set<Int>? = pending?.retainedSlots?.takeUnless { publishedSource != null }
+    @Synchronized fun visibleOldSlots(): Set<Int>? = pending?.retainedSlots
 
-    fun active(): T? = publishedSource
+    fun active(): T? = published?.source
 
     @Synchronized fun sourceForSeekReset(targetUs: Long): T? =
-        pending?.takeIf { claimed && (publishedSource == null || targetUs <= maxOf(it.startUs, firstSubmittedUs)) }?.source
+        pending?.takeIf { claimed }?.source ?: published?.source?.takeIf { targetUs <= publishedSeekFloorUs }
 
     @Synchronized fun cancelBeforeRead(source: T): Boolean {
         if (pending?.source !== source || claimed) return false
-        pending = null
+        resetPending()
         return true
     }
 
-    @Synchronized fun closeExcept(retained: T?): T? {
+    @Synchronized fun closeExcept(retained: T?): List<T> {
         retired = true
-        publishedSource = null
-        val removed = pending?.source?.takeUnless { it === retained }
-        pending = null
+        val removed = listOfNotNull(published?.source, pending?.source).filter { it !== retained }
+        published = null
+        resetPending()
         return removed
+    }
+
+    private fun resetPending() {
+        pending = null
+        claimed = false
+        openedAtNs = 0L
+        firstSubmittedUs = -1L
     }
 }

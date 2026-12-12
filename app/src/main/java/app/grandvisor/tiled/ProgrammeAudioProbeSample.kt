@@ -12,33 +12,37 @@ internal object ProgrammeAudioProbeSample {
     private const val MAX_DURATION_US = 10_000_000L
 
     fun copy(reader: CmafHttpReader, uri: Uri, startUs: Long, durationUs: Long,
-             positionUs: Long, destination: File): Boolean {
+             positionUs: Long, videoDurationUs: Long, destination: File): Long? {
         val response = reader.read(uri, MAX_BYTES)
         val playlist = try {
             HlsPlaylistParser().parse(response.uri, response.bytes.inputStream()) as? HlsMediaPlaylist
         } finally {
             response.bytes.fill(0)
-        } ?: return false
+        } ?: return null
         if (!playlist.hasEndTag || playlist.discontinuitySequence != 0 || !playlist.hasProgramDateTime ||
             !ArchiveAudioSelectionPlan.sameTimeline(playlist.startTimeUs,startUs,playlist.durationUs,durationUs) ||
             playlist.segments.isEmpty() || playlist.tags.any {
                 it.startsWith("#EXT-X-KEY:") && it != "#EXT-X-KEY:METHOD=NONE"
-            }) return false
+            }) return null
 
         val index = playlist.segments.indexOfLast { it.relativeStartTimeUs <= positionUs }
-        val first = playlist.segments.getOrNull(index) ?: return false
+        val first = playlist.segments.getOrNull(index) ?: return null
         if (positionUs - first.relativeStartTimeUs >= first.durationUs || first.durationUs !in 1..MAX_DURATION_US)
-            return false
-        val init = first.initializationSegment ?: return false
-        if (!clear(init)) return false
+            return null
+        val init = first.initializationSegment ?: return null
+        if (!clear(init)) return null
         val segments = mutableListOf(first)
-        val second = playlist.segments.getOrNull(index + 1)
-        if (first.durationUs < 2_000_000L && second != null &&
-            second.relativeStartTimeUs == first.relativeStartTimeUs + first.durationUs &&
-            second.durationUs in 1..(MAX_DURATION_US - first.durationUs) &&
-            second.initializationSegment === init) segments += second
+        val endUs = positionUs + videoDurationUs.coerceIn(2_000_000L, MAX_DURATION_US)
+        for (next in playlist.segments.drop(index + 1).take(2)) {
+            val previous = segments.last()
+            val previousEndUs = previous.relativeStartTimeUs + previous.durationUs
+            if (previousEndUs >= endUs || next.relativeStartTimeUs != previousEndUs ||
+                next.durationUs <= 0L || next.initializationSegment !== init ||
+                next.relativeStartTimeUs + next.durationUs - first.relativeStartTimeUs > MAX_DURATION_US) break
+            segments += next
+        }
         if (segments.any { !clear(it) || it.relativeDiscontinuitySequence != first.relativeDiscontinuitySequence })
-            return false
+            return null
 
         fun read(segment: HlsMediaPlaylist.Segment, limit: Int) = reader.read(
             UriUtil.resolveToUri(playlist.baseUri, segment.url), limit, segment.byteRangeOffset,
@@ -50,9 +54,9 @@ internal object ProgrammeAudioProbeSample {
         try {
             val report = CmafBoxInspector.inspect(initialization)
             val track = report.tracks.singleOrNull()
-            val trackId = track?.trackId ?: return false
+            val trackId = track?.trackId ?: return null
             if (report.errors.isNotEmpty() || track.handler != "soun" || track.sampleEntry != "mp4a" ||
-                track.encrypted || track.sampleDescriptionCount != 1 || initialization.size >= MAX_BYTES) return false
+                track.encrypted || track.sampleDescriptionCount != 1 || initialization.size >= MAX_BYTES) return null
             destination.outputStream().use { output ->
                 output.write(initialization)
                 var remaining = MAX_BYTES - initialization.size
@@ -63,7 +67,7 @@ internal object ProgrammeAudioProbeSample {
                         if (inspected.errors.isNotEmpty() || inspected.fragments.isEmpty() ||
                             inspected.fragments.any { it.trackId != trackId || it.sampleEncryptionBoxPresent ||
                                 it.sampleGroupEncryptionPresent || it.sampleAuxiliarySizesPresent || it.sampleAuxiliaryOffsetsPresent })
-                            return false
+                            return null
                         output.write(fragment)
                         remaining -= fragment.size
                     } finally {
@@ -76,7 +80,7 @@ internal object ProgrammeAudioProbeSample {
             initialization.fill(0)
             if (!copied) destination.delete()
         }
-        return copied
+        return first.relativeStartTimeUs - positionUs
     }
 
     private fun clear(segment: HlsMediaPlaylist.Segment) = !segment.hasGapTag &&

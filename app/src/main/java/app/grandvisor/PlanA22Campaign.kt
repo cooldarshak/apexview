@@ -167,9 +167,11 @@ internal object PlanA22ContinuityRunner {
                     val replaced=channels.take(3)+channels[4]
                     val replacedFailure=select(replaced,"A22_REPLACE_$index")
                     if(replacedFailure!=null){failed=replacedFailure;break}
-                    seek(anchor,"A22_SEEK_AFTER_REPLACE_$index")
                     val restore=select(channels.take(4),"A22_RESTORE_AFTER_REPLACE_$index")
                     if(restore!=null){failed=restore;break}
+                    // Exercise two switches on the advancing graph before seeking
+                    // across the boundary back to the original replay time.
+                    seek(anchor,"A22_SEEK_AFTER_REPLACE_$index")
                 }
             }
             if(failed==null&&channels.size>=4&&app.feedSelectionLimit>=4){

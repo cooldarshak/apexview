@@ -1,5 +1,10 @@
 //! A matched, bounded clear AAC arm for the isolated replay comparison.
 use super::*;
+use crate::av_probe_clock::AudioClockSample;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 
 const EOS: u32 = 4;
 const PCM_I16: i32 = 1;
@@ -31,6 +36,39 @@ extern "C" {
         stream: Handle, clock: i32, position: *mut i64, timestamp_ns: *mut i64,
     ) -> i32;
     fn AAudioStream_getXRunCount(stream: Handle) -> i32;
+}
+
+#[repr(C)]
+struct Timespec {
+    seconds: c_long,
+    nanos: c_long,
+}
+
+extern "C" {
+    fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
+}
+
+fn monotonic_ns() -> Option<i64> {
+    let mut value = Timespec { seconds: 0, nanos: 0 };
+    if unsafe { clock_gettime(CLOCK_MONOTONIC, &mut value) } != 0 {
+        return None;
+    }
+    (value.seconds as i64).checked_mul(1_000_000_000)?.checked_add(value.nanos as i64)
+}
+
+#[derive(Default)]
+struct ProgrammeClock {
+    sample: Mutex<Option<AudioClockSample>>,
+    video_ready: AtomicBool,
+    stopped: AtomicBool,
+    failed: AtomicBool,
+}
+
+impl ProgrammeClock {
+    fn time_us(&self) -> Option<i64> {
+        let sampled = *self.sample.lock().ok()?;
+        sampled?.programme_time_us(monotonic_ns()?)
+    }
 }
 
 struct Output(Handle);
@@ -86,8 +124,9 @@ impl Output {
     }
 }
 
-unsafe fn decode(fd: i32, length: i64, name: &CStr) -> Result<[i64; 8], i64> {
-    if fd < 0 || !(1..=2_000_000).contains(&length) {
+unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&ProgrammeClock>) -> Result<[i64; 8], i64> {
+    let (tracks, audio_index, max_bytes) = if programme.is_some() { (2, 1, 32_000_000) } else { (1, 0, 2_000_000) };
+    if fd < 0 || !(1..=max_bytes).contains(&length) {
         return Err(-1);
     }
     let started = Instant::now();
@@ -98,11 +137,11 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr) -> Result<[i64; 8], i64> {
     }
     let extractor = Extractor(raw);
     if AMediaExtractor_setDataSourceFd(extractor.0, fd, 0, length) != 0
-        || AMediaExtractor_getTrackCount(extractor.0) != 1
+        || AMediaExtractor_getTrackCount(extractor.0) != tracks
     {
         return Err(-3);
     }
-    let raw = AMediaExtractor_getTrackFormat(extractor.0, 0);
+    let raw = AMediaExtractor_getTrackFormat(extractor.0, audio_index);
     if raw.is_null() {
         return Err(-4);
     }
@@ -110,7 +149,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr) -> Result<[i64; 8], i64> {
     let mut mime = ptr::null();
     if !AMediaFormat_getString(format.0, c"mime".as_ptr(), &mut mime)
         || mime.is_null() || CStr::from_ptr(mime) != c"audio/mp4a-latm"
-        || AMediaExtractor_selectTrack(extractor.0, 0) != 0
+        || AMediaExtractor_selectTrack(extractor.0, audio_index) != 0
     {
         return Err(-5);
     }
@@ -139,7 +178,28 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr) -> Result<[i64; 8], i64> {
     let mut written = 0i64;
     let mut first_progress = -1i64;
     let mut last_decoded_pts = -1i64;
-    while Instant::now() < deadline {
+    let mut first_decoded_pts = None;
+    let cancelled = || programme.is_some_and(|clock| clock.stopped.load(Ordering::Acquire));
+    if let Some(clock) = programme {
+        while !clock.video_ready.load(Ordering::Acquire) {
+            if cancelled() || Instant::now() >= deadline { return Err(-29); }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let publish = |sink: &Output, pts: i64, rate: i32, written: i64| unsafe {
+        let (frames, timestamp) = sink.timestamp()?;
+        if let Some(clock) = programme {
+            *clock.sample.lock().ok()? = Some(AudioClockSample {
+                start_pts_us: pts,
+                rate: i64::from(rate),
+                presented_frames: frames.min(written),
+                written_frames: written,
+                timestamp_ns: timestamp,
+            });
+        }
+        Some(frames)
+    };
+    while !cancelled() && Instant::now() < deadline {
         if !input_ended {
             let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
             if index >= 0 {
@@ -205,8 +265,12 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr) -> Result<[i64; 8], i64> {
                 return Err(-14);
             }
             let frames = (bytes / frame_bytes) as i32;
+            let pts_origin = *first_decoded_pts.get_or_insert(info.pts);
+            if programme.is_some() && (info.pts - pts_origin - written * 1_000_000 / i64::from(rate)).abs() > 60_000 {
+                return Err(-30);
+            }
             let mut consumed = 0;
-            while consumed < frames && Instant::now() < deadline {
+            while consumed < frames && !cancelled() && Instant::now() < deadline {
                 let prefill = written == 0;
                 let result = AAudioStream_write(
                     sink.0, buffer.add(offset + consumed as usize * frame_bytes).cast(),
@@ -220,7 +284,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr) -> Result<[i64; 8], i64> {
                 }
                 consumed += result;
                 written += i64::from(result);
-                if first_progress < 0 && sink.timestamp().is_some_and(|(count, _)| count > 0) {
+                if publish(sink, pts_origin, rate, written).is_some_and(|count| count > 0) && first_progress < 0 {
                     first_progress = started.elapsed().as_millis() as i64;
                 }
             }
@@ -236,8 +300,9 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr) -> Result<[i64; 8], i64> {
             let sink = output.as_ref().ok_or(-17i64)?;
             let mut played = 0;
             let drain_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
-            while Instant::now() < drain_deadline {
-                if let Some((frames, _)) = sink.timestamp() {
+            let pts_origin = first_decoded_pts.ok_or(-17i64)?;
+            while !cancelled() && Instant::now() < drain_deadline {
+                if let Some(frames) = publish(sink, pts_origin, rate, written) {
                     played = played.max(frames).min(written);
                     if first_progress < 0 && played > 0 {
                         first_progress = started.elapsed().as_millis() as i64;
@@ -271,10 +336,72 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let name: String = env.get_string(&codec).map_err(|_| -20i64)?.into();
         let name = CString::new(name).map_err(|_| -20i64)?;
-        unsafe { decode(fd, length, &name) }
+        unsafe { decode(fd, length, &name, None) }
     })).unwrap_or(Err(-21));
     let values = result.unwrap_or_else(|code| [code, 0, 0, 0, 0, -1, -1, -1]);
     match env.new_long_array(8) {
+        Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
+        _ => ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeAv(
+    mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
+    video_codec: JString, audio_codec: JString, cutover_us: jlong,
+) -> jlongArray {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let video: String = env.get_string(&video_codec).map_err(|_| -20i64)?.into();
+        let audio: String = env.get_string(&audio_codec).map_err(|_| -20i64)?.into();
+        let video = CString::new(video).map_err(|_| -20i64)?;
+        let audio = CString::new(audio).map_err(|_| -20i64)?;
+        let cutover = match cutover_us {
+            -1 => None,
+            1..=9_500_000 => Some(cutover_us),
+            _ => return Err(-25),
+        };
+        let window = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
+        if window.is_null() { return Err(-20); }
+        let window = Window(window);
+        let programme = ProgrammeClock::default();
+        let (video, audio, observed, worst_skew) = std::thread::scope(|scope| {
+            let audio_task = scope.spawn(|| {
+                let result = unsafe { decode(fd, length, &audio, Some(&programme)) };
+                if result.is_err() { programme.failed.store(true, Ordering::Release); }
+                result
+            });
+            let stage = |phase: &str| {
+                if phase == "NATIVE_DECODE" { programme.video_ready.store(true, Ordering::Release); }
+            };
+            let mut observed = 0;
+            let mut worst_skew = 0;
+            let mut pace = |video_pts| {
+                let deadline = Instant::now() + Duration::from_secs(if observed == 0 { 4 } else { 1 });
+                while Instant::now() < deadline && !programme.failed.load(Ordering::Acquire) {
+                    if let Some(audio_pts) = programme.time_us() {
+                        if audio_pts >= video_pts {
+                            observed += 1;
+                            worst_skew = worst_skew.max(audio_pts - video_pts);
+                            return Ok(());
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(-31)
+            };
+            let input = Input { fd, length, replay_sample: true, loopback: None };
+            let video_result = unsafe { run(input, &window, &video, &stage, None, cutover, Some(&mut pace)) };
+            if video_result.is_err() { programme.stopped.store(true, Ordering::Release); }
+            let audio_result = audio_task.join().unwrap_or(Err(-21));
+            (video_result, audio_result, observed, worst_skew)
+        });
+        let video = video?;
+        let audio = audio?;
+        Ok([0, video[1], video[2], observed, worst_skew, audio[1], audio[2], audio[3],
+            audio[4], audio[5], audio[6], audio[7], video[4], video[5], video[6], video[7]])
+    })).unwrap_or(Err(-21));
+    let values = result.unwrap_or_else(|code| [code, -1, 0, 0, -1, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1]);
+    match env.new_long_array(values.len() as jint) {
         Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
         _ => ptr::null_mut(),
     }

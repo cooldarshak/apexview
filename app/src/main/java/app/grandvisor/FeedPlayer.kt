@@ -402,6 +402,8 @@ class FeedPlayer(
         archiveVodSession?.let { it.localVideoSplice.active() ?: it }
     internal fun archiveSessionForCast(): HevcArchiveVodSession? = archiveSceneSession
 
+    internal val archiveVideoGraph: HevcArchiveVodSession? get() = archiveVodSession
+
     internal fun spliceVisibleSlots(): Set<Int>? = archiveVodSession?.localVideoSplice?.visibleOldSlots()
     internal fun archiveSpliceSeekSource(targetMs: Long): HevcArchiveVodSession? =
         archiveVodSession?.localVideoSplice?.sourceForSeekReset(targetMs.coerceIn(0L, Long.MAX_VALUE / 1000L) * 1000L)
@@ -429,9 +431,15 @@ class FeedPlayer(
         val firstPts = incumbent.localVideoSplice.firstSubmission(candidate) ?: return false
         val next = archiveAtlasDescriptor(candidate,previous)
         if (!sceneCodecCorrelation.atlasFence.relabelCompatible(previous,next,firstPts)) return false
-        check(incumbent.localVideoSplice.publish(candidate))
+        val publication = checkNotNull(incumbent.localVideoSplice.publish(candidate))
         installedArchiveAtlas = next
         archiveForwardBuffers.retargetProduction(candidate.bufferProduction)
+        publication.retiredSource?.let { retired ->
+            try { retired.close() }
+            catch (error: Exception) {
+                android.util.Log.w("GrandVisorSingleDecoder", "ARCHIVE_SPLICE_RETIRE_FAILED class=${error.javaClass.simpleName}")
+            }
+        }
         return true
     }
 

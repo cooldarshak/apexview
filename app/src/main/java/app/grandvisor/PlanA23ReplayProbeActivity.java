@@ -39,6 +39,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url);
     private static native long[] nativeReplayCutover(int fd,long length,Surface surface,String codec,String logPath,long cutoverUs);
     private static native long[] nativeProgrammeAudio(int fd,long length,String codec);
+    private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs);
     private long sampleDurationUs;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final AtomicBoolean finished=new AtomicBoolean();
@@ -49,7 +50,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private volatile boolean thermalChanged;
     private android.os.PowerManager power;
     private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
-    private File raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,switchRaw,switchNormalized,events,reportFile;
+    private File raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,switchNormalized,events,reportFile;
     private TextView status;
     private String snapshot="{}";
     private boolean started,admitted;
@@ -83,7 +84,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             out.write((SystemClock.elapsedRealtime()+" "+name+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }catch(Exception ignored){}
     }
-    private <T>T onMain(Callable<T> f)throws Exception{
+    <T>T onMain(Callable<T> f)throws Exception{
         FutureTask<T> task=new FutureTask<>(f);
         if(!main.post(task))throw new IOException("Main dispatcher unavailable");
         try{return task.get(8,TimeUnit.SECONDS);}
@@ -100,6 +101,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         extraNormalized=new File(getCacheDir(),"a23-"+token+"-extra.mp4");
         programmeRaw=new File(getCacheDir(),"a23-"+token+"-programme.fmp4");
         programmeNormalized=new File(getCacheDir(),"a23-"+token+"-programme.m4a");
+        programmeAv=new File(getCacheDir(),"a23-"+token+"-programme-av.mp4");
         switchRaw=new File(getCacheDir(),"a23-"+token+"-switch.fmp4");
         switchNormalized=new File(getCacheDir(),"a23-"+token+"-switch.mp4");
         events=new File(getFilesDir(),"a23-"+token+"-events.log");
@@ -225,8 +227,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 }
                 report.put("seekPairs",pairedRows(seekRows,true,false));
             }else report.put("seekUnavailableReason","SAMPLE_SHORTER_THAN_TWO_SECONDS");
-            JSONObject programme=runProgrammePhase(report,!rustFirst);
             JSONObject cutover=runCameraCutoverPhase(report,surface,codec,rustFirst);
+            JSONObject sync=runProgrammeAvPhase(report,surface,codec,rustFirst,cutover.optLong("boundaryUs",-1));
+            JSONObject programme=runProgrammePhase(report,!rustFirst);
             JSONArray httpPairs=runHttpPhase(report,surface,codec,count,rustFirst,false);
             JSONArray recoveryPairs=runHttpPhase(report,surface,codec,count,!rustFirst,true);
             if(extraRaw.isFile()){
@@ -258,10 +261,16 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     }
                 }
             }else report.put("secondSample",new JSONObject().put("availability","NO_CACHED_NEIGHBOUR"));
-            report.put("playerCapabilityGaps",new JSONArray().put("PLAYER_OWNED_NETWORK_FEED_SWITCH").put("PROGRAMME_AV_SYNC")
+            report.put("playerCapabilityGaps",new JSONArray().put("PLAYER_OWNED_NETWORK_FEED_SWITCH")
                 .put("AUTHORISED_ADAPTIVE_STREAMING").put("DRM").put("CAST"));
+            report.put("productionRouteCoverage",new JSONObject()
+                .put("clearAdaptiveReplay","UNIMPLEMENTED_RUST_ADAPTIVE_ENGINE")
+                .put("protectedPlayback","MEDIA3_SECURE_CODEC_AND_LICENCE_PATH_ONLY")
+                .put("cast","PRODUCTION_RECEIVER_PATH_ONLY")
+                .put("promotionEligible",false));
             boolean qualified=seekRows.length()==4&&"MATCHED_PROGRAMME_AUDIO_SCREEN".equals(programme.optString("result"))&&
-                "MATCHED_CAMERA_CUTOVER_SCREEN".equals(cutover.optString("result"));
+                "MATCHED_CAMERA_CUTOVER_SCREEN".equals(cutover.optString("result"))&&
+                "MATCHED_PROGRAMME_AV_SCREEN".equals(sync.optString("result"));
             for(int i=1;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONArray seekPairs=report.optJSONArray("seekPairs");
             if(seekPairs!=null)for(int i=0;i<seekPairs.length();i++)qualified&=seekPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
@@ -380,6 +389,122 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         summary.put("result",qualified?"MATCHED_CAMERA_CUTOVER_SCREEN":"UNVERIFIED_CAMERA_CUTOVER_PAIRS");
         checkpoint(report);
         return summary;
+    }
+
+    private JSONObject runProgrammeAvPhase(JSONObject report,Surface surface,String videoCodec,boolean rustFirst,
+                                           long cutoverUs)throws Exception{
+        String audioCodec=getIntent().getStringExtra("audioCodec");
+        long offset=getIntent().getLongExtra("programmeOffsetUs",Long.MIN_VALUE);
+        JSONObject summary=new JSONObject().put("scope","IDENTICAL_AUTHORIZED_CLEAR_AV_AUDIO_CLOCK_AND_CODEC_RELEASE");
+        report.put("programmeAv",summary);
+        String availability=getIntent().getStringExtra("audioDisposition");
+        if(!"AVAILABLE".equals(availability)||audioCodec==null||offset==Long.MIN_VALUE||!programmeRaw.isFile()){
+            summary.put("result","UNAVAILABLE").put("reason",availability==null?"PROGRAMME_CAPTURE_UNAVAILABLE":availability);
+            checkpoint(report);
+            return summary;
+        }
+        phase("Preparing synchronized programme video and audio",18000);
+        PlanA25ProgrammeAv.Fixture sample=null;
+        if(cutoverUs>=0&&switchNormalized.isFile()){
+            try {
+                sample=PlanA25ProgrammeAv.mux(switchNormalized,programmeRaw,programmeAv,offset);
+                if(sample.videoEndUs()<=cutoverUs)throw new IOException("Missing replacement camera coverage");
+            } catch(Exception rejected) {
+                sample=null;
+                programmeAv.delete();
+                cutoverUs=-1;
+                summary.put("cameraCutoverUnavailableReason","COMBINED_PROGRAMME_CLOCK_OR_COVERAGE_UNAVAILABLE");
+            }
+        }else cutoverUs=-1;
+        try { if(sample==null)sample=PlanA25ProgrammeAv.mux(normalized,programmeRaw,programmeAv,offset); }
+        catch(Exception rejected){
+            summary.put("result","UNAVAILABLE").put("reason","MATCHED_PROGRAMME_CLOCK_OR_COVERAGE_UNAVAILABLE");
+            checkpoint(report);
+            return summary;
+        }
+        JSONArray arms=new JSONArray(), pairs=new JSONArray();
+        summary.put("result","IN_PROGRESS").put("audioStartsUs",sample.audioStartsUs())
+            .put("videoEndUs",sample.videoEndUs()).put("audioEndsUs",sample.audioEndsUs())
+            .put("frames",sample.frames()).put("sha256",sha(programmeAv)).put("physicalPresentation","UNVERIFIED")
+            .put("cameraCutoverUs",cutoverUs>=0?cutoverUs:JSONObject.NULL)
+            .put("arms",arms).put("pairs",pairs);
+        boolean[] order=PlanA25PlayerComparison.order(rustFirst,2);
+        boolean matched=true;
+        for(int i=0;i<order.length;i++){
+            phase("Synchronized programme A/V arm "+(i+1)+"/"+order.length,35000);
+            checkpoint(report);
+            boolean rust=order[i];
+            arms.put(programmeAvArm(surface,videoCodec,audioCodec,rust,sample.frames(),cutoverUs));
+            if(i%2==1){
+                JSONObject first=arms.getJSONObject(i-1), second=arms.getJSONObject(i);
+                String reason=PlanA25PlayerComparison.audioRejection(rust?first:second,rust?second:first);
+                matched&=reason==null;
+                pairs.put(new JSONObject().put("firstEngine",first.getString("arm"))
+                    .put("status",reason==null?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
+                    .put("reason",reason==null?JSONObject.NULL:reason));
+            }
+            checkpoint(report);
+        }
+        programmeAv.delete();
+        summary.put("result",matched?"MATCHED_PROGRAMME_AV_SCREEN":"UNVERIFIED_PROGRAMME_AV_PAIRS");
+        summary.put("cameraCutoverWithProgramme",cutoverUs<0?"UNAVAILABLE":matched?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
+        checkpoint(report);
+        return summary;
+    }
+
+    private JSONObject programmeAvArm(Surface surface,String videoCodec,String audioCodec,boolean rust,int frames,
+                                       long cutoverUs)throws Exception{
+        if(finished.get())throw new InterruptedException("Comparison stopped");
+        Thread.sleep(300);
+        armThermal=thermal();
+        thermalChanged=false;
+        long cpu=android.os.Process.getElapsedCpuTime();
+        Observation observation=new Observation();
+        current=observation;
+        JSONObject row;
+        long[] cutReceipt={-1,-1,-1,-1};
+        try{
+            if(rust){
+                long[] r;
+                try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
+                    programmeAv,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
+                    r=nativeProgrammeAv(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs);
+                }
+                if(r==null||r.length!=16||r[0]==-19||r[0]==-16||r[0]==-22)
+                    throw new IOException("Native A/V retirement or receipt unconfirmed");
+                System.arraycopy(r,12,cutReceipt,0,4);
+                row=new JSONObject().put("nativeStatus",r[0]).put("codecActual",r[0]==0?videoCodec:JSONObject.NULL)
+                    .put("audioCodecActual",r[0]==0?audioCodec:JSONObject.NULL).put("decodedFrames",r[2])
+                    .put("clockedFrames",r[3]).put("worstVideoToAudioSkewUs",r[4]).put("sinkFramesWritten",r[5])
+                    .put("sinkFramesPresented",r[6]).put("sampleRate",r[7]).put("channels",r[8]).put("sinkXruns",r[9])
+                    .put("sinkUnderruns",r[9])
+                    .put("firstSinkProgressMs",r[10]).put("ended",r[0]==0&&r[5]==r[6]&&r[9]>=0)
+                    .put("pcmSink",r[0]==0).put("videoDecoderInitializations",r[0]==0?1:0)
+                    .put("audioDecoderInitializations",r[0]==0?1:0).put("syncEvidence","AAUDIO_CLOCK_AND_VIDEO_RELEASE");
+            }else row=PlanA25ProgrammeAv.media3(this,surface,programmeAv,videoCodec,audioCodec,observation.start,cutoverUs,cutReceipt);
+        }finally{current=null;}
+        boolean valid=row.optBoolean("ended")&&row.optBoolean("pcmSink")&&videoCodec.equals(row.optString("codecActual"))&&
+            audioCodec.equals(row.optString("audioCodecActual"))&&row.optInt("videoDecoderInitializations")==1&&
+            row.optInt("audioDecoderInitializations")==1&&observation.frames*10>=frames*8&&
+            row.optLong("sinkUnderruns",-1)==0&&
+            PlanA25PlayerComparison.avClockObserved(frames,row.optLong("decodedFrames"),row.optLong("clockedFrames"),
+                row.optLong("worstVideoToAudioSkewUs",-1),row.optLong("firstSinkProgressMs",-1));
+        if(cutoverUs>=0){
+            boolean cutoverObserved=PlanA25PlayerComparison.cutoverObserved(cutoverUs,cutReceipt);
+            valid&=cutoverObserved;
+            row.put("cameraCutoverObserved",cutoverObserved).put("lastOldCameraPtsUs",cutReceipt[0])
+                .put("firstNewCameraPtsUs",cutReceipt[1]).put("releaseRequestGapUs",cutReceipt[2])
+                .put("firstNewCameraReleaseRequestMs",cutReceipt[3]);
+        }
+        long elapsed=SystemClock.elapsedRealtime()-observation.start;
+        long cpuMs=android.os.Process.getElapsedCpuTime()-cpu;
+        return row.put("result",valid?"OBSERVED":"UNVERIFIED").put("arm",rust?"RUST_NDK":"MEDIA3")
+            .put("elapsedMs",elapsed).put("processCpuMs",cpuMs)
+            .put("processCpuPercent",100.0*cpuMs/Math.max(1,elapsed))
+            .put("textureUpdates",observation.frames).put("firstTextureUpdateMs",observation.first)
+            .put("maxTextureUpdateGapMs",observation.maxTextureUpdateGapMs)
+            .put("thermalStart",armThermal).put("thermalEnd",thermal())
+            .put("thermalChangedDuringArm",thermalChanged);
     }
 
     private JSONObject runProgrammePhase(JSONObject report,boolean rustFirst)throws Exception{
@@ -776,7 +901,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         exportReport();android.os.Process.killProcess(android.os.Process.myPid());
     }
     private void cleanup(){
-        for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,switchRaw,switchNormalized}) if(file!=null)file.delete();
+        for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,switchNormalized}) if(file!=null)file.delete();
     }
     private void exportReport(){
         try{

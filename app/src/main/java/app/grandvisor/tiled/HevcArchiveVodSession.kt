@@ -1025,7 +1025,7 @@ internal class HevcArchiveVodSession(
 
     internal fun closeAfterReplacingGraph(retained: HevcArchiveVodSession?) {
         val steps = ArchiveRetirementSteps()
-        steps.run { localVideoSplice.closeExcept(retained)?.close() }
+        localVideoSplice.closeExcept(retained).forEach { source -> steps.run { source.close() } }
         steps.run { close() }
         steps.finish()
     }
@@ -2248,14 +2248,16 @@ internal class HevcArchiveVodSession(
         }
     }
 
-    internal fun copyProgrammeProbeAudio(programme: String, group: Int, file: java.io.File): Boolean {
+    internal fun copyProgrammeProbeAudio(programme: String, group: Int, file: java.io.File): Long? {
         checkOpen()
-        val uri = audioUris[programme] ?: return false
-        if (uri !in stableAudioUris) return false
-        val source = groups.getOrNull(group) ?: return false
-        val clock = sourceInputs.firstOrNull { it.label == clockLabel }?.playlist ?: return false
-        if (!clock.hasProgramDateTime) return false
-        return ProgrammeAudioProbeSample.copy(reader, uri, clock.startTimeUs, clock.durationUs, source.startUs, file)
+        val uri = audioUris[programme] ?: return null
+        if (uri !in stableAudioUris) return null
+        val source = groups.getOrNull(group) ?: return null
+        val clock = sourceInputs.firstOrNull { it.label == clockLabel }?.playlist ?: return null
+        if (!clock.hasProgramDateTime) return null
+        val next = groups.getOrNull(group + 1)?.takeIf { it.startUs == source.startUs + source.durationUs }
+        return ProgrammeAudioProbeSample.copy(reader, uri, clock.startTimeUs, clock.durationUs, source.startUs,
+            source.durationUs + (next?.durationUs ?: 0L), file)
     }
 
     internal fun initializationLease(): ArchiveFragmentLease = synchronized(cacheLock) {
@@ -2265,7 +2267,7 @@ internal class HevcArchiveVodSession(
     override fun close() {
         if (baseReleased.compareAndSet(false, true)) {
             val retirement=ArchiveRetirementSteps()
-            retirement.run { localVideoSplice.closeExcept(null)?.close() }
+            localVideoSplice.closeExcept(null).forEach { source -> retirement.run { source.close() } }
             retirement.run { synchronized(cacheLock) { preparedHandoff.clear() } }
             retirement.run { releaseOwner() }
             retirement.finish()

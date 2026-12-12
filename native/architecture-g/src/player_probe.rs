@@ -170,6 +170,7 @@ mod android {
         stage: &impl Fn(&str),
         mut script: Option<SeekScript>,
         cutover_us: Option<i64>,
+        mut programme_clock: Option<&mut dyn FnMut(i64) -> Result<(), i64>>,
     ) -> Result<[i64; 8], i64> {
         let Input { fd, length, replay_sample, loopback } = input;
         let started = Instant::now();
@@ -187,7 +188,8 @@ mod android {
         } else {
             AMediaExtractor_setDataSourceFd(ex.0, fd, 0, length)
         };
-        if opened != 0 || AMediaExtractor_getTrackCount(ex.0) != 1 {
+        let expected_tracks = if programme_clock.is_some() { 2 } else { 1 };
+        if opened != 0 || AMediaExtractor_getTrackCount(ex.0) != expected_tracks {
             return Err(-3);
         }
         let raw = AMediaExtractor_getTrackFormat(ex.0, 0);
@@ -254,7 +256,9 @@ mod android {
                         input_done = true;
                         (0, 0, 4)
                     } else {
-                        let relative = if replay_sample { pts.saturating_sub(*input_origin.get_or_insert(pts)) } else { pts };
+                        let relative = if replay_sample && programme_clock.is_none() {
+                            pts.saturating_sub(*input_origin.get_or_insert(pts))
+                        } else { pts };
                         if !(0..=10_000_000).contains(&relative) || AMediaExtractor_getSampleFlags(ex.0) & 2 != 0 {
                             return Err(-10);
                         }
@@ -283,14 +287,18 @@ mod android {
                 let render = info.size > 0 && info.flags & 2 == 0
                     && awaiting_target.is_none_or(|target| info.pts >= target);
                 if render {
-                    let (base, pts0) = *clock.get_or_insert_with(|| (Instant::now(), info.pts));
-                    let delta = info.pts.saturating_sub(pts0);
-                    if !(0..=10_000_000).contains(&delta) {
-                        return Err(-14);
-                    }
-                    let due = Duration::from_micros(delta as u64);
-                    if let Some(wait) = due.checked_sub(base.elapsed()) {
-                        std::thread::sleep(wait);
+                    if let Some(pace_video) = programme_clock.as_mut() {
+                        pace_video(info.pts)?;
+                    } else {
+                        let (base, pts0) = *clock.get_or_insert_with(|| (Instant::now(), info.pts));
+                        let delta = info.pts.saturating_sub(pts0);
+                        if !(0..=10_000_000).contains(&delta) {
+                            return Err(-14);
+                        }
+                        let due = Duration::from_micros(delta as u64);
+                        if let Some(wait) = due.checked_sub(base.elapsed()) {
+                            std::thread::sleep(wait);
+                        }
                     }
                     if first < 0 {
                         first = started.elapsed().as_millis() as i64;
@@ -461,7 +469,7 @@ mod android {
                 _ => None,
             };
             let input = Input { fd, length, replay_sample, loopback: loopback.as_deref() };
-            unsafe { run(input, &window, &name, &stage, script, cutover_us) }
+            unsafe { run(input, &window, &name, &stage, script, cutover_us, None) }
         }))
         .unwrap_or(Err(-21));
         let values = result.unwrap_or_else(|code| [code, -1, 0, -1, -1, -1, -1, -1]);

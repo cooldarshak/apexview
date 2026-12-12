@@ -56,4 +56,14 @@ class PlanA25PlayerComparisonTest {
         assertFalse(PlanA25PlayerComparison.cutoverObserved(boundary, longArrayOf(1_980_000, 2_125_000, 15_000, 2100)))
         assertFalse(PlanA25PlayerComparison.cutoverObserved(boundary, longArrayOf(-1, 2_000_000, 20_000, 2100)))
     }
+
+    @Test fun programmeAvRequiresAudioCoverageAndMeasuredSynchronization() {
+        assertTrue(PlanA25PlayerComparison.avFixtureCovered(50, 40, 1_000_000, 20_000, 1_010_000))
+        assertFalse(PlanA25PlayerComparison.avFixtureCovered(50, 40, 1_000_000, 80_000, 1_100_000))
+        assertFalse(PlanA25PlayerComparison.avFixtureCovered(50, 40, 1_000_000, 20_000, 999_999))
+        assertTrue(PlanA25PlayerComparison.avClockObserved(50, 50, 49, 20_000, 70))
+        assertFalse(PlanA25PlayerComparison.avClockObserved(50, 50, 39, 20_000, 70))
+        assertFalse(PlanA25PlayerComparison.avClockObserved(50, 50, 50, 120_001, 70))
+        assertFalse(PlanA25PlayerComparison.avClockObserved(50, 50, 50, 20_000, -1))
+    }
 }

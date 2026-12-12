@@ -49,6 +49,18 @@ final class PlanA25PlayerComparison {
         return null;
     }
 
+    static boolean avFixtureCovered(int video, int audio, long videoEndUs, long audioStartUs, long audioEndUs) {
+        return video >= 10 && audio >= 10 && videoEndUs >= 500_000L &&
+            audioStartUs >= 0 && audioStartUs <= 60_000L && audioEndUs >= videoEndUs;
+    }
+
+    static boolean avClockObserved(int expectedFrames, long decodedFrames, long clockedFrames,
+                                   long videoToAudioUs, long firstSinkMs) {
+        return expectedFrames > 0 && decodedFrames * 10 >= expectedFrames * 9L &&
+            clockedFrames * 10 >= expectedFrames * 8L && videoToAudioUs >= 0 &&
+            videoToAudioUs <= 120_000L && firstSinkMs >= 0;
+    }
+
     static boolean cutoverObserved(long boundaryUs, long[] receipt) {
         return receipt.length == 4 && receipt[0] >= 0 && receipt[0] < boundaryUs &&
             boundaryUs - receipt[0] <= SEEK_TOLERANCE_US &&
