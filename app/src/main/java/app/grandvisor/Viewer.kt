@@ -1564,8 +1564,10 @@ internal fun PlaybackVideoCanvas(
             // exact original scene only when the renderer confirms that
             // particular model, not merely when a first-frame flag is set.
             if(actual==outputScene && app.installedAtlasFor(host)?.generation==scene.atlasGeneration &&
-                (protectedScene || atlas != null && app.isInstalledClearSceneOwner(host, atlas)))
+                (protectedScene || atlas != null && app.isInstalledClearSceneOwner(host, atlas))) {
+                if (!protectedScene) app.onClearSceneSubmitted(host,scene)
                 viewerOutput?.publish(presentationOwner,scene)
+            }
         }
         // This must happen as soon as the composed scene activates, not after
         // a later user interaction. It also provides direct evidence that the

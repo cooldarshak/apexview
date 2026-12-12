@@ -1316,6 +1316,7 @@ internal object PlanRProductionBenchmark {
                 val priorGeneration=app.planRHostGeneration
                 val failureRevision=app.playbackActionErrorRevision
                 val started=SystemClock.elapsedRealtime()
+                val startedNs=System.nanoTime()
                 val motion=PlanA22MotionProbe(started)
                 motion.sample(started,priorOwner,priorFrames,priorOwner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
                 try {
@@ -1327,7 +1328,8 @@ internal object PlanRProductionBenchmark {
                         report.put("lastRapidDispatch",JSONObject().put("admitted",dispatch.admitted)
                             .put("compositionPreparationObserved",dispatch.preparationObserved).put("seekIssued",dispatch.seekIssued))
                         dispatch.admitted
-                    } else if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels)
+                    } else if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels,
+                        allowClearProjection=a22!=null&&name.startsWith("A22_CONTINUITY_"))
                         else app.planVScenarioPickerSelect(checkNotNull(contentId),channels,pickerRequest.dwellMs,pickerRequest.warm,pickerRequest.invalidate)
                     if(!admitted) {
                         explicitActionFailure="SELECTION_NOT_ADMITTED"
@@ -1343,7 +1345,8 @@ internal object PlanRProductionBenchmark {
                                 (if(channels.size==1) (owner.planRFirstFrameAtMs>=started&&
                                     (owner!==priorOwner||owner.planRFirstFrameSerial>priorSerial)) ||
                                     (owner===priorOwner&&owner.renderedVideoFrames>priorFrames)
-                                 else owner.planRFirstFrameAtMs>=started&&app.planRHostGeneration>priorGeneration)
+                                 else (owner.planRFirstFrameAtMs>=started&&app.planRHostGeneration>priorGeneration) ||
+                                 app.projectedRemovalReady(startedNs))
                             val verdict=PlanA22SelectionOutcome.observe(ready,app.playbackActionErrorRevision!=failureRevision,
                                 app.planA22SelectionSettled,SystemClock.elapsedRealtime()>=deadline)
                             if(verdict!=PlanA22SelectionOutcome.WAITING) {

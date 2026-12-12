@@ -14,7 +14,7 @@ internal object PlanSVisualEvidence {
 
     fun check(width: Float, height: Float, expected: List<ExpectedWindow>,
               atlas: InstalledAtlasDescriptor?, scene: VideoScene?, submittedGeneration: Long?,
-              composed: Boolean): Result {
+              composed: Boolean, projectedClearSubset: Boolean = false): Result {
         if (!width.isFinite() || !height.isFinite() || width <= 0 || height <= 0)
             return Result(Verdict.UNVERIFIED, "CANVAS_UNAVAILABLE")
         if (expected.isEmpty() || expected.map { it.id }.distinct().size != expected.size ||
@@ -29,8 +29,11 @@ internal object PlanSVisualEvidence {
             Result(Verdict.PASS, "DIRECT_WINDOW_GEOMETRY_ONLY")
             else Result(Verdict.FAIL, "DIRECT_OWNER_MISMATCH")
         if (atlas == null || scene == null) return Result(Verdict.UNVERIFIED, "ATLAS_UNAVAILABLE")
-        if (atlas.sourceLabels.size != expected.size || atlas.sourceLabels.toSet() != expected.map { it.label }.toSet() ||
-            scene.atlasGeneration != atlas.generation || scene.codecFormatId != atlas.codecFormatId)
+        val sourceSet = atlas.sourceLabels.toSet()
+        val requested = expected.map { it.label }.toSet()
+        val validSources = if (projectedClearSubset) sourceSet.containsAll(requested)
+            else atlas.sourceLabels.size == expected.size && sourceSet == requested
+        if (!validSources || scene.atlasGeneration != atlas.generation || scene.codecFormatId != atlas.codecFormatId)
             return Result(Verdict.FAIL, "ATLAS_IDENTITY_MISMATCH")
         val byId = expected.associateBy { it.id }
         if (scene.windows.size != expected.size || scene.windows.map { it.id }.distinct().size != expected.size ||
@@ -40,7 +43,7 @@ internal object PlanSVisualEvidence {
             return Result(Verdict.FAIL, "INVALID_ATLAS_CROP")
         if (submittedGeneration != atlas.generation)
             return Result(Verdict.UNVERIFIED, "NO_CURRENT_ATLAS_EGL_SUBMISSION")
-        return Result(Verdict.PASS, "ATLAS_MAPPING_AND_SUBMISSION_ONLY")
+        return Result(Verdict.PASS, if (projectedClearSubset) "PROJECTED_ATLAS_SUBSET_MAPPING_AND_SUBMISSION_ONLY" else "ATLAS_MAPPING_AND_SUBMISSION_ONLY")
     }
 
     private fun matches(window: VideoWindow, expected: ExpectedWindow?, atlas: InstalledAtlasDescriptor): Boolean =

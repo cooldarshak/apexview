@@ -45,4 +45,19 @@ class PlanSVisualEvidenceTest {
         assertEquals("DESTINATION_OUTSIDE_CANVAS",
             PlanSVisualEvidence.check(800f,1080f,expected.take(1),null,null,null,false).reason)
     }
+
+    @Test fun projectedSubsetNeedsExplicitAdmissionAndExactCrop() {
+        val scene = atlas.scene(1920f, 1080f, windows.take(1))
+        val subset = expected.take(1)
+        assertEquals("ATLAS_IDENTITY_MISMATCH", PlanSVisualEvidence.check(
+            1920f, 1080f, subset, atlas, scene, atlas.generation, true
+        ).reason)
+        assertEquals("PROJECTED_ATLAS_SUBSET_MAPPING_AND_SUBMISSION_ONLY", PlanSVisualEvidence.check(
+            1920f, 1080f, subset, atlas, scene, atlas.generation, true, projectedClearSubset = true
+        ).reason)
+        assertEquals("WINDOW_SOURCE_OR_GEOMETRY_MISMATCH", PlanSVisualEvidence.check(
+            1920f, 1080f, subset, atlas, scene.copy(windows = windows.takeLast(1)), atlas.generation, true,
+            projectedClearSubset = true
+        ).reason)
+    }
 }

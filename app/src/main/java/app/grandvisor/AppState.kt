@@ -126,6 +126,28 @@ class AppState(
         val presentation: Map<Int, InstalledClearTilePresentation>,
     )
     private var clearSceneBinding by mutableStateOf<InstalledSceneBinding?>(null)
+    private data class ClearProjection(val generation: Long, val tileIds: Set<Int>, val committedNs: Long)
+    private var clearProjection: ClearProjection? = null
+    private var submittedClearScene: app.grandvisor.scene.VideoScene? = null
+
+    private fun activeClearProjection(atlas: app.grandvisor.scene.InstalledAtlasDescriptor?): ClearProjection? =
+        clearProjection?.takeIf { atlas != null && it.generation == atlas.generation &&
+            it.tileIds == tiles.map { tile -> tile.id }.toSet() && selectionMatchesInstalledAtlas(atlas) }
+
+    internal fun onClearSceneSubmitted(host: FeedPlayer, scene: app.grandvisor.scene.VideoScene) {
+        val atlas = host.installedArchiveAtlas ?: return
+        if (isInstalledClearSceneOwner(host, atlas) && scene.atlasGeneration == atlas.generation)
+            submittedClearScene = scene
+    }
+
+    internal fun projectedRemovalReady(sinceNs: Long): Boolean {
+        val host = singleDecoderScenePlayer ?: return false
+        val atlas = host.installedArchiveAtlas ?: return false
+        val projection = activeClearProjection(atlas) ?: return false
+        return projection.committedNs >= sinceNs && planRScenarioLayoutReady &&
+            submittedClearScene == videoScene(canvasW, canvasH, atlas)
+    }
+
     private data class BatchSelectionIntent(val removedTileIds: List<Int>, val additions: List<Channel>)
     private val selectionTransitions = SelectionTransitionCoordinator<InstalledSceneBinding, BatchSelectionIntent>(
         ::nativeSelectionCandidateEligible)
@@ -5001,12 +5023,77 @@ class AppState(
         stage: String,
     ): Boolean = PreparedTimelineAwaiter.await(candidates.map{it.player},timeoutMs,ownsSelection,stage)
 
+    /** Commit a verified non-programme subset on the existing decoder and audio.
+     * The visible layout changes immediately, with no offer, seek or source install. */
+    private fun projectFiniteArchiveRemoval(contentId: Long, freed: List<Tile>): Boolean {
+        if (freed.isEmpty() || freed.distinct().size != freed.size ||
+            freed.any { it !in tiles || it.audible } || auth != AuthState.SIGNED_IN ||
+            protectedRollingSceneActive || isTclG09() || isLive || browsing || inPip || arranging ||
+            handPlaced || laptopActive || focusTileId != null || activeNamedLayoutId != null ||
+            layoutMode !in listOf(LayoutMode.GRID, LayoutMode.FEATURED) ||
+            busy || selectionTransitions.pending != null || planRPreparationActive || benchmarkSeekPending ||
+            settings.compactClearAtlasTrial) return false
+        val host = protectedCompositionHost ?: return false
+        val binding = clearSceneBinding ?: return false
+        val archive = host.feed.archiveSceneSession ?: return false
+        val programme = tiles.singleOrNull { it.audible } ?: return false
+        val retained = tiles.filter { it !in freed }
+        if (host in freed || tiles.any { it.contentId != contentId } ||
+            bindingFor(binding.atlas) !== binding || !isInstalledClearSceneOwner(host.feed, binding.atlas) ||
+            host.feed.installedArchiveProgrammeLabel != programme.feed.sourceStream.profileLabel ||
+            !host.feed.player.isPlaying || host.feed.observedAudioDecoderCount != 1 ||
+            !canRetainFiniteHost(contentId, retained.map { it.feed.sourceStream })) return false
+        val retainedFeeds = retained.map { tile ->
+            val label = tile.feed.sourceStream.profileLabel
+            RetainedArchiveProjection.Feed(tile.id, label, qualityFor(tile).targetHeight, archive.actualSourceDimensions[label]?.second)
+        }
+        if (!RetainedArchiveProjection.admitted(binding.tiles, binding.atlas.sourceLabels.size, retainedFeeds,
+                ComposedAutoQualityPolicy.finiteReplayBaseline(binding.atlas.sourceLabels.size),
+                ComposedAutoQualityPolicy.finiteReplayBaseline(retained.size))) return false
+
+        val transition = selectionTransitions.begin(binding, BatchSelectionIntent(freed.map { it.id }, emptyList()))
+        try {
+            playbackWork.cancelOffer()
+            playbackWork.cancelRetry()
+            cancelPickerWarmup()
+            freed.forEach { tile ->
+                if (audioHint === tile) audioHint = null
+                if (targetTile === tile) targetTile = null
+                if (bigTileId == tile.id) bigTileId = null
+                tile.layoutMotion?.cancel()
+                tiles.remove(tile)
+            }
+            nativeArchiveTiles = nativeArchiveTiles.filter { it in retained }
+            tileMenu = null
+            handPlaced = false
+            val projectedIds = retained.map { it.id }.toSet()
+            clearProjection = ClearProjection(binding.atlas.generation, projectedIds, System.nanoTime())
+            submittedClearScene = null
+            selectionTrace?.takeIf { it.contentId == contentId }?.bindWindowIdentities(
+                retained.associate { it.id to it.feed.sourceStream.profileLabel })
+            requestFeedSelectionLayout(removedFeeds = true)
+            if (canvasW > 0f && canvasH > 0f) layoutIfRequested(canvasW, canvasH)
+            selectionTransitions.accept(transition)
+            retirePlaybackOwners(freed.map { it.feed }, { it.release() }) { error ->
+                android.util.Log.w("PitwallPlayback", "PROJECTED_REMOVAL_RETIRE_FAILED type=${error.javaClass.simpleName}")
+            }
+            showChrome()
+            android.util.Log.i("PitwallPlayback", "A25_PROJECTED_CLEAR_REMOVAL generation=${binding.atlas.generation} " +
+                "visible=${retained.size} atlas=${binding.atlas.sourceLabels.size} decoder=${observedActiveVideoDecoders}")
+            return true
+        } finally {
+            selectionTransitions.cancel(transition)
+        }
+    }
+
     /** Resolve every replacement offer before touching the current selection.
      * The F1 PLAY mutex still owns authorization. Never stage a video decoder;
      * the final selection is committed without a suspension on the UI owner.
      * Failed offers leave the selected players and atlas intact. */
     internal fun applyPickedFeedBatch(contentId:Long, freed:List<Tile>, adds:List<Channel>, fromStart:Boolean,
-                                      actionTrace:SelectionPresentationTrace? = null) {
+                                      actionTrace:SelectionPresentationTrace? = null,
+                                      allowClearProjection:Boolean = true) {
+        if (allowClearProjection && adds.isEmpty() && !fromStart && projectFiniteArchiveRemoval(contentId,freed)) return
         val snapshot = tiles.map { it.id to it.feed }
         val single = settings.decoderMode == DecoderMode.SINGLE
         val finalCount = tiles.size - freed.size + adds.size
@@ -6675,6 +6762,8 @@ class AppState(
                             }
                             nativeArchiveTiles = emptyList()
                             clearSceneBinding = null
+                            clearProjection = null
+                            submittedClearScene = null
                             selectionTransitions.publishInstalled(null)
                             protectedCompositionHost = null
                             protectedCompositionAudioMaster = null
@@ -7424,6 +7513,8 @@ class AppState(
         }
         nativeArchiveTiles = emptyList()
         clearSceneBinding = null
+        clearProjection = null
+        submittedClearScene = null
         selectionTransitions.publishInstalled(null)
         protectedCompositionAudioMaster = null
         composedArchiveOriginMs = null
@@ -11282,6 +11373,7 @@ class AppState(
 
     private fun removeSelected(tile: Tile, actionTrace:SelectionPresentationTrace? = null) {
         if (tile !in tiles) return
+        if (projectFiniteArchiveRemoval(tile.contentId, listOf(tile))) return
         val survivor = tiles.singleOrNull { it !== tile }
         if ((survivor != null && canStageDirectSurvivor(survivor)) ||
             (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
@@ -12140,6 +12232,8 @@ class AppState(
             .put("presentationPath", if (castingActive || castPlaybackHandedOff) "REMOTE" else owner?.planSOutputPath() ?: "UNATTACHED")
             .put("outputDisplayId", owner?.planSOutputDisplayId() ?: JSONObject.NULL)
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
+            .put("decodedAtlasSourceCount",installedAtlas?.sourceLabels?.size ?: JSONObject.NULL)
+            .put("layoutOnlyClearProjection",activeClearProjection(installedAtlas)!=null)
             .put("installedAtlasCodecFormatId", installedAtlas?.codecFormatId ?: JSONObject.NULL)
             .put("presentedCodecFormatId", presentation?.identity?.formatId ?: JSONObject.NULL)
             .put("submittedAtlasFrames", owner?.sceneCodecCorrelation?.atlasFence?.submittedFrameCount() ?: JSONObject.NULL)
@@ -12305,7 +12399,7 @@ class AppState(
         return true
     }
 
-    internal fun planRScenarioSelect(contentId:Long,channels:List<Channel>):Boolean {
+    internal fun planRScenarioSelect(contentId:Long,channels:List<Channel>,allowClearProjection:Boolean=false):Boolean {
         if(!planRScenarioRouteAllowed(contentId)||busy||planRPreparationActive||benchmarkSeekPending||
             channels.isEmpty()||channels.size>feedSelectionLimit||channels.distinct().size!=channels.size)return false
         val current=tiles.map{it.channel}
@@ -12315,7 +12409,7 @@ class AppState(
         val adds=channels.filter{it !in current}
         if(freed.isNotEmpty()||adds.isNotEmpty()) {
             val actionTrace = traceSelection(contentId,channels,"SCRIPTED_SELECTION")
-            applyPickedFeedBatch(contentId,freed,adds,false,actionTrace)
+            applyPickedFeedBatch(contentId,freed,adds,false,actionTrace,allowClearProjection)
         }
         return true
     }
@@ -12410,9 +12504,10 @@ class AppState(
         catch (_: IllegalArgumentException) {
             return PlanSVisualEvidence.Result(PlanSVisualEvidence.Verdict.FAIL, "INVALID_SCENE_MAPPING")
         }
+        val projected = activeClearProjection(atlas) != null
         return PlanSVisualEvidence.check(canvasW, canvasH, tiles.map {
             PlanSVisualEvidence.ExpectedWindow(it.id, it.feed.sourceStream.profileLabel, it.x, it.y, it.w, it.h)
-        }, atlas, scene, owner?.sceneCodecCorrelation?.atlasFence?.submittedGeneration(), composed)
+        }, atlas, scene, owner?.sceneCodecCorrelation?.atlasFence?.submittedGeneration(), composed, projected)
     }
 
     internal fun planRScenarioPlaybackReady(expectedCount:Int,allowRetainedDiagnosticFailure:Boolean=false):Boolean {
