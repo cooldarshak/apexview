@@ -12803,8 +12803,9 @@ class AppState(
                                 kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
                                     val higher = if (height > alternate) incumbent else next
                                     val lower = if (height > alternate) next else incumbent
-                                    higher.copyClearProbeVideo(number,java.io.File(adaptive,"high-$step.fmp4"),4_000_000L)
-                                    lower.copyClearProbeVideo(number,java.io.File(adaptive,"low-$step.fmp4"),4_000_000L)
+                                    val limit=PlanA23ReplayProbeActivity.ADAPTIVE_GROUP_LIMIT_BYTES.toLong()
+                                    higher.copyClearProbeVideo(number,java.io.File(adaptive,"high-$step.fmp4"),limit)
+                                    lower.copyClearProbeVideo(number,java.io.File(adaptive,"low-$step.fmp4"),limit)
                                 }
                             }
                             true

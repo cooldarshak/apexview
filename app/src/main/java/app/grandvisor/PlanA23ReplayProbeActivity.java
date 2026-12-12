@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Media3 and Rust NDK arms using the same encoded samples and codec. */
 @Keep @androidx.annotation.OptIn(markerClass=UnstableApi.class)
 public final class PlanA23ReplayProbeActivity extends Activity {
+    static final int ADAPTIVE_GROUP_LIMIT_BYTES=16_000_000;
     private static native long[] nativePlay(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeSeek(int fd,long length,Surface surface,String codec,String logPath,long durationUs);
     private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url,long cutoverUs);
@@ -773,8 +774,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
 
     private JSONObject runAdaptivePhase(JSONObject report,Surface surface,String codec,boolean rustFirst)throws Exception{
+        int firstHeight=getIntent().getIntExtra("firstRenditionHeight",0);
+        int alternateHeight=getIntent().getIntExtra("renditionHeight",0);
         JSONObject result=new JSONObject().put("scope","AUTHORIZED_ALIGNED_REPLAY_GROUPS_PACED_HTTP_COMMON_RUST_POLICY")
-            .put("decoderTransitions","SEQUENTIAL_VIDEO_REOPEN").put("physicalPresentation","UNVERIFIED");
+            .put("decoderTransitions","SEQUENTIAL_VIDEO_REOPEN").put("physicalPresentation","UNVERIFIED")
+            .put("lowerSourceHeight",Math.min(firstHeight,alternateHeight)).put("higherSourceHeight",Math.max(firstHeight,alternateHeight));
         report.put("adaptiveRendition",result);
         AdaptiveClip[][] clips=new AdaptiveClip[2][3];
         phase("Preparing aligned adaptive rendition samples",20000);
@@ -783,7 +787,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 String base=(variant==0?"low-":"high-")+group;
                 File rawClip=new File(adaptiveDirectory,base+".fmp4");
                 File normalizedClip=new File(adaptiveDirectory,base+".mp4");
-                NormalizedSample sample=normalizeTrack(rawClip,normalizedClip,"video/hevc",4_000_000,4_000_000);
+                NormalizedSample sample=normalizeTrack(rawClip,normalizedClip,"video/hevc",ADAPTIVE_GROUP_LIMIT_BYTES,4_000_000);
                 rawClip.delete();
                 if(sample.durationUs()<500_000||sample.durationUs()>6_000_000)throw new IOException("Adaptive sample duration outside budget");
                 clips[variant][group]=new AdaptiveClip(normalizedClip,sample.samples(),sample.durationUs());
