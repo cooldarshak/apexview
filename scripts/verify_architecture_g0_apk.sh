@@ -76,6 +76,8 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
     grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedTowerOrder$" "$report/$abi-packaged-symbols.txt"
     grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay$" "$report/$abi-symbols.txt"
     grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay$" "$report/$abi-packaged-symbols.txt"
+    grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeSeek$" "$report/$abi-symbols.txt"
+    grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeSeek$" "$report/$abi-packaged-symbols.txt"
     address="$(awk '$3=="Java_app_grandvisor_tiled_ArchitectureG0Probe_nativeConvert"{print $1}' "$report/$abi-symbols.txt")"
     if [[ ! "$address" =~ ^[0-9a-fA-F]+$ ]]; then
         echo "G0 $abi: missing or ambiguous nativeConvert symbol" >&2

@@ -1,0 +1,51 @@
+package app.grandvisor;
+
+import org.json.JSONObject;
+
+/** Qualification for the isolated clear video sample screen. */
+final class PlanA25PlayerComparison {
+    static final long SEEK_TOLERANCE_US = 120_000;
+
+    private PlanA25PlayerComparison() {}
+
+    static boolean[] order(boolean rustFirst, int pairs) {
+        boolean[] arms = new boolean[pairs * 2];
+        for (int pair = 0; pair < pairs; pair++) {
+            arms[pair * 2] = (pair % 2 == 0) == rustFirst;
+            arms[pair * 2 + 1] = !arms[pair * 2];
+        }
+        return arms;
+    }
+
+    static String rejection(JSONObject media, JSONObject rust) {
+        if (!"OBSERVED".equals(media.optString("result")) || !"OBSERVED".equals(rust.optString("result"))) {
+            return "ARM_EVIDENCE_INCOMPLETE";
+        }
+        String codec = media.optString("codecActual");
+        if (codec.isEmpty() || !codec.equals(rust.optString("codecActual"))) return "CODEC_MISMATCH";
+        int initial = media.optInt("thermalStart", -1);
+        if (initial < 0 || rust.optInt("thermalStart", -1) < 0) return "THERMAL_UNAVAILABLE";
+        if (initial != media.optInt("thermalEnd", -1) || initial != rust.optInt("thermalStart", -1)
+            || initial != rust.optInt("thermalEnd", -1)
+            || media.optBoolean("thermalChangedDuringArm") || rust.optBoolean("thermalChangedDuringArm")) {
+            return "THERMAL_MISMATCH_OR_DRIFT";
+        }
+        if (media.optLong("elapsedMs") <= 0 || rust.optLong("elapsedMs") <= 0
+            || media.optLong("processCpuMs", -1) < 0 || rust.optLong("processCpuMs", -1) < 0) {
+            return "INVALID_TIMER";
+        }
+        return null;
+    }
+
+    static long[] seekTriggers(long durationUs) {
+        return new long[] {durationUs / 5, durationUs * 3 / 5 + durationUs / 8};
+    }
+
+    static long[] seekTargets(long durationUs) {
+        return new long[] {durationUs * 3 / 5, durationUs / 4};
+    }
+
+    static boolean targetFrame(long targetUs, long actualUs) {
+        return actualUs >= targetUs && actualUs - targetUs <= SEEK_TOLERANCE_US;
+    }
+}

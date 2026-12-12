@@ -34,6 +34,7 @@ mod android {
         fn AMediaExtractor_getSampleFlags(h: Handle) -> u32;
         fn AMediaExtractor_getSampleTime(h: Handle) -> i64;
         fn AMediaExtractor_advance(h: Handle) -> bool;
+        fn AMediaExtractor_seekTo(h: Handle, seek_pos_us: i64, mode: c_int) -> i32;
         fn AMediaFormat_delete(h: Handle) -> i32;
         fn AMediaFormat_getString(h: Handle, key: *const c_char, out: *mut *const c_char) -> bool;
         fn AMediaCodec_createCodecByName(name: *const c_char) -> Handle;
@@ -48,6 +49,7 @@ mod android {
         ) -> i32;
         fn AMediaCodec_start(h: Handle) -> i32;
         fn AMediaCodec_stop(h: Handle) -> i32;
+        fn AMediaCodec_flush(h: Handle) -> i32;
         fn AMediaCodec_delete(h: Handle) -> i32;
         fn AMediaCodec_dequeueInputBuffer(h: Handle, timeout: i64) -> isize;
         fn AMediaCodec_getInputBuffer(h: Handle, i: usize, size: *mut usize) -> *mut u8;
@@ -108,6 +110,39 @@ mod android {
         }
     }
 
+    #[derive(Clone, Copy)]
+    struct SeekStep {
+        trigger_us: i64,
+        target_us: i64,
+    }
+
+    struct SeekScript {
+        steps: [SeekStep; 2],
+        applied: usize,
+        pending: Option<Instant>,
+        elapsed_ms: [i64; 2],
+        first_pts_us: [i64; 2],
+    }
+
+    impl SeekScript {
+        fn new(duration_us: i64) -> Result<Self, i64> {
+            if !(2_000_000..=10_000_000).contains(&duration_us) {
+                return Err(-25);
+            }
+            let forward = duration_us * 3 / 5;
+            Ok(Self {
+                steps: [
+                    SeekStep { trigger_us: duration_us / 5, target_us: forward },
+                    SeekStep { trigger_us: forward + duration_us / 8, target_us: duration_us / 4 },
+                ],
+                applied: 0,
+                pending: None,
+                elapsed_ms: [-1; 2],
+                first_pts_us: [-1; 2],
+            })
+        }
+    }
+
     // Only the bundled fixture is supplied by the isolated app. Refuse other
     // track layouts, encrypted samples, out-of-range PTS and oversized input.
     unsafe fn run(
@@ -117,7 +152,8 @@ mod android {
         name: &CStr,
         stage: &impl Fn(&str),
         replay_sample: bool,
-    ) -> Result<[i64; 4], i64> {
+        mut script: Option<SeekScript>,
+    ) -> Result<[i64; 8], i64> {
         let started = Instant::now();
         if fd < 0 || !(1..=if replay_sample {32_000_000} else {2_000_000}).contains(&length) {
             return Err(-1);
@@ -218,7 +254,11 @@ mod android {
             let mut info = Info::default();
             let output = AMediaCodec_dequeueOutputBuffer(codec.0, &mut info, 2_000);
             if output >= 0 {
-                let render = info.size > 0 && info.flags & 2 == 0;
+                let awaiting_target = script.as_ref()
+                    .filter(|script| script.pending.is_some())
+                    .map(|script| script.steps[script.applied - 1].target_us);
+                let render = info.size > 0 && info.flags & 2 == 0
+                    && awaiting_target.is_none_or(|target| info.pts >= target);
                 if render {
                     let (base, pts0) = *clock.get_or_insert_with(|| (Instant::now(), info.pts));
                     let delta = info.pts.saturating_sub(pts0);
@@ -238,6 +278,33 @@ mod android {
                 if AMediaCodec_releaseOutputBuffer(codec.0, output as usize, render) != 0 {
                     return Err(-15);
                 }
+                if render {
+                    if let Some(script) = script.as_mut() {
+                        if let Some(dispatched) = script.pending.take() {
+                            let index = script.applied - 1;
+                            script.elapsed_ms[index] = dispatched.elapsed().as_millis() as i64;
+                            script.first_pts_us[index] = info.pts;
+                        }
+                        if let Some(step) = script.steps.get(script.applied) {
+                            if info.pts >= step.trigger_us {
+                                let dispatched = Instant::now();
+                                // Flush queued output before repositioning to the preceding sync sample.
+                                // Suppress preroll until the requested PTS on the new decode epoch.
+                                let absolute = input_origin.unwrap_or(0) + step.target_us;
+                                if AMediaCodec_flush(codec.0) != 0
+                                    || AMediaExtractor_seekTo(ex.0, absolute, 0) != 0
+                                {
+                                    return Err(-26);
+                                }
+                                script.applied += 1;
+                                script.pending = Some(dispatched);
+                                input_done = false;
+                                clock = None;
+                                continue;
+                            }
+                        }
+                    }
+                }
                 if info.flags & 4 != 0 {
                     // Require confirmed synchronous codec stop before next arm.
                     stage("NATIVE_CODEC_STOP");
@@ -253,7 +320,12 @@ mod android {
                         return Err(-22);
                     }
                     drop(codec);
-                    return Ok([0, first, frames, started.elapsed().as_millis() as i64]);
+                    let mut result = [0, first, frames, started.elapsed().as_millis() as i64, -1, -1, -1, -1];
+                    if let Some(script) = script {
+                        result[4..6].copy_from_slice(&script.elapsed_ms);
+                        result[6..8].copy_from_slice(&script.first_pts_us);
+                    }
+                    return Ok(result);
                 }
             } else if ![-1, -2, -3].contains(&output) {
                 return Err(-17);
@@ -267,17 +339,25 @@ mod android {
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, false)
+        play(env, fd, length, surface, codec, log_path, false, None)
     }
     #[no_mangle]
     pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay(
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, true)
+        play(env, fd, length, surface, codec, log_path, true, None)
     }
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeSeek(
+        env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
+        codec: JString, log_path: JString, duration_us: jlong,
+    ) -> jlongArray {
+        play(env, fd, length, surface, codec, log_path, true, Some(duration_us))
+    }
+
     fn play(mut env: JNIEnv, fd:jint,length:jlong,surface:JObject,codec:JString,log_path:JString,
-            replay_sample:bool) -> jlongArray {
+            replay_sample:bool, duration_us:Option<i64>) -> jlongArray {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
             let name = CString::new(name).map_err(|_| -19i64)?;
@@ -299,12 +379,14 @@ mod android {
                 return Err(-20);
             }
             let window = Window(raw);
-            unsafe { run(fd, length, &window, &name, &stage, replay_sample) }
+            let script = duration_us.map(SeekScript::new).transpose()?;
+            unsafe { run(fd, length, &window, &name, &stage, replay_sample, script) }
         }))
         .unwrap_or(Err(-21));
-        let values = result.unwrap_or_else(|code| [code, -1, 0, -1]);
-        match env.new_long_array(4) {
-            Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
+        let values = result.unwrap_or_else(|code| [code, -1, 0, -1, -1, -1, -1, -1]);
+        let length = if duration_us.is_some() { 8 } else { 4 };
+        match env.new_long_array(length) {
+            Ok(array) if env.set_long_array_region(&array, 0, &values[..length as usize]).is_ok() => array.into_raw(),
             _ => ptr::null_mut(),
         }
     }
