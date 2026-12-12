@@ -71,4 +71,22 @@ class ArchiveVideoSpliceTest {
         assertNull(route.active())
         assertFalse(route.arm(spec.copy(group = 10)))
     }
+
+    @Test fun preparedAdaptiveBoundaryReplacesOnlyTheExactUnreadGroup() {
+        val route = ArchiveVideoSplice<Any>()
+        route.sourceFor(19)
+        assertTrue(route.arm(spec.copy(adaptive = true)))
+        assertEquals(8, route.discardFrom())
+        assertNull(route.claimBoundary(9))
+        assertNull(route.claimBoundary(7))
+        assertNull(route.visibleOldSlots())
+        assertSame(candidate, route.claimBoundary(8))
+        assertNull(route.discardFrom())
+        assertFalse(route.cancelBeforeRead(candidate))
+        assertFalse(route.submitted(8_000_000L, 100))
+        route.opened(candidate, 8, 120)
+        assertTrue(route.submitted(8_000_000L, 150))
+        assertNotNull(route.publish(candidate))
+        assertSame(candidate, route.active())
+    }
 }

@@ -153,4 +153,42 @@ class SceneAtlasFrameFenceTest {
         fence.codecFrame(old.codecFormatId, 1920, 1080, 5L, 130_000, 128_000)
         assertFalse(fence.allows(surface, next.generation, 130_000, 135_000))
     }
+
+    @Test fun adaptiveShrinkUsesNewCoordinatesOnFirstNewImageWithoutChangingSurface() {
+        val fence = SceneAtlasFrameFence()
+        val previous = descriptor("archive-grid-1")
+        val target = InstalledAtlasDescriptor(previous.owner, listOf("main"), 960, 1080, 960, 1088,
+            1, 960, 1088, 960, 1080, emptyList(), 50.0, "archive-grid-2", previous.generation)
+        val surface = Any()
+        fence.install(previous)
+        assertTrue(fence.attach(surface, previous.generation))
+        assertTrue(fence.acknowledgeOutput(surface))
+        val windows = listOf(VideoWindow(1,0,0f,0f,960f,540f,1f))
+        val old = previous.scene(960f,540f,windows)
+        val next = target.scene(960f,540f,windows)
+        assertTrue(fence.stageAdaptive(previous, target, next, 20L))
+        var published = 0L
+        fence.compatibleSubmission = { pts, _ -> published = pts }
+        fence.codecFrame(previous.codecFormatId,1920,1080,10L,100_000L,90_000L)
+        assertTrue(fence.allows(surface, previous.generation,100_000L,110_000L))
+        assertSame(old,fence.sceneForSample(old))
+        assertTrue(fence.recordSubmission(surface, previous.generation,110_000L))
+        assertEquals(0L,published)
+        // The old stream can cross the requested boundary if preparation misses.
+        fence.codecFrame(previous.codecFormatId,1920,1080,21L,150_000L,140_000L)
+        assertTrue(fence.allows(surface, previous.generation,150_000L,160_000L))
+        assertTrue(fence.recordSubmission(surface, previous.generation,160_000L))
+        assertNull(fence.publishAdaptive("archive-grid-2",21L))
+        fence.codecFrame(target.codecFormatId,1920,1080,20L,200_000L,190_000L)
+        assertFalse(fence.allows(surface, previous.generation,200_000L,210_000L))
+        fence.codecFrame(target.codecFormatId,960,1080,30L,300_000L,290_000L)
+        assertTrue(fence.allows(surface, previous.generation,300_000L,310_000L))
+        assertSame(next, fence.sceneForSample(old))
+        assertTrue(fence.recordSubmission(surface, previous.generation,310_000L))
+        assertEquals(30L,published)
+        assertSame(target, fence.publishAdaptive("archive-grid-2", published))
+        assertSame(next, fence.sceneForSample(old))
+        assertTrue(fence.attachedTo(surface, target))
+        assertFalse(fence.allows(surface, previous.generation,100_000L,320_000L))
+    }
 }

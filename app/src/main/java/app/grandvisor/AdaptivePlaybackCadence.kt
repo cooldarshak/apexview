@@ -46,6 +46,8 @@ internal class AdaptivePlaybackCadenceObserver(
         context.applicationContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     private val power =
         context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+    data class AdaptiveLimits(val codec: String, val width: Int, val height: Int, val inputBytes: Int)
+    @Volatile var archiveLimits: AdaptiveLimits? = null
     @Volatile var composedSingle: Boolean = false
     @Volatile var decoderLowLatencyTrial: Boolean = false
     // The scene provides its ACTUAL display ID. DEFAULT_DISPLAY can be wrong

@@ -4747,7 +4747,7 @@ class AppState(
             !(profile == PlanRProductionProfile.STANDARD || profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || profile.transportTrial) -> "PROFILE"
             PlanRBenchmarkRequest.running && !allowDiagnosticWarm -> "SCRIPTED_COLD_BASELINE"
             !PlanRProduction.prefetch -> "PREFETCH_OFF"
-            sheet.live || isTv && singleDecoderScenePlayer?.archiveVideoGraph?.reservedAtlasSlots == null ||
+            sheet.live || isTv && singleDecoderScenePlayer?.archiveVideoGraph == null ||
                 castingActive || castPlaybackHandedOff || decoderMode != DecoderMode.SINGLE -> "ROUTE"
             !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } -> "PLAYBACK_CONTEXT"
             planRPreparationActive || benchmarkSeekPending -> "FOREGROUND_PREPARING"
@@ -4774,7 +4774,7 @@ class AppState(
         val height = pickerMetadataHeight(sheet, stream.profileLabel)
         val position = castFramePositionMs
         val upcoming = owner.archiveVideoGraph?.takeIf {
-            it.selectedHeight == height && it.reservedAtlasSlots?.let { slots -> pickedCount(sheet) in 2..slots } == true
+            it.adaptiveVideoEligible || it.selectedHeight == height && it.reservedAtlasSlots?.let { slots -> pickedCount(sheet) in 2..slots } == true
         }?.nextPickerMediaWindow(owner.player.currentPosition)
         result("SCHEDULED height=$height positionMs=$position")
         pickerWarmupCandidate = candidate
@@ -5096,6 +5096,8 @@ class AppState(
         additions: Map<Channel, PlayInfo> = emptyMap(),
         pendingOffer: Boolean = false,
     ): List<Tile>? {
+        // Removing a camera from an adaptive graph must also retire its media.
+        if (singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true) return null
         val reserved = singleDecoderScenePlayer?.archiveVideoGraph?.reservedAtlasSlots != null
         if (freed.isEmpty() == additions.isEmpty() || freed.distinct().size != freed.size ||
             freed.any { it !in tiles || it.audible } || auth != AuthState.SIGNED_IN ||
@@ -5270,7 +5272,9 @@ class AppState(
             val prospectiveChanged = (plan.removals + replacementOffers.keys).toSet()
             if (!fromStart && prospectiveChanged.none { it.audible || it === protectedCompositionHost } &&
                 rejectIncompatibleProgrammeSelection(contentId,finalStreams)) return@taskWithJob
-            val prospectiveKeepHost = finalStreams.size >= 2 &&
+            val adaptiveSingle = allowClearProjection && !fromStart && finalStreams.size == 1 &&
+                singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true
+            val prospectiveKeepHost = (finalStreams.size >= 2 || adaptiveSingle) &&
                 canRetainFiniteHost(contentId, finalStreams) &&
                 prospectiveChanged.all { canRetainFiniteHost(contentId,finalStreams,it) }
             val staged = linkedMapOf<Tile,Pair<Channel,FeedPlayer>>()
@@ -5294,7 +5298,7 @@ class AppState(
             try {
                 // No new PLAY request. Stage the original authorized direct source without
                 // tracks while the current finite atlas still presents the retained camera.
-                val directSurvivor = if (single && adds.isEmpty() && finalCount == 1)
+                val directSurvivor = if (!prospectiveKeepHost && single && adds.isEmpty() && finalCount == 1)
                     tiles.singleOrNull { it !in plan.removals }?.takeIf(::canStageDirectSurvivor) else null
                 if (directSurvivor != null) {
                     val host = checkNotNull(singleDecoderScenePlayer)
@@ -5348,7 +5352,7 @@ class AppState(
                     }
                 }
                 val changed = (plan.removals + staged.keys + deferredReplacements.keys).toSet()
-                val keepHost = finalStreams.size >= 2 &&
+                val keepHost = (finalStreams.size >= 2 || adaptiveSingle) &&
                     canRetainFiniteHost(contentId, finalStreams) &&
                     changed.all { canRetainFiniteHost(contentId,finalStreams,it) }
                 if (!keepHost && (deferredReplacements.isNotEmpty() || deferredAdds.isNotEmpty() ||
@@ -5462,7 +5466,7 @@ class AppState(
                 else applyCaptionPreference()
                 leaderTile()?.contentId?.takeIf { it!=timingContentId }?.let(::loadTiming)
                 requestFeedSelectionLayout(plan.removals.isNotEmpty())
-                if (single && tiles.size>=2) {
+                if (single && (tiles.size>=2 || keepHost && adaptiveSingle)) {
                     if (preview != null) preview.feed.playerOrNull?.playWhenReady=playing
                     applyVideoBudget()
                     startArchiveSingleDecoderComposition(contentId, actionTrace = actionTrace,
@@ -5511,11 +5515,15 @@ class AppState(
             !host.player.isPlaying || installedAtlasFor(host) !== previous.atlas || host.archiveVideoGraph !== graph) return null
         val before = incumbent.sourceLabels
         val after = candidate.sourceLabels
-        val retained = before.indices.filter { before[it] == after.getOrNull(it) }.toSet()
+        val adaptive = graph.adaptiveVideoEligible
+        val retained = before.indices.filter {
+            if (adaptive) before[it] in after else before[it] == after.getOrNull(it)
+        }.toSet()
         if (before == after || before.indexOf(programme) !in retained ||
             before.intersect(after.toSet()).size != retained.size) return null
         val compatible = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            graph.spliceCompatible(candidate, programme)
+            if (adaptive) graph.adaptiveTimelineMatches(candidate, programme)
+            else graph.spliceCompatible(candidate, programme)
         }
         if (!compatible) return null
         val deadline = android.os.SystemClock.elapsedRealtime() + 2_500L
@@ -5559,7 +5567,9 @@ class AppState(
         playbackWork.cancelRetry()
         val selected = tiles.filter { it.contentId == contentId }
         val reserveAtStartup = reservedStartupPositionMs != null && selected.size == 1
-        val minimumFeeds = if (reserveAtStartup) 1 else 2
+        val adaptiveSurvivor = selected.size == 1 && preserveProgrammeOnSelection &&
+            singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true
+        val minimumFeeds = if (reserveAtStartup || adaptiveSurvivor) 1 else 2
         if (selected.size !in minimumFeeds..MAX_SINGLE_DECODER_FEEDS || selected.size != tiles.size ||
             selected.map { it.feed.sourceStream.profileLabel }.distinct().size != selected.size) {
             singleDecoderFailure = "Single decoder needs different feeds from the same archive."
@@ -5576,7 +5586,8 @@ class AppState(
         // a quality change and the benchmark control still measure a handoff.
         val runningOwner = runningClearProgramme(contentId)?.takeIf { owner -> selected.any { it.feed === owner } }
         val runningGraph = runningOwner?.archiveVideoGraph
-        val preserveProgramme = preserveProgrammeOnSelection && allowPersistentVideoSplice && runningGraph != null
+        val preserveProgramme = preserveProgrammeOnSelection && allowPersistentVideoSplice &&
+            (runningGraph != null || PlanRBenchmarkRequest.running && singleDecoderScenePlayer?.archiveVideoGraph != null)
         fun leaveProgrammePlaying(reason: String) {
             singleDecoderFailure = reason
             recordPlaybackActionError("ARCHIVE_SELECTION_RESTART_REQUIRED",reason)
@@ -5726,18 +5737,18 @@ class AppState(
         val reservedReplacement = playing && allowPersistentVideoSplice && diagnosticAnchorMs == null && !bakedQualityReplacement &&
             replacingActiveScene && previousVideoGraph?.reservedAtlasSlots?.let { selected.size in 2..it } == true &&
             previousBinding?.tiles?.matches(sourceIdentity.map { (id, feed) -> id to feed.sourceStream.profileLabel }) != true
-        val reservedSlots = if (reserveAtStartup) 2 else previousVideoGraph?.reservedAtlasSlots.takeIf { reservedReplacement }
+        val reservedSlots = previousVideoGraph?.reservedAtlasSlots.takeIf { reservedReplacement }
         val reservedHeight = previousVideoGraph?.selectedHeight.takeIf { reservedReplacement }
         var videoSplice:app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>?=null
         var videoSpliceReady=false
-        fun compatibleHostHandoff(session: app.grandvisor.tiled.HevcArchiveVodSession): Boolean =
+        fun compatibleHostHandoff(session: app.grandvisor.tiled.HevcArchiveVodSession, splice: Boolean = false): Boolean =
             replacingActiveScene && previousScene != null &&
             host.feed.archiveSceneSession === previousScene && compactTrialBaseline == null &&
             !bakedQualityReplacement && !castingActive && !castBusy && !castPlaybackHandedOff &&
             !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
             !replayClipRequested && !browsing &&
             observedActiveVideoDecoders == 1 && selected.all { it === host || it.feed.activeVideoDecoderCount == 0 } &&
-            host.feed.canRetainArchiveDecoder(session,requireNotNull(preparedProgramme))
+            host.feed.canRetainArchiveDecoder(session,requireNotNull(preparedProgramme), adaptiveSplice = splice)
 
         var clearRestored=false
         fun resumeNativeFallback(currentSelection:List<Tile> = selected) {
@@ -5895,20 +5906,16 @@ class AppState(
                                 validateSelection()
                                 autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline, lowMemory) ?: autoBaseline
                             }
-                        // Uniform local clear quality is a ceiling when the exact requested
-                        // atlas cannot fit. Never change saved quality or use this for Cast,
-                        // external output, protected rolling or mixed explicit qualities.
+                        // Preserve all explicit camera resolutions through the admission check.
                         if (reservedHeight != null && desired.values.any { it != 0 && it != reservedHeight })
                             throw IOException("Selected camera quality does not fit the running archive atlas")
                         val captureHeights = if (reservedHeight != null) desired.mapValues { reservedHeight } else desired
-                        val allowLocalCompatibleRung = reservedSlots == null && desired.values.distinct().singleOrNull()?.let{it>0}==true &&
-                            !bakedQualityReplacement&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
-                            !externalDisplayActive&&!externalDisplayRequested&&!replayClipRequested&&!replayClipRunning&&!inPip
+                        val allowLocalCompatibleRung = reservedSlots == null && desired.values.all { it == 0 }
                         val minimumHeight = reservedHeight ?: if (composedQuality == VideoQuality.P1080 && !allowLocalCompatibleRung) 1080 else 0
                         val warmConsumption = consumePromotedPickerMetadata(contentId,sourcePlan.feeds,probePositionMs,preferredHeight,captureHeights)
                         validateSelection()
                         val capturePosition = warmConsumption?.upcoming?.takeIf { window ->
-                            reservedReplacement && previousVideoGraph?.nextPickerMediaWindow(host.feed.player.currentPosition) == window
+                            previousVideoGraph?.nextPickerMediaWindow(host.feed.player.currentPosition) == window
                         }?.positionMs ?: probePositionMs
                         val session = try {
                             capture.prepareVod(sourcePlan.feeds, capturePosition, programmeClockFeed.sourceStream.profileLabel,
@@ -5922,7 +5929,7 @@ class AppState(
                                 expectedWarmReceipt = warmConsumption?.receipt,
                                 allowLocalCompatibleRung = allowLocalCompatibleRung,
                                 reservedAtlasSlots = reservedSlots,
-                                expandReservedAtlas = reserveAtStartup && playbackSpeed == 1f,
+                                expandReservedAtlas = false,
                                 startupClock = if (!reserveAtStartup && !castingActive && !castPlaybackHandedOff) ({
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                                         validateSelection()
@@ -5990,11 +5997,11 @@ class AppState(
                         compositionHandoffOwner = capture
                         val spec=videoSplice
                         if(spec!=null && previousVideoGraph!=null && previousBinding!=null &&
-                            compatibleHostHandoff(session) && host.feed.player.isPlaying){
+                            compatibleHostHandoff(session, true) && host.feed.player.isPlaying){
                             val preview=VideoSplicePreview(previousBinding.atlas,spec.retainedSlots)
-                            videoSplicePreview=preview
+                            if (!spec.adaptive) videoSplicePreview = preview
                             try {
-                                val commonSubmitted=kotlinx.coroutines.withTimeoutOrNull(400L){
+                                val commonSubmitted = if (spec.adaptive) true else kotlinx.coroutines.withTimeoutOrNull(400L){
                                     while(submittedClearScene?.let { common ->
                                             common.atlasGeneration==preview.atlas.generation &&
                                                 common.windows.isNotEmpty() && common.windows.all { it.source in preview.slots }
@@ -6004,8 +6011,11 @@ class AppState(
                                     }
                                     true
                                 }
-                                if(commonSubmitted==true && compatibleHostHandoff(session) &&
-                                    host.feed.beginArchiveVideoSplice(previousVideoGraph,spec)){
+                                if(commonSubmitted==true && compatibleHostHandoff(session, true) &&
+                                    host.feed.beginArchiveVideoSplice(previousVideoGraph, spec, canvasW, canvasH,
+                                        selected.mapIndexed { slot, tile ->
+                                            app.grandvisor.scene.VideoWindow(tile.id, slot, tile.x, tile.y, tile.w, tile.h, tile.z)
+                                        })){
                                     // The graph owns the candidate until the first submitted boundary
                                     // frame, or until its original source is retired.
                                     transferred=true
@@ -6034,7 +6044,7 @@ class AppState(
                             }
                         }
                         if (preserveProgramme || reservedReplacement)
-                            throw IOException("No compatible archive boundary was ready for this camera change")
+                            throw IOException("Camera change unavailable on the current decoder or replay timeline")
                         if (!castingActive && !castPlaybackHandedOff && !bakedQualityReplacement) {
                             val fixedStart = reservedStartupPositionMs ?: diagnosticAnchorMs
                             if(fixedStart!=null){
@@ -6194,7 +6204,7 @@ class AppState(
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during handoff")
                         if (videoSpliceReady) {
-                            check(previousVideoGraph!=null && compatibleHostHandoff(session) &&
+                            check(previousVideoGraph!=null && compatibleHostHandoff(session, true) &&
                                 host.feed.publishArchiveVideoSplice(previousVideoGraph,session)) {
                                 "Compatible video splice owner changed before publication"
                             }
@@ -6331,16 +6341,16 @@ class AppState(
                         preparedProgramme=programme
                         val timelineExperiment = settings.archiveTimelinePreflightExperiment && DiagnosticLogs.recording
                         if(allowPersistentVideoSplice && diagnosticAnchorMs==null && previousVideoGraph!=null && previousScene!=null && previousBinding!=null &&
-                            playing && (!isTv || reservedReplacement) && !inPip && !arranging && !handPlaced && !laptopActive &&
-                            (layoutMode in listOf(LayoutMode.GRID, LayoutMode.FEATURED) || reservedReplacement && layoutMode==LayoutMode.TV) &&
-                            compatibleHostHandoff(session)) {
+                            playing && (!isTv || reservedReplacement || previousVideoGraph.adaptiveVideoEligible) && !inPip && !arranging && !handPlaced && !laptopActive &&
+                            (layoutMode in listOf(LayoutMode.GRID, LayoutMode.FEATURED) || (reservedReplacement || previousVideoGraph.adaptiveVideoEligible) && layoutMode==LayoutMode.TV) &&
+                            compatibleHostHandoff(session, true)) {
                             videoSplice=prepareArchiveVideoSplice(host.feed,previousVideoGraph,previousScene,session,previousBinding,programme,::validateSelection)
                         }
                         // Preserve the benchmark control. Ordinary compatible playback can prepare
                         // the exact replacement source while the incumbent is still advancing.
                         val compatibleLookAhead = !PlanRBenchmarkRequest.running && diagnosticAnchorMs == null &&
                             playing && programmeClockFeed.player.isPlaying && compatibleHostHandoff(session)
-                        if (videoSplice==null && (timelineExperiment || compatibleLookAhead) &&
+                        if (videoSplice==null && !preserveProgramme && !reservedReplacement && (timelineExperiment || compatibleLookAhead) &&
                             !retainingRollingForClear && !bakedQualityReplacement && compactTrialBaseline==null &&
                             !castingActive && !castBusy && !castPlaybackHandedOff &&
                             !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
@@ -7936,7 +7946,7 @@ class AppState(
             !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
             !replayClipRunning&&!replayClipRequested&&
             (changedTile==null||changedTile!==host&&!changedTile.audible)&&
-            streams.size in (if(allowSingleProjection || host.feed.archiveVideoGraph?.reservedAtlasSlots!=null) 1 else 2)..MAX_SINGLE_DECODER_FEEDS&&
+            streams.size in (if(allowSingleProjection || host.feed.archiveVideoGraph?.let { it.adaptiveVideoEligible || it.reservedAtlasSlots != null } == true) 1 else 2)..MAX_SINGLE_DECODER_FEEDS&&
             streams.map{it.profileLabel}.distinct().size==streams.size&&
             ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive
     }
@@ -11821,7 +11831,8 @@ class AppState(
             handPlaced = false
             requestFeedSelectionLayout(removedFeeds = true)
             if (settings.decoderMode == DecoderMode.SINGLE && tiles.all { it.contentId == tile.contentId }) decoderMode = DecoderMode.SINGLE
-            if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
+            if (decoderMode == DecoderMode.SINGLE && (tiles.size >= 2 ||
+                    keepFiniteHost && singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true))
                 startArchiveSingleDecoderComposition(tile.contentId, preserveProgrammeOnSelection = true)
             else {
                 singleDecoderFailure = null

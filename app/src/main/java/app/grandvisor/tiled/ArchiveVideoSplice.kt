@@ -6,7 +6,7 @@ import java.io.IOException
  * requires a submitted frame from the exact new boundary. */
 internal class ArchiveVideoSplice<T : Any> {
     data class Spec<T>(val source: T, val group: Int, val startUs: Long, val endUs: Long,
-                       val retainedSlots: Set<Int>)
+                       val retainedSlots: Set<Int>, val adaptive: Boolean = false)
     data class Publication<T>(val retiredSource: T?)
 
     private var highestOpened = -1
@@ -22,10 +22,22 @@ internal class ArchiveVideoSplice<T : Any> {
         if (retired || pending != null) null else maxOf(group, highestOpened) + 1
 
     @Synchronized fun arm(spec: Spec<T>): Boolean {
-        if (retired || pending != null || spec.source === published?.source || spec.group <= highestOpened ||
+        if (retired || pending != null || spec.source === published?.source || (!spec.adaptive && spec.group <= highestOpened) ||
             spec.startUs <= publishedSeekFloorUs || spec.startUs >= spec.endUs || spec.retainedSlots.isEmpty()) return false
         pending = spec
         return true
+    }
+
+    // Only Media3 knows which queued, compressed groups the renderer has
+    // already consumed. Ask it to trim the unread tail at a prepared keyframe.
+    @Synchronized fun discardFrom(): Int? =
+        pending?.takeIf { it.adaptive && !claimed }?.group
+
+    @Synchronized fun claimBoundary(group: Int): T? {
+        val change = pending ?: return null
+        if (retired || !change.adaptive || claimed || change.group != group) return null
+        claimed = true
+        return change.source
     }
 
     @Synchronized fun sourceFor(group: Int): T? {
@@ -69,7 +81,7 @@ internal class ArchiveVideoSplice<T : Any> {
         return Publication(old)
     }
 
-    @Synchronized fun visibleOldSlots(): Set<Int>? = pending?.retainedSlots
+    @Synchronized fun visibleOldSlots(): Set<Int>? = pending?.takeUnless { it.adaptive }?.retainedSlots
 
     fun active(): T? = published?.source
 

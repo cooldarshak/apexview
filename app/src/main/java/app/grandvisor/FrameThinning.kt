@@ -143,6 +143,30 @@ private class ThinningVideoRenderer(
     private val isTv = (context.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager)
         ?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
 
+    override fun getCodecMaxValues(codecInfo: MediaCodecInfo, format: Format,
+        streamFormats: Array<out Format>): CodecMaxValues {
+        val initial = super.getCodecMaxValues(codecInfo, format, streamFormats)
+        outputCadence.archiveLimits = null
+        if (app.grandvisor.tiled.ClearAtlasCodecIdentity.session(format.id) == null ||
+            !codecInfo.hardwareAccelerated || !codecInfo.adaptive || codecInfo.secure ||
+            format.drmInitData != null || format.sampleMimeType != "video/hevc" ||
+            isTv && codecInfo.name.startsWith("OMX.amlogic.hevc.", ignoreCase = true)) return initial
+        val caps = codecInfo.capabilities?.videoCapabilities ?: return initial
+        val rate = format.frameRate.takeIf { it > 0f }?.toDouble() ?: 50.0
+        // Maximum buffer allocation is independent of the current SPS size.
+        val size = listOf(4096 to 2176, 3840 to 2176, 3840 to 2160, 3840 to 1088, 1920 to 1088)
+            .firstOrNull { (w,h) -> w >= initial.width && h >= initial.height &&
+                runCatching { caps.areSizeAndRateSupported(w,h,rate) }.getOrDefault(false) }
+            ?: return initial
+        val envelope = format.buildUpon().setWidth(size.first).setHeight(size.second)
+            .setMaxInputSize(Format.NO_VALUE).build()
+        val bytes = maxOf(initial.inputSize, getMaxInputSize(codecInfo, envelope))
+        if (bytes <= 0) return initial
+        outputCadence.archiveLimits = AdaptivePlaybackCadenceObserver.AdaptiveLimits(
+            codecInfo.name, size.first, size.second, bytes)
+        return CodecMaxValues(size.first, size.second, bytes)
+    }
+
     override fun getMediaCodecConfiguration(
         codecInfo: MediaCodecInfo, format: Format, crypto: MediaCrypto?, codecOperatingRate: Float,
     ): MediaCodecAdapter.Configuration {

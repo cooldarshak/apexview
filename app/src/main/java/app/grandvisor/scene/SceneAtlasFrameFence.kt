@@ -20,6 +20,11 @@ internal class SceneAtlasFrameFence {
     private var eligibleCallbackNs = 0L
     private var compatibleFloorPtsNs = 0L
     @Volatile var compatibleSubmission: ((Long, Long) -> Unit)? = null
+    private data class Change(val target: InstalledAtlasDescriptor, val scene: VideoScene, val startNs: Long, var submittedUs: Long = -1L)
+    private var staged: Change? = null
+    private var publishedScene: VideoScene? = null
+    private var sampleScene: VideoScene? = null
+    private var candidateFrame = false
     private var submitted = 0L
     private var lastSubmittedLatch = 0L
     private var uniqueSubmissions = 0L
@@ -37,12 +42,51 @@ internal class SceneAtlasFrameFence {
         if (installed === descriptor) return
         require(descriptor == null || !descriptor.codecFormatId.isNullOrBlank())
         installed = descriptor
+        staged = null
+        sampleScene = null
+        publishedScene = null
         compatibleSubmission = null
         compatibleFloorPtsNs = 0L
         submitted = 0L
         // A rollback may return to the still-attached old Surface. Its actual
         // output acknowledgement remains valid, but none of its old frame metadata does.
         clearFrames()
+    }
+
+    @Synchronized fun stageAdaptive(previous: InstalledAtlasDescriptor, target: InstalledAtlasDescriptor,
+                                    scene: VideoScene, startUs: Long): Boolean {
+        if (installed !== previous || previous.owner !== target.owner || staged != null ||
+            !outputAcknowledged || surface == null || target.generation != previous.generation ||
+            target.codecFormatId == previous.codecFormatId || target.codecFormatId == null ||
+            startUs !in 0..Long.MAX_VALUE / 1000 || scene.codecFormatId != target.codecFormatId ||
+            scene.windows.map { it.source }.sorted() != target.sourceLabels.indices.toList()) return false
+        staged = Change(target, scene, startUs * 1000)
+        return true
+    }
+
+    @Synchronized fun cancelAdaptive() {
+        staged = null
+        compatibleSubmission = null
+    }
+
+    @Synchronized fun publishAdaptive(id: String, firstUs: Long): InstalledAtlasDescriptor? {
+        val change = staged ?: return null
+        if (change.target.codecFormatId != id || firstUs < change.startNs / 1000 || firstUs != change.submittedUs ||
+            !outputAcknowledged || installed?.generation != change.target.generation) return null
+        installed = change.target
+        compatibleFloorPtsNs = change.startNs
+        publishedScene = change.scene
+        staged = null
+        compatibleSubmission = null
+        return change.target
+    }
+
+    // The texture can change format one display frame before Compose sees
+    // the new selection. Sample that image with its own immutable coordinates.
+    @Synchronized fun sceneForSample(model: VideoScene): VideoScene {
+        val next = sampleScene ?: return model
+        return if (model.atlasGeneration == next.atlasGeneration && model.codecFormatId != next.codecFormatId)
+            next else model
     }
 
     /** The encoded image, Media3 format ID and attached Surface stay the same.
@@ -112,7 +156,7 @@ internal class SceneAtlasFrameFence {
 
     @Synchronized fun codecFrame(id: String?, width: Int, height: Int,
                                  ptsUs: Long, releaseNs: Long, callbackNs: Long) {
-        val atlas = installed ?: return
+        val atlas = staged?.target?.takeIf { it.codecFormatId == id } ?: installed ?: return
         if (surface == null || surfaceGeneration != atlas.generation ||
             ptsUs < 0L || ptsUs > Long.MAX_VALUE / 1000L || callbackNs <= 0L) return
         val slot = (next++ % pts.size).toInt()
@@ -140,8 +184,13 @@ internal class SceneAtlasFrameFence {
             if (match >= 0) return false
             match = slot
         }
-        val allowed = match >= 0 && dimensionsMatch[match] &&
-            representations[match] == atlas.codecFormatId && pts[match] >= compatibleFloorPtsNs
+        if (match < 0 || !dimensionsMatch[match]) return false
+        val change = staged
+        candidateFrame = change != null && representations[match] == change.target.codecFormatId &&
+            pts[match] >= change.startNs
+        val allowed = candidateFrame || (representations[match] == atlas.codecFormatId &&
+            pts[match] >= compatibleFloorPtsNs && (change == null || change.submittedUs < 0L))
+        if (allowed) sampleScene = if (candidateFrame) change?.scene else publishedScene
         if (allowed) {
             eligibleLatch = latchNs
             eligiblePtsUs = pts[match] / 1000L
@@ -159,7 +208,9 @@ internal class SceneAtlasFrameFence {
         if (latchNs > lastSubmittedLatch) {
             lastSubmittedLatch = latchNs
             uniqueSubmissions++
-            compatibleSubmission?.invoke(eligiblePtsUs, eligibleCallbackNs)
+            if (candidateFrame) staged?.let { if (it.submittedUs < 0L) it.submittedUs = eligiblePtsUs }
+            if (staged == null || candidateFrame)
+                compatibleSubmission?.invoke(eligiblePtsUs, eligibleCallbackNs)
         }
         submitted = generation
         return true

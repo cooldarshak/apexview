@@ -852,6 +852,30 @@ seg.m4s
             files[base + "en.m3u8"] = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n" + start +
                 "#EXTINF:2,\na0.aac\n#EXTINF:2,\na1.aac\n#EXT-X-ENDLIST\n").encodeToByteArray()
         }
+        val dynamic = Network(files)
+        val directCapture = F1HlsFeedCapture(dynamic.factory)
+        val expandedCapture = F1HlsFeedCapture(dynamic.factory)
+        try {
+            directCapture.prepareVod(feeds(1), 0, "channel-0", commentary = "en").use { direct ->
+                expandedCapture.prepareVod(feeds(2), 2_000, "channel-0", commentary = "en").use { expanded ->
+                    assertEquals(1, direct.encodedSlotCount)
+                    assertEquals(2, expanded.encodedSlotCount)
+                    assertEquals(2 * direct.width, expanded.width)
+                    assertFalse(direct.matchesInitialization(expanded))
+                    assertTrue(direct.adaptiveTimelineMatches(expanded,"channel-0"))
+                    assertTrue(expanded.adaptiveTimelineMatches(direct,"channel-0"))
+                    assertTrue(requireNotNull(direct.nextSplice(expanded, 1000, setOf(0))).adaptive)
+                    System.getenv("GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR")?.let { directory ->
+                        for ((index, session) in listOf(direct, expanded, direct).withIndex()) {
+                            File(directory, "a26_resize_$index.mp4").outputStream().use { output ->
+                                output.write(session.initialization())
+                                output.write(session.segment(index % 2))
+                            }
+                        }
+                    }
+                }
+            }
+        } finally { directCapture.reset(); expandedCapture.reset() }
         for (capacity in listOf(2, 4, 8)) {
             val net = Network(files)
             val rootCapture = F1HlsFeedCapture(net.factory)

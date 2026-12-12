@@ -995,6 +995,35 @@ internal class HevcArchiveVodSession(
         } finally { if (!transferred) lease.close() }
     }
 
+    private val wholeArchiveGroups by lazy { groups.none { it.partIndex != null } }
+    internal fun retireVideoPrefetch() = ahead.cancel()
+
+    internal val adaptiveVideoEligible get() = reservedAtlasSlots == null && !localProgressiveEnabled &&
+        !compactTrialActive && archiveStartTimeMs != null && wholeArchiveGroups
+
+    internal fun supportsAdaptiveOutput(codec: String, speed: Float): Boolean =
+        HevcArchiveDecoderCapability.supportsExactClearAtlas(codec, codedWidth, codedHeight,
+            frameRate * speed, sourceTiles.first().sps)
+
+    internal fun adaptiveTimelineMatches(next: HevcArchiveVodSession, programme: String): Boolean {
+        val primary = audioUris[programme] ?: return false
+        if (!adaptiveVideoEligible || !next.adaptiveVideoEligible || closed || next.closed ||
+            owners.get() != 1 || next.owners.get() != 1 ||
+            archiveStartTimeMs != next.archiveStartTimeMs || frameRate != next.frameRate ||
+            primary != next.audioUris[programme] || primary !in stableAudioUris || primary !in next.stableAudioUris ||
+            captionSources[programme] != next.captionSources[programme] ||
+            groups.size != next.groups.size || next.preparedStaticManifest() == null) return false
+        val before = sourceTiles.first().sps
+        val after = next.sourceTiles.first().sps
+        if (before.bitDepthLuma != after.bitDepthLuma || before.bitDepthChroma != after.bitDepthChroma ||
+            before.chromaFormatIdc != after.chromaFormatIdc ||
+            before.profileTierLevel.profileIdc != after.profileTierLevel.profileIdc) return false
+        // Each extractor applies its own presentation offset and timescale.
+        return groups.indices.all { i ->
+            groups[i].startUs == next.groups[i].startUs && groups[i].durationUs == next.groups[i].durationUs
+        }
+    }
+
     internal val localVideoSplice = ArchiveVideoSplice<HevcArchiveVodSession>()
 
     /** A static DASH source hashes its own representation ID and publishes a
@@ -1024,6 +1053,12 @@ internal class HevcArchiveVodSession(
 
     private fun unopenedVideoGroup(positionMs: Long): Int? {
         val positionUs = ArchiveTimelineSearch.msToUs(positionMs)
+        if (adaptiveVideoEligible) {
+            // Leave time to queue the new parameter sets before the first IDR.
+            val future = positionUs + 350_000L
+            val next = segmentAt(future) + 1
+            return next.takeIf { it in groups.indices }
+        }
         val number = localVideoSplice.nextAfter(segmentAt(positionUs)) ?: return null
         val group = groups.getOrNull(number) ?: return null
         return number.takeIf { group.startUs - positionUs in 1..7_000_000 }
@@ -1043,7 +1078,7 @@ internal class HevcArchiveVodSession(
     ): ArchiveVideoSplice.Spec<HevcArchiveVodSession>? {
         val number = unopenedVideoGroup(positionMs) ?: return null
         val group = groups[number]
-        return ArchiveVideoSplice.Spec(next, number, group.startUs, group.startUs + group.durationUs, retainedSlots)
+        return ArchiveVideoSplice.Spec(next, number, group.startUs, group.startUs + group.durationUs, retainedSlots, adaptiveVideoEligible)
     }
 
     internal fun closeAfterReplacingGraph(retained: HevcArchiveVodSession?) {
@@ -1054,6 +1089,8 @@ internal class HevcArchiveVodSession(
     }
 
     fun dataSourceFactory(): DataSource.Factory = DataSource.Factory { ResourceDataSource(this) }
+    internal fun videoChunkDataSource(graph: HevcArchiveVodSession): DataSource.Factory =
+        DataSource.Factory { ResourceDataSource(this, graph) }
 
     internal fun preparedProgrammeDataSourceFactory(fallback: DataSource.Factory): DataSource.Factory =
         preparedProgrammePlaylists?.factory(fallback) ?: fallback
@@ -2360,7 +2397,7 @@ internal class HevcArchiveVodSession(
 
     private fun checkOpen() { if (closed || Thread.currentThread().isInterrupted) throw IOException("Archive VOD session closed") }
 
-    private class ResourceDataSource(private val session: HevcArchiveVodSession) : DataSource {
+    private class ResourceDataSource(private val session: HevcArchiveVodSession, private val graph: HevcArchiveVodSession? = null) : DataSource {
         private var uri: Uri? = null
         private var resource: ArchiveFragmentLease? = null
         private var progressive:ProgressiveCmafLocalRead?=null
@@ -2381,7 +2418,7 @@ internal class HevcArchiveVodSession(
                 else -> {
                     val number = name?.let { Regex("s-(\\d+)\\.m4s").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
                         ?: throw IOException("Unknown archive resource")
-                    val source = session.localVideoSplice.sourceFor(number) ?: session
+                    val source = if (graph != null) session else session.localVideoSplice.sourceFor(number) ?: session
                     val epoch = source.captureLocalDeliveryEpoch()
                     val production = source.productionEpoch
                     val fault = source.activeDiagnosticTrial()?.let {
@@ -2427,8 +2464,8 @@ internal class HevcArchiveVodSession(
                 available else minOf(available, spec.length)).toInt()
             val source = deliverySession
             val number = deliveryNumber
-            if (source != null && source !== session && number != null && cursor == 0 && end == body.size)
-                session.localVideoSplice.opened(source, number, System.nanoTime())
+            if (source != null && source !== (graph ?: session) && number != null && cursor == 0 && end == body.size)
+                (graph ?: session).localVideoSplice.opened(source, number, System.nanoTime())
             return (end - cursor).toLong()
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {

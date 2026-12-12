@@ -358,7 +358,7 @@ class FeedPlayer(
             session.codedHeight, session.atlasColumns, session.sourceCodedWidth,
             session.sourceCodedHeight, session.sourceDisplayWidth, session.sourceDisplayHeight,
             session.mixedSourceRects.map { app.grandvisor.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
-            session.frameRate, reuse?.codecFormatId ?: session.codecFormatId, reuse?.generation,
+            session.frameRate, if (session.adaptiveVideoEligible) session.codecFormatId else reuse?.codecFormatId ?: session.codecFormatId, reuse?.generation,
             session.encodedSlotCount,
         )
     internal fun rollingAtlasRepresentationId(): String = checkNotNull(protectedLiveDashSource).codecFormatId
@@ -413,18 +413,24 @@ class FeedPlayer(
 
     internal fun beginArchiveVideoSplice(
         incumbent: HevcArchiveVodSession, spec: app.grandvisor.tiled.ArchiveVideoSplice.Spec<HevcArchiveVodSession>,
+        width: Float, height: Float, windows: List<app.grandvisor.scene.VideoWindow>,
     ): Boolean {
-        if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable() || !incumbent.localVideoSplice.arm(spec))
-            return false
-        sceneCodecCorrelation.atlasFence.compatibleSubmission = { pts, callback ->
-            incumbent.localVideoSplice.submitted(pts, callback)
+        if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable()) return false
+        val fence = sceneCodecCorrelation.atlasFence
+        val previous = installedArchiveAtlas ?: return false
+        if (spec.adaptive) {
+            val next = archiveAtlasDescriptor(spec.source, previous)
+            if (!fence.stageAdaptive(previous, next, next.scene(width, height, windows), spec.startUs)) return false
         }
-        return true
+        fence.compatibleSubmission = { pts, callback -> incumbent.localVideoSplice.submitted(pts, callback) }
+        if (incumbent.localVideoSplice.arm(spec)) return true
+        fence.cancelAdaptive()
+        return false
     }
 
     internal fun cancelArchiveVideoSplice(incumbent: HevcArchiveVodSession, candidate: HevcArchiveVodSession): Boolean {
         if (archiveVodSession !== incumbent || !incumbent.localVideoSplice.cancelBeforeRead(candidate)) return false
-        sceneCodecCorrelation.atlasFence.compatibleSubmission = null
+        sceneCodecCorrelation.atlasFence.cancelAdaptive()
         return true
     }
 
@@ -432,11 +438,18 @@ class FeedPlayer(
         val previous = installedArchiveAtlas ?: return false
         if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable()) return false
         val firstPts = incumbent.localVideoSplice.firstSubmission(candidate) ?: return false
-        val next = archiveAtlasDescriptor(candidate,previous)
-        if (!sceneCodecCorrelation.atlasFence.relabelCompatible(previous,next,firstPts)) return false
+        val fence = sceneCodecCorrelation.atlasFence
+        val next = if (incumbent.adaptiveVideoEligible) {
+            fence.publishAdaptive(candidate.codecFormatId, firstPts) ?: return false
+        } else {
+            val labelChange = archiveAtlasDescriptor(candidate,previous)
+            if (!fence.relabelCompatible(previous,labelChange,firstPts)) return false
+            labelChange
+        }
         val publication = checkNotNull(incumbent.localVideoSplice.publish(candidate))
         installedArchiveAtlas = next
         archiveForwardBuffers.retargetProduction(candidate.bufferProduction)
+        if (publication.retiredSource == null) incumbent.retireVideoPrefetch()
         publication.retiredSource?.let { retired ->
             try { retired.close() }
             catch (error: Exception) {
@@ -587,6 +600,10 @@ class FeedPlayer(
         private set
     internal val observedAudioDecoderCount get()=activeAudioDecoders
     internal var audioDecoderLifecycleEvents = 0L
+        private set
+    internal var archiveReuseResult: Int? = null
+        private set
+    internal var archiveReuseFormat: String? = null
         private set
     internal val videoDecoderLifecycleEvents get()=decoderReleaseRevision.value
     internal var observedAudioUnderruns=0L
@@ -1274,6 +1291,8 @@ class FeedPlayer(
                 decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
             ) {
                 codecReleaseTiming.resetEpoch()
+                archiveReuseResult = decoderReuseEvaluation?.result
+                archiveReuseFormat = format.id
                 archiveVodSession?.takeIf { format.id==it.codecFormatId && eventTime.mediaPeriodId!=null &&
                     eventTime.mediaPeriodId==eventTime.currentMediaPeriodId }?.startupMediaStageOnce(
                         HevcArchiveVodSession.StartupMediaStage.MEDIA3_VIDEO_INPUT_FORMAT)
@@ -1995,15 +2014,23 @@ class FeedPlayer(
      * that Media3 will actually reuse its codec. Let its single renderer
      * make that decision instead of forcing stop/clearMediaItems up front.
      * No protected session, external route or second player is admitted. */
-    internal fun canRetainArchiveDecoder(next: HevcArchiveVodSession, programme: String): Boolean {
+    internal fun adaptiveDecoderFits(next: HevcArchiveVodSession): Boolean {
+        val limits = outputCadence.archiveLimits ?: return false
+        return archiveVideoGraph?.adaptiveVideoEligible == true && next.adaptiveVideoEligible &&
+            limits.codec == activeVideoDecoderName && next.codedWidth in 1..limits.width &&
+            next.codedHeight in 1..limits.height && next.supportsAdaptiveOutput(limits.codec, player.playbackParameters.speed)
+    }
+
+    internal fun canRetainArchiveDecoder(next: HevcArchiveVodSession, programme: String, adaptiveSplice: Boolean = false): Boolean {
         val current = archiveVodSession ?: return false
         if (current === next || archiveProgrammeLabel != programme || parkedForArchive ||
             remotePlaybackSuspended || videoSuppressedByProtectedComposition ||
             protectedLiveDashSource != null || player.playerError != null ||
             player.playbackState != Player.STATE_READY || !hasRenderedFirstFrame ||
             activeVideoDecoderCount != 1 || activeVideoDecoderHardware != "hardware YES" ||
-            current.codedWidth != next.codedWidth || current.codedHeight != next.codedHeight ||
             current.frameRate != next.frameRate) return false
+        if (adaptiveSplice && current.adaptiveVideoEligible) return adaptiveDecoderFits(next)
+        if (current.codedWidth != next.codedWidth || current.codedHeight != next.codedHeight) return false
         return try { current.matchesInitialization(next) }
         catch (_: RuntimeException) { false }
     }
@@ -2027,7 +2054,9 @@ class FeedPlayer(
         val audioUri = requireNotNull(session.audioUris[programme] ?: session.audioUri.takeIf { programme == session.clockLabel }) {
             "Archive native audio was not validated"
         }
-        val videoFactory = DashMediaSource.Factory(session.dataSourceFactory()).setDrmSessionManagerProvider { drmManager }
+        val videoFactory = (if (session.adaptiveVideoEligible)
+            DashMediaSource.Factory(app.grandvisor.tiled.AdaptiveArchiveChunks(session), session.dataSourceFactory())
+        else DashMediaSource.Factory(session.dataSourceFactory())).setDrmSessionManagerProvider { drmManager }
             .setLoadErrorHandlingPolicy(app.grandvisor.tiled.ArchiveVodLoadErrorPolicy())
         val videoItem = MediaItem.Builder().setUri(HevcArchiveVodSession.MANIFEST_URI)
             .setMediaId(session.codecFormatId).setMimeType(MimeTypes.APPLICATION_MPD).build()
