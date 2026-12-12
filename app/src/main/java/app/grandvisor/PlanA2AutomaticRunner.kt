@@ -96,7 +96,7 @@ internal object PlanA2AutomaticRunner {
         reserveMs:Long=PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,measurementLeadMs:Long=5_000L,
         reuseOverlayScene:Boolean=false,beforePair:suspend(Int)->Boolean={true}):Boolean {
         var budgetExhausted=false
-        pairLoop@ for((index,pair) in pairs.withIndex()){
+        for((index,pair) in pairs.withIndex()){
             if(!beforePair(index))return false
             val enoughTime=SystemClock.elapsedRealtime()-run+PlanA2AutomaticSchedule.MIN_PAIR_TIME_MS<
                 budgetMs-reserveMs
@@ -121,7 +121,12 @@ internal object PlanA2AutomaticRunner {
                     configure(null,false)
                     val sharedOverlayScene=reuseOverlayScene&&pair.factor.overlayOnly
                     val baselineCount=if(sharedOverlayScene)pair.count else selectionCandidateBaseline(pair.factor,pair.count)
-                    select(channels.take(baselineCount),"A2_RESET_$id")?.let { result=it;return false }
+                    val resetFailure = select(channels.take(baselineCount),"A2_RESET_$id")
+                    if (resetFailure != null) {
+                        result = resetFailure
+                        if (resetFailure == "TERMINAL_COMPOSITION_FAILURE_RECOVERABLE") continue
+                        return false
+                    }
                     val map=if(pair.factor.mapPoseCandidate||pair.factor.overlayOnly)MapMode.TRACK else original.second
                     val tower=if(pair.factor.overlayOnly)true else original.third
                     row.put("map",map.name).put("tower",tower).put("layout",original.first.name)
@@ -173,7 +178,7 @@ internal object PlanA2AutomaticRunner {
                         val failure=select(channels.take(pair.count),"A2_SELECT_$id")
                         if(failure!=null){
                             result=failure
-                            if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")continue@pairLoop
+                            if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")continue
                             return false
                         }
                     }
@@ -187,8 +192,13 @@ internal object PlanA2AutomaticRunner {
                         // Same exact authorized source and anchor in both arms.
                         // The cold selection populates only real finite metadata;
                         // release the composed scene and reuse the same selection.
-                        select(channels.take(1),"A3_METADATA_WARM_RELEASE_$id")?.let { result=it;return false }
-                        select(channels.take(pair.count),"A3_METADATA_WARM_REUSE_$id")?.let { result=it;return false }
+                        val warmFailure = select(channels.take(1),"A3_METADATA_WARM_RELEASE_$id")
+                            ?: select(channels.take(pair.count),"A3_METADATA_WARM_REUSE_$id")
+                        if (warmFailure != null) {
+                            result = warmFailure
+                            if (warmFailure == "TERMINAL_COMPOSITION_FAILURE_RECOVERABLE") continue
+                            return false
+                        }
                         seek(anchor,"A3_METADATA_WARM_SEEK_$id")
                         row.put("warmReplayCycle","EXACT_SOURCE_RESELECTION")
                     }

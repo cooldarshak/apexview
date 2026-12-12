@@ -22,11 +22,11 @@ class PlanA22CampaignTest {
         assertEquals(listOf(false,true,true,false,false,true),PlanA22CampaignMode.COMPLETE.timelineOrder())
     }
 
-    @Test fun reservedCapacityProofIncludesFullRemovalAndExactRestoration() {
-        assertEquals(listOf(2,1,2),PlanA22CampaignMode.fixedAtlasProofCounts(2))
-        assertEquals(listOf(2,1,2,4,1,4),PlanA22CampaignMode.fixedAtlasProofCounts(4))
-        assertEquals(listOf(2,1,2,4,8,1,8),PlanA22CampaignMode.fixedAtlasProofCounts(8))
-        assertTrue(PlanA22CampaignMode.fixedAtlasProofCounts(1).isEmpty())
+    @Test fun adaptiveCanvasProofIncludesFullRemovalAndExactRestoration() {
+        assertEquals(listOf(2,1,2),PlanA22CampaignMode.adaptiveProofCounts(2))
+        assertEquals(listOf(2,1,2,3,4,3,4,1,4),PlanA22CampaignMode.adaptiveProofCounts(4))
+        assertEquals(listOf(2,1,2,3,4,3,4,8,1,8),PlanA22CampaignMode.adaptiveProofCounts(8))
+        assertTrue(PlanA22CampaignMode.adaptiveProofCounts(1).isEmpty())
     }
     @Test fun skippedArmsAreExcludedFromStartedAndMeasuredCounts() {
         val rows = org.json.JSONArray()

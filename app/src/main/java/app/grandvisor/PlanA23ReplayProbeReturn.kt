@@ -7,10 +7,15 @@ import java.io.File
 
 /** Main-process receipt handles ordinary return and isolated worker death. */
 internal object PlanA23ReplayProbeReturn {
-    var pendingToken:String?=null
+    private fun pending(context:Context) = context.getSharedPreferences("replay-probe-return",Context.MODE_PRIVATE)
+    fun remember(context:Context, token:String?) {
+        pending(context).edit().putString("token",token).apply()
+    }
+
     fun notifyIfPending(context:Context) {
-        val token=pendingToken?:return
-        pendingToken=null
+        val token=pending(context).getString("token",null) ?: return
+        remember(context,null)
+        if (!token.matches(Regex("[0-9a-f-]{36}"))) return
         val report=runCatching{JSONObject(File(context.filesDir,"a23-last.json").readText())}.getOrNull()
         File(context.cacheDir,"a23-$token.fmp4").delete()
         File(context.cacheDir,"a23-$token.mp4").delete()
@@ -23,7 +28,11 @@ internal object PlanA23ReplayProbeReturn {
         File(context.cacheDir,"a23-$token-switch.mp4").delete()
         File(context.cacheDir,"a23-$token-rendition.fmp4").delete()
         File(context.cacheDir,"a23-$token-rendition.mp4").delete()
-        val message=resultMessage(token,report)
+        File(context.cacheDir,"a23-$token-adaptive").deleteRecursively()
+        val published = File(context.filesDir,"a23-$token-exported")
+        val message = if (published.isFile) resultMessage(token,report)
+            else resultMessage(token,report) + ". ZIP export unconfirmed"
+        published.delete()
         Toast.makeText(context,message,Toast.LENGTH_LONG).show()
     }
     internal fun resultMessage(token:String,report:JSONObject?):String {

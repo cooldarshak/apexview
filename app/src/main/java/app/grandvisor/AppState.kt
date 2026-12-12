@@ -12211,7 +12211,15 @@ class AppState(
         return null
     }
 
-    private fun qualityFor(tile: Tile): VideoQuality = settings.videoQualityForFeed(tile.feed.sourceStream.profileLabel)
+    // Only installed while the automatic 1080 + 540 switch is executing.
+    // Never alter the viewer's per-feed preferences or the ordinary Auto policy.
+    internal var planA26MixedMain: Channel? = null
+    private fun qualityFor(tile: Tile): VideoQuality {
+        val main = planA26MixedMain
+        if (PlanRBenchmarkRequest.running && main != null && tiles.size <= 2)
+            return if (tile.channel == main) VideoQuality.P1080 else VideoQuality.P540
+        return settings.videoQualityForFeed(tile.feed.sourceStream.profileLabel)
+    }
 
     private data class AutoCompositionChoice(val contentId: Long, val labels: List<String>, val height: Int)
     private val autoCompositionChoices = mutableMapOf<String, AutoCompositionChoice>()
@@ -12592,15 +12600,15 @@ class AppState(
     }
     internal val benchmarkSeekPending get()=playbackWork.pendingSeek.targetMs!=null
     internal val benchmarkPlaybackOwner get()=protectedCompositionHost?.takeIf{singleDecoderSceneActive||protectedRollingSceneActive}?.feed?:leaderTile()?.feed
-    internal val planA25ReservedSlots get() = benchmarkPlaybackOwner?.archiveVideoGraph?.reservedAtlasSlots
+    internal val planA26AdaptiveReady get() = benchmarkPlaybackOwner?.archiveVideoGraph?.adaptiveVideoEligible == true
 
-    internal fun planA25PrepareFixedReplay(targetMs: Long): Boolean {
+    internal fun planA26PrepareAdaptiveReplay(targetMs: Long): Boolean {
         val tile = tiles.singleOrNull() ?: return false
         if (!PlanRBenchmarkRequest.running || !planRScenarioRouteAllowed(tile.contentId) ||
             !planRScenarioPlaybackReady(1) || tile.feed.sourceStream.licenseUrl != null ||
             !ArchiveCompositionSourcePolicy.select(listOf(tile.feed.sourceStream)).mayContainClearArchive ||
             (isTclG09() && tile.feed.sourceStream.playerType == "player_bm")) return false
-        if (planA25ReservedSlots == null)
+        if (!planA26AdaptiveReady)
             startArchiveSingleDecoderComposition(tile.contentId, reservedStartupPositionMs = targetMs)
         return true
     }
@@ -12654,6 +12662,18 @@ class AppState(
             .put("presentationPath", if (castingActive || castPlaybackHandedOff) "REMOTE" else owner?.planSOutputPath() ?: "UNATTACHED")
             .put("outputDisplayId", owner?.planSOutputDisplayId() ?: JSONObject.NULL)
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
+            .put("adaptiveArchive", planA26AdaptiveReady)
+            .put("activeSourceHeights", JSONArray(tiles.map { tile ->
+                actualSourceRendition(tile.feed.sourceStream.profileLabel)?.second ?: -1
+            }))
+            .put("codedWidth", installedAtlas?.codedWidth ?: -1)
+            .put("codedHeight", installedAtlas?.codedHeight ?: -1)
+            .put("displayWidth", installedAtlas?.displayWidth ?: -1)
+            .put("displayHeight", installedAtlas?.displayHeight ?: -1)
+            .put("outputWidth", owner?.playerOrNull?.videoSize?.width ?: -1)
+            .put("outputHeight", owner?.playerOrNull?.videoSize?.height ?: -1)
+            .put("decoderReuse", owner?.archiveReuseResult ?: -1)
+            .put("decoderReuseFormat", owner?.archiveReuseFormat ?: JSONObject.NULL)
             .put("decodedAtlasSourceCount",installedAtlas?.encodedSlots ?: JSONObject.NULL)
             .put("reservedAtlasSlots",owner?.archiveVideoGraph?.reservedAtlasSlots ?: JSONObject.NULL)
             .put("layoutOnlyClearProjection",activeClearProjection(installedAtlas)?.layoutOnly==true)
@@ -12973,7 +12993,7 @@ class AppState(
                 check(exactHost.awaitVideoDecoderRelease(3_000L)&&observedActiveVideoDecoders==0){"Main decoder retirement unconfirmed"}
                 check(tiles.map{it.id to it.feed}==selected){"Replay changed during retirement"}
                 stopAll()
-                PlanA23ReplayProbeReturn.pendingToken=token
+                PlanA23ReplayProbeReturn.remember(context,token)
                 context.startActivity(android.content.Intent(context,PlanA23ReplayProbeActivity::class.java)
                     .putExtra("token",token).putExtra("codec",exactCodec)
                     .putExtra("audioDisposition",audioDisposition)
@@ -12991,7 +13011,7 @@ class AppState(
                 toast("Replay player comparison could not start: "+(if(error is kotlinx.coroutines.TimeoutCancellationException)
                     "setup timed out" else error.message?.let(DiagnosticRedaction::redact)?.take(120)?:error.javaClass.simpleName))
             }finally{
-                if(!launched){sample.delete();extraSample.delete();audioSample.delete();switchSample.delete();renditionSample.delete();adaptiveSamples.deleteRecursively();PlanA23ReplayProbeReturn.pendingToken=null}
+                if(!launched){sample.delete();extraSample.delete();audioSample.delete();switchSample.delete();renditionSample.delete();adaptiveSamples.deleteRecursively();PlanA23ReplayProbeReturn.remember(context,null)}
                 planA23ReplayProbePreparing=false
             }
         }
@@ -13163,7 +13183,8 @@ class AppState(
         compositionReleaseGateOwner==null&&selectionTransitions.pending==null&&!playbackWork.retryPending
     internal fun planA22AcknowledgeSettledSingle(contentId:Long,revision:Long):Boolean {
         if(!PlanRBenchmarkRequest.running||!planRScenarioRouteAllowed(contentId)||!planA22SelectionSettled||
-            playbackActionErrorRevision!=revision||singleDecoderSceneActive||protectedRollingSceneActive||
+            playbackActionErrorRevision!=revision||protectedRollingSceneActive||
+            singleDecoderSceneActive && (!planA26AdaptiveReady || benchmarkPlaybackOwner?.installedArchiveAtlas?.encodedSlots != 1) ||
             !planRScenarioPlaybackReady(1,true))return false
         // Error revision and lastPlaybackActionError remain observable. The
         // diagnostic may re-enter a normal single-feed baseline, not claim the

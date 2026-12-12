@@ -1154,7 +1154,7 @@ internal object PlanRProductionBenchmark {
         var transientQualityLabel:String?=null
         val persistentQuality=mutableMapOf<String,VideoQuality?>()
         fun guard(){
-            if(automatic && SystemClock.elapsedRealtime()-run>=budgetMs-(if(a22!=null)30_000L else 0L)){
+            if(automatic && SystemClock.elapsedRealtime()-run>=budgetMs-(if(a22!=null)PlanA22CampaignMode.FINALIZATION_MS else 0L)){
                 if(a22!=null)throw PlanA25CampaignDeadline()
                 throw Stopped("${if(a3)"Plan A3" else "Plan A2"} time budget exhausted")
             }
@@ -1955,7 +1955,7 @@ internal object PlanRProductionBenchmark {
                             if(pair!=null)PlanA22Resume.seal(receipts,rows,pair,run,stable,verified)
                             if(receipts.length()!=previousCount)PlanA22Zip.checkpoint(context,report)
                         }
-                    }},budgetMs=budgetMs,reserveMs=if(a22!=null)30_000L else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
+                    }},budgetMs=budgetMs,reserveMs=if(a22!=null)PlanA22CampaignMode.FINALIZATION_MS else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
                     measurementLeadMs=a22?.measurementLeadMs?:5_000L,reuseOverlayScene=a22==PlanA22CampaignMode.COMPLETE,
                     beforePair={index->
                         when {
@@ -1998,9 +1998,9 @@ internal object PlanRProductionBenchmark {
                         (0 until baseline.length()).all{baseline.optJSONObject(it)?.optString("result")=="OBSERVED"}
                     result=when {
                         !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
-                        !report.optBoolean("fixedAtlasPreviouslyObserved") &&
-                            report.optJSONObject("fixedAtlasSelection")?.optString("result")!="OBSERVED_INTERNAL_ONLY" ->
-                            "PARTIAL: fixed decoder continuity unavailable; "+pairResult
+                        !report.optBoolean("adaptiveCanvasPreviouslyObserved") &&
+                            report.optJSONObject("adaptiveCanvasSelection")?.optString("result")!="OBSERVED_INTERNAL_ONLY" ->
+                            "PARTIAL: adaptive canvas continuity unavailable; "+pairResult
                         !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
                         !report.optBoolean("geometryPreviouslyObserved") && report.optJSONObject("mapGeometry")?.optString("result")!="PASS_INTERNAL_GEOMETRY"->
                             "PARTIAL: map geometry unavailable or failed; "+pairResult

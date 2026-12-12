@@ -43,20 +43,20 @@ class PlanA22ResumeTest {
         assertFalse(PlanA22Resume.followsPreviousBuild(prior,current))
     }
 
-    @Test fun followupRechecksFixedDecoderButSkipsObservedContinuity() {
+    @Test fun followupRechecksChangedPlaybackAndKeepsSameBuildReceipts() {
         val prior=scope().put("networkRouteStable",true).put("artifactIdentityVerified",true)
-            .put("fixedAtlasSelection",JSONObject().put("result","OBSERVED_INTERNAL_ONLY"))
+            .put("adaptiveCanvasSelection",JSONObject().put("result","OBSERVED_INTERNAL_ONLY"))
             .put("exactRenditionTransition",JSONObject().put("result","READY"))
             .put("continuity",JSONArray().put(JSONObject().put("index",0).put("result","OBSERVED_INTERNAL_ONLY"))
                 .put(JSONObject().put("index",1).put("result","OBSERVED_INTERNAL_ONLY"))
                 .put(JSONObject().put("index",2).put("result","NOT_RUN_BUDGET")))
         val upgraded=scope()
         PlanA22Resume.inheritPhases(prior,upgraded,PlanA22CampaignMode.COMPLETE,true)
-        assertFalse(upgraded.getBoolean("fixedAtlasPreviouslyObserved"))
-        assertEquals("[1]",upgraded.getJSONArray("previouslyObservedContinuity").toString())
+        assertFalse(upgraded.getBoolean("adaptiveCanvasPreviouslyObserved"))
+        assertEquals("[]",upgraded.getJSONArray("previouslyObservedContinuity").toString())
         val sameBuild=scope()
         PlanA22Resume.inheritPhases(prior,sameBuild,PlanA22CampaignMode.COMPLETE,false)
-        assertTrue(sameBuild.getBoolean("fixedAtlasPreviouslyObserved"))
+        assertTrue(sameBuild.getBoolean("adaptiveCanvasPreviouslyObserved"))
         assertEquals("[0,1]",sameBuild.getJSONArray("previouslyObservedContinuity").toString())
     }
 }

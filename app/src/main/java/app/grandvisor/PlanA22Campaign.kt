@@ -99,6 +99,11 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             .put("qualifiedCurrentPairs",(0 until comparisons.length()).count {
                 comparisons.optJSONObject(it)?.optString("status") in setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")
             })
+            .put("qualifiedResumedPairs",report.optInt("resumedPairCount"))
+            .put("historicalPairs",report.optJSONArray("historicalPairIds")?.length() ?: 0)
+            .put("mapPositionsPreviouslyObserved",if(report.optBoolean("geometryPreviouslyObserved"))108 else 0)
+            .put("continuityPreviouslyObserved",report.optJSONArray("previouslyObservedContinuity")?.length() ?: 0)
+            .put("hudWindowsPreviouslyObserved",if(report.optBoolean("hudPreviouslyObserved") && this != QUICK)6 else 0)
             .put("mapPositionsPlanned",108)
             .put("mapPositionsObserved",report.optJSONObject("mapGeometry")?.optJSONArray("positions")?.length()?:0)
             .put("startedArms", attempts.count { it.optBoolean("started") })
@@ -122,8 +127,10 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             "TOWER_ONLY" to (false to true), "HUD_BOTH" to (true to true))
         val selectionCounts = listOf(4,2,4,8,4,1,2,4,5,1)
 
-        fun fixedAtlasProofCounts(capacity: Int): List<Int> {
-            val growth = listOf(2,1,2,4,8).takeWhile { it <= capacity }
+        const val FINALIZATION_MS = 60_000L
+
+        fun adaptiveProofCounts(capacity: Int): List<Int> {
+            val growth = listOf(2,1,2,3,4,3,4,8).takeWhile { it <= capacity }
             val largest = growth.lastOrNull() ?: return emptyList()
             return if (largest > 2) growth + listOf(1,largest) else growth
         }
@@ -160,29 +167,29 @@ internal object PlanA22ContinuityRunner {
                 arm.put("result",resetFailure).put("actionEnd",actions.length())
                 return resetFailure
             }
-            val fixedRequested = index == 0 && minOf(channels.size,app.feedSelectionLimit) >= 2 && app.planA25PrepareFixedReplay(anchor)
-            val reservedPlaybackReady = fixedRequested && kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+            val adaptiveRequested = index == 0 && minOf(channels.size,app.feedSelectionLimit) >= 2 && app.planA26PrepareAdaptiveReplay(anchor)
+            val adaptivePlaybackReady = adaptiveRequested && kotlinx.coroutines.withTimeoutOrNull(15_000L) {
                 // Installing the source clears the preparation flag before MediaCodec
-                // is ready. Wait for the submitted frame from the reserved graph.
-                while (app.planA25ReservedSlots == null || !app.planRScenarioPlaybackReady(1)) {
+                // is ready. Wait for the submitted frame from the adaptive graph.
+                while (!app.planA26AdaptiveReady || !app.planRScenarioPlaybackReady(1)) {
                     guard()
                     kotlinx.coroutines.delay(50L)
                 }
                 true
             } == true
-            val reservation = app.planA25ReservedSlots.takeIf { reservedPlaybackReady } ?: 0
-            val fixedCounts = PlanA22CampaignMode.fixedAtlasProofCounts(minOf(reservation,channels.size,app.feedSelectionLimit))
-            val fixedReady = fixedCounts.isNotEmpty()
-            if (index == 0) report.put("fixedAtlasSelection", JSONObject()
-                .put("reservedSlots", reservation).put("plannedCounts", JSONArray(listOf(1) + fixedCounts))
-                .put("result", if (fixedReady) "READY" else "UNAVAILABLE")
+            val capacity = if (adaptivePlaybackReady) app.feedSelectionLimit else 0
+            val canvasCounts = PlanA22CampaignMode.adaptiveProofCounts(minOf(capacity,channels.size))
+            val canvasReady = canvasCounts.isNotEmpty()
+            if (index == 0) report.put("adaptiveCanvasSelection", JSONObject()
+                .put("eligibleFeedLimit", capacity).put("plannedCounts", JSONArray(listOf(1) + canvasCounts))
+                .put("result", if (canvasReady) "READY" else "UNAVAILABLE")
                 .put("reason", when {
-                    fixedReady -> JSONObject.NULL
-                    reservedPlaybackReady -> "FEED_LIMIT_CHANGED_BEFORE_RESERVED_TEST"
-                    fixedRequested -> "RESERVED_FRAME_NOT_READY_BEFORE_DEADLINE"
-                    else -> "RESERVED_STARTUP_NOT_ADMITTED"
+                    canvasReady -> JSONObject.NULL
+                    adaptivePlaybackReady -> "FEED_LIMIT_CHANGED_BEFORE_CANVAS_TEST"
+                    adaptiveRequested -> "ADAPTIVE_FRAME_NOT_READY_BEFORE_DEADLINE"
+                    else -> "ADAPTIVE_STARTUP_NOT_ADMITTED"
                 }).put("actions", JSONArray()))
-            if (!fixedReady) seek(anchor,"A22_ANCHOR_$index")
+            if (!canvasReady || adaptivePlaybackReady && kotlin.math.abs(app.castFramePositionMs - anchor) > 2_000L) seek(anchor,"A22_ANCHOR_$index")
             configure(PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,candidate)
             // Retain the initial ordinary-playback baseline for each setting.
             // Later repetitions reuse that baseline and still run every action.
@@ -192,17 +199,23 @@ internal object PlanA22ContinuityRunner {
             val unsupported=org.json.JSONArray()
             var replacementDone=false
             var renditionChecked=false
-            val counts = if (fixedReady) fixedCounts + when (fixedCounts.last()) {
-                8 -> listOf(4,5,4,1)
-                4 -> listOf(8,4,5,4,1)
+            val counts = if (canvasReady) canvasCounts + when (canvasCounts.last()) {
+                8 -> listOf(4,2,4,5,1)
+                4 -> listOf(2,4,8,4,5,1)
                 else -> listOf(4,8,4,5,4,1)
             }
                 else PlanA22CampaignMode.selectionCounts
             for((selectionIndex,n) in counts.withIndex()){
                 if(n>channels.size||n>app.feedSelectionLimit||n in incompatibleCounts){unsupported.put(n);continue}
-                val failure=select(channels.take(n),"A22_CONTINUITY_${index}_TO_$n")
-                if (selectionIndex < fixedCounts.size) {
-                    val proof = report.getJSONObject("fixedAtlasSelection")
+                val mixed = index == 0 && selectionIndex < 3 && canvasReady
+                val failure = try {
+                    if (mixed) app.planA26MixedMain = channels.first()
+                    select(channels.take(n),"A22_CONTINUITY_${index}_TO_$n")
+                } finally {
+                    app.planA26MixedMain = null
+                }
+                if (selectionIndex < canvasCounts.size) {
+                    val proof = report.getJSONObject("adaptiveCanvasSelection")
                     val last = actions.optJSONObject(actions.length() - 1)
                     val before = last?.optJSONObject("before")
                     val after = last?.optJSONObject("after")
@@ -210,27 +223,43 @@ internal object PlanA22ContinuityRunner {
                     val lifecycleAfter = after?.optJSONObject("decoderLifecycle")
                     val generation = before?.optLong("installedAtlasGeneration", -1L) ?: -1L
                     val presentedGeneration = after?.optLong("installedAtlasGeneration", -1L) ?: -1L
-                    val preserved = failure == null && generation > 0 && presentedGeneration > 0 &&
+                    val preserved = failure == null && generation > 0 && presentedGeneration == generation &&
                         before != null && after != null &&
                         after.optLong("submittedAtlasGeneration", -1L) == presentedGeneration &&
-                        before.opt("installedAtlasCodecFormatId") == after.opt("installedAtlasCodecFormatId") &&
+                        PlanA26CanvasEvidence.matches(before, after, n) &&
+                        (!mixed || PlanA26CanvasEvidence.exactMainAndCamera(after,n)) &&
                         before.optString("hostGeneration") == after.optString("hostGeneration") &&
                         lifecycleBefore != null && lifecycleAfter != null &&
                         lifecycleBefore.optLong("videoEvents") == lifecycleAfter.optLong("videoEvents") &&
                         lifecycleBefore.optLong("audioEvents") == lifecycleAfter.optLong("audioEvents") &&
                         lifecycleBefore.optLong("audioTrackEvents") == lifecycleAfter.optLong("audioTrackEvents") &&
+                        lifecycleBefore.optLong("audioUnderruns",-1L) == lifecycleAfter.optLong("audioUnderruns",-2L) &&
+                        lifecycleBefore.optLong("audioSinkErrors",-1L) == lifecycleAfter.optLong("audioSinkErrors",-2L) &&
                         lifecycleAfter.optInt("activeAudioTracks") == 1 && after.optInt("localActiveVideoDecoders") == 1
                     proof.getJSONArray("actions").put(JSONObject().put("feeds",n).put("graphAndOutputsRetained",preserved)
+                        .put("exact1080And540Requested",mixed)
+                        .put("activeSourceHeights",after?.optJSONArray("activeSourceHeights"))
+                        .put("codedWidth",after?.optInt("codedWidth")).put("codedHeight",after?.optInt("codedHeight"))
+                        .put("decodedSources",after?.optInt("decodedAtlasSourceCount"))
+                        .put("decoderReuse",after?.optInt("decoderReuse"))
                         .put("actionId",last?.optString("actionId") ?: JSONObject.NULL)
                         .put("failure",failure ?: JSONObject.NULL))
                     val entries = proof.getJSONArray("actions")
                     proof.put("result", when {
                         (0 until entries.length()).any { !entries.getJSONObject(it).getBoolean("graphAndOutputsRetained") } -> "UNVERIFIED"
-                        entries.length() == fixedCounts.size -> "OBSERVED_INTERNAL_ONLY"
+                        entries.length() == canvasCounts.size -> "OBSERVED_INTERNAL_ONLY"
                         else -> "IN_PROGRESS"
                     })
                 }
                 if(failure!=null){
+                    if (mixed && failure == "TERMINAL_COMPOSITION_FAILURE_RECOVERABLE") {
+                        // Preserve the failed exact-quality receipt, then exercise
+                        // the remaining independent changes at the viewer's quality.
+                        unsupported.put(n)
+                        val reset=select(channels.take(1),"A22_MIXED_RESET_$selectionIndex")
+                        if (reset != null) { failed=reset; break }
+                        continue
+                    }
                     if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE" &&
                         PlanA22SelectionOutcome.incompatibleRendition(app.lastPlaybackActionError)){
                         incompatibleCounts.add(n);unsupported.put(n)
@@ -247,7 +276,7 @@ internal object PlanA22ContinuityRunner {
                     renditionChecked = true
                     testExactRendition(n)
                 }
-                if(n==4&&channels.size>=5&&!replacementDone&&selectionIndex>=fixedCounts.lastIndex){
+                if(n==4&&channels.size>=5&&!replacementDone&&selectionIndex>=canvasCounts.lastIndex){
                     replacementDone=true
                     val replaced=channels.take(3)+channels[4]
                     val replacedFailure=select(replaced,"A22_REPLACE_$index")

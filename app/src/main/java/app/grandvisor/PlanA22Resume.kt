@@ -69,7 +69,10 @@ internal object PlanA22Resume {
     fun historicalPairs(saved: JSONObject, pairs: List<PlanA2AutomaticSchedule.Pairing>): Set<String> {
         // The new bitmap upload path changes the work measured in these arms.
         val changed = setOf(PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD,
-            PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER)
+            PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER,
+            PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,
+            PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY,
+            PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD)
         return ids(validReceipts(saved, pairs.filterNot { it.factor in changed }))
     }
 
@@ -78,17 +81,17 @@ internal object PlanA22Resume {
         val prior = saved.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
         val observed = (0 until prior.length()).map { prior.optInt(it, -1) }.toSet() +
             if (eligible) completedContinuity(saved) else emptySet()
-        val fixedProof = !previousBuild && (saved.optBoolean("fixedAtlasPreviouslyObserved") ||
-            eligible && saved.optJSONObject("fixedAtlasSelection")?.optString("result") == "OBSERVED_INTERNAL_ONLY")
-        val exactRendition = saved.optJSONObject("exactRenditionTransition")
+        val canvasProof = !previousBuild && (saved.optBoolean("adaptiveCanvasPreviouslyObserved") ||
+            eligible && saved.optJSONObject("adaptiveCanvasSelection")?.optString("result") == "OBSERVED_INTERNAL_ONLY")
+        val exactRendition = saved.optJSONObject("exactRenditionTransition").takeUnless { previousBuild }
         current.put("previouslyObservedContinuity", JSONArray(mode.timelineOrder().indices.filter {
-            it in observed && (it != 0 || fixedProof) && (it != 1 || saved.optBoolean("renditionPreviouslyObserved") ||
+            !previousBuild && it in observed && (it != 0 || canvasProof) && (it != 1 || saved.optBoolean("renditionPreviouslyObserved") ||
                 eligible && exactRendition?.optString("result") in setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540"))
-        })).put("fixedAtlasPreviouslyObserved", fixedProof)
-            .put("hudPreviouslyObserved", saved.optBoolean("hudPreviouslyObserved") ||
-                eligible && completedHud(saved, PlanA22CampaignMode.hudWindows.map { it.first }))
+        })).put("adaptiveCanvasPreviouslyObserved", canvasProof)
+            .put("hudPreviouslyObserved", !previousBuild && (saved.optBoolean("hudPreviouslyObserved") ||
+                eligible && completedHud(saved, PlanA22CampaignMode.hudWindows.map { it.first })))
             .put("geometryPreviouslyObserved", saved.optBoolean("geometryPreviouslyObserved") || completedGeometry(saved))
-            .put("renditionPreviouslyObserved", saved.optBoolean("renditionPreviouslyObserved") ||
+            .put("renditionPreviouslyObserved", !previousBuild && saved.optBoolean("renditionPreviouslyObserved") ||
                 eligible && exactRendition?.optString("result") in setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540"))
     }
     fun validReceipts(saved:JSONObject,pairs:List<PlanA2AutomaticSchedule.Pairing>):JSONArray {
