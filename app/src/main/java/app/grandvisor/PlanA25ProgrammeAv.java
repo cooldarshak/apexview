@@ -130,7 +130,7 @@ final class PlanA25ProgrammeAv {
         mux.writeSampleData(track, data, info);
     }
 
-    static JSONObject media3(PlanA23ReplayProbeActivity activity, Surface surface, File input,
+    static JSONObject media3(PlanA23ReplayProbeActivity activity, Surface surface, android.net.Uri input,
                              String videoCodec, String audioCodec, long startedAtMs, long cutoverUs,
                              long[] cutReceipt) throws Exception {
         CountDownLatch ended = new CountDownLatch(1);
@@ -217,7 +217,7 @@ final class PlanA25ProgrammeAv {
                     @Override public void onPlayerError(PlaybackException error) { evidence.failure = error; ended.countDown(); }
                 });
                 playback.setVideoSurface(surface);
-                playback.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(input)));
+                playback.setMediaItem(MediaItem.fromUri(input));
                 playback.prepare();
                 playback.play();
                 return playback;

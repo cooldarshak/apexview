@@ -7,7 +7,7 @@
     "A2.5-01": {
       "topic": "Instant clear replay selection",
       "coding": "PARTIAL",
-      "implemented": "Eligible clear replays on phone and TV can start with one visible feed and fixed capacity for two, four or eight cameras. Expansion keeps the exact source quality and requires supported geometry, rate, tile count, memory and thermal state. Compatible cameras enter at an unopened fragment boundary with the same Media3 source and programme track. Compatible removals and exact authorized re-additions retain the decoder and programme. Each splice mapping is published after an exact submitted frame. A synthetic Rust-to-FFmpeg proof checks identical initialization, the programme clock and per-frame pixel continuity across switches to two, four and eight cameras.",
+      "implemented": "Eligible clear replays on phone and TV can start with one visible feed and fixed capacity for two, four or eight cameras. Expansion keeps the exact source quality and requires supported geometry, rate, tile count, memory and thermal state. Picker prefetch uses the active reservation's rendition for automatic quality while retaining its existing freshness and ownership checks. Compatible cameras enter at an unopened fragment boundary with the same Media3 source and programme track. Compatible removals and exact authorized re-additions retain the decoder and programme. Each splice mapping is published after an exact submitted frame. A synthetic Rust-to-FFmpeg proof checks identical initialization, the programme clock and per-frame pixel continuity across switches to two, four and eight cameras.",
       "pending": "A cold camera still waits for prepared media and an unopened random-access boundary. Changes that exceed the running atlas capacity or require an incompatible encoded format use the existing prepared handoff. Continuous handoff for those cases remains open.",
       "physical": "Measure eligible feed appearance, incumbent motion, programme audio and the CPU cost of retaining hidden atlas slots on a real replay."
     },
@@ -20,7 +20,7 @@
     "A2.5-03": {
       "topic": "Complete 20-minute benchmark",
       "coding": "IMPLEMENTED",
-      "implemented": "Retain 30 arms and 15 pairs, six continuity rounds, six HUD windows and 108 map positions. The campaign records a focused one-to-two-to-one-to-two fixed atlas case, extends it through four and eight when supported, and runs a separate exact 1080p-to-540p action when offered. Reuse the composed route for renderer-only comparisons, retain exact pair and partial geometry evidence, publish terminal ZIP timing and return an owned replay to the catalogue with a toast.",
+      "implemented": "Retain 30 arms and 15 pairs, six continuity rounds, six HUD windows and 108 map positions. The campaign records a focused one-to-two-to-one-to-two fixed atlas case, extends it through four and eight when supported, and runs a separate exact 1080p-to-540p action when offered. Rendition failures receive explicit terminal receipts and independent measurements continue after the original playback recovers. Reuse the composed route for renderer-only comparisons, retain exact pair and partial geometry evidence, publish terminal ZIP timing and return an owned replay to the catalogue with a toast.",
       "physical": "Verify complete inventory, ZIP publication within 20 minutes, terminal behavior and whole-pair resume on device. An interrupted run reports partial coverage and retains qualified whole pairs."
     },
     "A2.5-04": {
@@ -32,7 +32,7 @@
     "A2.5-05": {
       "topic": "Media3 and Rust NDK comparison",
       "coding": "PARTIAL",
-      "implemented": "One-tap authorized replay comparison with matched hardware HEVC decode, forward and backward seeks, private HTTP delay and disconnect/retry, same-codec AAC output, synchronized programme A/V, and a camera cutover over HTTP. The Rust player reads its own range requests and resumes truncated responses. When the provider offers compatible adjacent groups at distinct encoded sizes, both engines also measure an exact forced rendition reopen. Reports include output gaps, PCM continuity, process CPU and thermal state.",
+      "implemented": "One-tap authorized replay comparison with matched hardware HEVC decode, forward and backward seeks, private HTTP delay and disconnect/retry, same-codec AAC output, synchronized programme A/V and camera cutover on both local and HTTP routes. Rust shares one bounded HTTP range cache across both extractors and resumes truncated responses. Reports distinguish the timing of a controlled HTTP send pause from actual texture output. When the provider offers compatible adjacent groups at distinct encoded sizes, both engines also measure an exact forced rendition reopen. Reports include output gaps, PCM continuity, process CPU and thermal state.",
       "pending": "Live provider adaptive rendition selection and recovery still require an adaptive Rust playback path. The forced rendition comparison measures reopen behavior on authorized replay media. Protected playback and Cast continue through their production paths, with the comparison reporting capability limits explicitly.",
       "physical": "Qualify matched results on representative phone and TV hardware and then perform independent promotion review. Media3 remains the production player."
     },

@@ -124,21 +124,24 @@ impl Output {
     }
 }
 
-unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&ProgrammeClock>) -> Result<[i64; 8], i64> {
+unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&ProgrammeClock>,
+                 loopback: Option<HttpReader>) -> Result<[i64; 8], i64> {
     let (tracks, audio_index, max_bytes) = if programme.is_some() { (2, 1, 32_000_000) } else { (1, 0, 2_000_000) };
     if fd < 0 || !(1..=max_bytes).contains(&length) {
         return Err(-1);
     }
     let started = Instant::now();
     let deadline = started + Duration::from_secs(15);
+    let http = loopback.map(|reader| HttpDataSource::new(reader, length as usize)).transpose()?;
     let raw = AMediaExtractor_new();
     if raw.is_null() {
         return Err(-2);
     }
     let extractor = Extractor(raw);
-    if AMediaExtractor_setDataSourceFd(extractor.0, fd, 0, length) != 0
-        || AMediaExtractor_getTrackCount(extractor.0) != tracks
-    {
+    let opened = if let Some(source) = &http {
+        AMediaExtractor_setDataSourceCustom(extractor.0, source.0)
+    } else { AMediaExtractor_setDataSourceFd(extractor.0, fd, 0, length) };
+    if opened != 0 || AMediaExtractor_getTrackCount(extractor.0) != tracks {
         return Err(-3);
     }
     let raw = AMediaExtractor_getTrackFormat(extractor.0, audio_index);
@@ -322,6 +325,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             if !audio_closed || stopped != 0 || deleted != 0 {
                 return Err(-19);
             }
+            if http.as_ref().is_some_and(|source| source.1.failed.load(Ordering::Acquire)) { return Err(-27); }
             return Ok([0, written, played, i64::from(rate), i64::from(channels),
                 i64::from(xruns), first_progress, last_decoded_pts]);
         }
@@ -336,7 +340,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let name: String = env.get_string(&codec).map_err(|_| -20i64)?.into();
         let name = CString::new(name).map_err(|_| -20i64)?;
-        unsafe { decode(fd, length, &name, None) }
+        unsafe { decode(fd, length, &name, None, None) }
     })).unwrap_or(Err(-21));
     let values = result.unwrap_or_else(|code| [code, 0, 0, 0, 0, -1, -1, -1]);
     match env.new_long_array(8) {
@@ -348,13 +352,19 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeAv(
     mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
-    video_codec: JString, audio_codec: JString, cutover_us: jlong,
+    video_codec: JString, audio_codec: JString, cutover_us: jlong, url: JString,
 ) -> jlongArray {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let video: String = env.get_string(&video_codec).map_err(|_| -20i64)?.into();
         let audio: String = env.get_string(&audio_codec).map_err(|_| -20i64)?.into();
         let video = CString::new(video).map_err(|_| -20i64)?;
         let audio = CString::new(audio).map_err(|_| -20i64)?;
+        let loopback = if url.as_raw().is_null() { None } else {
+            let value: String = env.get_string(&url).map_err(|_| -27i64)?.into();
+            // The audio and video extractors share one bounded range cache.
+            // Each extractor independently owns its callback lifetime.
+            Some(HttpDataSource::reader(&value, length as usize)?)
+        };
         let cutover = match cutover_us {
             -1 => None,
             1..=9_500_000 => Some(cutover_us),
@@ -365,8 +375,9 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         let window = Window(window);
         let programme = ProgrammeClock::default();
         let (video, audio, observed, worst_skew) = std::thread::scope(|scope| {
+            let audio_input = loopback.clone();
             let audio_task = scope.spawn(|| {
-                let result = unsafe { decode(fd, length, &audio, Some(&programme)) };
+                let result = unsafe { decode(fd, length, &audio, Some(&programme), audio_input) };
                 if result.is_err() { programme.failed.store(true, Ordering::Release); }
                 result
             });
@@ -389,7 +400,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
                 }
                 Err(-31)
             };
-            let input = Input { fd, length, replay_sample: true, loopback: None };
+            let input = Input { fd, length, replay_sample: true, loopback };
             let video_result = unsafe { run(input, &window, &video, &stage, None, cutover, Some(&mut pace)) };
             if video_result.is_err() { programme.stopped.store(true, Ordering::Release); }
             let audio_result = audio_task.join().unwrap_or(Err(-21));

@@ -39,7 +39,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url,long cutoverUs);
     private static native long[] nativeReplayCutover(int fd,long length,Surface surface,String codec,String logPath,long cutoverUs);
     private static native long[] nativeProgrammeAudio(int fd,long length,String codec);
-    private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs);
+    private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs,String loopbackUrl);
     private long sampleDurationUs;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final AtomicBoolean finished=new AtomicBoolean();
@@ -58,13 +58,15 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static class Observation {
         final long start=SystemClock.elapsedRealtime();
         volatile long first=-1,last=Long.MIN_VALUE;
+        volatile long firstTextureNs, lastTextureNs;
         volatile long lastUpdateMs=-1, maxTextureUpdateGapMs;
         volatile int frames;
         void update(long timestamp){
             if(timestamp<=0||timestamp==last)return;
             long now=SystemClock.elapsedRealtime();
             last=timestamp;
-            if(first<0)first=now-start;
+            lastTextureNs=System.nanoTime();
+            if(first<0){first=now-start;firstTextureNs=lastTextureNs;}
             if(lastUpdateMs>=0)maxTextureUpdateGapMs=Math.max(maxTextureUpdateGapMs,now-lastUpdateMs);
             lastUpdateMs=now;
             frames++;
@@ -274,7 +276,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 .put("promotionEligible",false));
             boolean qualified=seekRows.length()==4&&"MATCHED_PROGRAMME_AUDIO_SCREEN".equals(programme.optString("result"))&&
                 "MATCHED_CAMERA_CUTOVER_SCREEN".equals(cutover.optString("result"))&&
-                "MATCHED_PROGRAMME_AV_SCREEN".equals(sync.optString("result"));
+                "MATCHED_PROGRAMME_AV_SCREEN".equals(sync.optString("result"))&&
+                "MATCHED_FORCED_RENDITION_SCREEN".equals(report.getJSONObject("renditionChange").optString("result"));
             for(int i=1;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONArray seekPairs=report.optJSONArray("seekPairs");
             if(seekPairs!=null)for(int i=0;i<seekPairs.length();i++)qualified&=seekPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
@@ -429,18 +432,35 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             return summary;
         }
         JSONArray arms=new JSONArray(), pairs=new JSONArray();
+        JSONObject network=new JSONObject().put("scope","PRIVATE_HTTP_SAME_PROGRAMME_AV_WITH_600_MS_SEND_PAUSE");
         summary.put("result","IN_PROGRESS").put("audioStartsUs",sample.audioStartsUs())
             .put("videoEndUs",sample.videoEndUs()).put("audioEndsUs",sample.audioEndsUs())
             .put("frames",sample.frames()).put("sha256",sha(programmeAv)).put("physicalPresentation","UNVERIFIED")
             .put("cameraCutoverUs",cutoverUs>=0?cutoverUs:JSONObject.NULL)
-            .put("arms",arms).put("pairs",pairs);
+            .put("arms",arms).put("pairs",pairs).put("http",network);
+        boolean matched=programmeAvPairs(report,surface,videoCodec,audioCodec,rustFirst,sample.frames(),cutoverUs,arms,pairs,false);
+        JSONArray httpArms=new JSONArray(), httpPairs=new JSONArray();
+        network.put("arms",httpArms).put("pairs",httpPairs).put("result","IN_PROGRESS");
+        boolean streamed=programmeAvPairs(report,surface,videoCodec,audioCodec,!rustFirst,sample.frames(),cutoverUs,httpArms,httpPairs,true);
+        network.put("result",streamed?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
+        programmeAv.delete();
+        summary.put("result",matched&&streamed?"MATCHED_PROGRAMME_AV_SCREEN":"UNVERIFIED_PROGRAMME_AV_PAIRS");
+        summary.put("cameraCutoverWithProgramme",cutoverUs<0?"UNAVAILABLE":matched?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
+        checkpoint(report);
+        return summary;
+    }
+
+    private boolean programmeAvPairs(JSONObject report,Surface surface,String videoCodec,String audioCodec,boolean rustFirst,
+                                     int frames,long cutoverUs,JSONArray arms,JSONArray pairs,boolean streaming)throws Exception{
         boolean[] order=PlanA25PlayerComparison.order(rustFirst,2);
         boolean matched=true;
         for(int i=0;i<order.length;i++){
-            phase("Synchronized programme A/V arm "+(i+1)+"/"+order.length,35000);
+            phase((streaming?"HTTP programme A/V arm ":"Synchronized programme A/V arm ")+(i+1)+"/"+order.length,35000);
             checkpoint(report);
             boolean rust=order[i];
-            arms.put(programmeAvArm(surface,videoCodec,audioCodec,rust,sample.frames(),cutoverUs));
+            try(PlanA25LoopbackOrigin origin=streaming?new PlanA25LoopbackOrigin(programmeAv,false):null){
+                arms.put(programmeAvArm(surface,videoCodec,audioCodec,rust,frames,cutoverUs,origin));
+            }
             if(i%2==1){
                 JSONObject first=arms.getJSONObject(i-1), second=arms.getJSONObject(i);
                 String reason=PlanA25PlayerComparison.audioRejection(rust?first:second,rust?second:first);
@@ -451,15 +471,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }
             checkpoint(report);
         }
-        programmeAv.delete();
-        summary.put("result",matched?"MATCHED_PROGRAMME_AV_SCREEN":"UNVERIFIED_PROGRAMME_AV_PAIRS");
-        summary.put("cameraCutoverWithProgramme",cutoverUs<0?"UNAVAILABLE":matched?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
-        checkpoint(report);
-        return summary;
+        return matched;
     }
 
     private JSONObject programmeAvArm(Surface surface,String videoCodec,String audioCodec,boolean rust,int frames,
-                                       long cutoverUs)throws Exception{
+                                       long cutoverUs,PlanA25LoopbackOrigin origin)throws Exception{
         if(finished.get())throw new InterruptedException("Comparison stopped");
         Thread.sleep(300);
         armThermal=thermal();
@@ -469,12 +485,13 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         current=observation;
         JSONObject row;
         long[] cutReceipt={-1,-1,-1,-1};
+        String loopbackUrl=origin==null?null:origin.getUrl();
         try{
             if(rust){
                 long[] r;
                 try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
                     programmeAv,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    r=nativeProgrammeAv(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs);
+                    r=nativeProgrammeAv(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,loopbackUrl);
                 }
                 if(r==null||r.length!=16||r[0]==-19||r[0]==-16||r[0]==-22)
                     throw new IOException("Native A/V retirement or receipt unconfirmed");
@@ -487,7 +504,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     .put("firstSinkProgressMs",r[10]).put("ended",r[0]==0&&r[5]==r[6]&&r[9]>=0)
                     .put("pcmSink",r[0]==0).put("videoDecoderInitializations",r[0]==0?1:0)
                     .put("audioDecoderInitializations",r[0]==0?1:0).put("syncEvidence","AAUDIO_CLOCK_AND_VIDEO_RELEASE");
-            }else row=PlanA25ProgrammeAv.media3(this,surface,programmeAv,videoCodec,audioCodec,observation.start,cutoverUs,cutReceipt);
+            }else row=PlanA25ProgrammeAv.media3(this,surface,loopbackUrl==null?android.net.Uri.fromFile(programmeAv):android.net.Uri.parse(loopbackUrl),
+                videoCodec,audioCodec,observation.start,cutoverUs,cutReceipt);
         }finally{current=null;}
         boolean valid=row.optBoolean("ended")&&row.optBoolean("pcmSink")&&videoCodec.equals(row.optString("codecActual"))&&
             audioCodec.equals(row.optString("audioCodecActual"))&&row.optInt("videoDecoderInitializations")==1&&
@@ -501,6 +519,16 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             row.put("cameraCutoverObserved",cutoverObserved).put("lastOldCameraPtsUs",cutReceipt[0])
                 .put("firstNewCameraPtsUs",cutReceipt[1]).put("releaseRequestGapUs",cutReceipt[2])
                 .put("firstNewCameraReleaseRequestMs",cutReceipt[3]);
+        }
+        if(origin!=null){
+            long pause=origin.getGapAtNs();
+            String timing=pause==0?"NOT_INJECTED":observation.firstTextureNs==0?"NO_TEXTURE_OBSERVED":
+                pause<observation.firstTextureNs?"BEFORE_FIRST_TEXTURE":
+                pause>observation.lastTextureNs?"AFTER_LAST_TEXTURE":"DURING_TEXTURE_OUTPUT";
+            valid&=pause!=0&&origin.getRequestCount()>0&&origin.getFailureCount()==0;
+            row.put("httpSource",rust?"RUST_SHARED_RANGE_CACHE":"MEDIA3_HTTP")
+                .put("httpRequests",origin.getRequestCount()).put("httpServedBytes",origin.getServedBytes())
+                .put("httpPauseAtBytes",origin.getGapAtBytes()).put("httpPausePlacement",timing);
         }
         long elapsed=SystemClock.elapsedRealtime()-observation.start;
         long cpuMs=android.os.Process.getElapsedCpuTime()-cpu;

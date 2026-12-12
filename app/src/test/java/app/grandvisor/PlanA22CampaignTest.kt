@@ -55,6 +55,7 @@ class PlanA22CampaignTest {
         assertEquals(8, active.getInt("actionEnd"))
         assertEquals("NOT_RUN_BUDGET", report.getJSONArray("continuity").getJSONObject(1).getString("result"))
         assertEquals("NOT_RUN_BUDGET", report.getJSONArray("baselineWindows").getJSONObject(0).getString("result"))
+        assertEquals("NOT_RUN_BUDGET", report.getJSONObject("exactRenditionTransition").getString("result"))
     }
 
     @Test fun terminalReceiptDistinguishesMeasurementFromExportOutcome() {
@@ -72,9 +73,12 @@ class PlanA22CampaignTest {
     @Test fun interruptedGeometryKeepsAlreadyObservedPositions() {
         val positions = org.json.JSONArray().put(org.json.JSONObject().put("result", "GEOMETRY_PASS"))
         val geometry = org.json.JSONObject().put("result", "IN_PROGRESS").put("positions", positions)
-        val report = org.json.JSONObject().put("mapGeometry", geometry)
+        val rendition = org.json.JSONObject().put("result", "IN_PROGRESS")
+        val report = org.json.JSONObject().put("mapGeometry", geometry).put("exactRenditionTransition", rendition)
         PlanA25CampaignDisposition.finalizePhases(report, emptyList(), emptyList(), 0, PlanA25CampaignDisposition.BUDGET)
         assertEquals(PlanA25CampaignDisposition.INTERRUPTED_BUDGET, geometry.getString("result"))
-        assertEquals(1, PlanA22CampaignMode.COMPLETE.coverage(report, org.json.JSONArray()).getInt("mapPositionsObserved"))
+        val coverage = PlanA22CampaignMode.COMPLETE.coverage(report, org.json.JSONArray())
+        assertEquals(1, coverage.getInt("mapPositionsObserved"))
+        assertEquals(PlanA25CampaignDisposition.INTERRUPTED_BUDGET, coverage.getString("exactRenditionTransition"))
     }
 }

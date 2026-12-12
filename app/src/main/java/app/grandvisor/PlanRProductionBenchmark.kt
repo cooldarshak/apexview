@@ -1532,7 +1532,11 @@ internal object PlanRProductionBenchmark {
             val choice=if(exact1080To540) options.firstOrNull{it.targetHeight==540}
                 else size?.let{PlanRQualityScenario.alternate(it.second,options)}
             val changeName=if(exact1080To540)"QUALITY_CHANGE_1080_TO_540_$count" else "QUALITY_CHANGE_$count"
+            val exactReceipt = if (exact1080To540) JSONObject().put("sourceHeight",1080).put("requestedHeight",540)
+                .put("feedCount",count).put("result","IN_PROGRESS").also { report.put("exactRenditionTransition",it) }
+            else null
             if(tile==null||label==null||size==null||choice==null){
+                exactReceipt?.put("result","INAPPLICABLE_NO_EXACT_1080_TO_540")
                 actions.put(JSONObject().put("action",changeName)
                     .put("result",if(exact1080To540)"INAPPLICABLE_NO_EXACT_1080_TO_540" else "INAPPLICABLE_NO_ALTERNATE_RENDITION")
                     .put("actionReadinessVerdict","INAPPLICABLE").put("geometryVerdict","NOT_EXERCISED"))
@@ -1540,19 +1544,36 @@ internal object PlanRProductionBenchmark {
             }
             val originalOverride=app.settings.feedVideoQualityOverride(label)
             val requested=app.settings.videoQualityForFeed(label)
+            var admitted = false
             action(changeName){
                 val generation=app.planRHostGeneration
                 val before=app.benchmarkPlaybackOwner
                 val started=SystemClock.elapsedRealtime()
+                val errorRevision = app.playbackActionErrorRevision
                 transientQualityLabel=label
-                check(app.planRScenarioQuality(tile,choice)){"Quality transition not admitted"}
-                await("Advertised exact alternate rendition not rendered"){
-                    app.planRScenarioPlaybackReady(count)&&app.actualSourceRendition(label)?.second==choice.targetHeight&&
-                        (if(count>1)app.planRHostGeneration>generation&&
-                            (app.benchmarkPlaybackOwner?.planRFirstFrameAtMs?:-1L)>=started
-                         else app.benchmarkPlaybackOwner===before)
+                admitted = app.planRScenarioQuality(tile,choice)
+                if (!admitted) {
+                    transientQualityLabel = null
+                    check(exact1080To540) { "Quality transition not admitted" }
+                    explicitActionFailure = "EXACT_RENDITION_NOT_ADMITTED"
+                    return@action
                 }
+                var rendered = false
+                try {
+                    await("Advertised exact alternate rendition not rendered", if(exact1080To540) 20_000L else 60_000L) {
+                        rendered = app.planRScenarioPlaybackReady(count)&&app.actualSourceRendition(label)?.second==choice.targetHeight&&
+                            (if(count>1)app.planRHostGeneration>generation&&
+                                (app.benchmarkPlaybackOwner?.planRFirstFrameAtMs?:-1L)>=started
+                             else app.benchmarkPlaybackOwner===before)
+                        rendered || exact1080To540 && app.playbackActionErrorRevision != errorRevision && app.planA22SelectionSettled
+                    }
+                } catch (timeout: StageTimeout) {
+                    if (!exact1080To540) throw timeout
+                }
+                if (!rendered) explicitActionFailure = "EXACT_RENDITION_NOT_RENDERED"
             }
+            exactReceipt?.put("result",explicitActionFailure ?: "READY")
+            if (!admitted) return
             action("QUALITY_RESTORE_$count"){
                 val generation=app.planRHostGeneration
                 check(app.settings.feedVideoQualityOverride(label)==originalOverride)
@@ -1565,6 +1586,7 @@ internal object PlanRProductionBenchmark {
                         (count==1||app.planRHostGeneration>generation)
                 }
             }
+            exactReceipt?.put("restored",true)
         }
         suspend fun configureA2(factor:PlanA2AutomaticSchedule.Factor?,candidate:Boolean){
             guard()
@@ -1954,6 +1976,9 @@ internal object PlanRProductionBenchmark {
                         !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
                         report.optJSONObject("mapGeometry")?.optString("result")!="PASS_INTERNAL_GEOMETRY"->
                             "PARTIAL: map geometry unavailable or failed; "+pairResult
+                        report.optJSONObject("exactRenditionTransition")?.optString("result") !in
+                            setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540") ->
+                            "PARTIAL: exact rendition transition failed or unavailable; "+pairResult
                         else->pairResult
                     }
                 }

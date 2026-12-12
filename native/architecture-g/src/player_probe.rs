@@ -18,7 +18,7 @@ mod android {
         fs::OpenOptions,
         io::Write,
         ptr,
-        sync::{atomic::{AtomicBool, Ordering}, Mutex},
+        sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
         time::{Duration, Instant},
     };
     type Handle = *mut c_void;
@@ -97,8 +97,10 @@ mod android {
         }
     }
 
+    type HttpReader = Arc<Mutex<LoopbackReader>>;
+
     struct HttpSource {
-        reader: Mutex<LoopbackReader>,
+        reader: HttpReader,
         size: isize,
         closed: AtomicBool,
         failed: AtomicBool,
@@ -107,12 +109,15 @@ mod android {
     struct HttpDataSource(Handle, Box<HttpSource>);
 
     impl HttpDataSource {
-        unsafe fn new(url: &str, size: usize) -> Result<Self, i64> {
-            let reader = LoopbackReader::new(url, size).ok_or(-27i64)?;
+        fn reader(url: &str, size: usize) -> Result<HttpReader, i64> {
+            LoopbackReader::new(url, size).map(|reader| Arc::new(Mutex::new(reader))).ok_or(-27)
+        }
+
+        unsafe fn new(reader: HttpReader, size: usize) -> Result<Self, i64> {
             let raw = AMediaDataSource_new();
             if raw.is_null() { return Err(-2); }
             let mut state = Box::new(HttpSource {
-                reader: Mutex::new(reader), size: size as isize,
+                reader, size: size as isize,
                 closed: AtomicBool::new(false), failed: AtomicBool::new(false),
             });
             AMediaDataSource_setUserdata(raw, (&mut *state as *mut HttpSource).cast());
@@ -221,11 +226,11 @@ mod android {
         }
     }
 
-    struct Input<'a> {
+    struct Input {
         fd: i32,
         length: i64,
         replay_sample: bool,
-        loopback: Option<&'a str>,
+        loopback: Option<HttpReader>,
     }
 
     enum ProbeMode<'a> {
@@ -239,7 +244,7 @@ mod android {
     // Only the bundled fixture is supplied by the isolated app. Refuse other
     // track layouts, encrypted samples, out-of-range PTS and oversized input.
     unsafe fn run(
-        input: Input<'_>,
+        input: Input,
         window: &Window,
         name: &CStr,
         stage: &impl Fn(&str),
@@ -252,7 +257,7 @@ mod android {
         if fd < 0 || !(1..=if replay_sample {32_000_000} else {2_000_000}).contains(&length) {
             return Err(-1);
         }
-        let http = loopback.map(|url| HttpDataSource::new(url, length as usize)).transpose()?;
+        let http = loopback.map(|reader| HttpDataSource::new(reader, length as usize)).transpose()?;
         stage("NATIVE_EXTRACTOR_OPEN");
         let raw = AMediaExtractor_new();
         if raw.is_null() {
@@ -527,7 +532,7 @@ mod android {
                 ProbeMode::Seek(duration_us) => (Some(SeekScript::new(*duration_us)?), None),
                 ProbeMode::Loopback(value, _) => {
                     let value: String = env.get_string(value).map_err(|_| -27i64)?.into();
-                    (None, Some(value))
+                    (None, Some(HttpDataSource::reader(&value, length as usize)?))
                 }
                 _ => (None, None),
             };
@@ -538,7 +543,7 @@ mod android {
                 ProbeMode::Cutover(_) | ProbeMode::Loopback(_, _) => return Err(-28),
                 _ => None,
             };
-            let input = Input { fd, length, replay_sample, loopback: loopback.as_deref() };
+            let input = Input { fd, length, replay_sample, loopback };
             unsafe { run(input, &window, &name, &stage, script, cutover_us, None) }
         }))
         .unwrap_or(Err(-21));

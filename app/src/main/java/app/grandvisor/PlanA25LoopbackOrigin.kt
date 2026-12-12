@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
-/** Private loopback origin for the isolated video-only transport fixture. */
+/** Private loopback origin for the isolated clear replay transport fixtures. */
 internal class PlanA25LoopbackOrigin(private val file: File, private val disconnectOnce: Boolean = false) : AutoCloseable {
     private val size = file.length().also { require(it in 1..32_000_000) }.toInt()
     private val route = "/${UUID.randomUUID()}.mp4"
@@ -23,6 +23,8 @@ internal class PlanA25LoopbackOrigin(private val file: File, private val disconn
     private val requests = AtomicInteger()
     private val bytes = AtomicLong()
     private val stalledAtBytes = AtomicLong(-1)
+    @Volatile var gapAtNs = 0L
+        private set
     private val faults = AtomicInteger()
     private val interruptionOffset = AtomicLong(-1)
     private val resumedAtOffset = AtomicLong(-1)
@@ -110,6 +112,7 @@ internal class PlanA25LoopbackOrigin(private val file: File, private val disconn
                 val delivered = bytes.get()
                 if (delivered >= size / 2 && gap.compareAndSet(false, true)) {
                     stalledAtBytes.set(delivered)
+                    gapAtNs = System.nanoTime()
                     if (disconnectOnce) {
                         interruptionOffset.set(extent.end.toLong() - remaining + 1L)
                         output.flush()

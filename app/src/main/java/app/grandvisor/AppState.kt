@@ -4687,6 +4687,17 @@ class AppState(
         }
     }
 
+    private fun pickerMetadataHeight(sheet: FeedPicker, label: String): Int {
+        val count = pickedCount(sheet)
+        val graph = singleDecoderScenePlayer?.archiveVideoGraph
+        val fixedHeight = graph?.selectedHeight.takeIf {
+            graph?.reservedAtlasSlots?.let { count in 2..it } == true &&
+                protectedCompositionHost?.contentId == sheet.contentId
+        }
+        return settings.videoQualityForFeed(label).targetHeight.takeIf { it > 0 } ?: fixedHeight
+            ?: ComposedAutoQualityPolicy.finiteReplayBaseline(count)
+    }
+
     /** Experimental only until matched device measurements justify promotion.
      * Warm one explicitly picked alternate from the current offer, never
      * initiate another PLAY or a decoder. */
@@ -4701,8 +4712,7 @@ class AppState(
         if (existing != null && existing.receipt.isCurrent() && existing.network==DefaultNetworkEpoch.snapshot() &&
             PickerWarmSelectionPolicy.sameSourceWindow(existing.channel in sheet.selected,
             sheet.contentId==existing.contentId,trial===existing.trial,existing.height,
-            settings.videoQualityForFeed(existing.label).targetHeight.takeIf { it>0 }
-                ?:ComposedAutoQualityPolicy.finiteReplayBaseline(pickedCount(sheet)),
+            pickerMetadataHeight(sheet, existing.label),
             existing.positionMs,castFramePositionMs) &&
             existing.outcome.get() in setOf(PickerWarmOutcome.PENDING, PickerWarmOutcome.STORED)) {
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT",
@@ -4720,7 +4730,8 @@ class AppState(
             !(profile == PlanRProductionProfile.STANDARD || profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || profile.transportTrial) -> "PROFILE"
             PlanRBenchmarkRequest.running && !allowDiagnosticWarm -> "SCRIPTED_COLD_BASELINE"
             !PlanRProduction.prefetch -> "PREFETCH_OFF"
-            sheet.live || isTv || castingActive || castPlaybackHandedOff || decoderMode != DecoderMode.SINGLE -> "ROUTE"
+            sheet.live || isTv && singleDecoderScenePlayer?.archiveVideoGraph?.reservedAtlasSlots == null ||
+                castingActive || castPlaybackHandedOff || decoderMode != DecoderMode.SINGLE -> "ROUTE"
             !playing || tiles.isEmpty() || tiles.any { it.contentId != sheet.contentId } -> "PLAYBACK_CONTEXT"
             planRPreparationActive || benchmarkSeekPending -> "FOREGROUND_PREPARING"
             pickerWarmupAttempts >= 2 -> "PICKER_BUDGET"
@@ -4743,9 +4754,7 @@ class AppState(
         val networkEpoch=DefaultNetworkEpoch.snapshot().takeIf{it.known} ?: return result("NETWORK_EPOCH_UNKNOWN")
         val metadataScope = finiteArchiveMetadataReuse.scope(userAgent,authToken,entitlement)
         val (warmScope, warmReceipt) = metadataScope.withWarmReceipt()
-        val quality = settings.videoQualityForFeed(stream.profileLabel)
-        val height = quality.targetHeight.takeIf { it > 0 }
-            ?: ComposedAutoQualityPolicy.finiteReplayBaseline(pickedCount(sheet))
+        val height = pickerMetadataHeight(sheet, stream.profileLabel)
         val position = castFramePositionMs
         result("SCHEDULED height=$height positionMs=$position")
         pickerWarmupCandidate = candidate
@@ -4809,8 +4818,7 @@ class AppState(
     private fun promotePickerMetadata(sheet:FeedPicker):Boolean {
         val warm=pickerMetadataWarm ?: return false
         val count=pickedCount(sheet)
-        val height=settings.videoQualityForFeed(warm.label).targetHeight.takeIf{it>0}
-            ?:ComposedAutoQualityPolicy.finiteReplayBaseline(count)
+        val height=pickerMetadataHeight(sheet, warm.label)
         if(count<2||warm.job.isCancelled||!warm.receipt.isCurrent()||warm.network!=DefaultNetworkEpoch.snapshot()||
             !PickerWarmSelectionPolicy.sameSourceWindow(
             warm.channel in sheet.selected,warm.contentId==sheet.contentId,PlanRProduction.current===warm.trial,
@@ -5844,7 +5852,7 @@ class AppState(
                             !bakedQualityReplacement&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
                             !externalDisplayActive&&!externalDisplayRequested&&!replayClipRequested&&!replayClipRunning&&!inPip
                         val minimumHeight = reservedHeight ?: if (composedQuality == VideoQuality.P1080 && !allowLocalCompatibleRung) 1080 else 0
-                        val warmConsumption = consumePromotedPickerMetadata(contentId,sourcePlan.feeds,probePositionMs,preferredHeight,desired)
+                        val warmConsumption = consumePromotedPickerMetadata(contentId,sourcePlan.feeds,probePositionMs,preferredHeight,captureHeights)
                         validateSelection()
                         val session = try {
                             capture.prepareVod(sourcePlan.feeds, probePositionMs, programmeClockFeed.sourceStream.profileLabel,

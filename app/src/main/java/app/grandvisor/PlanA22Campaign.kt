@@ -35,6 +35,12 @@ internal object PlanA25CampaignDisposition {
         }
         report.optJSONObject("mapGeometry")?.takeIf{it.optString("result")=="IN_PROGRESS"}
             ?.put("result",if(reason==BUDGET)INTERRUPTED_BUDGET else "INCOMPLETE")?.put("reason",reason)
+        val rendition = report.optJSONObject("exactRenditionTransition") ?: JSONObject()
+            .put("sourceHeight",1080).put("requestedHeight",540).put("feedCount",4)
+            .put("result",if(reason==BUDGET)NOT_RUN_BUDGET else "NOT_RUN").put("reason",reason)
+            .also { report.put("exactRenditionTransition",it) }
+        if (rendition.optString("result") == "IN_PROGRESS") rendition
+            .put("result",if(reason==BUDGET)INTERRUPTED_BUDGET else "INCOMPLETE").put("reason",reason)
         finishRows("continuity", timelineOrder.mapIndexed { index, candidate ->
             JSONObject().put("index", index).put("candidate", candidate)
         }, "index")
@@ -99,6 +105,7 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             .put("hudWindowsObserved", (0 until baseline.length()).count {
                 baseline.optJSONObject(it)?.optString("result") == "OBSERVED"
             })
+            .put("exactRenditionTransition",report.optJSONObject("exactRenditionTransition")?.optString("result") ?: "NOT_RUN")
     }
 
     companion object {
