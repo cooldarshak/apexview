@@ -23,6 +23,7 @@ import kotlinx.coroutines.Deferred
 @OptIn(UnstableApi::class)
 internal class Media3TimelinePreflight(
     candidate: MediaSource, looper: Looper, private val bandwidth: BandwidthMeter,
+    private val onStage: (String) -> Unit = {},
 ) {
     private val handler = Handler(looper)
     private val started = AtomicBoolean(false)
@@ -41,9 +42,12 @@ internal class Media3TimelinePreflight(
     }
     private var attached = false // playback looper only
     private val caller = MediaSource.MediaSourceCaller { actual, timeline ->
-        if (!closing.get() && actual === source && !timeline.isEmpty &&
-            !timeline.getWindow(0, Timeline.Window()).isPlaceholder)
-            readiness.complete(true)
+        if (!closing.get() && actual === source) {
+            onStage("MEDIA3_SOURCE_ONLY_FIRST_CALLBACK")
+            if (!timeline.isEmpty && !timeline.getWindow(0, Timeline.Window()).isPlaceholder)
+                readiness.complete(true)
+            else onStage("MEDIA3_SOURCE_ONLY_PLACEHOLDER")
+        }
     }
 
     fun begin(): Deferred<Boolean> {
@@ -51,9 +55,13 @@ internal class Media3TimelinePreflight(
         if (!handler.post {
             if (closing.get()) { readiness.complete(false); return@post }
             try {
+                onStage("MEDIA3_SOURCE_ONLY_LOOPER_ENTER")
                 attached = true
                 source.prepareSource(caller, PlayerId.PRELOAD, bandwidth)
-            } catch (_: Exception) { readiness.complete(false) }
+            } catch (_: Exception) {
+                onStage("MEDIA3_SOURCE_ONLY_PREPARE_FAILED")
+                readiness.complete(false)
+            }
         }) readiness.complete(false)
         return readiness
     }

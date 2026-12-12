@@ -1978,7 +1978,8 @@ class FeedPlayer(
      * No source period/decoder is created by the candidate. On timeout,
      * retirement is acknowledged before reverting to the ordinary path. */
     internal suspend fun prepareArchiveVodSourceCandidate(
-        context:Context, session:HevcArchiveVodSession, programme:String
+        context:Context, session:HevcArchiveVodSession, programme:String,
+        waitMs:Long = 1_500L,
     ):ArchiveVodSourceCandidate? {
         if (sourceStream.licenseUrl != null || protectedLiveDashSource != null ||
             remotePlaybackSuspended || !hasRenderedFirstFrame || activeVideoDecoderCount != 1) {
@@ -1987,14 +1988,16 @@ class FeedPlayer(
         }
         val candidate = buildArchiveVodSourceCandidate(session,programme)
         val lease = Media3TimelinePreflight(candidate.mediaSource,player.playbackLooper,
-            androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context))
+            androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context),
+            session::startupStage)
         candidate.preflight = lease
         var retained = false
         var primary: Throwable? = null
         try {
             session.startupStage("MEDIA3_SOURCE_ONLY_PREPARE_START")
-            if (kotlinx.coroutines.withTimeoutOrNull(1500L) { lease.begin().await() } != true) {
-                session.startupStage("MEDIA3_SOURCE_ONLY_TIMEOUT")
+            val ready = kotlinx.coroutines.withTimeoutOrNull(waitMs) { lease.begin().await() }
+            if (ready != true) {
+                session.startupStage(if (ready == null) "MEDIA3_SOURCE_ONLY_TIMEOUT" else "MEDIA3_SOURCE_ONLY_REJECTED")
                 // Retire the speculative caller but keep this exact constructed
                 // (unprepared) source for the ordinary install; don't build a second
                 // set of Media3 children after a bounded unsuccessful preflight.

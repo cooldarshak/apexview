@@ -5937,13 +5937,20 @@ class AppState(
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during preparation")
                         preparedProgramme=programme
-                        if (settings.archiveTimelinePreflightExperiment && DiagnosticLogs.recording &&
+                        val timelineExperiment = settings.archiveTimelinePreflightExperiment && DiagnosticLogs.recording
+                        // Preserve the benchmark control. Ordinary compatible playback can prepare
+                        // the exact replacement source while the incumbent is still advancing.
+                        val compatibleLookAhead = !PlanRBenchmarkRequest.running && diagnosticAnchorMs == null &&
+                            playing && programmeClockFeed.player.isPlaying && compatibleHostHandoff(session)
+                        if ((timelineExperiment || compatibleLookAhead) &&
                             !retainingRollingForClear && !bakedQualityReplacement && compactTrialBaseline==null &&
                             !castingActive && !castBusy && !castPlaybackHandedOff &&
                             !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
                             !replayClipRequested && observedActiveVideoDecoders==1) {
-                            preparedSourceCandidate=host.feed.prepareArchiveVodSourceCandidate(context,session,programme)
-                            if(preparedSourceCandidate==null) PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SOURCE_TIMELINE_FALLBACK)
+                            preparedSourceCandidate=host.feed.prepareArchiveVodSourceCandidate(
+                                context,session,programme,waitMs=if(compatibleLookAhead)2_500L else 1_500L)
+                            if(preparedSourceCandidate?.preflight==null)
+                                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SOURCE_TIMELINE_FALLBACK)
                             validateSelection()
                         }
                         // Validate the immutable tile/source mapping before any
