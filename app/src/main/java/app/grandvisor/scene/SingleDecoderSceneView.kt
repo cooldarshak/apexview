@@ -661,11 +661,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         playbackSpeed = normalizedSpeed
         val changed = scene != nextScene
         val firstBinding = scene == null
-        val continuingInput = scene?.let { old ->
-            old.atlasGeneration != 0L && old.atlasGeneration == nextScene.atlasGeneration &&
-                old.codecFormatId != nextScene.codecFormatId &&
-                codecCorrelation?.atlasFence?.installedDescriptor()?.codecFormatId == nextScene.codecFormatId
-        } == true
+        val continuingInput = codecCorrelation?.atlasFence?.continuesInput(scene, nextScene) == true
         val atlasChanged = !continuingInput && scene?.let { !it.sameEncodedAtlasAs(nextScene) } == true
         val playerChanged = player != null && player !== nextPlayer
         // The Android surface may already exist before the first player

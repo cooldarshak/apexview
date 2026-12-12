@@ -4,7 +4,7 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class PlanA25CampaignDeadline : CancellationException("Plan A2.5 measurement deadline reached")
+internal class PlanA25CampaignDeadline : CancellationException("Plan A2.6 measurement deadline reached")
 
 internal object PlanA25CampaignDisposition {
     const val BUDGET = "MEASUREMENT_DEADLINE"
@@ -167,7 +167,7 @@ internal object PlanA22ContinuityRunner {
                 arm.put("result",resetFailure).put("actionEnd",actions.length())
                 return resetFailure
             }
-            val adaptiveRequested = index == 0 && minOf(channels.size,app.feedSelectionLimit) >= 2 && app.planA26PrepareAdaptiveReplay(anchor)
+            val adaptiveRequested = minOf(channels.size,app.feedSelectionLimit) >= 2 && app.planA26PrepareAdaptiveReplay(anchor)
             val adaptivePlaybackReady = adaptiveRequested && kotlinx.coroutines.withTimeoutOrNull(15_000L) {
                 // Installing the source clears the preparation flag before MediaCodec
                 // is ready. Wait for the submitted frame from the adaptive graph.
@@ -177,7 +177,7 @@ internal object PlanA22ContinuityRunner {
                 }
                 true
             } == true
-            val capacity = if (adaptivePlaybackReady) app.feedSelectionLimit else 0
+            val capacity = if (index == 0 && adaptivePlaybackReady) app.feedSelectionLimit else 0
             val canvasCounts = PlanA22CampaignMode.adaptiveProofCounts(minOf(capacity,channels.size))
             val canvasReady = canvasCounts.isNotEmpty()
             if (index == 0) report.put("adaptiveCanvasSelection", JSONObject()
@@ -189,7 +189,8 @@ internal object PlanA22ContinuityRunner {
                     adaptiveRequested -> "ADAPTIVE_FRAME_NOT_READY_BEFORE_DEADLINE"
                     else -> "ADAPTIVE_STARTUP_NOT_ADMITTED"
                 }).put("actions", JSONArray()))
-            if (!canvasReady || adaptivePlaybackReady && kotlin.math.abs(app.castFramePositionMs - anchor) > 2_000L) seek(anchor,"A22_ANCHOR_$index")
+            arm.put("adaptiveStartReady", adaptivePlaybackReady)
+            if (!adaptivePlaybackReady || kotlin.math.abs(app.castFramePositionMs - anchor) > 2_000L) seek(anchor,"A22_ANCHOR_$index")
             configure(PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,candidate)
             // Retain the initial ordinary-playback baseline for each setting.
             // Later repetitions reuse that baseline and still run every action.
@@ -293,7 +294,8 @@ internal object PlanA22ContinuityRunner {
                 if(failed==null)failed=select(channels.take(1),"A22_RAPID_RESTORE_ONE_$index")
                 arm.put("rapidSupersession",report.optJSONObject("lastRapidDispatch")?:org.json.JSONObject.NULL)
             }
-            arm.put("result",failed?:if(unsupported.length()>0)"PARTIAL_UNSUPPORTED_COUNT"
+            arm.put("result",failed?:if(!adaptivePlaybackReady)"PARTIAL_ADAPTIVE_START_UNAVAILABLE"
+                else if(unsupported.length()>0)"PARTIAL_UNSUPPORTED_COUNT"
                 else if(!arm.optJSONObject("rapidSupersession").let{it?.optBoolean("seekDispatchObserved")==true})"PARTIAL_RAPID_SEEK_UNVERIFIED"
                 else "OBSERVED_INTERNAL_ONLY")
                 .put("unsupportedCounts",unsupported).put("actionEnd",actions.length())

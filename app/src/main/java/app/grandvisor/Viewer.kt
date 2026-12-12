@@ -1519,7 +1519,10 @@ internal fun PlaybackVideoCanvas(
         // separate tower/map. Preserve the original full-canvas capture path,
         // and keep free arrangement and PiP on the existing renderer. A
         // reserved archive keeps one output size while its visible slots change.
-        val bounds = scene.boundedOutput(host.archiveVideoGraph?.reservedAtlasSlots == null &&
+        // A pending resize uses the next scene's full-canvas coordinates on
+        // the first new texture, before Compose can negotiate another region.
+        val adaptiveOutput = host.archiveVideoGraph?.adaptiveVideoEligible == true
+        val bounds = scene.boundedOutput(!adaptiveOutput && host.archiveVideoGraph?.reservedAtlasSlots == null &&
             (app.isTv || app.layoutMode == LayoutMode.TV) &&
             !windowCaptureRequired && !app.arranging && !app.inPip)
         val outputScene = remember(scene, bounds) { bounds?.let(scene::translatedTo) ?: scene }
@@ -1540,7 +1543,7 @@ internal fun PlaybackVideoCanvas(
         // The renderer's callbacks capture this composition's readiness state.
         // Recreate the whole owner on host/backend changes, not just the Boolean.
         val bakedSession = privateSession
-        val retainClearOwner = app.settings.clearSceneOwnerReuseExperiment &&
+        val retainClearOwner = !adaptiveOutput && app.settings.clearSceneOwnerReuseExperiment &&
             !app.protectedRollingSceneActive && !independentClearSurface &&
             !app.settings.independentTextureLatch && !windowCaptureRequired &&
             !app.inPip && captureOverlay == null && bakedSession == null &&
@@ -2984,7 +2987,7 @@ private fun LayoutSheet(app: AppState) {
                         PlanRProductionBenchmark.resumeA22(app,prior)
                     }
                 }
-                PlayerSecondaryButton("Run complete Plan A2.5 benchmark (20 min)"){PlanRProductionBenchmark.startA22(app)}
+                PlayerSecondaryButton("Run complete Plan A2.6 benchmark (20 min)"){PlanRProductionBenchmark.startA22(app)}
                 if(BuildConfig.DEBUG){
                 Text("Compares both players on a clear replay. The test sets up a second feed if needed and stops ordinary playback before measuring.",style=Type.footnote)
                 PlayerSecondaryButton("Compare Media3 and Rust NDK playback"){app.startPlanA23ReplayProbe()}

@@ -397,7 +397,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         }
         val changed = scene != nextScene
         val firstBinding = scene == null
-        val atlasChanged = scene?.let { !it.sameEncodedAtlasAs(nextScene) || it.atlasGeneration != nextScene.atlasGeneration } == true
+        val continuingInput = !protectedOutput && codecCorrelation?.atlasFence?.continuesInput(scene, nextScene) == true
+        val atlasChanged = !continuingInput && scene?.let { !it.sameEncodedAtlasAs(nextScene) || it.atlasGeneration != nextScene.atlasGeneration } == true
         val playerChanged = player != null && player !== nextPlayer
         // The Android surface may already exist before the first player
         // and encoded atlas are known. Its provisional buffer geometry is
@@ -1005,7 +1006,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         codecCorrelation?.atlasFence?.allows(input, model.atlasGeneration, timestampNs, latchNs)
             ?: (model.atlasGeneration == 0L)
 
-    private fun drawVideoGl(model: VideoScene) {
+    private fun drawVideoGl(requested: VideoScene) {
+        val model = if (protectedOutput) requested else codecCorrelation?.atlasFence?.sceneForSample(requested) ?: requested
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
         GLES20.glUniform1i(imageUniform, 0)

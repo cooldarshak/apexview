@@ -833,6 +833,73 @@ seg.m4s
         } finally { session.close(); capture.reset() }
     }
 
+    // Exercise the actual Media3 extractor and sample queue, including the
+    // case where a previous layout has already filled the whole replay.
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun verifyAdaptiveSampleStream(root: HevcArchiveVodSession, expanded: HevcArchiveVodSession) {
+        val manifest = requireNotNull(root.preparedStaticManifest())
+        val format = manifest.getPeriod(0).adaptationSets.single().representations.single().format
+        val selection = androidx.media3.exoplayer.trackselection.FixedTrackSelection(
+            androidx.media3.common.TrackGroup(format),0)
+        val source = AdaptiveArchiveChunks(root).createDashChunkSource(
+            object : androidx.media3.exoplayer.upstream.LoaderErrorThrower {
+                override fun maybeThrowError() = Unit
+                override fun maybeThrowError(minRetryCount: Int) = Unit
+            },manifest,androidx.media3.exoplayer.dash.BaseUrlExclusionList(),0,intArrayOf(0),
+            selection,C.TRACK_TYPE_VIDEO,C.TIME_UNSET,false,emptyList(),null,null,
+            androidx.media3.exoplayer.analytics.PlayerId.UNSET,null)
+        val samples = androidx.media3.exoplayer.source.SampleQueue.createWithoutDrm(
+            androidx.media3.exoplayer.upstream.DefaultAllocator(true,64 * 1024))
+        val output = androidx.media3.exoplayer.source.chunk.BaseMediaChunkOutput(
+            intArrayOf(C.TRACK_TYPE_VIDEO),arrayOf(samples))
+        val info = androidx.media3.exoplayer.LoadingInfo.Builder().setPlaybackPositionUs(0).build()
+        val queue = mutableListOf<androidx.media3.exoplayer.source.chunk.MediaChunk>()
+        fun loadVideo() {
+            val holder = androidx.media3.exoplayer.source.chunk.ChunkHolder()
+            repeat(2) {
+                holder.clear()
+                source.getNextChunk(info,queue.lastOrNull()?.endTimeUs ?: 0L,queue,holder)
+                val chunk = requireNotNull(holder.chunk)
+                when (chunk) {
+                    is androidx.media3.exoplayer.source.chunk.InitializationChunk -> chunk.init(output)
+                    is androidx.media3.exoplayer.source.chunk.BaseMediaChunk -> chunk.init(output)
+                    else -> error("Unexpected chunk")
+                }
+                chunk.load()
+                source.onChunkLoadCompleted(chunk)
+                if (chunk is androidx.media3.exoplayer.source.chunk.MediaChunk) {
+                    queue += chunk
+                    return
+                }
+            }
+            error("Media not delivered after initialization")
+        }
+        try {
+            loadVideo()
+            val retained = samples.writeIndex
+            assertTrue(retained > 0)
+            assertEquals(root.codecFormatId,samples.upstreamFormat?.id)
+            loadVideo()
+            assertEquals(2 * retained,samples.writeIndex)
+            val change = requireNotNull(root.nextSplice(expanded,1000,setOf(0)))
+            assertTrue(root.localVideoSplice.arm(change))
+            assertEquals(1,source.getPreferredQueueSize(1_000_000L,queue))
+            samples.discardUpstreamSamples(retained)
+            queue.removeAt(1)
+            loadVideo()
+            assertEquals(2 * retained,samples.writeIndex)
+            assertEquals(expanded.codecFormatId,samples.upstreamFormat?.id)
+            assertEquals(expanded.width,samples.upstreamFormat?.width)
+            assertEquals(change.startUs,queue.last().startTimeUs)
+            assertNull(root.localVideoSplice.discardFrom())
+            assertTrue(root.localVideoSplice.submitted(change.startUs,System.nanoTime()))
+            assertNotNull(root.localVideoSplice.publish(expanded))
+        } finally {
+            samples.release()
+            source.release()
+        }
+    }
+
     @Test fun fixedArchiveFirstCameraAndLargerSelectionsShareOneStream() = runBlocking<Unit> {
         val tileDir = System.getenv("GRANDVISOR_HEVC_TILE_FIXTURE_DIR")?.let(::File)
         assumeTrue("Tiled VOD fixtures are not configured", tileDir != null)
@@ -865,6 +932,7 @@ seg.m4s
                     assertTrue(direct.adaptiveTimelineMatches(expanded,"channel-0"))
                     assertTrue(expanded.adaptiveTimelineMatches(direct,"channel-0"))
                     assertTrue(requireNotNull(direct.nextSplice(expanded, 1000, setOf(0))).adaptive)
+                    verifyAdaptiveSampleStream(direct, expanded)
                     System.getenv("GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR")?.let { directory ->
                         for ((index, session) in listOf(direct, expanded, direct).withIndex()) {
                             File(directory, "a26_resize_$index.mp4").outputStream().use { output ->

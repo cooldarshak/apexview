@@ -34,6 +34,11 @@ internal class SceneAtlasFrameFence {
     private val representations = arrayOfNulls<String>(128)
     private val dimensionsMatch = BooleanArray(128)
 
+    @Synchronized fun continuesInput(old: VideoScene?, next: VideoScene): Boolean =
+        old != null && old.atlasGeneration != 0L && old.atlasGeneration == next.atlasGeneration &&
+            old.codecFormatId != next.codecFormatId && installed?.generation == next.atlasGeneration &&
+            installed?.codecFormatId == next.codecFormatId && outputAcknowledged && surface != null
+
     @Synchronized fun installedDescriptor(): InstalledAtlasDescriptor? = installed
     @Synchronized fun attachedTo(owner:Any, descriptor:InstalledAtlasDescriptor):Boolean =
         installed === descriptor && surface === owner && surfaceGeneration == descriptor.generation

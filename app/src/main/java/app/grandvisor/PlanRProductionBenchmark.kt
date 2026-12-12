@@ -1801,7 +1801,7 @@ internal object PlanRProductionBenchmark {
                 }
             }
             if(a22!=null)withContext(NonCancellable+Dispatchers.Main.immediate){
-                status="Plan A2.5 campaign "+result
+                status="Plan A2.6 campaign "+result
                 running=false;stopRequested=false
                 android.widget.Toast.makeText(context,"GrandVisor benchmark: "+result,android.widget.Toast.LENGTH_LONG).show()
                 DiagnosticLogs.append(context,"PLAN_A25_TOAST run=$run dispatched=true elapsedMs=${SystemClock.elapsedRealtime()-run}")
@@ -1972,7 +1972,7 @@ internal object PlanRProductionBenchmark {
                     measurementDeadlineReached=a22!=null&&(0 until rows.length()).any{
                         rows.optJSONObject(it)?.optString("result")==PlanA25CampaignDisposition.NOT_RUN_BUDGET
                     }
-                    result=if(measurementDeadlineReached)"PARTIAL: Plan A2.5 budget insufficient for next paired window"
+                    result=if(measurementDeadlineReached)"PARTIAL: Plan A2.6 budget insufficient for next paired window"
                     else "PARTIAL: "+(phaseFailure?:PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs))
                     return
                 } else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
@@ -2077,7 +2077,7 @@ internal object PlanRProductionBenchmark {
             }
         }catch(deadline:PlanA25CampaignDeadline){
             measurementDeadlineReached=true
-            result="PARTIAL: Plan A2.5 measurement deadline reached"
+            result="PARTIAL: Plan A2.6 measurement deadline reached"
         }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
         catch(error:CancellationException){result="CANCELLED";cancellation=error}
         catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
