@@ -33,7 +33,8 @@ class ArchiveVideoSpliceTest {
         assertNull(route.visibleOldSlots())
         assertSame(candidate, route.active())
         assertSame(candidate, route.sourceForSeekReset(8_000_000L))
-        assertNull(route.sourceForSeekReset(8_020_000L))
+        assertSame(candidate, route.sourceForSeekReset(8_020_000L))
+        assertNull(route.sourceForSeekReset(8_040_000L))
     }
 
     @Test fun cancellationsBeforeReadLeaveTheOriginalGraphAvailable() {

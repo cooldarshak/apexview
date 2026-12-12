@@ -1323,10 +1323,18 @@ class AppState(
                 receiverOrigin,target,it.feed.windowStartMs())
             if(finiteHost==null||it===finiteHost){
                 val priorAtlas=it.feed.installedArchiveAtlas
-                it.feed.seekFromControls(localTarget)
-                if(it===finiteHost && it.feed.installedArchiveAtlas!=null && it.feed.installedArchiveAtlas!==priorAtlas){
-                    bindInstalledClearScene(it.feed,returning)
-                    layoutRequest++
+                try {
+                    if(it===finiteHost && it.feed.archiveSpliceSeekSource(localTarget)?.let { candidate ->
+                        candidate.sourceLabels!=returning.map{tile->tile.feed.sourceStream.profileLabel}
+                    }==true)throw IOException("Replay camera ownership changed before the receiver returned")
+                    it.feed.seekFromControls(localTarget)
+                    if(it===finiteHost && it.feed.installedArchiveAtlas!=null && it.feed.installedArchiveAtlas!==priorAtlas){
+                        bindInstalledClearScene(it.feed,returning)
+                        layoutRequest++
+                    }
+                } catch(error:Exception){
+                    android.util.Log.w("PitwallCast","CAST_RETURN_SEEK_DECLINED type=${error.javaClass.simpleName}")
+                    message="Could not restore the receiver's replay position."
                 }
             }
         }

@@ -61,7 +61,7 @@ internal class ArchiveVideoSplice<T : Any> {
     fun active(): T? = publishedSource
 
     @Synchronized fun sourceForSeekReset(targetUs: Long): T? =
-        pending?.takeIf { claimed && (publishedSource == null || targetUs <= it.startUs) }?.source
+        pending?.takeIf { claimed && (publishedSource == null || targetUs <= maxOf(it.startUs, firstSubmittedUs)) }?.source
 
     @Synchronized fun cancelBeforeRead(source: T): Boolean {
         if (pending?.source !== source || claimed) return false
