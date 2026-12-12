@@ -474,10 +474,13 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
         Evidence evidence=new Evidence();
         ExoPlayer player=onMain(()->{
-            DefaultRenderersFactory factory=new DefaultRenderersFactory(this).setMediaCodecSelector((mime,secure,tunnel)->
-                !secure&&!tunnel&&"audio/mp4a-latm".equals(mime)?
-                    MediaCodecSelector.DEFAULT.getDecoderInfos(mime,false,false).stream().filter(i->i.name.equals(codec)).toList():
-                    java.util.Collections.emptyList());
+            DefaultRenderersFactory factory=new DefaultRenderersFactory(this).setMediaCodecSelector((mime,secure,tunnel)->{
+                if(secure||tunnel||!"audio/mp4a-latm".equals(mime))return java.util.Collections.emptyList();
+                ArrayList<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> matches=new ArrayList<>();
+                for(var info:MediaCodecSelector.DEFAULT.getDecoderInfos(mime,false,false))
+                    if(info.name.equals(codec))matches.add(info);
+                return matches;
+            });
             ExoPlayer p=new ExoPlayer.Builder(this,factory).build();
             try{
                 p.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener(){
