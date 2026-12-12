@@ -5,6 +5,10 @@
 mod loopback;
 
 #[cfg(target_os = "android")]
+#[path = "player_probe/resize.rs"]
+mod resize;
+
+#[cfg(target_os = "android")]
 mod android {
     #[cfg(feature = "programme-audio-probe")]
     mod audio;
@@ -319,7 +323,7 @@ mod android {
         }
     }
 
-    use super::record_width;
+    use super::resize::record_width;
 
     struct Input {
         fd: i32,
@@ -434,9 +438,9 @@ mod android {
         let mut before_cut = None;
         let mut cut_receipt = [-1i64; 4];
         stage("NATIVE_DECODE");
-        let timeout = if observe_resize { 24 } else { 15 };
+        let timeout = if observe_resize { Duration::from_secs(24) } else { Duration::from_secs(15) };
         let max_pts = if observe_resize { 18_000_000 } else { 10_000_000 };
-        while started.elapsed() < Duration::from_secs(timeout) {
+        while started.elapsed() < timeout {
             let mut queued_input = false;
             if !input_done {
                 let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
@@ -696,30 +700,4 @@ mod android {
             _ => ptr::null_mut(),
         }
     }
-}
-
-
-/// Count changes on rendered video buffers. A fourth size invalidates the
-/// exact recovery sequence even when the first three observations matched.
-#[cfg(any(target_os = "android", test))]
-fn record_width(sizes: &mut [i64; 4], width: i32) {
-    let count = sizes[3] as usize;
-    if count > 3 || width <= 0 || (count != 0 && sizes[count - 1] == i64::from(width)) {
-        return;
-    }
-    if count < 3 {
-        sizes[count] = i64::from(width);
-    }
-    sizes[3] += 1;
-}
-
-#[test]
-fn adaptive_width_evidence_requires_exactly_three_runs() {
-    let mut sizes = [0; 4];
-    for width in [0, 1920, 1920, 960, 960, 1920, 1920] {
-        record_width(&mut sizes, width);
-    }
-    assert_eq!(sizes, [1920, 960, 1920, 3]);
-    record_width(&mut sizes, 960);
-    assert_eq!(sizes[3], 4);
 }
