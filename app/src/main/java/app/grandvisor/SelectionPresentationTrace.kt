@@ -71,6 +71,10 @@ internal class SelectionPresentationTrace(
 
     private var checkedScene: VideoScene? = null
     private var requestedVisible = false
+    private data class WindowFrame(val atlas: InstalledAtlasDescriptor, val epoch: Long, val ptsUs: Long, val elapsedNs: Long)
+    private var matchedWindows: Set<String> = emptySet()
+    private val windowCandidates = mutableMapOf<String, WindowFrame>()
+    private val firstAdvancingWindows = mutableMapOf<String, WindowFrame>()
 
     @Synchronized fun uiFrame(nowNs: Long) { viewCallbackNs = nowNs }
 
@@ -103,7 +107,18 @@ internal class SelectionPresentationTrace(
                 expected != null && scene.windows.all { window ->
                     expected[window.id]?.let { it == atlas.sourceLabels.getOrNull(window.source) } == true
                 } && scene.windows.map { it.id }.toSet().size == requested.size
+            matchedWindows = if (expected == null) emptySet() else scene.windows.mapNotNull { window ->
+                expected[window.id]?.takeIf { it == atlas.sourceLabels.getOrNull(window.source) }
+            }.toSet()
+            windowCandidates.keys.retainAll(matchedWindows)
             checkedScene = scene
+        }
+        for (label in matchedWindows) {
+            if (label in firstAdvancingWindows) continue
+            val prior = windowCandidates[label]
+            if (prior == null || prior.atlas !== atlas || prior.epoch != identity.generation || identity.ptsUs < prior.ptsUs)
+                windowCandidates[label] = WindowFrame(atlas, identity.generation, identity.ptsUs, nowNs)
+            else if (identity.ptsUs > prior.ptsUs) firstAdvancingWindows[label] = prior
         }
         if (!requestedVisible) {
             candidateAtlas = null
@@ -151,6 +166,12 @@ internal class SelectionPresentationTrace(
             .put("firstMovingCodecEpoch",firstMovingEpoch ?: JSONObject.NULL)
             .put("firstMovingCodecPtsUs",firstMovingPtsUs ?: JSONObject.NULL)
             .put("firstMovingAtlasGeneration",firstMovingAtlasGeneration ?: JSONObject.NULL)
+            .put("firstMovingFrameByFeed", JSONObject().also { receipt ->
+                firstAdvancingWindows.forEach { (label, frame) ->
+                    receipt.put(label, JSONObject().put("tapToEglMs", fromTap(frame.elapsedNs))
+                        .put("programmePtsUs", frame.ptsUs).put("atlasGeneration", frame.atlas.generation))
+                }
+            })
             .put("firstRequestedDirectCodecCallbackMs",fromTap(directFrame?.callbackNs))
             .put("firstRequestedDirectCodecRenderElapsedMs",directFrame?.renderedElapsedMs?.let{it-(tapElapsedMs?:it)}?:JSONObject.NULL)
             .put("directOutputSurfaceGeneration",directFrame?.surfaceGeneration?:JSONObject.NULL)

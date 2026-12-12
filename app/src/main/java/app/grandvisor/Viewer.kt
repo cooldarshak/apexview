@@ -1517,8 +1517,10 @@ internal fun PlaybackVideoCanvas(
     if (scene != null && host != null && (captureOverlay == null || scene.windows.isNotEmpty())) {
         // Fixed TV layouts need no full-screen black video buffer under the
         // separate tower/map. Preserve the original full-canvas capture path,
-        // and keep free arrangement and PiP on the existing renderer.
-        val bounds = scene.boundedOutput((app.isTv || app.layoutMode == LayoutMode.TV) &&
+        // and keep free arrangement and PiP on the existing renderer. A
+        // reserved archive keeps one output size while its visible slots change.
+        val bounds = scene.boundedOutput(host.archiveVideoGraph?.reservedAtlasSlots == null &&
+            (app.isTv || app.layoutMode == LayoutMode.TV) &&
             !windowCaptureRequired && !app.arranging && !app.inPip)
         val outputScene = remember(scene, bounds) { bounds?.let(scene::translatedTo) ?: scene }
         val outputModifier = if (bounds == null) Modifier.fillMaxSize() else Modifier.fillMaxSize()

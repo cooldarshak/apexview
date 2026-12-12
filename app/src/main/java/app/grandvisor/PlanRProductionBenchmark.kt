@@ -1521,20 +1521,26 @@ internal object PlanRProductionBenchmark {
                 await("Buffered resume not ready",15_000L){app.planRScenarioPlaybackReady(expected.size)}
             }
         }
-        suspend fun qualityTransition(count:Int){
-            val tile=app.tiles.firstOrNull{!it.audible}?:app.tiles.firstOrNull()
+        suspend fun qualityTransition(count:Int, exact1080To540:Boolean=false){
+            val tile=if(exact1080To540) app.tiles.sortedBy { it.audible }.firstOrNull { candidate ->
+                app.actualSourceRendition(candidate.feed.sourceStream.profileLabel)?.second == 1080 &&
+                    app.sourceQualityOptions(candidate).any { it.targetHeight == 540 }
+            } else app.tiles.firstOrNull{!it.audible}?:app.tiles.firstOrNull()
             val label=tile?.feed?.sourceStream?.profileLabel
             val size=label?.let(app::actualSourceRendition)
-            val choice=if(tile!=null&&size!=null)PlanRQualityScenario.alternate(size.second,app.sourceQualityOptions(tile)) else null
+            val options=tile?.let(app::sourceQualityOptions).orEmpty()
+            val choice=if(exact1080To540) options.firstOrNull{it.targetHeight==540}
+                else size?.let{PlanRQualityScenario.alternate(it.second,options)}
+            val changeName=if(exact1080To540)"QUALITY_CHANGE_1080_TO_540_$count" else "QUALITY_CHANGE_$count"
             if(tile==null||label==null||size==null||choice==null){
-                actions.put(JSONObject().put("action","QUALITY_CHANGE_$count")
-                    .put("result","INAPPLICABLE_NO_ALTERNATE_RENDITION")
+                actions.put(JSONObject().put("action",changeName)
+                    .put("result",if(exact1080To540)"INAPPLICABLE_NO_EXACT_1080_TO_540" else "INAPPLICABLE_NO_ALTERNATE_RENDITION")
                     .put("actionReadinessVerdict","INAPPLICABLE").put("geometryVerdict","NOT_EXERCISED"))
                 return
             }
             val originalOverride=app.settings.feedVideoQualityOverride(label)
             val requested=app.settings.videoQualityForFeed(label)
-            action("QUALITY_CHANGE_$count"){
+            action(changeName){
                 val generation=app.planRHostGeneration
                 val before=app.benchmarkPlaybackOwner
                 val started=SystemClock.elapsedRealtime()
@@ -1870,7 +1876,8 @@ internal object PlanRProductionBenchmark {
                 suspend fun continuitySlice(indices:List<Int>):Boolean {
                     val mode=a22?:return true
                     phaseFailure=PlanA22ContinuityRunner.run(mode,app,channels,anchor,originalVisual,report,actions,
-                        ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,indices) {
+                        ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,
+                        {count->qualityTransition(count,exact1080To540=true)},indices) {
                         withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report)}
                     }
                     return phaseFailure==null
@@ -1981,9 +1988,9 @@ internal object PlanRProductionBenchmark {
             else if(deviceWindows)runDeviceWindows(app,context,trial,channels,anchor,selectedOverlay,
                 rows,reported,::guard,::select,::seek)
             else if(progressive)runProgressiveMatrix(app,context,trial,channels,anchor,selectedOverlay,
-                rows,reported,actions,::guard,::select,::coldSelect,{target->coldSingle(target)},::seek,::networkFault,::qualityTransition)
+                rows,reported,actions,::guard,::select,::coldSelect,{target->coldSingle(target)},::seek,::networkFault,{count->qualityTransition(count)})
             else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
-                ::guard,::select,::visuals,::seek,::resume,::qualityTransition,{visual})
+                ::guard,::select,::visuals,::seek,::resume,{count->qualityTransition(count)},{visual})
             if(a22!=null){
                 // The requested terminal behavior is to return to the catalogue.
                 // Report restoration truthfully rather than seek/rebuild an

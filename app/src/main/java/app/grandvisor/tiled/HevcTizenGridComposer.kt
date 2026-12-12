@@ -152,7 +152,7 @@ internal object HevcTizenGridComposer {
         require(!emitNalParts || (!includeAnnexBOutput && !emitSampleData)) {
             "Borrowed NAL parts require the synchronous clear CMAF writer"
         }
-        require(feedNals.size >= 2) { "At least two independent source feeds are required" }
+        require(feedNals.isNotEmpty()) { "A clear source picture is required" }
         require(outputNalLengthSize in 1..4) { "Output NAL length size must be between 1 and 4" }
         require(prevalidated == null || prevalidated.size == feedNals.size)
         val feeds = feedNals.mapIndexed { index, nals -> parseFeed(index, nals, prevalidated?.get(index)) }

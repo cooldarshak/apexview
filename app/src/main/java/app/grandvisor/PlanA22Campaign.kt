@@ -118,6 +118,7 @@ internal object PlanA22ContinuityRunner {
         select:suspend(List<Channel>,String)->String?,
         visuals:suspend(Triple<LayoutMode,MapMode,Boolean>,String)->Unit,
         seek:suspend(Long,String)->Unit,rapid:suspend(List<Channel>,List<Channel>,Long,String)->String?,
+        testExactRendition:suspend(Int)->Unit,
         indices:List<Int> = mode.timelineOrder().indices.toList(),checkpoint:suspend(Int)->Unit):String? {
         configure(null,false)
         visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
@@ -138,6 +139,16 @@ internal object PlanA22ContinuityRunner {
                 arm.put("result",resetFailure).put("actionEnd",actions.length())
                 return resetFailure
             }
+            val fixedReady = index == 0 && channels.size >= 2 && app.planA25PrepareFixedReplay(anchor) &&
+                kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                    while (app.planRPreparationActive) {
+                        guard()
+                        kotlinx.coroutines.delay(50L)
+                    }
+                    app.planA25ReservedSlots != null && app.planRScenarioPlaybackReady(1)
+                } == true
+            if (index == 0) report.put("fixedAtlasSelection", JSONObject().put("plannedCounts", JSONArray(listOf(1, 2, 1, 2)))
+                .put("result", if (fixedReady) "READY" else "UNAVAILABLE").put("actions", JSONArray()))
             seek(anchor,"A22_ANCHOR_$index")
             configure(PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,candidate)
             // Retain the initial ordinary-playback baseline for each setting.
@@ -147,9 +158,36 @@ internal object PlanA22ContinuityRunner {
             var failed:String?=null
             val unsupported=org.json.JSONArray()
             var replacementDone=false
-            for(n in PlanA22CampaignMode.selectionCounts){
+            var renditionChecked=false
+            val counts = if (fixedReady) listOf(2, 1, 2, 4, 8, 4, 5, 4, 1, 4, 1)
+                else PlanA22CampaignMode.selectionCounts
+            for((selectionIndex,n) in counts.withIndex()){
                 if(n>channels.size||n>app.feedSelectionLimit||n in incompatibleCounts){unsupported.put(n);continue}
                 val failure=select(channels.take(n),"A22_CONTINUITY_${index}_TO_$n")
+                if (fixedReady && selectionIndex < 3) {
+                    val proof = report.getJSONObject("fixedAtlasSelection")
+                    val last = actions.optJSONObject(actions.length() - 1)
+                    val before = last?.optJSONObject("before")
+                    val after = last?.optJSONObject("after")
+                    val lifecycleBefore = before?.optJSONObject("decoderLifecycle")
+                    val lifecycleAfter = after?.optJSONObject("decoderLifecycle")
+                    val generation = before?.optLong("installedAtlasGeneration", -1L) ?: -1L
+                    val preserved = failure == null && generation > 0 && after != null &&
+                        generation == after.optLong("installedAtlasGeneration", -1L) &&
+                        lifecycleBefore != null && lifecycleAfter != null &&
+                        lifecycleBefore.optLong("videoEvents") == lifecycleAfter.optLong("videoEvents") &&
+                        lifecycleBefore.optLong("audioTrackEvents") == lifecycleAfter.optLong("audioTrackEvents") &&
+                        lifecycleAfter.optInt("activeAudioTracks") == 1 && after.optInt("localActiveVideoDecoders") == 1
+                    proof.getJSONArray("actions").put(JSONObject().put("feeds",n).put("graphAndOutputsRetained",preserved)
+                        .put("actionId",last?.optString("actionId") ?: JSONObject.NULL)
+                        .put("failure",failure ?: JSONObject.NULL))
+                    val entries = proof.getJSONArray("actions")
+                    proof.put("result", when {
+                        (0 until entries.length()).any { !entries.getJSONObject(it).getBoolean("graphAndOutputsRetained") } -> "UNVERIFIED"
+                        entries.length() == 3 -> "OBSERVED_INTERNAL_ONLY"
+                        else -> "IN_PROGRESS"
+                    })
+                }
                 if(failure!=null){
                     if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE" &&
                         PlanA22SelectionOutcome.incompatibleRendition(app.lastPlaybackActionError)){
@@ -161,6 +199,10 @@ internal object PlanA22ContinuityRunner {
                         continue
                     }
                     failed=failure;break
+                }
+                if (index == 0 && n == 4 && !renditionChecked) {
+                    renditionChecked = true
+                    testExactRendition(n)
                 }
                 if(n==4&&channels.size>=5&&!replacementDone){
                     replacementDone=true

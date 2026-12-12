@@ -21,6 +21,8 @@ internal object PlanA23ReplayProbeReturn {
         File(context.cacheDir,"a23-$token-programme-av.mp4").delete()
         File(context.cacheDir,"a23-$token-switch.fmp4").delete()
         File(context.cacheDir,"a23-$token-switch.mp4").delete()
+        File(context.cacheDir,"a23-$token-rendition.fmp4").delete()
+        File(context.cacheDir,"a23-$token-rendition.mp4").delete()
         val message=resultMessage(token,report)
         Toast.makeText(context,message,Toast.LENGTH_LONG).show()
     }

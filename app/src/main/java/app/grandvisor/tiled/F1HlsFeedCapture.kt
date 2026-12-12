@@ -170,6 +170,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         startupClock: (suspend () -> ArchiveStartupClock)? = null,
         startupContext: android.content.Context? = null,
         allowLocalCompatibleRung: Boolean = false,
+        reservedAtlasSlots: Int? = null,
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
         // A one-owner cache of exact, fresh authorized HLS bytes. Never
@@ -319,7 +320,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     audioUri = audio, audioUris = selectableAudioUris,
                     offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline,
                     finiteReuse=finiteReuse, requireNativeOutput = productionContext != null,
-                    preparedProgrammePlaylists = programmePlaylists, actionTrace = actionTrace)
+                    preparedProgrammePlaylists = programmePlaylists, actionTrace = actionTrace,
+                    reservedAtlasSlots = reservedAtlasSlots)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)
@@ -352,6 +354,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         }
                         val (stableAudioUris, audioReadyMs) = audioTask.await()
                         val (captionSources, captionReadyMs) = captionTask.await()
+                        if (reservedAtlasSlots != null && selectableAudioUris[primaryProgramme] !in stableAudioUris)
+                            throw java.io.IOException("The programme audio clock cannot be retained in a fixed archive atlas")
                         preparedSession.installPreparedTracks(stableAudioUris, captionSources)
                         // This scope is owned by the session, not the disposable
                         // capture worker. It holds only exact authorized offers

@@ -184,7 +184,8 @@ class FeedPlayer(
         androidx.media3.ui.PlayerView.switchTargetView(player, old, next)
     }
     internal fun attachDirectPresentation(view: androidx.media3.ui.PlayerView) {
-        if (archiveSceneLabels.size > 1 || directPresentation.owns(view) || memoryOwnerRetired) return
+        if (installedArchiveAtlas?.encodedSlots?.let { it > 1 } == true ||
+            directPresentation.owns(view) || memoryOwnerRetired) return
         try {
             directPresentation.attach(view)
             if (!directPresentation.owns(view)) return
@@ -358,6 +359,7 @@ class FeedPlayer(
             session.sourceCodedHeight, session.sourceDisplayWidth, session.sourceDisplayHeight,
             session.mixedSourceRects.map { app.grandvisor.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
             session.frameRate, reuse?.codecFormatId ?: session.codecFormatId, reuse?.generation,
+            session.encodedSlotCount,
         )
     internal fun rollingAtlasRepresentationId(): String = checkNotNull(protectedLiveDashSource).codecFormatId
 
@@ -400,7 +402,8 @@ class FeedPlayer(
     internal val archiveSceneHeight: Int get() = archiveSceneSession?.height ?: 0
     internal val archiveSceneSession: HevcArchiveVodSession? get() =
         archiveVodSession?.let { it.localVideoSplice.active() ?: it }
-    internal fun archiveSessionForCast(): HevcArchiveVodSession? = archiveSceneSession
+    internal fun archiveSessionForCast(): HevcArchiveVodSession? =
+        archiveSceneSession?.takeIf { it.encodedSlotCount == it.sourceLabels.size }
 
     internal val archiveVideoGraph: HevcArchiveVodSession? get() = archiveVodSession
 
@@ -2175,7 +2178,7 @@ class FeedPlayer(
             archiveForwardBuffers.reset(false)
             // Compose retires AndroidView on a later pass. Revoke the direct
             // surface before Media3 can send it even one frame of the packed atlas.
-            if (session.sourceLabels.size > 1) directView?.let { view ->
+            if (session.encodedSlotCount > 1) directView?.let { view ->
                 detachDirectPresentation(view)
                 check(view.player !== player) { "Direct video surface is still attached during archive handoff" }
             }

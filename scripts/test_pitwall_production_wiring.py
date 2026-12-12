@@ -1334,10 +1334,11 @@ class ProductionWiringTests(unittest.TestCase):
         # S-25: the old owner keeps playing during catch-up. A pinned,
         # exact, current lease (not cache presence) is required before freeze.
         handoff=finite.split("releaseSources = release@{",1)[1].split("replaceHost = { session ->",1)[0]
-        fixed=handoff.split("if(diagnosticAnchorMs!=null){",1)[1].split("}else{",1)[0]
-        self.assertLess(fixed.index("session.prepareHandoffAt(diagnosticAnchorMs"),fixed.index("check(session.hasRetainedHandoffAt(diagnosticAnchorMs))"))
-        self.assertLess(fixed.index("check(session.hasRetainedHandoffAt(diagnosticAnchorMs))"),fixed.index("clearHandoff.freezeClock()"))
-        self.assertIn("preparedHandoffPosition=diagnosticAnchorMs",fixed)
+        self.assertIn("val fixedStart = reservedStartupPositionMs ?: diagnosticAnchorMs",handoff)
+        fixed=handoff.split("if(fixedStart!=null){",1)[1].split("}else{",1)[0]
+        self.assertLess(fixed.index("session.prepareHandoffAt(fixedStart"),fixed.index("check(session.hasRetainedHandoffAt(fixedStart))"))
+        self.assertLess(fixed.index("check(session.hasRetainedHandoffAt(fixedStart))"),fixed.index("clearHandoff.freezeClock()"))
+        self.assertIn("preparedHandoffPosition=fixedStart",fixed)
         restart=state.split("internal fun restartPlanRPlayback(",1)[1].split("private fun seekToNow(",1)[0]
         self.assertIn("PlanVTransportAnchor.exact(targetMs,session.durationUs) ?: return false",restart)
         self.assertNotIn("targetMs.coerceIn(0L,durationMs",restart)
@@ -2383,7 +2384,7 @@ class ProductionWiringTests(unittest.TestCase):
         hls = contents(tiled + "F1HlsFeedCapture.kt")
         atlas = contents("native/architecture-g/src/clear_atlas.rs")
         self.assertIn("qualities.any { it != VideoQuality.AUTO }", quality)
-        start = app.index("val autoBaseline = ComposedAutoQualityPolicy.finiteReplayBaseline(selected.size)")
+        start = app.index("val autoBaseline = ComposedAutoQualityPolicy.finiteReplayBaseline(reservedSlots ?: selected.size)")
         finish = app.index('autoCompositionHeight("FINITE_CLEAR", selected, autoBaseline, lowMemory)', start)
         preflight = app[start:finish]
         self.assertLess(preflight.index("withContext(kotlinx.coroutines.Dispatchers.IO)"), preflight.index("compositionLowMemory()"))

@@ -32,4 +32,12 @@ class RetainedArchiveProjectionTest {
         assertFalse(RetainedArchiveProjection.admitted(binding, 4, listOf(main), 1080, 1080))
         assertFalse(RetainedArchiveProjection.admitted(binding, 5, listOf(main, one), 1080, 1080))
     }
+
+    @Test fun fixedAtlasCanHideAndRestoreOneCameraWithoutAnAtlasChange() {
+        val fixed = InstalledClearTileBinding(listOf("main", "one"), listOf(1 to "main", 2 to "one"))
+        assertTrue(RetainedArchiveProjection.admitted(fixed, 2, listOf(main), 1080, 1080, allowSingle = true))
+        assertFalse(RetainedArchiveProjection.admitted(fixed, 2, listOf(main), 1080, 540, allowSingle = true))
+        assertTrue(RetainedArchiveProjection.admitted(fixed, 2, listOf(main, one), 1080, 1080,
+            restoring = true, allowSingle = true))
+    }
 }

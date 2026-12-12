@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PlanA23ReplayProbeActivity extends Activity {
     private static native long[] nativePlay(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeSeek(int fd,long length,Surface surface,String codec,String logPath,long durationUs);
-    private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url);
+    private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url,long cutoverUs);
     private static native long[] nativeReplayCutover(int fd,long length,Surface surface,String codec,String logPath,long cutoverUs);
     private static native long[] nativeProgrammeAudio(int fd,long length,String codec);
     private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs);
@@ -50,7 +50,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private volatile boolean thermalChanged;
     private android.os.PowerManager power;
     private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
-    private File raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,switchNormalized,events,reportFile;
+    private File raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,switchNormalized,
+        renditionRaw,renditionNormalized,events,reportFile;
     private TextView status;
     private String snapshot="{}";
     private boolean started,admitted;
@@ -104,6 +105,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         programmeAv=new File(getCacheDir(),"a23-"+token+"-programme-av.mp4");
         switchRaw=new File(getCacheDir(),"a23-"+token+"-switch.fmp4");
         switchNormalized=new File(getCacheDir(),"a23-"+token+"-switch.mp4");
+        renditionRaw=new File(getCacheDir(),"a23-"+token+"-rendition.fmp4");
+        renditionNormalized=new File(getCacheDir(),"a23-"+token+"-rendition.mp4");
         events=new File(getFilesDir(),"a23-"+token+"-events.log");
         reportFile=new File(getFilesDir(),"a23-last.json");
         if(!raw.isFile()||raw.length()>32_000_000){finish();return;}
@@ -232,6 +235,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             JSONObject programme=runProgrammePhase(report,!rustFirst);
             JSONArray httpPairs=runHttpPhase(report,surface,codec,count,rustFirst,false);
             JSONArray recoveryPairs=runHttpPhase(report,surface,codec,count,!rustFirst,true);
+            runRenditionPhase(report,surface,codec,count,rustFirst);
             if(extraRaw.isFile()){
                 phase("Preparing second cached replay sample",20000);
                 JSONObject extra=new JSONObject();
@@ -352,7 +356,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private JSONObject runCameraCutoverPhase(JSONObject report,Surface surface,String codec,boolean rustFirst)throws Exception{
         long boundary=getIntent().getLongExtra("switchCutoverUs",-1);
         String availability=getIntent().getStringExtra("switchDisposition");
-        JSONObject summary=new JSONObject().put("scope","ADJACENT_AUTHORIZED_CAMERA_GROUPS_ONE_ENCODED_VIDEO_TRACK");
+        JSONObject summary=new JSONObject().put("scope","ADJACENT_AUTHORIZED_CAMERA_GROUPS_OVER_PRIVATE_HTTP");
         report.put("cameraCutover",summary);
         if(!"AVAILABLE".equals(availability)||!switchRaw.isFile()){
             summary.put("result","UNAVAILABLE").put("reason",availability==null?"NO_CAPTURE_RECEIPT":availability);
@@ -375,7 +379,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             boolean rust=order[i];
             phase("Recorded camera cutover arm "+(i+1)+"/"+order.length,35000);
             checkpoint(report);
-            rows.put(runArm(surface,codec,rust,frames,false,null,switchNormalized,boundary));
+            try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(switchNormalized,false)){
+                rows.put(runArm(surface,codec,rust,frames,false,origin,switchNormalized,boundary));
+            }
             if(i%2==1){
                 JSONObject first=rows.getJSONObject(i-1),second=rows.getJSONObject(i);
                 String reason=PlanA25PlayerComparison.rejection(rust?first:second,rust?second:first);
@@ -672,14 +678,76 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         return pairs;
     }
 
+    private void runRenditionPhase(JSONObject report,Surface surface,String codec,int firstFrames,boolean rustFirst)throws Exception{
+        int from=getIntent().getIntExtra("firstRenditionHeight",0);
+        int to=getIntent().getIntExtra("renditionHeight",0);
+        JSONObject summary=new JSONObject().put("scope","AUTHORIZED_ADJACENT_REPLAY_GROUPS_FORCED_RENDITION_REOPEN")
+            .put("fromSourceHeight",from).put("toSourceHeight",to).put("physicalPresentation","UNVERIFIED");
+        report.put("renditionChange",summary);
+        if(from<=0||to<=0||from==to||!renditionRaw.isFile()){
+            summary.put("result","UNAVAILABLE").put("reason","NO_ALIGNED_AUTHORIZED_ALTERNATE_RENDITION");
+            checkpoint(report);
+            return;
+        }
+        phase("Preparing matched alternate rendition",18000);
+        int alternateFrames;
+        try{alternateFrames=normalizeTrack(renditionRaw,renditionNormalized,"video/hevc",16_000_000,8_000_000).samples();}
+        catch(Exception rejected){
+            summary.put("result","UNAVAILABLE").put("reason","ALTERNATE_RENDITION_REMUX_REJECTED");
+            checkpoint(report);
+            return;
+        }finally{renditionRaw.delete();}
+        JSONArray rows=new JSONArray(),pairs=new JSONArray();
+        summary.put("result","IN_PROGRESS").put("alternateSha256",sha(renditionNormalized)).put("arms",rows).put("pairs",pairs);
+        boolean qualified=true;
+        boolean[] order=PlanA25PlayerComparison.order(!rustFirst,2);
+        for(int i=0;i<order.length;i++){
+            boolean rust=order[i];
+            phase("Rendition change arm "+(i+1)+"/"+order.length,55000);
+            JSONObject arm=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("result","IN_PROGRESS");
+            rows.put(arm);
+            checkpoint(report);
+            JSONObject initial=runArm(surface,codec,rust,firstFrames,false,null);
+            arm.put("initial",initial);
+            checkpoint(report);
+            JSONObject alternate=runArm(surface,codec,rust,alternateFrames,false,null,renditionNormalized,-1,false);
+            long gap=alternate.optLong("firstTextureElapsedMs",-1)-initial.optLong("lastTextureElapsedMs",-1);
+            boolean valid=PlanA25PlayerComparison.rejection(initial,alternate)==null&&
+                initial.optLong("lastTextureElapsedMs",-1)>=0&&alternate.optLong("firstTextureElapsedMs",-1)>=0&&gap>=0;
+            arm.put("alternate",alternate).put("result",valid?"OBSERVED":"UNVERIFIED")
+                .put("pictureGapMs",valid?gap:JSONObject.NULL).put("codecActual",initial.optString("codecActual"))
+                .put("elapsedMs",initial.optLong("elapsedMs")+alternate.optLong("elapsedMs"))
+                .put("processCpuMs",initial.optLong("processCpuMs")+alternate.optLong("processCpuMs"))
+                .put("thermalStart",initial.optInt("thermalStart",-1)).put("thermalEnd",alternate.optInt("thermalEnd",-1))
+                .put("thermalChangedDuringArm",initial.optBoolean("thermalChangedDuringArm")||alternate.optBoolean("thermalChangedDuringArm"));
+            if(i%2==1){
+                JSONObject first=rows.getJSONObject(i-1),second=rows.getJSONObject(i);
+                String reason=PlanA25PlayerComparison.rejection(rust?first:second,rust?second:first);
+                qualified&=reason==null;
+                pairs.put(new JSONObject().put("firstEngine",first.getString("arm"))
+                    .put("status",reason==null?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
+                    .put("reason",reason==null?JSONObject.NULL:reason));
+            }
+            checkpoint(report);
+        }
+        summary.put("result",qualified?"MATCHED_FORCED_RENDITION_SCREEN":"UNVERIFIED_RENDITION_PAIRS");
+        renditionNormalized.delete();
+        checkpoint(report);
+    }
+
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,PlanA25LoopbackOrigin origin)throws Exception{
         return runArm(surface,codec,rust,count,seek,origin,normalized,-1);
     }
 
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,
                               PlanA25LoopbackOrigin origin,File input,long cutoverUs)throws Exception{
+        return runArm(surface,codec,rust,count,seek,origin,input,cutoverUs,true);
+    }
+
+    private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,
+                              PlanA25LoopbackOrigin origin,File input,long cutoverUs,boolean settle)throws Exception{
         if(finished.get())throw new InterruptedException("Comparison stopped");
-        Thread.sleep(300);
+        if(settle)Thread.sleep(300);
         long pssBefore=android.os.Debug.getPss();
         armThermal=thermal();
         thermalChanged=false;
@@ -697,14 +765,21 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             if(rust){
                 long[] nativeResult;
                 try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(input,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    nativeResult=origin!=null?nativeHttp(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),origin.getUrl()):
+                    nativeResult=origin!=null?nativeHttp(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),origin.getUrl(),cutoverUs):
                         cutoverUs>=0?nativeReplayCutover(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),cutoverUs):
                         seek?nativeSeek(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),sampleDurationUs):
                         nativePlay(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath());
                 }
-                if(origin!=null&&nativeResult!=null&&nativeResult.length==4&&nativeResult[0]==-3)
+                if(origin!=null&&nativeResult!=null&&nativeResult.length==(cutoverUs>=0?8:4)&&
+                    (nativeResult[0]==-3||nativeResult[0]==-27||nativeResult[0]==-32))
                     return transportEvidence(new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
-                        .put("reason","NDK_EXTRACTOR_DID_NOT_OPEN_LOOPBACK_SOURCE"),origin);
+                        .put("nativeStatus",nativeResult[0]).put("reason","RUST_HTTP_OR_DEMUX_INCOMPLETE"),origin);
+                if(nativeResult!=null&&nativeResult.length>0&&
+                    (nativeResult[0]==-5||nativeResult[0]==-7||nativeResult[0]==-23||nativeResult[0]==-24)){
+                    JSONObject failure=new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
+                        .put("nativeStatus",nativeResult[0]).put("reason","REQUESTED_CODEC_OR_FORMAT_UNAVAILABLE");
+                    return origin==null?failure:transportEvidence(failure,origin);
+                }
                 if(nativeResult==null||nativeResult.length!=(seek||cutoverUs>=0?8:4)||nativeResult[0]!=0)
                     throw new IOException("Rust decoder failed "+java.util.Arrays.toString(nativeResult));
                 decoded=nativeResult[2];actual=codec;firstRelease=nativeResult[1];
@@ -727,6 +802,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         long cpuMs=android.os.Process.getElapsedCpuTime()-cpu;
         JSONObject row=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("codecActual",actual)
             .put("decodedFrames",decoded).put("textureUpdates",observation.frames).put("firstTextureUpdateMs",observation.first)
+            .put("firstTextureElapsedMs",observation.first>=0?observation.start+observation.first:-1)
+            .put("lastTextureElapsedMs",observation.lastUpdateMs)
             .put("elapsedMs",elapsed).put("processCpuMs",cpuMs)
             .put("maxTextureUpdateGapMs",observation.maxTextureUpdateGapMs)
             .put("processCpuPercent",100.0*cpuMs/Math.max(1,elapsed))
@@ -901,7 +978,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         exportReport();android.os.Process.killProcess(android.os.Process.myPid());
     }
     private void cleanup(){
-        for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,switchNormalized}) if(file!=null)file.delete();
+        for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,
+            switchNormalized,renditionRaw,renditionNormalized}) if(file!=null)file.delete();
     }
     private void exportReport(){
         try{

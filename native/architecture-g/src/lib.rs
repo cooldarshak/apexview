@@ -60,6 +60,9 @@ mod jni_bridge;
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod player_probe;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "player_probe/loopback.rs"]
+mod loopback_probe_test;
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod hud_jni;

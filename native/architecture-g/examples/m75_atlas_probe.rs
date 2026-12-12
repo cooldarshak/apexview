@@ -212,11 +212,13 @@ fn compose(dir: &Path, out: &Path, case: (&str, usize, usize, usize, bool), geom
         assert!(atlas.write_fragment(&wrong, index as u32 + 1, &mut malformed).is_err());
         assert!(malformed.iter().all(|&v| v == 0x93));
         // Mix nonmatching decode times; the result must fail before any write.
-        let other = fs::read(dir.join(format!("feed-{}-fragment-{}.m4s", count - 1, 1 - index))).unwrap();
-        wrong[count - 1] = &other;
-        let mut rejected = vec![0x93; length];
-        assert!(atlas.write_fragment(&wrong, index as u32 + 1, &mut rejected).is_err());
-        assert!(rejected.iter().all(|&v| v == 0x93));
+        if count > 1 {
+            let other = fs::read(dir.join(format!("feed-{}-fragment-{}.m4s", count - 1, 1 - index))).unwrap();
+            wrong[count - 1] = &other;
+            let mut rejected = vec![0x93; length];
+            assert!(atlas.write_fragment(&wrong, index as u32 + 1, &mut rejected).is_err());
+            assert!(rejected.iter().all(|&v| v == 0x93));
+        }
         total_in += refs.iter().map(|b| b.len()).sum::<usize>();
         total_out += length;
         fs::write(out.join(format!("{name}-fragment-{index}.m4s")), &output).unwrap();
@@ -241,6 +243,11 @@ fn main() {
         (value(3), value(4), value(5))
     } else { (128, 64, 25) };
     assert!(geometry == (128, 64, 25) || geometry == (960, 512, 50));
+    if let Some(case @ ("reserved_empty" | "reserved_filled")) = selected {
+        let feeds = if case == "reserved_empty" { 1 } else { 2 };
+        compose(&dir.join("uniform"), out, (case, feeds, 2, 1, false), geometry);
+        return;
+    }
     let cases = [
         ("four", 4, 2, 4, true), ("four_wide", 4, 4, 2, true),
         ("eight_reference", 8, 4, 4, true), ("eight_compact", 8, 3, 4, true),

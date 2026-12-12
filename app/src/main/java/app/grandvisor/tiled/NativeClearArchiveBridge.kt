@@ -367,7 +367,8 @@ internal class NativeClearArchiveBridge(
             // Qualify a completed network-prefix result against a separate
             // native worker, never against itself or JVM stitching. Reuse
             // only exact source owners after parity, with periodic rechecks.
-            var progressive = streamed == null && trial?.profile == app.grandvisor.PlanRProductionProfile.PROGRESSIVE_NATIVE && count == 1
+            var progressive = streamed == null && inits.size > 1 &&
+                trial?.profile == app.grandvisor.PlanRProductionProfile.PROGRESSIVE_NATIVE && count == 1
             val cap = NativeClearArchiveJob.MAX_PACKET.toLong()
             // The actual native worker reports capacity exhaustion; growth
             // stays bounded by the original OS/heap/workspace admission gate.

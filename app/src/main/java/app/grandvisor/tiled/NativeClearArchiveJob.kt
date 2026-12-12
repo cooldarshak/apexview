@@ -55,7 +55,7 @@ internal object NativeClearArchiveJob {
 
         companion object {
             fun create(geometry: Geometry, feedCount: Int): PreparedLayout {
-                require(feedCount in 2..24)
+                require(feedCount in 1..24)
                 validateGeometry(geometry)
                 val exact = geometry.copy(columns = java.util.Collections.unmodifiableList(ArrayList(geometry.columns)),
                     rows = java.util.Collections.unmodifiableList(ArrayList(geometry.rows)),
@@ -116,7 +116,7 @@ internal object NativeClearArchiveJob {
     }
 
     private fun windowSize(headerBytes: Int, inits: List<ByteArray>, media: List<List<ByteArray>>): Int {
-        require(inits.size in 2..24 && inits.size == media.size)
+        require(inits.size in 1..24 && inits.size == media.size)
         val count = media.first().size
         require(count in 1..MAX_WINDOW && media.all { it.size == count })
         var bytes = headerBytes.toLong()

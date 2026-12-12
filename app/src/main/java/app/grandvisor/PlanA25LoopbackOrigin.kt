@@ -117,7 +117,8 @@ internal class PlanA25LoopbackOrigin(private val file: File, private val disconn
                     }
                     Thread.sleep(600)
                 }
-                val amount = minOf(buffer.size, remaining)
+                val beforeFault = if (gap.get()) Long.MAX_VALUE else (size / 2L - delivered).coerceAtLeast(1L)
+                val amount = minOf(buffer.size.toLong(), remaining.toLong(), beforeFault).toInt()
                 source.readFully(buffer, 0, amount)
                 output.write(buffer, 0, amount)
                 bytes.addAndGet(amount.toLong())

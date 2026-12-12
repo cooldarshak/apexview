@@ -20,13 +20,15 @@ internal class InstalledAtlasDescriptor(
     val frameRate: Double,
     val codecFormatId: String? = null,
     reusedInputGeneration: Long? = null,
+    val encodedSlots: Int = labels.size,
 ) {
+    init { require(encodedSlots >= labels.size) }
     val generation: Long = reusedInputGeneration ?: nextGeneration.incrementAndGet()
     val sourceLabels: List<String> = Collections.unmodifiableList(ArrayList(labels))
     val sourceRects: List<VideoSourceRect> = Collections.unmodifiableList(ArrayList(rects))
 
     fun scene(width: Float, height: Float, windows: List<VideoWindow>): VideoScene =
-        VideoScene(width, height, displayWidth, displayHeight, sourceLabels.size, windows,
+        VideoScene(width, height, displayWidth, displayHeight, encodedSlots, windows,
             columns, sourceCodedWidth, sourceCodedHeight, sourceDisplayWidth, sourceDisplayHeight,
             sourceRects, frameRate, atlasGeneration = generation, codecFormatId = codecFormatId)
 

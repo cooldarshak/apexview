@@ -55,6 +55,7 @@ internal class HevcArchiveVodSession(
     private val requireNativeOutput: Boolean = false,
     private val preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null,
     private val actionTrace: app.grandvisor.SelectionPresentationTrace? = null,
+    val reservedAtlasSlots: Int? = null,
 ) : AutoCloseable {
     @Volatile private var actionProbe: Pair<Int, Long>? = null
     private inline fun <T> traceSourceStage(stage: app.grandvisor.PlanAActionTrace.Stage, number: Int,
@@ -206,11 +207,17 @@ internal class HevcArchiveVodSession(
     // Keep only delivery metadata, not capture-owned initialization bytes and
     // duplicate parsed reports. SourceInitialization is the last-reader owner.
     private val sourceInputs = inputs.map { SourceInput(it.label, it.playlist, it.format, it.initializationMap) }
+    private val stitchVideo = sourceInputs.size > 1 || reservedAtlasSlots != null
+    val encodedSlotCount: Int get() = reservedAtlasSlots ?: sourceInputs.size
+
+    init {
+        require(reservedAtlasSlots == null || reservedAtlasSlots in maxOf(2, sourceInputs.size)..8)
+    }
     private val atlasDiagnosticSession = nextAtlasDiagnosticSession.incrementAndGet()
     internal val codecFormatId: String = ClearAtlasCodecIdentity.representationId(atlasDiagnosticSession)
     private var fillerDiagnosticAttempted = false // serialized archive producer
     private var lastRapEvidenceMs = Long.MIN_VALUE // serialized archive producer
-    private val nativeClear = NativeClearArchiveBridge(requireNativeOutput = requireNativeOutput && sourceInputs.size > 1)
+    private val nativeClear = NativeClearArchiveBridge(requireNativeOutput = requireNativeOutput && stitchVideo)
     private val nativeBudgetObservation = NativeStitchingBudgetObservation()
     internal val bufferProduction = app.grandvisor.ArchiveForwardBufferPolicy.ProductionWindow()
     @Volatile private var nativeBudgetContext: android.content.Context? = null
@@ -240,11 +247,11 @@ internal class HevcArchiveVodSession(
 
     /** The cold local clear probe uses its JVM result for the first native comparison. */
     internal fun enableColdProbe(context: android.content.Context) {
-        if (sourceInputs.size > 1) nativeClear.enable(context.applicationContext)
+        if (stitchVideo) nativeClear.enable(context.applicationContext)
     }
 
     fun configureNativeClear(context: android.content.Context) {
-        if (sourceInputs.size < 2) return
+        if (!stitchVideo) return
         synchronized(cacheLock) {
             if (closed || initialization == null) return
             nativeClear.enable(context)
@@ -253,7 +260,7 @@ internal class HevcArchiveVodSession(
     }
 
     fun disableNativeClear(reason: String, requested: Boolean) {
-        if (requireNativeOutput && sourceInputs.size > 1) {
+        if (requireNativeOutput && stitchVideo) {
             android.util.Log.i("GrandVisorSingleDecoder", "S_NATIVE_REQUIRED routeChange=$reason preference=$requested")
             return
         }
@@ -553,7 +560,7 @@ internal class HevcArchiveVodSession(
     }
     private val uniformAtlasPlan: HevcArchiveAtlasPlan? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val sps = sourceTiles.first().sps
-        HevcArchiveAtlasPlan.chooseUniform(sourceInputs.size, sps.width, sps.height, sps.ctbSize,
+        HevcArchiveAtlasPlan.chooseUniform(encodedSlotCount, sps.width, sps.height, sps.ctbSize,
             maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT)
     }
     // Chosen before the first publication, then frozen for every subsequent
@@ -634,7 +641,7 @@ internal class HevcArchiveVodSession(
     // The exact source moof timing, aligned IDR, native initialization and
     // independent output inspection must agree before any early handoff.
     private fun coldProgressiveCandidate(number:Int):ProgressiveNetworkCapture?{
-        if(compactTrialBaseline!=null||!nativeClear.candidate||sourceInputs.size<2)return null
+        if(compactTrialBaseline!=null||!nativeClear.candidate||reservedAtlasSlots!=null||sourceInputs.size<2)return null
         val context=nativeBudgetContext?:return null
         val h=NativeStitchingDeviceBudget.sample(context)?:return null
         if(h.lowMemory||h.lowRam||NativeStitchingDeviceBudget.observePressure(h))return null
@@ -996,6 +1003,7 @@ internal class HevcArchiveVodSession(
         val primary = audioUris[programme] ?: return false
         if (closed || next.closed || owners.get() != 1 || next.owners.get() != 1 ||
             localProgressiveEnabled || next.localProgressiveEnabled || compactTrialActive || next.compactTrialActive ||
+            reservedAtlasSlots != next.reservedAtlasSlots ||
             archiveStartTimeMs == null || archiveStartTimeMs != next.archiveStartTimeMs ||
             primary != next.audioUris[programme] || primary !in stableAudioUris || primary !in next.stableAudioUris ||
             captionSources[programme] != next.captionSources[programme] ||
@@ -1460,7 +1468,8 @@ internal class HevcArchiveVodSession(
                 val preparse=!requireNativeOutput&&app.grandvisor.PlanRProduction.earlyInspection&&proofHeadroom!=null&&!proofHeadroom.lowRam&&!proofHeadroom.lowMemory&&
                     proofHeadroom.jvmHeadroom>=128L*1024*1024&&
                     proofHeadroom.available-proofHeadroom.threshold>=128L*1024*1024
-                if(planRTrial?.profile==app.grandvisor.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
+                if(sourceInputs.size>1&&reservedAtlasSlots==null&&
+                    planRTrial?.profile==app.grandvisor.PlanRProductionProfile.PROGRESSIVE_NATIVE&&
                     Thread.currentThread().name!="GrandVisorVodWarm"){
                     val prior=synchronized(cacheLock){checkOpen();initialization?.retain()}
                     try{
@@ -1564,6 +1573,11 @@ internal class HevcArchiveVodSession(
             val mixed = mixedInputs.any { it.sps.width != sourceSps.width || it.sps.height != sourceSps.height ||
                 it.pps.tileColumnWidthsInCtbs != sourcePps.tileColumnWidthsInCtbs ||
                 it.pps.tileRowHeightsInCtbs != sourcePps.tileRowHeightsInCtbs }
+            require(reservedAtlasSlots == null || (!mixed && mixedInputs.all {
+                it.sps.displayWidth == sourceSps.displayWidth && it.sps.displayHeight == sourceSps.displayHeight &&
+                    it.sps.conformanceWindowLeft == sourceSps.conformanceWindowLeft &&
+                    it.sps.conformanceWindowTop == sourceSps.conformanceWindowTop
+            })) { "Incoming camera does not fit the running archive atlas" }
             // Resolve the real per-sample rate before choosing geometry. A smaller
             // atlas that cannot decode at the advertised rate is not eligible.
             val trackScale = requireNotNull(firstTrack.timescale)
@@ -1585,7 +1599,8 @@ internal class HevcArchiveVodSession(
                 }) {
                 "Selected source resolutions have incompatible HEVC tile geometry for one decoder"
             } else null
-            val compact = if (mixedAtlas == null && sourceInputs.size > 1) compactUniformCandidate(sourceRate) else null
+            val compact = if (reservedAtlasSlots == null && mixedAtlas == null && sourceInputs.size > 1)
+                compactUniformCandidate(sourceRate) else null
             val atlas = if (mixedAtlas == null) requireNotNull(compact?.atlas ?: uniformAtlasPlan) {
                 "Full archive feeds exceed composed picture size; choose fewer feeds or a lower common HEVC rendition"
             } else null
@@ -1601,7 +1616,7 @@ internal class HevcArchiveVodSession(
                 val composingFeeds = sourceInputs.mapIndexed { i, input -> HevcClearCmafGridComposer.Feed(
                     inits[i], batches.map { it[i] }, input.label, validatedInitializations[i], listOf(inspectedMedia[i])) }
                 checkOpen()
-                if (sourceInputs.size == 1) NativeClearArchiveBridge.Produced(
+                if (!stitchVideo) NativeClearArchiveBridge.Produced(
                     HevcClearCmafGridComposer.passThrough(composingFeeds.single(), transferMediaOwnership = true))
                 else {
                     val request = HevcClearCmafGridComposer.Request(
@@ -1695,7 +1710,7 @@ internal class HevcArchiveVodSession(
                 }
                 val mdat = java.nio.ByteBuffer.wrap(readHeader(0, 4)).int
                 val firstNal = Math.addExact(mdat, 8 + config.nalLengthSize)
-                require(sourceInputs.size == 1 || ((readHeader(firstNal, 1)[0].toInt() ushr 1) and 63) in 16..21) {
+                require(!stitchVideo || ((readHeader(firstNal, 1)[0].toInt() ushr 1) and 63) in 16..21) {
                     "Archive sync sample does not begin with a real HEVC IRAP picture"
                 }
                 val last = produced.verifiedFragments?.single() ?: (nativeFragment?.inspect(report)
@@ -1706,7 +1721,7 @@ internal class HevcArchiveVodSession(
                 // or pass-through samples. Count exact filler slots, not the
                 // first occurrence of a repeated source tile.
                 val fillerDiagnostic = if (app.grandvisor.DiagnosticLogs.recording &&
-                    !fillerDiagnosticAttempted && sourceInputs.size > 1) {
+                    !fillerDiagnosticAttempted && stitchVideo) {
                     fillerDiagnosticAttempted = true
                     val began = System.nanoTime()
                     val mask = if (mixedAtlas != null) BooleanArray(cells.size).apply {
@@ -1747,7 +1762,7 @@ internal class HevcArchiveVodSession(
                     if (productionEpoch != epoch) throw ArchiveWarmupCancelledException()
                     if (ArchiveFetchDeadline.remainingNs(requestedAt, System.nanoTime()) == 0L)
                         throw java.util.concurrent.TimeoutException("Archive production deadline expired before publication")
-                    check(!requireNativeOutput || sourceInputs.size == 1 || produced.nativeEpoch != null) {
+                    check(!requireNativeOutput || !stitchVideo || produced.nativeEpoch != null) {
                         "Production clear multiview must publish verified Rust output"
                     }
                     nativeClear.publish(produced.nativeEpoch) {
@@ -1767,7 +1782,12 @@ internal class HevcArchiveVodSession(
                         sourceCodedWidth = sourceSps.width; sourceCodedHeight = sourceSps.height
                         sourceDisplayWidth = sourceSps.displayWidth; sourceDisplayHeight = sourceSps.displayHeight
                         // Equal coded sizes may contain different visible pictures.
-                        mixedSourceRects = mixedAtlas?.sourceRects ?: if (sourceInputs.size > 1 &&
+                        mixedSourceRects = mixedAtlas?.sourceRects ?: if (reservedAtlasSlots != null) {
+                            List(encodedSlotCount) { i ->
+                                HevcMixedArchiveAtlasPlan.visibleRect((i % atlasColumns) * sourceSps.width,
+                                    (i / atlasColumns) * sourceSps.height, sourceSps)
+                            }
+                        } else if (sourceInputs.size > 1 &&
                             mixedInputs.any { it.sps.displayWidth != sourceSps.displayWidth ||
                                 it.sps.displayHeight != sourceSps.displayHeight ||
                                 it.sps.conformanceWindowLeft != 0 || it.sps.conformanceWindowTop != 0 }) {
@@ -1862,7 +1882,7 @@ internal class HevcArchiveVodSession(
                 if (produced.nativeIndependent)
                     produced.planRProof?.nativeIndependentProof(produced.progressiveProof,produced.networkPictures,produced.networkOverlapMs)
                 else produced.planRProof?.nativeProof(produced.progressiveProof,produced.networkPictures,produced.networkOverlapMs)
-                if(sourceInputs.size>1&&produced.nativeEpoch==null)planRTrial?.nativeFallback(nativeClear.decision.reason)
+                if(stitchVideo&&produced.nativeEpoch==null)planRTrial?.nativeFallback(nativeClear.decision.reason)
                 if (produced.nativeEpoch != null) android.util.Log.i("GrandVisorSingleDecoder",
                     nativeClear.decision.diagnostic(NativeStitchingSelection.Path.VERIFIED_CLEAR))
                 atlasDiagnostic?.let { format -> android.util.Log.i("GrandVisorSingleDecoder", format()) }

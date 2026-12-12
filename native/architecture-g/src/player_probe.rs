@@ -1,8 +1,13 @@
 //! Shared bounded video-only NDK comparison. HTTP is restricted to the isolated loopback fixture.
 #[cfg(target_os = "android")]
+#[path = "player_probe/loopback.rs"]
+mod loopback;
+
+#[cfg(target_os = "android")]
 mod android {
     #[cfg(feature = "programme-audio-probe")]
     mod audio;
+    use super::loopback::LoopbackReader;
     use jni::{
         objects::{JClass, JObject, JString},
         sys::{jint, jlong, jlongArray},
@@ -13,6 +18,7 @@ mod android {
         fs::OpenOptions,
         io::Write,
         ptr,
+        sync::{atomic::{AtomicBool, Ordering}, Mutex},
         time::{Duration, Instant},
     };
     type Handle = *mut c_void;
@@ -28,8 +34,15 @@ mod android {
     extern "C" {
         fn AMediaExtractor_new() -> Handle;
         fn AMediaExtractor_delete(h: Handle) -> i32;
-        fn AMediaExtractor_setDataSource(h: Handle, location: *const c_char) -> i32;
+        fn AMediaExtractor_setDataSourceCustom(h: Handle, source: Handle) -> i32;
         fn AMediaExtractor_setDataSourceFd(h: Handle, fd: c_int, offset: i64, size: i64) -> i32;
+        fn AMediaDataSource_new() -> Handle;
+        fn AMediaDataSource_setUserdata(h: Handle, data: Handle);
+        fn AMediaDataSource_setReadAt(h: Handle, read: extern "C" fn(Handle, i64, Handle, usize) -> isize);
+        fn AMediaDataSource_setGetSize(h: Handle, size: extern "C" fn(Handle) -> isize);
+        fn AMediaDataSource_setClose(h: Handle, close: extern "C" fn(Handle));
+        fn AMediaDataSource_close(h: Handle);
+        fn AMediaDataSource_delete(h: Handle);
         fn AMediaExtractor_getTrackCount(h: Handle) -> usize;
         fn AMediaExtractor_getTrackFormat(h: Handle, i: usize) -> Handle;
         fn AMediaExtractor_selectTrack(h: Handle, i: usize) -> i32;
@@ -81,6 +94,68 @@ mod android {
             unsafe {
                 AMediaExtractor_delete(self.0);
             }
+        }
+    }
+
+    struct HttpSource {
+        reader: Mutex<LoopbackReader>,
+        size: isize,
+        closed: AtomicBool,
+        failed: AtomicBool,
+    }
+
+    struct HttpDataSource(Handle, Box<HttpSource>);
+
+    impl HttpDataSource {
+        unsafe fn new(url: &str, size: usize) -> Result<Self, i64> {
+            let reader = LoopbackReader::new(url, size).ok_or(-27i64)?;
+            let raw = AMediaDataSource_new();
+            if raw.is_null() { return Err(-2); }
+            let mut state = Box::new(HttpSource {
+                reader: Mutex::new(reader), size: size as isize,
+                closed: AtomicBool::new(false), failed: AtomicBool::new(false),
+            });
+            AMediaDataSource_setUserdata(raw, (&mut *state as *mut HttpSource).cast());
+            AMediaDataSource_setReadAt(raw, http_read);
+            AMediaDataSource_setGetSize(raw, http_size);
+            AMediaDataSource_setClose(raw, http_close);
+            Ok(Self(raw, state))
+        }
+    }
+
+    impl Drop for HttpDataSource {
+        fn drop(&mut self) {
+            // The extractor must drop first. Close prevents additional reads
+            // before the callback state owned by this wrapper is destroyed.
+            unsafe { AMediaDataSource_close(self.0); AMediaDataSource_delete(self.0); }
+        }
+    }
+
+    extern "C" fn http_read(data: Handle, offset: i64, buffer: Handle, size: usize) -> isize {
+        if size == 0 { return 0; }
+        if data.is_null() || buffer.is_null() || offset < 0 { return -1; }
+        // NDK supplies this callback context and a writable buffer of at least
+        // size bytes. Close can run concurrently but never frees the context.
+        let state = unsafe { &*data.cast::<HttpSource>() };
+        if offset >= state.size as i64 || state.closed.load(Ordering::Acquire) { return -1; }
+        let available = (state.size as usize - offset as usize).min(size);
+        let target = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), available) };
+        if let Ok(mut reader) = state.reader.lock() {
+            if let Ok(bytes) = reader.read_at(offset as usize, target, &state.closed) {
+                return bytes as isize;
+            }
+        }
+        state.failed.store(true, Ordering::Release);
+        -1
+    }
+
+    extern "C" fn http_size(data: Handle) -> isize {
+        unsafe { data.cast::<HttpSource>().as_ref() }.map_or(-1, |state| state.size)
+    }
+
+    extern "C" fn http_close(data: Handle) {
+        if let Some(state) = unsafe { data.cast::<HttpSource>().as_ref() } {
+            state.closed.store(true, Ordering::Release);
         }
     }
     struct Format(Handle);
@@ -150,7 +225,7 @@ mod android {
         fd: i32,
         length: i64,
         replay_sample: bool,
-        loopback: Option<&'a CStr>,
+        loopback: Option<&'a str>,
     }
 
     enum ProbeMode<'a> {
@@ -158,7 +233,7 @@ mod android {
         Replay,
         Seek(i64),
         Cutover(i64),
-        Loopback(JString<'a>),
+        Loopback(JString<'a>, i64),
     }
 
     // Only the bundled fixture is supplied by the isolated app. Refuse other
@@ -177,14 +252,16 @@ mod android {
         if fd < 0 || !(1..=if replay_sample {32_000_000} else {2_000_000}).contains(&length) {
             return Err(-1);
         }
+        let http = loopback.map(|url| HttpDataSource::new(url, length as usize)).transpose()?;
         stage("NATIVE_EXTRACTOR_OPEN");
         let raw = AMediaExtractor_new();
         if raw.is_null() {
             return Err(-2);
         }
         let ex = Extractor(raw);
-        let opened = if let Some(location) = loopback {
-            AMediaExtractor_setDataSource(ex.0, location.as_ptr())
+        let opened = if let Some(source) = &http {
+            stage("NATIVE_RUST_HTTP_SOURCE");
+            AMediaExtractor_setDataSourceCustom(ex.0, source.0)
         } else {
             AMediaExtractor_setDataSourceFd(ex.0, fd, 0, length)
         };
@@ -363,6 +440,9 @@ mod android {
                         return Err(-22);
                     }
                     drop(codec);
+                    if http.as_ref().is_some_and(|source| source.1.failed.load(Ordering::Acquire)) {
+                        return Err(-32);
+                    }
                     let mut result = [0, first, frames, started.elapsed().as_millis() as i64, -1, -1, -1, -1];
                     if let Some(script) = script {
                         result[4..6].copy_from_slice(&script.elapsed_ms);
@@ -404,9 +484,9 @@ mod android {
     #[no_mangle]
     pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeHttp(
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
-        codec: JString, log_path: JString, url: JString,
+        codec: JString, log_path: JString, url: JString, cutover_us: jlong,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, ProbeMode::Loopback(url))
+        play(env, fd, length, surface, codec, log_path, ProbeMode::Loopback(url, cutover_us))
     }
 
     #[no_mangle]
@@ -417,21 +497,10 @@ mod android {
         play(env, fd, length, surface, codec, log_path, ProbeMode::Cutover(cutover_us))
     }
 
-    fn permitted_loopback(url: &str) -> bool {
-        let Some((port, path)) = url.strip_prefix("http://127.0.0.1:")
-            .and_then(|rest| rest.split_once('/')) else { return false };
-        if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit())
-            || !port.parse::<u16>().is_ok_and(|port| port > 0) { return false }
-        let Some(token) = path.strip_suffix(".mp4") else { return false };
-        token.len() == 36 && token.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) { byte == b'-' }
-            else { byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte) }
-        })
-    }
-
     fn play(mut env: JNIEnv, fd:jint,length:jlong,surface:JObject,codec:JString,log_path:JString,
             mode:ProbeMode<'_>) -> jlongArray {
-        let extended = matches!(mode, ProbeMode::Seek(_) | ProbeMode::Cutover(_));
+        let extended = matches!(mode, ProbeMode::Seek(_) | ProbeMode::Cutover(_)) ||
+            matches!(&mode, ProbeMode::Loopback(_, pts) if *pts >= 0);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
             let name = CString::new(name).map_err(|_| -19i64)?;
@@ -456,16 +525,17 @@ mod android {
             let replay_sample = !matches!(mode, ProbeMode::Pilot);
             let (script, loopback) = match &mode {
                 ProbeMode::Seek(duration_us) => (Some(SeekScript::new(*duration_us)?), None),
-                ProbeMode::Loopback(value) => {
+                ProbeMode::Loopback(value, _) => {
                     let value: String = env.get_string(value).map_err(|_| -27i64)?.into();
-                    if !permitted_loopback(&value) { return Err(-27); }
-                    (None, Some(CString::new(value).map_err(|_| -27i64)?))
+                    (None, Some(value))
                 }
                 _ => (None, None),
             };
             let cutover_us = match mode {
-                ProbeMode::Cutover(pts) if (200_000..=9_000_000).contains(&pts) => Some(pts),
-                ProbeMode::Cutover(_) => return Err(-28),
+                ProbeMode::Loopback(_, -1) => None,
+                ProbeMode::Cutover(pts) | ProbeMode::Loopback(_, pts)
+                    if (200_000..=9_000_000).contains(&pts) => Some(pts),
+                ProbeMode::Cutover(_) | ProbeMode::Loopback(_, _) => return Err(-28),
                 _ => None,
             };
             let input = Input { fd, length, replay_sample, loopback: loopback.as_deref() };

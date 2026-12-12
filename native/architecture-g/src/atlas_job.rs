@@ -57,7 +57,7 @@ struct PackedInitializations {
 
 impl PackedInitializations {
     fn new(inits: &[&[u8]]) -> Result<Self, Error> {
-        if !(2..=MAX_FEEDS).contains(&inits.len()) || inits.iter().any(|b| b.is_empty()) {
+        if !(1..=MAX_FEEDS).contains(&inits.len()) || inits.iter().any(|b| b.is_empty()) {
             return Err(Error::Metadata);
         }
         let mut ranges = Vec::<std::ops::Range<usize>>::new();
@@ -171,7 +171,7 @@ impl Dispatcher {
         let window = !progressive && (magic == WINDOW_MAGIC || filter && field > 1);
         let count = if window { field } else { 1 };
         if count!=1 && matches!(&output,PacketOutput::Owned(..)) {return Err(Error::Unsupported);}
-        if !(2..=MAX_FEEDS).contains(&feeds)
+        if !(1..=MAX_FEEDS).contains(&feeds)
             || !(1..=20).contains(&column_count)
             || !(1..=22).contains(&row_count)
             || (window && !(2..=MAX_WINDOW).contains(&count))
@@ -353,7 +353,10 @@ mod tests {
         assert!(unique.matches(&distinct));
         assert_eq!(unique.bytes.len(), distinct.iter().map(|x| x.len()).sum::<usize>());
         assert!(PackedInitializations::new(&[&a, &[]]).is_err());
-        assert!(PackedInitializations::new(&[&a]).is_err());
+        let single = PackedInitializations::new(&[&a]).unwrap();
+        assert!(single.matches(&[&a]));
+        assert!(!single.matches(&[&b]));
+        assert!(PackedInitializations::new(&[]).is_err());
     }
 
     #[test]

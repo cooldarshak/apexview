@@ -156,7 +156,7 @@ internal object HevcClearCmafGridComposer {
 
     fun compose(request: Request, reuseValidatedHeaders: Boolean = true,
                 preparedFeeds:List<PreparedFeed?>?=null): Output {
-        require(request.feeds.size >= 2) { "At least two clear CMAF feeds are required" }
+        require(request.feeds.isNotEmpty()) { "A clear CMAF source is required" }
         require(request.feeds.all { it.mediaFragments.isNotEmpty() }) {
             "Every source feed must contain at least one media fragment"
         }

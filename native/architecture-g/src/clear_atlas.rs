@@ -167,7 +167,7 @@ impl Atlas {
 
     pub fn new_with_filter(inputs: &[&[u8]], grid: Grid<'_>, track: u32,
                            loop_across_tiles: bool) -> Result<Self, Error> {
-        if !(2..=MAX_FEEDS).contains(&inputs.len())
+        if !(1..=MAX_FEEDS).contains(&inputs.len())
             || !(1..=MAX_COLUMNS).contains(&grid.columns.len())
             || !(1..=MAX_ROWS).contains(&grid.rows.len())
             || grid.columns.len() * grid.rows.len() != grid.cells.len()
