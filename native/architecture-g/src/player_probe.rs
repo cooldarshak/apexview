@@ -144,18 +144,30 @@ mod android {
         }
     }
 
+    struct Input<'a> {
+        fd: i32,
+        length: i64,
+        replay_sample: bool,
+        loopback: Option<&'a CStr>,
+    }
+
+    enum ProbeMode<'a> {
+        Pilot,
+        Replay,
+        Seek(i64),
+        Loopback(JString<'a>),
+    }
+
     // Only the bundled fixture is supplied by the isolated app. Refuse other
     // track layouts, encrypted samples, out-of-range PTS and oversized input.
     unsafe fn run(
-        fd: i32,
-        length: i64,
+        input: Input<'_>,
         window: &Window,
         name: &CStr,
         stage: &impl Fn(&str),
-        replay_sample: bool,
         mut script: Option<SeekScript>,
-        loopback: Option<&CStr>,
     ) -> Result<[i64; 8], i64> {
+        let Input { fd, length, replay_sample, loopback } = input;
         let started = Instant::now();
         if fd < 0 || !(1..=if replay_sample {32_000_000} else {2_000_000}).contains(&length) {
             return Err(-1);
@@ -344,21 +356,21 @@ mod android {
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, false, None, None)
+        play(env, fd, length, surface, codec, log_path, ProbeMode::Pilot)
     }
     #[no_mangle]
     pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay(
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, true, None, None)
+        play(env, fd, length, surface, codec, log_path, ProbeMode::Replay)
     }
     #[no_mangle]
     pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeSeek(
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString, duration_us: jlong,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, true, Some(duration_us), None)
+        play(env, fd, length, surface, codec, log_path, ProbeMode::Seek(duration_us))
     }
 
     #[no_mangle]
@@ -366,7 +378,7 @@ mod android {
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString, url: JString,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, true, None, Some(url))
+        play(env, fd, length, surface, codec, log_path, ProbeMode::Loopback(url))
     }
 
     fn permitted_loopback(url: &str) -> bool {
@@ -382,7 +394,8 @@ mod android {
     }
 
     fn play(mut env: JNIEnv, fd:jint,length:jlong,surface:JObject,codec:JString,log_path:JString,
-            replay_sample:bool, duration_us:Option<i64>, url:Option<JString>) -> jlongArray {
+            mode:ProbeMode<'_>) -> jlongArray {
+        let extended = matches!(mode, ProbeMode::Seek(_));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
             let name = CString::new(name).map_err(|_| -19i64)?;
@@ -404,17 +417,22 @@ mod android {
                 return Err(-20);
             }
             let window = Window(raw);
-            let script = duration_us.map(SeekScript::new).transpose()?;
-            let loopback = url.as_ref().map(|value| {
-                let value: String = env.get_string(value).map_err(|_| -27i64)?.into();
-                if !permitted_loopback(&value) { return Err(-27); }
-                CString::new(value).map_err(|_| -27i64)
-            }).transpose()?;
-            unsafe { run(fd, length, &window, &name, &stage, replay_sample, script, loopback.as_deref()) }
+            let replay_sample = !matches!(mode, ProbeMode::Pilot);
+            let (script, loopback) = match &mode {
+                ProbeMode::Seek(duration_us) => (Some(SeekScript::new(*duration_us)?), None),
+                ProbeMode::Loopback(value) => {
+                    let value: String = env.get_string(value).map_err(|_| -27i64)?.into();
+                    if !permitted_loopback(&value) { return Err(-27); }
+                    (None, Some(CString::new(value).map_err(|_| -27i64)?))
+                }
+                _ => (None, None),
+            };
+            let input = Input { fd, length, replay_sample, loopback: loopback.as_deref() };
+            unsafe { run(input, &window, &name, &stage, script) }
         }))
         .unwrap_or(Err(-21));
         let values = result.unwrap_or_else(|code| [code, -1, 0, -1, -1, -1, -1, -1]);
-        let length = if duration_us.is_some() { 8 } else { 4 };
+        let length = if extended { 8 } else { 4 };
         match env.new_long_array(length) {
             Ok(array) if env.set_long_array_region(&array, 0, &values[..length as usize]).is_ok() => array.into_raw(),
             _ => ptr::null_mut(),
