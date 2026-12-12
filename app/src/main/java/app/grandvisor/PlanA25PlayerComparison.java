@@ -21,6 +21,12 @@ final class PlanA25PlayerComparison {
         if (!"OBSERVED".equals(media.optString("result")) || !"OBSERVED".equals(rust.optString("result"))) {
             return "ARM_EVIDENCE_INCOMPLETE";
         }
+        if (!media.optString("httpPausePlacement").equals(rust.optString("httpPausePlacement")))
+            return "HTTP_FAULT_PHASE_MISMATCH";
+        if (media.optLong("httpFaultFileOffset",-1) != rust.optLong("httpFaultFileOffset",-1))
+            return "HTTP_FAULT_BYTE_MISMATCH";
+        if (media.optInt("httpOriginErrors",0) != 0 || rust.optInt("httpOriginErrors",0) != 0)
+            return "HTTP_ORIGIN_FAILURE";
         String codec = media.optString("codecActual");
         if (codec.isEmpty() || !codec.equals(rust.optString("codecActual"))) return "CODEC_MISMATCH";
         int initial = media.optInt("thermalStart", -1);
@@ -52,6 +58,12 @@ final class PlanA25PlayerComparison {
     static boolean avFixtureCovered(int video, int audio, long videoEndUs, long audioStartUs, long audioEndUs) {
         return video >= 10 && audio >= 10 && videoEndUs >= 500_000L &&
             audioStartUs >= 0 && audioStartUs <= 60_000L && audioEndUs >= videoEndUs;
+    }
+
+    /** AudioSink uses the absolute renderer clock. Video metadata uses stream PTS. */
+    static long audioStreamUs(long rendererUs, long offsetUs) {
+        if (rendererUs < 0 || offsetUs < 0 || rendererUs < offsetUs) return -1;
+        return rendererUs - offsetUs;
     }
 
     static boolean avClockObserved(int expectedFrames, long decodedFrames, long clockedFrames,

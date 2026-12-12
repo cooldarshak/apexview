@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import org.json.JSONObject;
 
@@ -136,6 +137,7 @@ final class PlanA25ProgrammeAv {
         CountDownLatch ended = new CountDownLatch(1);
         class Observation {
             volatile AudioSink sink;
+            volatile long streamOffsetUs = androidx.media3.common.C.TIME_UNSET;
             String video = "", audio = "";
             int videoStarts, audioStarts, sampleRate, channels;
             long firstSinkMs = -1, underruns;
@@ -149,8 +151,14 @@ final class PlanA25ProgrammeAv {
             DefaultRenderersFactory factory = new DefaultRenderersFactory(activity) {
                 @Override protected AudioSink buildAudioSink(Context context, boolean floatOutput, boolean trackParams) {
                     AudioSink sink = super.buildAudioSink(context, false, false);
+                    if (sink == null) return null;
                     evidence.sink = sink;
-                    return sink;
+                    return new ForwardingAudioSink(sink) {
+                        @Override public void setOutputStreamOffsetUs(long offsetUs) {
+                            super.setOutputStreamOffsetUs(offsetUs);
+                            evidence.streamOffsetUs = offsetUs;
+                        }
+                    };
                 }
             };
             factory.setMediaCodecSelector((mime, secure, tunneling) -> {
@@ -205,10 +213,15 @@ final class PlanA25ProgrammeAv {
                     }
                     AudioSink sink = evidence.sink;
                     if (sink == null) return;
-                    long audioUs = sink.getCurrentPositionUs(false);
+                    long offsetUs = evidence.streamOffsetUs;
+                    if (offsetUs == androidx.media3.common.C.TIME_UNSET) return;
+                    long rendererUs = sink.getCurrentPositionUs(false);
+                    if (rendererUs == AudioSink.CURRENT_POSITION_NOT_SET || rendererUs < offsetUs ||
+                            evidence.streamOffsetUs != offsetUs) return;
+                    long audioUs = PlanA25PlayerComparison.audioStreamUs(rendererUs, offsetUs);
+                    if (audioUs < 0L) return;
                     long leadUs = (releaseNs - System.nanoTime()) / 1000L;
-                    if (audioUs == AudioSink.CURRENT_POSITION_NOT_SET || audioUs < 0 ||
-                        leadUs < -20_000L || leadUs > 120_000L) return;
+                    if (leadUs < -20_000L || leadUs > 120_000L) return;
                     evidence.timedVideoFrames++;
                     evidence.worstSkewUs = Math.max(evidence.worstSkewUs, Math.abs(audioUs + leadUs - ptsUs));
                 });
@@ -235,6 +248,7 @@ final class PlanA25ProgrammeAv {
                     .put("videoDecoderInitializations", evidence.videoStarts).put("audioDecoderInitializations", evidence.audioStarts)
                     .put("sampleRate", evidence.sampleRate).put("channels", evidence.channels)
                     .put("decodedFrames", counters == null ? -1 : counters.renderedOutputBufferCount)
+                    .put("audioStreamOffsetUs", evidence.streamOffsetUs)
                     .put("clockedFrames", evidence.timedVideoFrames).put("worstVideoToAudioSkewUs", evidence.worstSkewUs)
                     .put("firstSinkProgressMs", evidence.firstSinkMs).put("sinkUnderruns", evidence.underruns)
                     .put("pcmSink", evidence.pcmSink)

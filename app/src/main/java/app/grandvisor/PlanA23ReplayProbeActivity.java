@@ -129,7 +129,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             v.setPadding(safe.left,safe.top,safe.right,safe.bottom);return android.view.WindowInsets.CONSUMED;
         });
         try{
-            checkpoint(new JSONObject().put("result","IN_PROGRESS").put("scope","ACTUAL_CLEAR_REPLAY_ENCODED_VIDEO_SAMPLE_ONLY")
+            checkpoint(new JSONObject().put("result","IN_PROGRESS").put("scope","AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP")
                 .put("token",token).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)
                 .put("requestedCodec",codec).put("feedCount",getIntent().getIntExtra("feedCount",-1))
                 .put("replayPositionMs",getIntent().getLongExtra("replayPositionMs",-1)).put("group",getIntent().getIntExtra("group",-1))
@@ -546,7 +546,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 pause<observation.firstTextureNs?"BEFORE_FIRST_TEXTURE":
                 pause>observation.lastTextureNs?"AFTER_LAST_TEXTURE":"DURING_TEXTURE_OUTPUT";
             valid&=pause!=0&&origin.getRequestCount()>0&&origin.getFailureCount()==0;
-            row.put("httpSource",rust?rustSource:"MEDIA3_HTTP")
+            transportEvidence(row,origin).put("httpSource",rust?rustSource:"MEDIA3_HTTP")
                 .put("httpRequests",origin.getRequestCount()).put("httpServedBytes",origin.getServedBytes())
                 .put("httpPauseAtBytes",origin.getGapAtBytes()).put("httpPausePlacement",timing);
         }
@@ -794,6 +794,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("decoderTransitions","SEQUENTIAL_VIDEO_REOPEN").put("physicalPresentation","UNVERIFIED")
             .put("lowerSourceHeight",Math.min(firstHeight,alternateHeight)).put("higherSourceHeight",Math.max(firstHeight,alternateHeight));
         report.put("adaptiveRendition",result);
+        result.put("decoderLifecycle","REOPEN_PER_GROUP").put("continuousAdaptation",false);
         AdaptiveClip[][] clips=new AdaptiveClip[2][3];
         phase("Preparing aligned adaptive rendition samples",20000);
         try {
@@ -990,6 +991,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
         if(origin!=null){
             transportEvidence(row,origin);
+            long fault = origin.getGapAtNs();
+            if (fault > 0) {
+                String placement = observation.firstTextureNs == 0 ? "NO_TEXTURE_OBSERVED" :
+                    fault < observation.firstTextureNs ? "BEFORE_FIRST_TEXTURE" :
+                    fault > observation.lastTextureNs ? "AFTER_LAST_TEXTURE" : "DURING_TEXTURE_OUTPUT";
+                row.put("httpPausePlacement", placement);
+            }
+            if (origin.getFailureCount()!=0) { observed=false; row.put("reason","HTTP_ORIGIN_FAILURE"); }
             if(origin.getBandwidthBps()>0){
                 observed&=origin.getMeasuredBandwidthBps()>0&&origin.getServedBytes()>=input.length()&&origin.getFailureCount()==0;
             }else if(!origin.getGapInjected()||origin.getServedBytes()<=origin.getGapAtBytes()){
@@ -1009,8 +1018,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static JSONObject transportEvidence(JSONObject row,PlanA25LoopbackOrigin origin)throws Exception{
         return row.put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
             .put("httpPacedBandwidthBps",origin.getBandwidthBps()).put("httpMeasuredBandwidthBps",origin.getMeasuredBandwidthBps())
+            .put("cancelledHttpResponses", origin.getCancelledResponses())
             .put("httpOriginErrors",origin.getFailureCount()).put("httpInterruptionReached",origin.getGapInjected())
-            .put("httpInterruptionAtBytes",origin.getGapAtBytes()).put("httpTruncatedFileOffset",origin.getFaultOffset())
+            .put("httpFaultFileOffset",origin.getGapFileOffset()).put("httpInterruptionAtBytes",origin.getGapAtBytes()).put("httpTruncatedFileOffset",origin.getFaultOffset())
             .put("httpFirstRequestCoveringTruncationOffset",origin.getFirstResumeOffset());
     }
 
@@ -1159,15 +1169,27 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"application/zip");v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/Benchmark/PlanR/");
             v.put(android.provider.MediaStore.MediaColumns.IS_PENDING,1);
             android.net.Uri uri=getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
-            if(uri==null)return;
+            if(uri==null) throw new IOException("Cannot create benchmark ZIP");
+            if(!reportFile.isFile()||reportFile.length()==0){
+                getContentResolver().delete(uri,null,null);
+                throw new IOException("No comparison report");
+            }
             try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(getContentResolver().openOutputStream(uri))){
                 for(File file:new File[]{reportFile,events})if(file.isFile()){
                     zip.putNextEntry(new java.util.zip.ZipEntry(file.equals(reportFile)?"summary.json":"events.log"));
                     try(InputStream in=new FileInputStream(file)){byte[] b=new byte[8192];for(int n;(n=in.read(b))!=-1;)zip.write(b,0,n);}zip.closeEntry();
                 }
-            }catch(Exception e){getContentResolver().delete(uri,null,null);return;}
-            android.content.ContentValues ready=new android.content.ContentValues();ready.put(android.provider.MediaStore.MediaColumns.IS_PENDING,0);getContentResolver().update(uri,ready,null,null);
-        }catch(Exception ignored){}
+            }catch(Exception e){getContentResolver().delete(uri,null,null);throw e;}
+            android.content.ContentValues ready=new android.content.ContentValues();
+            ready.put(android.provider.MediaStore.MediaColumns.IS_PENDING,0);
+            if(getContentResolver().update(uri,ready,null,null)!=1){
+                getContentResolver().delete(uri,null,null);
+                throw new IOException("Cannot publish benchmark ZIP");
+            }
+            new File(getFilesDir(),"a23-"+getIntent().getStringExtra("token")+"-exported").createNewFile();
+        }catch(Exception error){
+            android.util.Log.e("PitwallPlayerProbe","Comparison export failed",error);
+        }
     }
     @Override protected void onDestroy(){
         if(power!=null&&thermalListener!=null)power.removeThermalStatusListener(thermalListener);

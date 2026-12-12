@@ -26,6 +26,27 @@ class PlanA25LoopbackOriginTest {
         } finally { fixture.delete() }
     }
 
+    @Test fun outOfOrderIndexReadCannotMoveTheInjectedFault() {
+        val fixture = File.createTempFile("a26-index", ".mp4")
+        val input = ByteArray(180_000) { it.toByte() }
+        fixture.writeBytes(input)
+        try {
+            PlanA25LoopbackOrigin(fixture).use { origin ->
+                fun read(from: Int): ByteArray {
+                    val c = URI(origin.url).toURL().openConnection() as HttpURLConnection
+                    c.readTimeout=3000
+                    c.setRequestProperty("Range","bytes=$from-")
+                    return try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+                }
+                assertEquals(5000,read(175000).size)
+                assertFalse(origin.gapInjected)
+                assertArrayEquals(input,read(0))
+                assertEquals(90000L,origin.gapFileOffset)
+                assertEquals(95000L,origin.gapAtBytes)
+            }
+        } finally { fixture.delete() }
+    }
+
     @Test fun servesExactLocalRangesAndRejectsOtherPaths() {
         val fixture = File.createTempFile("a25-probe", ".mp4")
         val input = ByteArray(160_000) { (it % 253).toByte() }

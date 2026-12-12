@@ -31,6 +31,23 @@ class PlanA25PlayerComparisonTest {
         assertEquals("INVALID_TIMER", PlanA25PlayerComparison.rejection(arm(), arm().put("elapsedMs", 0)))
     }
 
+    @Test fun rendererOriginIsRemovedExactlyOnce() {
+        assertEquals(15605L,PlanA25PlayerComparison.audioStreamUs(1_000_000_015_605L,1_000_000_000_000L))
+        assertEquals(15605L,PlanA25PlayerComparison.audioStreamUs(15605L,0L))
+        assertEquals(-1L,PlanA25PlayerComparison.audioStreamUs(2,3))
+        assertEquals(-1L,PlanA25PlayerComparison.audioStreamUs(Long.MIN_VALUE,0))
+    }
+
+    @Test fun faultsMustBeAtTheSameFileByteAndPhase() {
+        val a=arm().put("httpFaultFileOffset",20).put("httpPausePlacement","BEFORE_FIRST_TEXTURE")
+        val b=arm().put("httpFaultFileOffset",21).put("httpPausePlacement","DURING_TEXTURE_OUTPUT")
+        assertEquals("HTTP_FAULT_PHASE_MISMATCH",PlanA25PlayerComparison.rejection(a,b))
+        b.put("httpPausePlacement","BEFORE_FIRST_TEXTURE")
+        assertEquals("HTTP_FAULT_BYTE_MISMATCH",PlanA25PlayerComparison.rejection(a,b))
+        assertNull(PlanA25PlayerComparison.rejection(a,b.put("httpFaultFileOffset",20)))
+        assertEquals("HTTP_ORIGIN_FAILURE",PlanA25PlayerComparison.rejection(a,b.put("httpOriginErrors",1)))
+    }
+
     @Test fun seekScriptExercisesBothDirectionsAndRejectsWrongFrames() {
         val triggers = PlanA25PlayerComparison.seekTriggers(6_000_000)
         val targets = PlanA25PlayerComparison.seekTargets(6_000_000)

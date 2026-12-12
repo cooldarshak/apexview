@@ -25,8 +25,12 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
     private val gap = AtomicBoolean(false)
     private val requests = AtomicInteger()
     private val bytes = AtomicLong()
-    private val firstPayloadNs = AtomicLong()
-    private val lastPayloadNs = AtomicLong()
+    private val transferNs = AtomicLong()
+    private val pacedBytes = AtomicLong()
+    private val peerClosures = AtomicInteger()
+    val cancelledResponses: Int get() = peerClosures.get()
+    private val injectedFileOffset = AtomicLong(-1L)
+    val gapFileOffset: Long get() = injectedFileOffset.get()
     private val stalledAtBytes = AtomicLong(-1)
     @Volatile var gapAtNs = 0L
         private set
@@ -43,9 +47,8 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
     val faultOffset: Long get() = interruptionOffset.get()
     val firstResumeOffset: Long get() = resumedAtOffset.get()
     val measuredBandwidthBps: Long get() {
-        val first = firstPayloadNs.get()
-        val elapsed = lastPayloadNs.get() - first
-        return if (first != 0L && elapsed > 0L) bytes.get() * 8_000_000_000L / elapsed else 0L
+        val elapsed = transferNs.get()
+        return if (elapsed > 0L) pacedBytes.get() * 8_000_000_000L / elapsed else 0L
     }
     private val worker = thread(name = "a25-probe-origin", isDaemon = true) {
         while (!closed.get() && requests.get() < 64) {
@@ -58,6 +61,13 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                         requests.incrementAndGet()
                         serve(client)
                     }
+                }
+            } catch (error: java.net.SocketException) {
+                // An extractor may abandon a range when seeking to the MP4 index.
+                if (!closed.get()) {
+                    if (error.message?.contains("Broken pipe", true) == true ||
+                        error.message?.contains("Connection reset", true) == true) peerClosures.incrementAndGet()
+                    else faults.incrementAndGet()
                 }
             } catch (_: Exception) {
                 if (!closed.get()) faults.incrementAndGet()
@@ -120,29 +130,38 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
             var remaining = extent.length
             while (!closed.get() && remaining > 0) {
                 val delivered = bytes.get()
-                if (bandwidthBps == 0L && delivered >= size / 2 && gap.compareAndSet(false, true)) {
+                // MP4 extractors read the index out of order. Fault the same
+                // file byte on both engines regardless of earlier range probes.
+                val filePosition = extent.end.toLong() - remaining + 1L
+                val midpoint = size / 2L
+                if (bandwidthBps == 0L && filePosition == midpoint && gap.compareAndSet(false, true)) {
+                    injectedFileOffset.set(filePosition)
                     stalledAtBytes.set(delivered)
                     gapAtNs = System.nanoTime()
                     if (disconnectOnce) {
-                        interruptionOffset.set(extent.end.toLong() - remaining + 1L)
+                        interruptionOffset.set(filePosition)
                         output.flush()
                         return
                     }
                     Thread.sleep(600)
                 }
-                val beforeFault = if (bandwidthBps > 0L || gap.get()) Long.MAX_VALUE else (size / 2L - delivered).coerceAtLeast(1L)
+                val beforeFault = if (bandwidthBps > 0L || gap.get() || filePosition >= midpoint) Long.MAX_VALUE else midpoint - filePosition
                 val amount = minOf(buffer.size.toLong(), remaining.toLong(), beforeFault).toInt()
+                val burstStart = System.nanoTime()
                 source.readFully(buffer, 0, amount)
                 if (bandwidthBps > 0L) {
-                    firstPayloadNs.compareAndSet(0L, System.nanoTime())
-                    val remainingNs = (delivered + amount) * 8_000_000_000L / bandwidthBps -
-                        (System.nanoTime() - firstPayloadNs.get())
+                    // Idle time between extractor range requests buys no bandwidth credit.
+                    val remainingNs = amount * 8_000_000_000L / bandwidthBps -
+                        (System.nanoTime() - burstStart)
                     if (remainingNs > 0L) java.util.concurrent.TimeUnit.NANOSECONDS.sleep(remainingNs)
                     if (closed.get()) return
                 }
                 output.write(buffer, 0, amount)
                 bytes.addAndGet(amount.toLong())
-                if (bandwidthBps > 0L) lastPayloadNs.set(System.nanoTime())
+                if (bandwidthBps > 0L) {
+                    transferNs.addAndGet(System.nanoTime() - burstStart)
+                    pacedBytes.addAndGet(amount.toLong())
+                }
                 remaining -= amount
             }
         }

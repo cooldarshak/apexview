@@ -251,7 +251,12 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             }
             let sink = Output::open(rate, channels)?;
             burst_frames = AAudioStream_getFramesPerBurst(sink.0).clamp(1, 2048);
-            lead_frames = AAudioStream_setBufferSizeInFrames(sink.0, burst_frames * 3).clamp(1, burst_frames * 3);
+            // Allow scheduling jitter during network and video decoder work.
+            // A negative AAudio error is not a one-frame prefill target.
+            let desired = (rate / 10).max(burst_frames * 4);
+            let accepted = AAudioStream_setBufferSizeInFrames(sink.0, desired);
+            if accepted <= 0 { return Err(-32); }
+            lead_frames = accepted.min(desired);
             output = Some(sink);
             continue;
         }
@@ -311,7 +316,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             if !sink_started && (written == 0 || AAudioStream_requestStart(sink.0) != 0) { return Err(-16); }
             // Keep the hardware fed through its timestamp reporting burst.
             // Padding is outside the measured programme frame count.
-            let tail_frames = burst_frames * 2;
+            let tail_frames = (burst_frames * 2).max(rate / 20);
             let silence = vec![0i16; (tail_frames * channels) as usize];
             let mut padding = 0;
             while padding < tail_frames && !cancelled() && Instant::now() < deadline {
@@ -399,12 +404,12 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
                 if result.is_err() { programme.failed.store(true, Ordering::Release); }
                 result
             });
-            let stage = |phase: &str| {
-                if phase == "NATIVE_DECODE" { programme.video_ready.store(true, Ordering::Release); }
-            };
+            let stage = |_: &str| {};
             let mut observed = 0;
             let mut worst_skew = 0;
             let mut pace = |video_pts| {
+                // Wait until the codec has an actual picture before starting PCM.
+                if observed == 0 { programme.video_ready.store(true, Ordering::Release); }
                 let deadline = Instant::now() + Duration::from_secs(if observed == 0 { 4 } else { 1 });
                 while Instant::now() < deadline && !programme.failed.load(Ordering::Acquire) {
                     if let Some(audio_pts) = programme.time_us() {
@@ -424,6 +429,13 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
             let audio_result = audio_task.join().unwrap_or(Err(-21));
             (video_result, audio_result, observed, worst_skew)
         });
+        // A clock wait aborted by the audio worker must retain the worker's
+        // own error. Preserve a real video failure when it cancelled the audio.
+        if matches!(video, Err(-31)) && programme.failed.load(Ordering::Acquire) {
+            if let Err(code) = &audio {
+                if !matches!(*code, -18 | -29) { return Err(*code); }
+            }
+        }
         let video = video?;
         let audio = audio?;
         Ok([0, video[1], video[2], observed, worst_skew, audio[1], audio[2], audio[3],
