@@ -5571,10 +5571,10 @@ class AppState(
             host.feed.canRetainArchiveDecoder(session,requireNotNull(preparedProgramme))
 
         var clearRestored=false
-        fun resumeNativeFallback() {
+        fun resumeNativeFallback(currentSelection:List<Tile> = selected) {
             if (singleDecoderSceneActive || settings.decoderMode != DecoderMode.SINGLE || host !in tiles) return
-            if(!resumeLocalSingleFallback(selected,host))return
-            android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_VOD_NATIVE_FALLBACK feed=${selected.firstOrNull{it.id==singleDecoderFallbackTileId}?.feed?.sourceStream?.profileLabel} " +
+            if(!resumeLocalSingleFallback(currentSelection,host))return
+            android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_VOD_NATIVE_FALLBACK feed=${currentSelection.firstOrNull{it.id==singleDecoderFallbackTileId}?.feed?.sourceStream?.profileLabel} " +
                 "activeSourceVideos=1 reason=COMPOSITION_NOT_READY")
         }
         fun diagnostic() {
@@ -5658,15 +5658,19 @@ class AppState(
                 failSingleDecoderScene(failure ?: "Composed playback restoration required.")
                 return
             }
+            // The installed capture can outlive a layout-only change. Restore
+            // its verified visible selection before the atlas binding is cleared.
+            val currentSelection=if(transferred && host.feed.archiveSceneSession===prepared &&
+                activeClearProjection(host.feed.installedArchiveAtlas)!=null)tiles.toList() else selected
             if(nativeArchiveTiles.isNotEmpty() || retainingRollingForClear)
                 stopProtectedCompositionPresentation(keepSourceVideoDisabled=settings.decoderMode==DecoderMode.SINGLE,
                     restorePositionOverride=preparedHandoffPosition.takeIf { retainingRollingForClear })
             else {
-                selected.forEach { it.feed.clearProtectedCompositionVideoRole() }
+                currentSelection.forEach { it.feed.clearProtectedCompositionVideoRole() }
                 applyVideoBudget()
             }
             decoderMode = settings.decoderMode
-            if(settings.decoderMode==DecoderMode.SINGLE)resumeNativeFallback()
+            if(settings.decoderMode==DecoderMode.SINGLE)resumeNativeFallback(currentSelection)
             layoutRequest++
         }
         fun recoverAfterRollback(): Long? =
