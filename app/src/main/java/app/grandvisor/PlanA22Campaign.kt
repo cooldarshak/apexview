@@ -195,16 +195,16 @@ internal object PlanA22BaselineRunner {
         val count=if(channels.size>=4&&app.feedSelectionLimit>=4)4 else 1
         val failure=select(channels.take(count),"A22_BASELINE_SELECT")
         if(failure!=null){
-            rows.put(org.json.JSONObject().put("result",failure))
+            report.put("baselineSetupFailure",failure)
             return if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")null else failure
         }
         for((name,flags) in PlanA22CampaignMode.hudWindows){
             guard()
-            visuals(Triple(visual.first,if(flags.first)MapMode.TRACK else MapMode.OFF,flags.second),"A22_$name")
-            seek(anchor,"A22_BASELINE_ANCHOR_$name")
-            val row=org.json.JSONObject().put("name",name).put("feeds",count)
+            val row=JSONObject().put("name",name).put("feeds",count)
                 .put("targetMeasurementStartMs",anchor+(app.playbackSpeed*mode.measurementLeadMs).toLong())
             rows.put(row)
+            visuals(Triple(visual.first,if(flags.first)MapMode.TRACK else MapMode.OFF,flags.second),"A22_$name")
+            seek(anchor,"A22_BASELINE_ANCHOR_$name")
             row.put("result",observe(PlanRScenarioSchedule.Cell(count,PlanRScenarioSchedule.Overlay(name,flags.first,flags.second)),row,false))
         }
         if(mode==PlanA22CampaignMode.EXTENDED){
