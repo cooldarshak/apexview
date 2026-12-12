@@ -10,6 +10,7 @@ import java.io.File
 internal object ProgrammeAudioProbeSample {
     private const val MAX_BYTES = 2_000_000
     private const val MAX_DURATION_US = 10_000_000L
+    private const val MAX_CAPTURE_US = 20_000_000L
 
     fun copy(reader: CmafHttpReader, uri: Uri, startUs: Long, durationUs: Long,
              positionUs: Long, videoDurationUs: Long, destination: File): Long? {
@@ -25,20 +26,24 @@ internal object ProgrammeAudioProbeSample {
                 it.startsWith("#EXT-X-KEY:") && it != "#EXT-X-KEY:METHOD=NONE"
             }) return null
 
-        val index = playlist.segments.indexOfLast { it.relativeStartTimeUs <= positionUs }
+        // Both playlists have validated programme dates, but their first
+        // media groups can start at different absolute times.
+        val audioPositionUs = positionUs + (startUs - playlist.startTimeUs)
+        val index = playlist.segments.indexOfLast { it.relativeStartTimeUs <= audioPositionUs }
         val first = playlist.segments.getOrNull(index) ?: return null
-        if (positionUs - first.relativeStartTimeUs >= first.durationUs || first.durationUs !in 1..MAX_DURATION_US)
+        if (audioPositionUs - first.relativeStartTimeUs >= first.durationUs || first.durationUs !in 1..MAX_DURATION_US)
             return null
         val init = first.initializationSegment ?: return null
         if (!clear(init)) return null
         val segments = mutableListOf(first)
-        val endUs = positionUs + videoDurationUs.coerceIn(2_000_000L, MAX_DURATION_US)
-        for (next in playlist.segments.drop(index + 1).take(2)) {
+        val endUs = audioPositionUs + videoDurationUs.coerceIn(2_000_000L, MAX_DURATION_US) + 100_000L
+        for (nextIndex in index + 1 until minOf(playlist.segments.size,index + 5)) {
+            val next = playlist.segments[nextIndex]
             val previous = segments.last()
             val previousEndUs = previous.relativeStartTimeUs + previous.durationUs
             if (previousEndUs >= endUs || next.relativeStartTimeUs != previousEndUs ||
                 next.durationUs <= 0L || next.initializationSegment !== init ||
-                next.relativeStartTimeUs + next.durationUs - first.relativeStartTimeUs > MAX_DURATION_US) break
+                next.relativeStartTimeUs + next.durationUs - first.relativeStartTimeUs > MAX_CAPTURE_US) break
             segments += next
         }
         if (segments.any { !clear(it) || it.relativeDiscontinuitySequence != first.relativeDiscontinuitySequence })
@@ -80,7 +85,7 @@ internal object ProgrammeAudioProbeSample {
             initialization.fill(0)
             if (!copied) destination.delete()
         }
-        return first.relativeStartTimeUs - positionUs
+        return first.relativeStartTimeUs - audioPositionUs
     }
 
     private fun clear(segment: HlsMediaPlaylist.Segment) = !segment.hasGapTag &&

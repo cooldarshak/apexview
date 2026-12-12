@@ -36,6 +36,8 @@ extern "C" {
         stream: Handle, clock: i32, position: *mut i64, timestamp_ns: *mut i64,
     ) -> i32;
     fn AAudioStream_getXRunCount(stream: Handle) -> i32;
+    fn AAudioStream_getFramesPerBurst(stream: Handle) -> i32;
+    fn AAudioStream_setBufferSizeInFrames(stream: Handle, frames: i32) -> i32;
 }
 
 #[repr(C)]
@@ -141,9 +143,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     let opened = if let Some(source) = &http {
         AMediaExtractor_setDataSourceCustom(extractor.0, source.0)
     } else { AMediaExtractor_setDataSourceFd(extractor.0, fd, 0, length) };
-    if opened != 0 || AMediaExtractor_getTrackCount(extractor.0) != tracks {
-        return Err(-3);
-    }
+    check_extractor(extractor.0, opened, tracks, http.as_ref(), &|_| {})?;
     let raw = AMediaExtractor_getTrackFormat(extractor.0, audio_index);
     if raw.is_null() {
         return Err(-4);
@@ -179,6 +179,9 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     let mut channels = 0;
     let mut rate = 0;
     let mut written = 0i64;
+    let mut sink_started = false;
+    let mut lead_frames = 0i32;
+    let mut burst_frames = 0i32;
     let mut first_progress = -1i64;
     let mut last_decoded_pts = -1i64;
     let mut first_decoded_pts = None;
@@ -246,7 +249,10 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             {
                 return Err(-10);
             }
-            output = Some(Output::open(rate, channels)?);
+            let sink = Output::open(rate, channels)?;
+            burst_frames = AAudioStream_getFramesPerBurst(sink.0).clamp(1, 2048);
+            lead_frames = AAudioStream_setBufferSizeInFrames(sink.0, burst_frames * 3).clamp(1, burst_frames * 3);
+            output = Some(sink);
             continue;
         }
         if index < 0 {
@@ -274,19 +280,20 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             }
             let mut consumed = 0;
             while consumed < frames && !cancelled() && Instant::now() < deadline {
-                let prefill = written == 0;
+                let prefill = !sink_started;
                 let result = AAudioStream_write(
                     sink.0, buffer.add(offset + consumed as usize * frame_bytes).cast(),
                     frames - consumed, if prefill { 0 } else { 20_000_000 },
                 );
-                if result < 0 || result > frames - consumed || (prefill && result == 0) {
+                if result < 0 || result > frames - consumed {
                     return Err(-15);
-                }
-                if prefill && AAudioStream_requestStart(sink.0) != 0 {
-                    return Err(-16);
                 }
                 consumed += result;
                 written += i64::from(result);
+                if prefill && (result == 0 || written >= i64::from(lead_frames)) {
+                    if written == 0 || AAudioStream_requestStart(sink.0) != 0 { return Err(-16); }
+                    sink_started = true;
+                }
                 if publish(sink, pts_origin, rate, written).is_some_and(|count| count > 0) && first_progress < 0 {
                     first_progress = started.elapsed().as_millis() as i64;
                 }
@@ -301,6 +308,17 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
         }
         if info.flags & EOS != 0 {
             let sink = output.as_ref().ok_or(-17i64)?;
+            if !sink_started && (written == 0 || AAudioStream_requestStart(sink.0) != 0) { return Err(-16); }
+            // Keep the hardware fed through its timestamp reporting burst.
+            // Padding is outside the measured programme frame count.
+            let tail_frames = burst_frames * 2;
+            let silence = vec![0i16; (tail_frames * channels) as usize];
+            let mut padding = 0;
+            while padding < tail_frames && !cancelled() && Instant::now() < deadline {
+                let result = AAudioStream_write(sink.0, silence.as_ptr().cast(), tail_frames - padding, 20_000_000);
+                if result < 0 || result > tail_frames - padding { return Err(-15); }
+                padding += result;
+            }
             let mut played = 0;
             let drain_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
             let pts_origin = first_decoded_pts.ok_or(-17i64)?;

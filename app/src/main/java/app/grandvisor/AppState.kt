@@ -523,6 +523,7 @@ class AppState(
     val preparingPreviewTile: Tile?
         get() = if (awaitingLocalMultiview)
             tiles.firstOrNull { it.id == singleDecoderFallbackTileId && !it.protectedCompositionHidden }
+                ?: renderedDirectSurvivor(tiles).takeIf { it?.audible == true && it.feed.playerOrNull?.isPlaying == true }
         else null
     var lastCompositionFailure by mutableStateOf<String?>(null)
         private set
@@ -5135,7 +5136,11 @@ class AppState(
         if (!RetainedArchiveProjection.admitted(binding.tiles, binding.atlas.sourceLabels.size, requestedFeeds,
                 retainedHeight ?: ComposedAutoQualityPolicy.finiteReplayBaseline(binding.atlas.sourceLabels.size),
                 retainedHeight ?: ComposedAutoQualityPolicy.finiteReplayBaseline(finalOffers.size), restoring = restored.isNotEmpty(),
-                allowSingle = retainedHeight != null, maximumHidden = reservedSlots?.minus(1) ?: 2)) return null
+                allowSingle = retainedHeight != null, maximumHidden = when {
+                    reservedSlots != null -> reservedSlots - 1
+                    !PlanRBenchmarkRequest.running && retainedHeight != null -> binding.atlas.sourceLabels.size - 1
+                    else -> 2
+                })) return null
 
         val transition = if (pendingOffer) null else
             selectionTransitions.begin(binding, BatchSelectionIntent(freed.map { it.id }, emptyList()))
@@ -6341,7 +6346,7 @@ class AppState(
                             !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
                             !replayClipRequested && observedActiveVideoDecoders==1) {
                             preparedSourceCandidate=host.feed.prepareArchiveVodSourceCandidate(
-                                context,session,programme,waitMs=if(compatibleLookAhead)2_500L else 1_500L)
+                                context,session,programme,waitMs=if(timelineExperiment)4_000L else 2_500L)
                             if(preparedSourceCandidate?.preflight==null)
                                 PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SOURCE_TIMELINE_FALLBACK)
                             validateSelection()
@@ -12797,18 +12802,24 @@ class AppState(
                     } && adaptive.mkdir()) {
                     var complete = false
                     try {
-                        complete = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
-                            for ((step, number) in groups.withIndex()) {
-                                if (!current()) return@withTimeoutOrNull false
-                                kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                                    val higher = if (height > alternate) incumbent else next
-                                    val lower = if (height > alternate) next else incumbent
-                                    val limit=PlanA23ReplayProbeActivity.ADAPTIVE_GROUP_LIMIT_BYTES.toLong()
-                                    higher.copyClearProbeVideo(number,java.io.File(adaptive,"high-$step.fmp4"),limit)
-                                    lower.copyClearProbeVideo(number,java.io.File(adaptive,"low-$step.fmp4"),limit)
+                        complete = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                            val higher = if (height > alternate) incumbent else next
+                            val lower = if (height > alternate) next else incumbent
+                            suspend fun copyRendition(session: app.grandvisor.tiled.HevcArchiveVodSession, prefix: String): Boolean {
+                                for ((step, number) in groups.withIndex()) {
+                                    if (!current()) return false
+                                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                                        session.copyClearProbeVideo(number,java.io.File(adaptive,"$prefix-$step.fmp4"),
+                                            PlanA23ReplayProbeActivity.ADAPTIVE_GROUP_LIMIT_BYTES.toLong())
+                                    }
                                 }
+                                return true
                             }
-                            true
+                            kotlinx.coroutines.coroutineScope {
+                                val high = async { copyRendition(higher,"high") }
+                                val low = copyRendition(lower,"low")
+                                high.await() && low
+                            }
                         } == true
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { /* Preserve the forced rendition comparison. */ }

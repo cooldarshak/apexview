@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Media3 and Rust NDK arms using the same encoded samples and codec. */
 @Keep @androidx.annotation.OptIn(markerClass=UnstableApi.class)
 public final class PlanA23ReplayProbeActivity extends Activity {
-    static final int ADAPTIVE_GROUP_LIMIT_BYTES=16_000_000;
+    static final int ADAPTIVE_GROUP_LIMIT_BYTES=32_000_000;
     private static native long[] nativePlay(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeSeek(int fd,long length,Surface surface,String codec,String logPath,long durationUs);
     private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url,long cutoverUs);
@@ -187,7 +187,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 if((flags&MediaExtractor.SAMPLE_FLAG_ENCRYPTED)!=0)throw new IOException("Encrypted sample rejected");
                 if(count==0&&mime.startsWith("video/")&&(flags&MediaExtractor.SAMPLE_FLAG_SYNC)==0)throw new IOException("Source fragment lacks sync sample");
                 if(origin<0)origin=time;
-                long relative=time-origin;if(relative<0||relative>10_000_000)throw new IOException("Sample time outside bounded window");
+                long relative=time-origin;
+                if(relative>10_000_000&&mime.startsWith("audio/"))break;
+                if(relative<0||relative>10_000_000)throw new IOException("Sample time outside bounded window");
                 buffer.clear();int size=ex.readSampleData(buffer,0);
                 if(size<=0||size>buffer.capacity())throw new IOException("Invalid sample size");
                 info.set(0,size,relative,(flags&MediaExtractor.SAMPLE_FLAG_SYNC)!=0?MediaCodec.BUFFER_FLAG_KEY_FRAME:0);
@@ -428,12 +430,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 sample=null;
                 programmeAv.delete();
                 cutoverUs=-1;
-                summary.put("cameraCutoverUnavailableReason","COMBINED_PROGRAMME_CLOCK_OR_COVERAGE_UNAVAILABLE");
+                summary.put("cameraCutoverUnavailableReason","COMBINED_PROGRAMME_CLOCK_OR_COVERAGE_UNAVAILABLE")
+                    .put("cameraCutoverFixtureFailure",fixtureFailure(rejected));
             }
         }else cutoverUs=-1;
         try { if(sample==null)sample=PlanA25ProgrammeAv.mux(normalized,programmeRaw,programmeAv,offset); }
         catch(Exception rejected){
-            summary.put("result","UNAVAILABLE").put("reason","MATCHED_PROGRAMME_CLOCK_OR_COVERAGE_UNAVAILABLE");
+            summary.put("result","UNAVAILABLE").put("reason","MATCHED_PROGRAMME_CLOCK_OR_COVERAGE_UNAVAILABLE")
+                .put("fixtureFailure",fixtureFailure(rejected));
             checkpoint(report);
             return summary;
         }
@@ -454,6 +458,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         summary.put("cameraCutoverWithProgramme",cutoverUs<0?"UNAVAILABLE":matched?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
         checkpoint(report);
         return summary;
+    }
+
+    private static String fixtureFailure(Exception failure) {
+        return DiagnosticRedaction.INSTANCE.redact(String.valueOf(failure.getMessage())).replace('\n',' ').trim();
     }
 
     private boolean programmeAvPairs(JSONObject report,Surface surface,String videoCodec,String audioCodec,boolean rustFirst,
@@ -492,12 +500,18 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         JSONObject row;
         long[] cutReceipt={-1,-1,-1,-1};
         String loopbackUrl=origin==null?null:origin.getUrl();
+        String rustSource="RUST_CUSTOM_RANGE_SOURCE";
         try{
             if(rust){
                 long[] r;
-                try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
-                    programmeAv,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    r=nativeProgrammeAv(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,loopbackUrl);
+                try(PlanA25RustStream proxy=openRustStream(origin,programmeAv.length())){
+                    if(proxy!=null){
+                        rustSource="RUST_SEEKABLE_HTTP_DESCRIPTOR";
+                        r=nativeProgrammeAv(proxy.fd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,null);
+                    }else try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
+                        programmeAv,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
+                        r=nativeProgrammeAv(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,loopbackUrl);
+                    }
                 }
                 if(r==null||r.length!=16||r[0]==-19||r[0]==-16||r[0]==-22)
                     throw new IOException("Native A/V retirement or receipt unconfirmed");
@@ -532,7 +546,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 pause<observation.firstTextureNs?"BEFORE_FIRST_TEXTURE":
                 pause>observation.lastTextureNs?"AFTER_LAST_TEXTURE":"DURING_TEXTURE_OUTPUT";
             valid&=pause!=0&&origin.getRequestCount()>0&&origin.getFailureCount()==0;
-            row.put("httpSource",rust?"RUST_SHARED_RANGE_CACHE":"MEDIA3_HTTP")
+            row.put("httpSource",rust?rustSource:"MEDIA3_HTTP")
                 .put("httpRequests",origin.getRequestCount()).put("httpServedBytes",origin.getServedBytes())
                 .put("httpPauseAtBytes",origin.getGapAtBytes()).put("httpPausePlacement",timing);
         }
@@ -787,7 +801,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 String base=(variant==0?"low-":"high-")+group;
                 File rawClip=new File(adaptiveDirectory,base+".fmp4");
                 File normalizedClip=new File(adaptiveDirectory,base+".mp4");
-                NormalizedSample sample=normalizeTrack(rawClip,normalizedClip,"video/hevc",ADAPTIVE_GROUP_LIMIT_BYTES,4_000_000);
+                if(!rawClip.isFile())throw new IOException("Missing aligned group "+base);
+                NormalizedSample sample=normalizeTrack(rawClip,normalizedClip,"video/hevc",ADAPTIVE_GROUP_LIMIT_BYTES,8_000_000);
                 rawClip.delete();
                 if(sample.durationUs()<500_000||sample.durationUs()>6_000_000)throw new IOException("Adaptive sample duration outside budget");
                 clips[variant][group]=new AdaptiveClip(normalizedClip,sample.samples(),sample.durationUs());
@@ -795,10 +810,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             for(int group=0;group<3;group++){
                 AdaptiveClip low=clips[0][group],high=clips[1][group];
                 if (low.frames()!=high.frames()||Math.abs(low.durationUs()-high.durationUs())>1_000||low.demandBps()>=high.demandBps())
-                    throw new IOException("Renditions have unmatched cadence or byte demand");
+                    throw new IOException("Group "+group+" has unmatched cadence or byte demand");
             }
         } catch(IOException|RuntimeException rejected) {
-            result.put("result","UNAVAILABLE").put("reason","NO_COMPLETE_ALIGNED_ADAPTIVE_REPLAY_LADDER");
+            result.put("result","UNAVAILABLE").put("reason","NO_COMPLETE_ALIGNED_ADAPTIVE_REPLAY_LADDER")
+                .put("fixtureFailure",fixtureFailure(rejected));
             checkpoint(report);
             return result;
         }
@@ -863,6 +879,15 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         return runArm(surface,codec,rust,count,seek,origin,normalized,-1);
     }
 
+    private PlanA25RustStream openRustStream(PlanA25LoopbackOrigin origin,long size) {
+        if(origin==null)return null;
+        try { return new PlanA25RustStream(this,origin.getUrl(),size); }
+        catch(IOException unavailable) {
+            android.util.Log.i("PitwallPlayerProbe","Rust seekable input unavailable before any reads; using NDK source",unavailable);
+            return null;
+        }
+    }
+
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,
                               PlanA25LoopbackOrigin origin,File input,long cutoverUs)throws Exception{
         return runArm(surface,codec,rust,count,seek,origin,input,cutoverUs,true);
@@ -885,19 +910,29 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         long[] seekTiming={-1,-1};
         long[] seekPts={-1,-1};
         long[] cutReceipt={-1,-1,-1,-1};
+        String rustSource="RUST_CUSTOM_RANGE_SOURCE";
         try {
             if(rust){
                 long[] nativeResult;
-                try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(input,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
+                try(PlanA25RustStream proxy=openRustStream(origin,input.length())){
+                    if(proxy!=null){
+                        rustSource="RUST_SEEKABLE_HTTP_DESCRIPTOR";
+                        nativeResult=cutoverUs>=0?nativeReplayCutover(proxy.fd(),input.length(),surface,codec,events.getAbsolutePath(),cutoverUs):
+                            nativePlay(proxy.fd(),input.length(),surface,codec,events.getAbsolutePath());
+                    }else try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(input,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
                     nativeResult=origin!=null?nativeHttp(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),origin.getUrl(),cutoverUs):
                         cutoverUs>=0?nativeReplayCutover(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),cutoverUs):
                         seek?nativeSeek(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),sampleDurationUs):
                         nativePlay(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath());
+                    }
                 }
-                if(origin!=null&&nativeResult!=null&&nativeResult.length==(cutoverUs>=0?8:4)&&
-                    (nativeResult[0]==-3||nativeResult[0]==-27||nativeResult[0]==-32))
+                if(origin!=null&&nativeResult!=null&&nativeResult.length==(cutoverUs>=0?8:4)&&nativeResult[0]!=0){
+                    long code=nativeResult[0];
+                    String reason=code==-3?"RUST_HTTP_EXTRACTOR_OPEN_FAILED":code==-33?"RUST_HTTP_TRACK_COUNT_MISMATCH":
+                        code==-27?"RUST_HTTP_RANGE_READ_FAILED":code==-32?"RUST_HTTP_FIXTURE_INCOMPLETE":"RUST_HTTP_PLAYBACK_ARM_FAILED";
                     return transportEvidence(new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
-                        .put("nativeStatus",nativeResult[0]).put("reason","RUST_HTTP_OR_DEMUX_INCOMPLETE"),origin);
+                        .put("nativeStatus",code).put("reason",reason).put("httpSource",rustSource),origin);
+                }
                 if(nativeResult!=null&&nativeResult.length>0&&
                     (nativeResult[0]==-5||nativeResult[0]==-7||nativeResult[0]==-23||nativeResult[0]==-24)){
                     JSONObject failure=new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
@@ -933,6 +968,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("processCpuPercent",100.0*cpuMs/Math.max(1,elapsed))
             .put("thermalStart",armThermal).put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged)
             .put("pssBeforeKiB",pssBefore).put("pssAfterKiB",android.os.Debug.getPss()).put("nativeFirstReleaseRequestMs",firstRelease);
+        if(origin!=null)row.put("httpSource",rust?rustSource:"MEDIA3_HTTP");
         boolean observed=codec.equals(actual)&&observation.first>=0;
         if(seek){
             JSONArray steps=new JSONArray();
@@ -962,6 +998,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }else if(origin.getFaultOffset()>=0&&origin.getFirstResumeOffset()<0){
                 observed=false;
                 row.put("reason","NO_REQUEST_RESUMED_TRUNCATED_RESPONSE");
+            }else if(rust&&origin.getFaultOffset()>=0&&origin.getFirstResumeOffset()!=origin.getFaultOffset()){
+                observed=false;
+                row.put("reason","RUST_RANGE_RESUME_OFFSET_MISMATCH");
             }
         }
         return row.put("result",observed?"OBSERVED":"UNVERIFIED");

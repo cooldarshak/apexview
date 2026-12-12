@@ -64,6 +64,16 @@ impl LoopbackReader {
         Ok(bytes)
     }
 
+    pub(super) fn available_at(&self, offset: u64) -> usize {
+        let Ok(offset) = usize::try_from(offset) else { return 0; };
+        let Some((start, data)) = self.blocks.iter().find(|(start, data)| {
+            offset >= *start && offset - *start < data.len()
+        }) else { return 0; };
+        let end = start + data.len();
+        let next = self.blocks.iter().find(|(start, _)| *start == end).map_or(0, |(_, data)| data.len());
+        end - offset + next
+    }
+
     fn fetch(&mut self, start: usize, end: usize, closed: &AtomicBool) -> io::Result<Vec<u8>> {
         let mut block = vec![0; end - start];
         let mut filled = 0;
@@ -185,6 +195,8 @@ mod tests {
         let mut bytes = [0; 5];
         assert_eq!(reader.read_at(2, &mut bytes, &closed).unwrap(), 5);
         assert_eq!(&bytes, b"cdefg");
+        assert_eq!(reader.available_at(2), 6);
+        assert_eq!(reader.available_at(8), 0);
         assert_eq!(reader.read_at(8, &mut bytes, &closed).unwrap(), 0);
         origin.join().unwrap();
         assert!(LoopbackReader::new(&url.replace("127.0.0.1", "192.168.1.1"), 8).is_none());

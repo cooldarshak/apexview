@@ -10,16 +10,17 @@ mod android {
     mod audio;
     use super::loopback::LoopbackReader;
     use jni::{
-        objects::{JClass, JObject, JString},
+        objects::{JByteArray, JClass, JObject, JString},
         sys::{jint, jlong, jlongArray},
         JNIEnv,
     };
     use std::{
+        collections::HashMap,
         ffi::{c_char, c_int, c_long, c_void, CStr, CString},
         fs::OpenOptions,
         io::Write,
         ptr,
-        sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
+        sync::{atomic::{AtomicBool, AtomicI64, Ordering}, Arc, Mutex, OnceLock},
         time::{Duration, Instant},
     };
     type Handle = *mut c_void;
@@ -48,6 +49,7 @@ mod android {
         fn AMediaDataSource_setUserdata(h: Handle, data: Handle);
         fn AMediaDataSource_setReadAt(h: Handle, read: extern "C" fn(Handle, i64, Handle, usize) -> isize);
         fn AMediaDataSource_setGetSize(h: Handle, size: extern "C" fn(Handle) -> isize);
+        fn AMediaDataSource_setGetAvailableSize(h: Handle, size: extern "C" fn(Handle, i64) -> isize);
         fn AMediaDataSource_setClose(h: Handle, close: extern "C" fn(Handle));
         fn AMediaDataSource_close(h: Handle);
         fn AMediaDataSource_delete(h: Handle);
@@ -107,6 +109,61 @@ mod android {
 
     type HttpReader = Arc<Mutex<LoopbackReader>>;
 
+    struct ProxyReader {
+        input: Mutex<LoopbackReader>,
+        closed: AtomicBool,
+    }
+
+    fn proxy_readers() -> &'static Mutex<HashMap<i64, Arc<ProxyReader>>> {
+        static READERS: OnceLock<Mutex<HashMap<i64, Arc<ProxyReader>>>> = OnceLock::new();
+        READERS.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA25RustStream_nativeOpen(
+        mut env: JNIEnv, _class: JClass, url: JString, size: jlong,
+    ) -> jlong {
+        static NEXT: AtomicI64 = AtomicI64::new(1);
+        let open = || -> Option<i64> {
+            let url = env.get_string(&url).ok()?;
+            let reader = LoopbackReader::new(url.to_str().ok()?, usize::try_from(size).ok()?)?;
+            let mut readers = proxy_readers().lock().ok()?;
+            if readers.len() >= 2 { return None; }
+            let id = NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)).ok()?;
+            readers.insert(id, Arc::new(ProxyReader { input: Mutex::new(reader), closed: AtomicBool::new(false) }));
+            Some(id)
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(open)).ok().flatten().unwrap_or(-1)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA25RustStream_nativeRead(
+        env: JNIEnv, _class: JClass, id: jlong, offset: jlong, count: jint, output: JByteArray,
+    ) -> jint {
+        let read = || -> Option<i32> {
+            let size = usize::try_from(count).ok()?;
+            let offset = usize::try_from(offset).ok()?;
+            if count > env.get_array_length(&output).ok()? || size > 1024 * 1024 { return None; }
+            let reader = proxy_readers().lock().ok()?.get(&id)?.clone();
+            let mut bytes = vec![0u8; size];
+            let length = reader.input.lock().ok()?.read_at(offset, &mut bytes, &reader.closed).ok()?;
+            // ByteArray's jbyte has the same 8-bit representation as u8.
+            let signed = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<i8>(), length) };
+            env.set_byte_array_region(&output, 0, signed).ok()?;
+            i32::try_from(length).ok()
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).ok().flatten().unwrap_or(-1)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA25RustStream_nativeClose(
+        _env: JNIEnv, _class: JClass, id: jlong,
+    ) {
+        if let Ok(mut readers) = proxy_readers().lock() {
+            if let Some(reader) = readers.remove(&id) { reader.closed.store(true, Ordering::Release); }
+        }
+    }
+
     struct HttpSource {
         reader: HttpReader,
         size: isize,
@@ -131,6 +188,7 @@ mod android {
             AMediaDataSource_setUserdata(raw, (&mut *state as *mut HttpSource).cast());
             AMediaDataSource_setReadAt(raw, http_read);
             AMediaDataSource_setGetSize(raw, http_size);
+            AMediaDataSource_setGetAvailableSize(raw, http_available);
             AMediaDataSource_setClose(raw, http_close);
             Ok(Self(raw, state))
         }
@@ -166,12 +224,36 @@ mod android {
         unsafe { data.cast::<HttpSource>().as_ref() }.map_or(-1, |state| state.size)
     }
 
+    extern "C" fn http_available(data: Handle, offset: i64) -> isize {
+        let Some(state) = (unsafe { data.cast::<HttpSource>().as_ref() }) else { return -1; };
+        if offset < 0 || state.closed.load(Ordering::Acquire) { return -1; }
+        state.reader.try_lock().map_or(-1, |reader| reader.available_at(offset as u64) as isize)
+    }
+
     extern "C" fn http_close(data: Handle) {
         if let Some(state) = unsafe { data.cast::<HttpSource>().as_ref() } {
             state.closed.store(true, Ordering::Release);
         }
     }
     struct Format(Handle);
+
+    unsafe fn check_extractor(
+        extractor: Handle, opened: i32, expected_tracks: usize, http: Option<&HttpDataSource>,
+        stage: &impl Fn(&str),
+    ) -> Result<(), i64> {
+        if opened != 0 {
+            let read_failed = http.is_some_and(|source| source.1.failed.load(Ordering::Acquire));
+            stage(&format!("NATIVE_EXTRACTOR_OPEN_FAILED status={opened} httpReadFailed={read_failed}"));
+            return Err(if read_failed { -27 } else { -3 });
+        }
+        let tracks = AMediaExtractor_getTrackCount(extractor);
+        if tracks != expected_tracks {
+            stage(&format!("NATIVE_UNEXPECTED_TRACK_COUNT actual={tracks} expected={expected_tracks}"));
+            return Err(-33);
+        }
+        stage("NATIVE_EXTRACTOR_TRACKS_VERIFIED");
+        Ok(())
+    }
     impl Drop for Format {
         fn drop(&mut self) {
             unsafe {
@@ -279,9 +361,7 @@ mod android {
             AMediaExtractor_setDataSourceFd(ex.0, fd, 0, length)
         };
         let expected_tracks = if programme_clock.is_some() { 2 } else { 1 };
-        if opened != 0 || AMediaExtractor_getTrackCount(ex.0) != expected_tracks {
-            return Err(-3);
-        }
+        check_extractor(ex.0, opened, expected_tracks, http.as_ref(), stage)?;
         let raw = AMediaExtractor_getTrackFormat(ex.0, 0);
         if raw.is_null() {
             return Err(-4);
@@ -333,6 +413,7 @@ mod android {
         let mut cut_receipt = [-1i64; 4];
         stage("NATIVE_DECODE");
         while started.elapsed() < Duration::from_secs(15) {
+            let mut queued_input = false;
             if !input_done {
                 let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
                 if index >= 0 {
@@ -364,12 +445,17 @@ mod android {
                     {
                         return Err(-12);
                     }
+                    queued_input = true;
                 } else if index != -1 {
                     return Err(-13);
                 }
             }
             let mut info = Info::default();
-            let output = AMediaCodec_dequeueOutputBuffer(codec.0, &mut info, 2_000);
+            // During seek preroll keep the decoder's input queue filled. A blocking
+            // output wait after each access unit throttles decoding of long GOPs.
+            let seek_preroll = script.as_ref().is_some_and(|state| state.pending.is_some());
+            let output = AMediaCodec_dequeueOutputBuffer(codec.0, &mut info,
+                if seek_preroll && queued_input { 0 } else { 2_000 });
             if output >= 0 {
                 let awaiting_target = script.as_ref()
                     .filter(|script| script.pending.is_some())
