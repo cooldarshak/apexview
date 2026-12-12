@@ -50,6 +50,7 @@ internal class SceneAtlasFrameFence {
     ): Boolean {
         if (installed !== previous || next.owner !== previous.owner ||
             next.generation != previous.generation || !outputAcknowledged ||
+            next.codedWidth != previous.codedWidth || next.codedHeight != previous.codedHeight ||
             !previous.scene(1f, 1f, emptyList()).sameEncodedAtlasAs(next.scene(1f, 1f, emptyList())) ||
             previous.codecFormatId != next.codecFormatId) return false
         installed = next

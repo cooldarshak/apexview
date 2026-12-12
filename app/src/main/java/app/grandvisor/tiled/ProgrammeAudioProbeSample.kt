@@ -11,14 +11,16 @@ internal object ProgrammeAudioProbeSample {
     private const val MAX_BYTES = 2_000_000
     private const val MAX_DURATION_US = 10_000_000L
 
-    fun copy(reader: CmafHttpReader, uri: Uri, positionUs: Long, destination: File): Boolean {
+    fun copy(reader: CmafHttpReader, uri: Uri, startUs: Long, durationUs: Long,
+             positionUs: Long, destination: File): Boolean {
         val response = reader.read(uri, MAX_BYTES)
         val playlist = try {
             HlsPlaylistParser().parse(response.uri, response.bytes.inputStream()) as? HlsMediaPlaylist
         } finally {
             response.bytes.fill(0)
         } ?: return false
-        if (!playlist.hasEndTag || playlist.discontinuitySequence != 0 ||
+        if (!playlist.hasEndTag || playlist.discontinuitySequence != 0 || !playlist.hasProgramDateTime ||
+            !ArchiveAudioSelectionPlan.sameTimeline(playlist.startTimeUs,startUs,playlist.durationUs,durationUs) ||
             playlist.segments.isEmpty() || playlist.tags.any {
                 it.startsWith("#EXT-X-KEY:") && it != "#EXT-X-KEY:METHOD=NONE"
             }) return false

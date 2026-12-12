@@ -1338,7 +1338,8 @@ internal object PlanRProductionBenchmark {
                             .put("compositionPreparationObserved",dispatch.preparationObserved).put("seekIssued",dispatch.seekIssued))
                         dispatch.admitted
                     } else if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels,
-                        allowClearProjection=a22!=null&&name.startsWith("A22_CONTINUITY_"))
+                        allowClearProjection=a22!=null&&(name.startsWith("A22_CONTINUITY_")||
+                            name.startsWith("A22_REPLACE_")||name.startsWith("A22_RESTORE_AFTER_REPLACE_")))
                         else app.planVScenarioPickerSelect(checkNotNull(contentId),channels,pickerRequest.dwellMs,pickerRequest.warm,pickerRequest.invalidate)
                     if(!admitted) {
                         explicitActionFailure="SELECTION_NOT_ADMITTED"

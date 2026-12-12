@@ -2253,7 +2253,9 @@ internal class HevcArchiveVodSession(
         val uri = audioUris[programme] ?: return false
         if (uri !in stableAudioUris) return false
         val source = groups.getOrNull(group) ?: return false
-        return ProgrammeAudioProbeSample.copy(reader, uri, source.startUs, file)
+        val clock = sourceInputs.firstOrNull { it.label == clockLabel }?.playlist ?: return false
+        if (!clock.hasProgramDateTime) return false
+        return ProgrammeAudioProbeSample.copy(reader, uri, clock.startTimeUs, clock.durationUs, source.startUs, file)
     }
 
     internal fun initializationLease(): ArchiveFragmentLease = synchronized(cacheLock) {
