@@ -1135,6 +1135,7 @@ internal object PlanRProductionBenchmark {
         report.put("profile",trial.profile.name)
         if(startingNetwork!=null)report.put("networkAtStart",startingNetwork.json())
         var result="COMPLETE"
+        var measurementDeadlineReached=false
         var restored=false
         var nextNetworkCheck=0L
         var expected=app.tiles.map{it.channel}.toSet()
@@ -1148,8 +1149,10 @@ internal object PlanRProductionBenchmark {
         var transientQualityLabel:String?=null
         val persistentQuality=mutableMapOf<String,VideoQuality?>()
         fun guard(){
-            if(automatic && SystemClock.elapsedRealtime()-run>=budgetMs-(if(a22!=null)15_000L else 0L))
+            if(automatic && SystemClock.elapsedRealtime()-run>=budgetMs-(if(a22!=null)30_000L else 0L)){
+                if(a22!=null)throw PlanA25CampaignDeadline()
                 throw Stopped("${if(a3)"Plan A3" else "Plan A2"} time budget exhausted")
+            }
             // Activity stop pauses playback and retires the viewer. Diagnose
             // that first, rather than misreporting an automatic lifecycle
             // pause as a feed/renderer failure. Never benchmark hidden video.
@@ -1587,7 +1590,13 @@ internal object PlanRProductionBenchmark {
                     val id=pair.armId(candidate)
                     if(id !in reported)rows.put(JSONObject().put("cell",id).put("pair",pair.id)
                         .put("factor",pair.factor.name).put("candidate",candidate).put("feeds",pair.count)
-                        .put("result","NOT_RUN").put("reason",result))
+                        .put("result",if(measurementDeadlineReached)PlanA25CampaignDisposition.NOT_RUN_BUDGET else "NOT_RUN")
+                        .put("reason",if(measurementDeadlineReached)PlanA25CampaignDisposition.BUDGET else result))
+                }
+                if (a22!=null) {
+                    val hud=if(a22==PlanA22CampaignMode.QUICK)emptyList() else PlanA22CampaignMode.hudWindows.map{it.first}
+                    PlanA25CampaignDisposition.finalizePhases(report,a22.timelineOrder(),hud,actions.length(),
+                        if(measurementDeadlineReached)PlanA25CampaignDisposition.BUDGET else result)
                 }
                 val endingNetwork=PlanSProgressiveNetwork.observe(context)
                 val networkStable=startingNetwork?.validated==true && startingNetwork==endingNetwork &&
@@ -1728,10 +1737,17 @@ internal object PlanRProductionBenchmark {
                 val saved=runCatching{save(context,run,report,if(a22!=null)"-a22-summary" else if(a3)"-a3-summary" else if(a2)"-a2-summary" else "")}.isSuccess
                 android.util.Log.i("PitwallPlanR","PLAN_R_SCENARIO_REPORT run=$run saved=$saved")
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
-                if(a22!=null&&resumeAdmitted)runCatching{PlanA22Zip.checkpoint(context,report);PlanA22Zip.save(context,run,report)}.onFailure{android.util.Log.w("PitwallPlanR","A22 ZIP export failed: ${it.javaClass.simpleName}")}
+                if(a22!=null&&resumeAdmitted){
+                    val exported=runCatching{PlanA22Zip.checkpoint(context,report);PlanA22Zip.save(context,run,report)}.isSuccess
+                    val elapsed=SystemClock.elapsedRealtime()-run
+                    DiagnosticLogs.append(context,"PLAN_A25_ZIP run=$run saved=$exported elapsedMs=$elapsed withinBudget=${elapsed<=budgetMs}")
+                    if(!exported)result="PARTIAL: benchmark ZIP export failed"
+                    else if(elapsed>budgetMs)result="PARTIAL: end-to-end benchmark exceeded budget"
+                }
             }
             if(a22!=null)withContext(NonCancellable+Dispatchers.Main.immediate){
                 android.widget.Toast.makeText(context,"GrandVisor benchmark: "+result,android.widget.Toast.LENGTH_LONG).show()
+                DiagnosticLogs.append(context,"PLAN_A25_TOAST run=$run dispatched=true elapsedMs=${SystemClock.elapsedRealtime()-run}")
             }
         }
         var cancellation:CancellationException?=null
@@ -1960,6 +1976,9 @@ internal object PlanRProductionBenchmark {
                 report.put("singleFeedRetirement",JSONObject().put("afterRestore",atReturn.json())
                     .put("afterTenSecondObservation",settled.json()).put("scope","PROCESS_SAMPLES_NOT_GRAPHICS_RESIDENCY_PROOF"))
             }
+        }catch(deadline:PlanA25CampaignDeadline){
+            measurementDeadlineReached=true
+            result="PARTIAL: Plan A2.5 measurement deadline reached"
         }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
         catch(error:CancellationException){result="CANCELLED";cancellation=error}
         catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}

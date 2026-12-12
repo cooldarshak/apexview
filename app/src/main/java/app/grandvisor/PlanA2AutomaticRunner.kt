@@ -162,7 +162,7 @@ internal object PlanA2AutomaticRunner {
                         .put("scope","PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
                         .put("elapsedMs",SystemClock.elapsedRealtime()-transitionStart)
                         .put("processCpuMs",android.os.Process.getElapsedCpuTime()-transitionCpuStart))
-                    seek(anchor,"A2_SEEK_$id")
+                    if(pair.factor!=PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD)seek(anchor,"A2_SEEK_$id")
                     if(pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD){
                         // Same exact authorized source and anchor in both arms.
                         // The cold selection populates only real finite metadata;
@@ -209,7 +209,10 @@ internal object PlanA2AutomaticRunner {
                     row.put("descriptorOwners",app.tiles.count{it.feed.isDescriptorOnly})
 
                 }catch(error:CancellationException){
-                    result="CANCELLED"
+                    result=if(error is PlanA25CampaignDeadline){
+                        if(row.optBoolean("started"))PlanA25CampaignDisposition.INTERRUPTED_BUDGET
+                        else PlanA25CampaignDisposition.NOT_RUN_BUDGET
+                    }else "CANCELLED"
                     row.put("failure",error.javaClass.simpleName)
                     terminalError=error
                 }catch(error:Exception){
@@ -234,6 +237,7 @@ internal object PlanA2AutomaticRunner {
                     if(terminalError==null&&!result.startsWith("NOT_RUN_BUDGET"))publish(rows.length(),row)
                 }
                 if(terminalError!=null){
+                    if(terminalError is PlanA25CampaignDeadline)throw terminalError
                     publish(rows.length(),row)
                     if(terminalError is CancellationException)throw terminalError
                     return false

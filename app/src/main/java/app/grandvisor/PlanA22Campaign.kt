@@ -1,5 +1,47 @@
 package app.grandvisor
 
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class PlanA25CampaignDeadline : CancellationException("Plan A2.5 measurement deadline reached")
+
+internal object PlanA25CampaignDisposition {
+    const val BUDGET = "MEASUREMENT_DEADLINE"
+    const val NOT_RUN_BUDGET = "NOT_RUN_BUDGET"
+    const val INTERRUPTED_BUDGET = "INTERRUPTED_BUDGET"
+
+    fun finalizePhases(
+        report: JSONObject,
+        timelineOrder: List<Boolean>,
+        hudNames: List<String>,
+        actionCount: Int,
+        reason: String,
+    ) {
+        fun finishRows(key: String, identities: List<JSONObject>, id: String) {
+            val rows = report.optJSONArray(key) ?: JSONArray().also { report.put(key, it) }
+            for (identity in identities) {
+                val existing = (0 until rows.length()).mapNotNull(rows::optJSONObject)
+                    .firstOrNull { it.opt(id) == identity.get(id) }
+                if (existing == null) {
+                    rows.put(identity.put("result", if (reason == BUDGET) NOT_RUN_BUDGET else "NOT_RUN")
+                        .put("reason", reason))
+                } else if (!existing.has("result")) {
+                    existing.put("result", if (reason == BUDGET) INTERRUPTED_BUDGET else "INCOMPLETE")
+                        .put("reason", reason)
+                    if (key == "continuity") existing.put("actionEnd", actionCount)
+                }
+            }
+        }
+        finishRows("continuity", timelineOrder.mapIndexed { index, candidate ->
+            JSONObject().put("index", index).put("candidate", candidate)
+        }, "index")
+        if (hudNames.isNotEmpty()) finishRows(
+            "baselineWindows", hudNames.map { JSONObject().put("name", it) }, "name"
+        )
+    }
+}
+
 /** One-click campaign inventory; never counts an unsupported test as a pass. */
 internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val continuityRepetitions:Int) {
     QUICK("Quick",10*60_000L,1),
@@ -15,7 +57,12 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW,
             PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE) } else all
         val ordered=if(this==COMPLETE)selected.sortedBy { (factor,_) ->
-            if(factor==PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE) 0 else 1
+            when (factor) {
+                PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE -> 0
+                PlanA2AutomaticSchedule.Factor.ROW_OFFSCREEN, PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW,
+                PlanA2AutomaticSchedule.Factor.MAP_POSE, PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW -> 1
+                else -> 2
+            }
         } else selected
         val first=ordered.map{(factor,count)->PlanA2AutomaticSchedule.Pairing(factor,count,rng.nextBoolean())}
         return if(this!=EXTENDED)first else first+
@@ -35,7 +82,8 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
         return org.json.JSONObject()
             .put("startedArms", attempts.count { it.optBoolean("started") })
             .put("measuredArms", attempts.count { it.optLong("cpuObservationMs") > 0 })
-            .put("budgetSkippedArms", attempts.count { it.optString("result") == "NOT_RUN_BUDGET" })
+            .put("budgetSkippedArms", attempts.count { it.optString("result") == PlanA25CampaignDisposition.NOT_RUN_BUDGET })
+            .put("budgetInterruptedArms", attempts.count { it.optString("result") == PlanA25CampaignDisposition.INTERRUPTED_BUDGET })
             .put("continuityPlanned", timelineOrder().size)
             .put("continuityObserved", (0 until continuity.length()).count {
                 continuity.optJSONObject(it)?.optString("result") == "OBSERVED_INTERNAL_ONLY"
@@ -47,6 +95,9 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
     }
 
     companion object {
+        val hudWindows = listOf("AA_FIRST" to (true to true), "AA_SECOND" to (true to true),
+            "HUD_OFF" to (false to false), "MAP_ONLY" to (true to false),
+            "TOWER_ONLY" to (false to true), "HUD_BOTH" to (true to true))
         val selectionCounts = listOf(4,2,4,8,4,1,2,4,5,1)
     }
 }
@@ -68,12 +119,16 @@ internal object PlanA22ContinuityRunner {
         val incompatibleCounts=mutableSetOf<Int>()
         for(index in indices){
             val candidate=mode.timelineOrder()[index]
+            val arm=JSONObject().put("candidate",candidate).put("index",index).put("actionStart",actions.length())
+            continuity.put(arm)
             configure(null,false)
-            select(channels.take(1),"A22_RESET_$index")?.let{return it}
+            val resetFailure=select(channels.take(1),"A22_RESET_$index")
+            if (resetFailure!=null) {
+                arm.put("result",resetFailure).put("actionEnd",actions.length())
+                return resetFailure
+            }
             seek(anchor,"A22_ANCHOR_$index")
             configure(PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,candidate)
-            val arm=org.json.JSONObject().put("candidate",candidate).put("index",index).put("actionStart",actions.length())
-            continuity.put(arm)
             // Retain the initial ordinary-playback baseline for each setting.
             // Later repetitions reuse that baseline and still run every action.
             val until=android.os.SystemClock.elapsedRealtime()+if(mode==PlanA22CampaignMode.COMPLETE&&index>=2) 0L else 15_000L
@@ -143,10 +198,7 @@ internal object PlanA22BaselineRunner {
             rows.put(org.json.JSONObject().put("result",failure))
             return if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")null else failure
         }
-        val windows=listOf("AA_FIRST" to (true to true),"AA_SECOND" to (true to true),
-            "HUD_OFF" to (false to false),"MAP_ONLY" to (true to false),
-            "TOWER_ONLY" to (false to true),"HUD_BOTH" to (true to true))
-        for((name,flags) in windows){
+        for((name,flags) in PlanA22CampaignMode.hudWindows){
             guard()
             visuals(Triple(visual.first,if(flags.first)MapMode.TRACK else MapMode.OFF,flags.second),"A22_$name")
             seek(anchor,"A22_BASELINE_ANCHOR_$name")

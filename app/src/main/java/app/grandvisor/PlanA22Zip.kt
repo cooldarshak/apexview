@@ -48,7 +48,8 @@ internal object PlanA22Zip {
                 fun entry(name:String,text:String){
                     zip.putNextEntry(ZipEntry(name));zip.write(text.toByteArray(Charsets.UTF_8));zip.closeEntry()
                 }
-                entry("summary.json",report.toString(2))
+                zip.setLevel(java.util.zip.Deflater.BEST_SPEED)
+                entry("summary.json",report.toString())
                 for((name,key) in listOf("comparison-results.json" to "comparisons",
                     "resumed-whole-pair-receipts.json" to "sealedPairReceipts","playback-continuity.json" to "continuity","playback-transition-timings.json" to "actions",
                     "map-position-results.json" to "mapGeometry","native-activation-results.json" to "cells")){
