@@ -4,8 +4,8 @@
 //! transforms. Rust retains bounded GL textures, topology and vertex geometry.
 use crate::jni_buffers::{ranges_disjoint, texture_presence_extents, sprite_pose};
 use jni::{
-    objects::{JByteBuffer, JClass, JIntArray, JLongArray},
-    sys::{jint, jlong},
+    objects::{JByteBuffer, JClass, JIntArray, JLongArray, JObject},
+    sys::{jint, jlong, jobject},
     JNIEnv,
 };
 use std::{
@@ -21,6 +21,28 @@ use std::{
 const MAX_PLACEMENTS: usize = crate::jni_buffers::MAX_PLACEMENTS;
 const MAX_ASSETS: usize = 128;
 const MAX_TEXTURE_BYTES: usize = 4 * 1024 * 1024;
+
+#[repr(C)]
+#[derive(Default)]
+struct BitmapInfo {
+    width: u32,
+    height: u32,
+    stride: u32,
+    format: i32,
+    flags: u32,
+}
+
+#[link(name = "jnigraphics")]
+extern "C" {
+    fn AndroidBitmap_getInfo(env: *mut jni::sys::JNIEnv, bitmap: jobject, info: *mut BitmapInfo) -> i32;
+    fn AndroidBitmap_lockPixels(env: *mut jni::sys::JNIEnv, bitmap: jobject, pixels: *mut *mut c_void) -> i32;
+    fn AndroidBitmap_unlockPixels(env: *mut jni::sys::JNIEnv, bitmap: jobject) -> i32;
+}
+
+struct BitmapLock(*mut jni::sys::JNIEnv, jobject);
+impl Drop for BitmapLock {
+    fn drop(&mut self) { unsafe { AndroidBitmap_unlockPixels(self.0,self.1); } }
+}
 const SPRITE_BYTES: usize = 52;
 const VERTEX_FLOATS: usize = 48;
 const VERTEX_BYTES: usize = VERTEX_FLOATS * 4;
@@ -325,20 +347,34 @@ impl Renderer {
         }
     }
     fn upload(&mut self, id: i64, w: i32, h: i32, pixels: &mut [i32], premultiply:bool) -> Option<bool> {
+        // Convert the copied Java ARGB array in place for the fallback route.
+        for p in pixels.iter_mut() {
+            let v = *p as u32;
+            let alpha=(v>>24)&255;
+            let channel=|shift:u32|{
+                let value=(v>>shift)&255;
+                (if premultiply{(value*alpha+127)/255}else{value}) as u8
+            };
+            *p = i32::from_ne_bytes([channel(16),channel(8),channel(0),alpha as u8]);
+        }
+        let rgba = unsafe { slice::from_raw_parts(pixels.as_ptr().cast(), pixels.len()*4) };
+        self.upload_rgba(id,w,h,rgba)
+    }
+    fn upload_rgba(&mut self, id: i64, w: i32, h: i32, pixels: &[u8]) -> Option<bool> {
         if !self.current()
             || id <= 0
             || w <= 0
             || h <= 0
             || w > 1024
             || h > 1024
-            || pixels.len() != w as usize * h as usize
+            || pixels.len() != w as usize * h as usize * 4
         {
             return None;
         }
         if self.has_texture(id) {
             return Some(false);
         }
-        let need = pixels.len().checked_mul(4)?;
+        let need = pixels.len();
         if need > MAX_TEXTURE_BYTES {
             return None;
         }
@@ -355,19 +391,6 @@ impl Renderer {
             self.bytes -= entry.bytes;
             // Texture eviction invalidates topology-independent draw state only;
             // the next frame still validates each texture before clearing.
-        }
-        // The JNI region is already an owned, exact-sized 32-bit scratch
-        // array. Convert its bytes in place instead of allocating another
-        // full RGBA vector for every dirty sprite. GL consumes the bytes
-        // synchronously before the call returns; the Java array is unchanged.
-        for p in pixels.iter_mut() {
-            let v = *p as u32;
-            let alpha=(v>>24)&255;
-            let channel=|shift:u32|{
-                let value=(v>>shift)&255;
-                (if premultiply{(value*alpha+127)/255}else{value}) as u8
-            };
-            *p = i32::from_ne_bytes([channel(16),channel(8),channel(0),alpha as u8]);
         }
         let mut name = 0;
         unsafe {
@@ -769,6 +792,34 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTextur
     .ok()
     .flatten()
     .map_or(0, |_| 1)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadBitmap(
+    env: JNIEnv<'_>, _class: JClass<'_>, id: jlong, asset: jlong, bitmap: JObject<'_>,
+) -> jint {
+    let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::HudUpload);
+    catch_unwind(AssertUnwindSafe(|| -> Option<bool> {
+        let env = env.get_native_interface();
+        let bitmap = bitmap.as_raw();
+        let mut info = BitmapInfo::default();
+        // Only packed, premultiplied or opaque software RGBA_8888 rasters
+        // can be consumed directly by GLES2.
+        if unsafe { AndroidBitmap_getInfo(env,bitmap,&mut info) } != 0
+            || info.format != 1 || !(1..=1024).contains(&info.width) || !(1..=1024).contains(&info.height)
+            || info.stride != info.width*4 || info.flags & (1<<31) != 0 || info.flags & 3 > 1 {
+            return None;
+        }
+        let mut address = std::ptr::null_mut();
+        if unsafe { AndroidBitmap_lockPixels(env,bitmap,&mut address) } != 0 { return None; }
+        let _lock = BitmapLock(env,bitmap);
+        if address.is_null() { return None; }
+        let bytes = (info.stride * info.height) as usize;
+        let pixels = unsafe { slice::from_raw_parts(address.cast(), bytes) };
+        let mut owners=probe.lock(owners()).ok()?;
+        let result=owners.get_mut(&id)?.upload_rgba(asset,info.width as i32,info.height as i32,pixels)?;
+        probe.accept();
+        Some(result)
+    })).ok().flatten().map_or(0, i32::from)
 }
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadTexture(

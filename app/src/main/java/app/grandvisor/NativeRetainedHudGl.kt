@@ -80,13 +80,22 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             check(asset.width in 1..1024 && asset.height in 1..1024)
             val id = asset.damageId
             if (texturePresence.getInt(index * Int.SIZE_BYTES)==0 && uploadedInFrame.add(id)) {
-                val pixels = IntArray(asset.width * asset.height)
-                PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_UPLOAD_PIXEL_COPY_BYTES, pixels.size.toLong() * Int.SIZE_BYTES)
-                retained.bitmap(asset).getPixels(pixels, 0, asset.width, 0, 0, asset.width, asset.height)
+                val bitmap = retained.bitmap(asset)
                 PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_UPLOAD_JNI_CALLS)
                 val start=PlanA2ActivationEvidence.boundaryStart()
-                val uploaded=NativeHotPath.hudGlUploadUnpremultipliedTexture(owner,id,asset.width,asset.height,pixels)
-                PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_UPLOAD_JNI,start,uploaded,pixels.size*4L,0)
+                val directUpload=NativeHotPath.hudGlUploadBitmap(owner,id,bitmap)
+                PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_UPLOAD_JNI,start,directUpload,0,0)
+                val uploaded = directUpload || run {
+                    val pixels = IntArray(asset.width * asset.height)
+                    val bytes = pixels.size.toLong() * Int.SIZE_BYTES
+                    PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_UPLOAD_PIXEL_COPY_BYTES, bytes)
+                    bitmap.getPixels(pixels, 0, asset.width, 0, 0, asset.width, asset.height)
+                    PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_UPLOAD_JNI_CALLS)
+                    val fallbackStart = PlanA2ActivationEvidence.boundaryStart()
+                    NativeHotPath.hudGlUploadUnpremultipliedTexture(owner,id,asset.width,asset.height,pixels).also {
+                        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_UPLOAD_JNI,fallbackStart,it,bytes,0)
+                    }
+                }
                 if(!uploaded){
                     android.util.Log.w(TAG,"HUD_GLES requested=RUST actual=ANDROID_GLES fallback=ASSET_UPLOAD_REJECTED before_clear=true assetBytes=${asset.bytes}")
                     error("Native GLES asset upload failed before frame clear")

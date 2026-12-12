@@ -655,6 +655,12 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return false; }
     }
     private static native int nativeHudGlUploadTexture(long owner,long assetId,int width,int height,int[] pixels);
+    public static boolean hudGlUploadBitmap(long owner,long assetId,android.graphics.Bitmap bitmap) {
+        if (!available() || owner<=0 || assetId<=0 || bitmap==null) return false;
+        try { return nativeHudGlUploadBitmap(owner,assetId,bitmap)==1; }
+        catch (LinkageError | RuntimeException failed) { return false; }
+    }
+    private static native int nativeHudGlUploadBitmap(long owner,long assetId,android.graphics.Bitmap bitmap);
     /** Android Bitmap.getPixels returns straight ARGB. Rust performs the
      * exact premultiplication in its existing RGBA conversion pass. */
     public static boolean hudGlUploadUnpremultipliedTexture(long owner,long assetId,int width,int height,int[] pixels){
