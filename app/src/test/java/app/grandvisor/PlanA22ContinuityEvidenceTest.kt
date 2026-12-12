@@ -25,4 +25,14 @@ class PlanA22ContinuityEvidenceTest {
         val result=PlanA22UiVisibility.delta(before,PlanA22UiVisibility.snapshot(1300))
         assertEquals(300L,result.getLong("BUFFERING_RING"))
     }
+    @Test fun audioTrackRecreationIsVisibleEvenWithTheSameDecoderAndNoUnderrun() {
+        val before=org.json.JSONObject().put("activeAudioTracks",1).put("audioEvents",1L)
+            .put("audioTrackEvents",1L).put("audioUnderruns",0L).put("audioSinkErrors",0L)
+            .put("audioPositionStarts",1L)
+        val recreated=org.json.JSONObject(before.toString()).put("audioTrackEvents",3L)
+        assertEquals("NO_AUDIO_DISRUPTION_EVENT_OBSERVED",planA25AudioContinuity(before,before,true,false).getString("result"))
+        assertEquals("AUDIO_DISRUPTION_EVENT_OBSERVED",planA25AudioContinuity(before,recreated,true,false).getString("result"))
+        assertEquals("OWNER_CHANGED",planA25AudioContinuity(before,recreated,false,false).getString("result"))
+        assertEquals("UNVERIFIED",planA25AudioContinuity(before,org.json.JSONObject(),true,false).getString("result"))
+    }
 }

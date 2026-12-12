@@ -66,3 +66,25 @@ internal fun planA22QueueDelta(before:LongArray,after:LongArray,sameCapture:Bool
         .also{out->if(out.getBoolean("valid")){
             out.put("nonblockingRefusals",after[0]-before[0]).put("timedDequeues",after[1]-before[1]).put("unknown",after[2]-before[2])
         }}
+
+/** Media3 AudioTrack and decoder receipts describe the platform audio path.
+ * Actual acoustic continuity is a device qualification measurement. */
+internal fun planA25AudioContinuity(before:JSONObject?,after:JSONObject?,sameOwner:Boolean,muted:Boolean):JSONObject {
+    val result=JSONObject().put("scope","MEDIA3_AUDIO_CALLBACKS_NOT_ACOUSTIC_OUTPUT")
+    if(muted)return result.put("result","INAPPLICABLE_MUTED")
+    if(!sameOwner)return result.put("result","OWNER_CHANGED")
+    if(before==null||after==null)return result.put("result","UNVERIFIED")
+    val keys=listOf("audioEvents","audioTrackEvents","audioUnderruns","audioSinkErrors","audioPositionStarts")
+    val deltas=keys.associateWith { key ->
+        val a=before.optLong(key,-1L)
+        val b=after.optLong(key,-1L)
+        if(a>=0&&b>=a)b-a else -1L
+    }
+    result.put("deltas",JSONObject(deltas))
+    return result.put("result",when {
+        deltas.filterKeys { it!="audioPositionStarts" }.values.any { it>0 } -> "AUDIO_DISRUPTION_EVENT_OBSERVED"
+        deltas.values.any { it<0 } || before.optInt("activeAudioTracks",-1)!=1 ||
+            after.optInt("activeAudioTracks",-1)!=1 || before.optLong("audioPositionStarts",0)<1 -> "UNVERIFIED"
+        else -> "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"
+    })
+}

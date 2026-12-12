@@ -1272,6 +1272,10 @@ internal object PlanRProductionBenchmark {
                 val audioAfter=after.optJSONObject("decoderLifecycle")?.optLong("audioUnderruns",-1)?:-1
                 actions.put(JSONObject().put("action",name).put("result",outcome)
                     .put("actionId","$run:$traceCookie")
+                    .put("programmeAudioContinuity",if(name.startsWith("A22_CONTINUITY_")||
+                        name.startsWith("A22_REPLACE_")||name.startsWith("A22_RESTORE_AFTER_REPLACE_"))planA25AudioContinuity(
+                        before.optJSONObject("decoderLifecycle"),after.optJSONObject("decoderLifecycle"),
+                        beforeOwner!=null&&beforeOwner===app.benchmarkPlaybackOwner,app.mutedAll) else JSONObject.NULL)
                     .put("audioUnderrunDelta",if(beforeOwner!=null&&beforeOwner===app.benchmarkPlaybackOwner&&
                         audioBefore>=0&&audioAfter>=audioBefore)audioAfter-audioBefore else JSONObject.NULL)
                     .put("actionReadinessVerdict",readinessVerdict)

@@ -12284,6 +12284,10 @@ class AppState(
                     .put("audioEvents",it.audioDecoderLifecycleEvents)
                     .put("audioUnderruns",it.observedAudioUnderruns)
                     .put("activeAudioDecoders",it.observedAudioDecoderCount)
+                    .put("audioTrackEvents",it.audioTrackLifecycleEvents)
+                    .put("activeAudioTracks",it.activeAudioTracks)
+                    .put("audioPositionStarts",it.audioPositionStarts)
+                    .put("audioSinkErrors",it.audioSinkErrors)
             }?:JSONObject.NULL)
             .put("exactClearCertificateLifetimeTotals", JSONObject(app.grandvisor.tiled.ClearCompositionCertificates.process.lookupTotals()))
         return fields

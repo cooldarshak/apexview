@@ -540,6 +540,14 @@ class FeedPlayer(
     internal val videoDecoderLifecycleEvents get()=decoderReleaseRevision.value
     internal var observedAudioUnderruns=0L
         private set
+    internal var audioTrackLifecycleEvents=0L
+        private set
+    internal var activeAudioTracks=0
+        private set
+    internal var audioSinkErrors=0L
+        private set
+    internal var audioPositionStarts=0L
+        private set
     private val memoryLoads = Media3LoadLedger()
     private var memoryOwnerRetired = false
     private var trimAfterSeek = false
@@ -1246,6 +1254,26 @@ class FeedPlayer(
                 bufferSizeMs: Long, elapsedSinceLastFeedMs: Long
             ) {
                 observedAudioUnderruns++
+            }
+
+            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime,
+                                                config: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                activeAudioTracks++
+                audioTrackLifecycleEvents++
+            }
+
+            override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime,
+                                             config: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                activeAudioTracks=(activeAudioTracks-1).coerceAtLeast(0)
+                audioTrackLifecycleEvents++
+            }
+
+            override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+                audioPositionStarts++
+            }
+
+            override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+                audioSinkErrors++
             }
 
             override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
