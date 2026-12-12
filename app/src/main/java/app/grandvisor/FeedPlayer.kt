@@ -538,6 +538,8 @@ class FeedPlayer(
     internal var audioDecoderLifecycleEvents = 0L
         private set
     internal val videoDecoderLifecycleEvents get()=decoderReleaseRevision.value
+    internal var observedAudioUnderruns=0L
+        private set
     private val memoryLoads = Media3LoadLedger()
     private var memoryOwnerRetired = false
     private var trimAfterSeek = false
@@ -1239,6 +1241,13 @@ class FeedPlayer(
                 if (!isVideo) return
                 captureVideoProfile(format, mediaLoadData.trackType, "downstream")
             }
+            override fun onAudioUnderrun(
+                eventTime: AnalyticsListener.EventTime, bufferSize: Int,
+                bufferSizeMs: Long, elapsedSinceLastFeedMs: Long
+            ) {
+                observedAudioUnderruns++
+            }
+
             override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
                                                    initializedTimestampMs: Long, initializationDurationMs: Long) {
                 activeAudioDecoders++

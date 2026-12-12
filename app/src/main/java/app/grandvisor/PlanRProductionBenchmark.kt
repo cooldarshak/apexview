@@ -1230,7 +1230,11 @@ internal object PlanRProductionBenchmark {
             var outcome="READY"
             var readinessVerdict="PASS"
             try{body(); explicitActionFailure?.let { outcome=it; readinessVerdict="FAIL" }}catch(error:Exception){
-                outcome=if(error is Stopped||error is StageTimeout)error.message.orEmpty() else error.javaClass.simpleName
+                outcome=when(error){
+                    is PlanA25CampaignDeadline->PlanA25CampaignDisposition.INTERRUPTED_BUDGET
+                    is Stopped,is StageTimeout->error.message.orEmpty()
+                    else->error.javaClass.simpleName
+                }
                 readinessVerdict=if(error is CancellationException)"NOT_EXERCISED" else "FAIL"
                 throw error
             }finally{
@@ -1259,7 +1263,12 @@ internal object PlanRProductionBenchmark {
                 val visualEvidence = if (outcome == "READY") app.planSVisualEvidence() else null
                 val programmeVerdict=if(outcome=="READY") PlanSProgrammeEvidence.transition(
                     before.optJSONObject("programmeEvidence"),after.optJSONObject("programmeEvidence")) else null
+                val audioBefore=before.optJSONObject("decoderLifecycle")?.optLong("audioUnderruns",-1)?:-1
+                val audioAfter=after.optJSONObject("decoderLifecycle")?.optLong("audioUnderruns",-1)?:-1
                 actions.put(JSONObject().put("action",name).put("result",outcome)
+                    .put("actionId","$run:$traceCookie")
+                    .put("audioUnderrunDelta",if(beforeOwner!=null&&beforeOwner===app.benchmarkPlaybackOwner&&
+                        audioBefore>=0&&audioAfter>=audioBefore)audioAfter-audioBefore else JSONObject.NULL)
                     .put("actionReadinessVerdict",readinessVerdict)
                     .put("geometryVerdict",visualEvidence?.verdict?.name ?: "NOT_EXERCISED")
                     .put("geometryReason",visualEvidence?.reason ?: "ACTION_NOT_READY")
@@ -1887,7 +1896,11 @@ internal object PlanRProductionBenchmark {
                         }
                     })
                 if(!finished){
-                    result="PARTIAL: "+(phaseFailure?:PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs))
+                    measurementDeadlineReached=a22!=null&&(0 until rows.length()).any{
+                        rows.optJSONObject(it)?.optString("result")==PlanA25CampaignDisposition.NOT_RUN_BUDGET
+                    }
+                    result=if(measurementDeadlineReached)"PARTIAL: Plan A2.5 budget insufficient for next paired window"
+                    else "PARTIAL: "+(phaseFailure?:PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs))
                     return
                 } else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
                 if(a22!=null){

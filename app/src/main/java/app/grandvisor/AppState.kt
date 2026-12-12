@@ -12132,6 +12132,7 @@ class AppState(
                 JSONObject().put("scope","CURRENT_OWNER_CALLBACK_TOTALS")
                     .put("videoEvents",it.videoDecoderLifecycleEvents)
                     .put("audioEvents",it.audioDecoderLifecycleEvents)
+                    .put("audioUnderruns",it.observedAudioUnderruns)
                     .put("activeAudioDecoders",it.observedAudioDecoderCount)
             }?:JSONObject.NULL)
             .put("exactClearCertificateLifetimeTotals", JSONObject(app.grandvisor.tiled.ClearCompositionCertificates.process.lookupTotals()))
