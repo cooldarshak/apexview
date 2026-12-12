@@ -45,4 +45,15 @@ class PlanA22CampaignTest {
         assertEquals(!pairs[0].comparisonFirst,pairs[15].comparisonFirst)
         assertEquals(pairs[0].comparisonFirst,pairs[30].comparisonFirst)
     }
+    @Test fun finalizesInflightAndUnstartedPhasesAtDeadline() {
+        val active = org.json.JSONObject().put("index", 0).put("actionStart", 4)
+        val report = org.json.JSONObject().put("continuity", org.json.JSONArray().put(active))
+        PlanA25CampaignDisposition.finalizePhases(
+            report, listOf(false, true), listOf("AA_FIRST"), 8, PlanA25CampaignDisposition.BUDGET
+        )
+        assertEquals("INTERRUPTED_BUDGET", active.getString("result"))
+        assertEquals(8, active.getInt("actionEnd"))
+        assertEquals("NOT_RUN_BUDGET", report.getJSONArray("continuity").getJSONObject(1).getString("result"))
+        assertEquals("NOT_RUN_BUDGET", report.getJSONArray("baselineWindows").getJSONObject(0).getString("result"))
+    }
 }

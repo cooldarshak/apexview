@@ -1,0 +1,43 @@
+package app.grandvisor
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlanA25PlayerComparisonTest {
+    private fun arm(thermal: Int = 1) = JSONObject()
+        .put("result", "OBSERVED")
+        .put("codecActual", "hardware")
+        .put("thermalStart", thermal)
+        .put("thermalEnd", thermal)
+        .put("elapsedMs", 2000)
+        .put("processCpuMs", 800)
+
+    @Test fun balancesWarmArmOrderAfterInitialPair() {
+        for (rustFirst in listOf(false, true)) {
+            val pairs = PlanA25PlayerComparison.order(rustFirst, 5).toList().chunked(2)
+            assertEquals(2, pairs.drop(1).count { it.first() })
+            assertTrue(pairs.all { it.first() != it.last() })
+        }
+    }
+
+    @Test fun rejectsThermalExcursionsEvenWithEqualEndpoints() {
+        assertNull(PlanA25PlayerComparison.rejection(arm(), arm()))
+        assertEquals("THERMAL_MISMATCH_OR_DRIFT", PlanA25PlayerComparison.rejection(
+            arm().put("thermalChangedDuringArm", true), arm()
+        ))
+        assertEquals("THERMAL_MISMATCH_OR_DRIFT", PlanA25PlayerComparison.rejection(arm(), arm(2)))
+        assertEquals("CODEC_MISMATCH", PlanA25PlayerComparison.rejection(arm(), arm().put("codecActual", "other")))
+        assertEquals("INVALID_TIMER", PlanA25PlayerComparison.rejection(arm(), arm().put("elapsedMs", 0)))
+    }
+
+    @Test fun seekScriptExercisesBothDirectionsAndRejectsWrongFrames() {
+        val triggers = PlanA25PlayerComparison.seekTriggers(6_000_000)
+        val targets = PlanA25PlayerComparison.seekTargets(6_000_000)
+        assertTrue(targets[0] > triggers[0])
+        assertTrue(targets[1] < triggers[1])
+        assertFalse(PlanA25PlayerComparison.targetFrame(targets[0], triggers[0]))
+        assertFalse(PlanA25PlayerComparison.targetFrame(targets[1], triggers[1]))
+        assertTrue(PlanA25PlayerComparison.targetFrame(targets[1], targets[1] + 20_000))
+    }
+}
