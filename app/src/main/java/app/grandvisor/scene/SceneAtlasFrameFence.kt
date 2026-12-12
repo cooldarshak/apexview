@@ -18,6 +18,7 @@ internal class SceneAtlasFrameFence {
     private var eligibleLatch = 0L
     private var eligiblePtsUs = -1L
     private var eligibleCallbackNs = 0L
+    private var compatibleFloorPtsNs = 0L
     @Volatile var compatibleSubmission: ((Long, Long) -> Unit)? = null
     private var submitted = 0L
     private var lastSubmittedLatch = 0L
@@ -37,6 +38,7 @@ internal class SceneAtlasFrameFence {
         require(descriptor == null || !descriptor.codecFormatId.isNullOrBlank())
         installed = descriptor
         compatibleSubmission = null
+        compatibleFloorPtsNs = 0L
         submitted = 0L
         // A rollback may return to the still-attached old Surface. Its actual
         // output acknowledgement remains valid, but none of its old frame metadata does.
@@ -46,14 +48,16 @@ internal class SceneAtlasFrameFence {
     /** The encoded image, Media3 format ID and attached Surface stay the same.
      * The caller may publish new labels only after observing the new media. */
     @Synchronized fun relabelCompatible(
-        previous: InstalledAtlasDescriptor, next: InstalledAtlasDescriptor,
+        previous: InstalledAtlasDescriptor, next: InstalledAtlasDescriptor, firstCandidatePtsUs: Long,
     ): Boolean {
-        if (installed !== previous || next.owner !== previous.owner ||
+        if (firstCandidatePtsUs !in 0..(Long.MAX_VALUE / 1000L) ||
+            installed !== previous || next.owner !== previous.owner ||
             next.generation != previous.generation || !outputAcknowledged ||
             next.codedWidth != previous.codedWidth || next.codedHeight != previous.codedHeight ||
             !previous.scene(1f, 1f, emptyList()).sameEncodedAtlasAs(next.scene(1f, 1f, emptyList())) ||
             previous.codecFormatId != next.codecFormatId) return false
         installed = next
+        compatibleFloorPtsNs = firstCandidatePtsUs * 1000L
         compatibleSubmission = null
         return true
     }
@@ -136,7 +140,7 @@ internal class SceneAtlasFrameFence {
             match = slot
         }
         val allowed = match >= 0 && dimensionsMatch[match] &&
-            representations[match] == atlas.codecFormatId
+            representations[match] == atlas.codecFormatId && pts[match] >= compatibleFloorPtsNs
         if (allowed) {
             eligibleLatch = latchNs
             eligiblePtsUs = pts[match] / 1000L

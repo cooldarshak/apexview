@@ -37,9 +37,11 @@ struct Output(Handle);
 
 impl Drop for Output {
     fn drop(&mut self) {
-        unsafe {
-            AAudioStream_requestStop(self.0);
-            AAudioStream_close(self.0);
+        if !self.0.is_null() {
+            unsafe {
+                AAudioStream_requestStop(self.0);
+                AAudioStream_close(self.0);
+            }
         }
     }
 }
@@ -67,6 +69,13 @@ impl Output {
             return Err(-13);
         }
         Ok(output)
+    }
+
+    unsafe fn stop_and_close(mut self) -> bool {
+        let stop = AAudioStream_requestStop(self.0);
+        let close = AAudioStream_close(self.0);
+        self.0 = ptr::null_mut();
+        stop == 0 && close == 0
     }
 
     unsafe fn timestamp(&self) -> Option<(i64, i64)> {
@@ -240,12 +249,12 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr) -> Result<[i64; 8], i64> {
                 std::thread::sleep(Duration::from_millis(5));
             }
             let xruns = AAudioStream_getXRunCount(sink.0);
-            drop(output);
+            let audio_closed = output.take().ok_or(-19i64)?.stop_and_close();
             let stopped = AMediaCodec_stop(codec.0);
             codec.1 = false;
             let deleted = AMediaCodec_delete(codec.0);
             codec.0 = ptr::null_mut();
-            if stopped != 0 || deleted != 0 {
+            if !audio_closed || stopped != 0 || deleted != 0 {
                 return Err(-19);
             }
             return Ok([0, written, played, i64::from(rate), i64::from(channels),

@@ -134,7 +134,7 @@ class SceneAtlasFrameFenceTest {
         val surface = Any()
         fence.install(old)
         fence.attach(surface, old.generation)
-        assertFalse(fence.relabelCompatible(old, next))
+        assertFalse(fence.relabelCompatible(old, next, 10L))
         assertTrue(fence.acknowledgeOutput(surface))
         val receipt = mutableListOf<Pair<Long, Long>>()
         fence.compatibleSubmission = { pts, callback -> receipt += pts to callback }
@@ -143,9 +143,14 @@ class SceneAtlasFrameFenceTest {
         assertTrue(receipt.isEmpty())
         assertTrue(fence.recordSubmission(surface, old.generation, 110_000))
         assertEquals(listOf(10L to 90_000L), receipt)
-        assertTrue(fence.relabelCompatible(old, next))
+        assertTrue(fence.relabelCompatible(old, next, 10L))
         assertTrue(fence.attachedTo(surface, next))
         assertSame(next, fence.installedDescriptor())
         assertEquals(1L, fence.submittedFrameCount())
+        fence.codecFrame(old.codecFormatId, 1920, 1080, 4L, 120_000, 115_000)
+        assertFalse(fence.allows(surface, next.generation, 120_000, 125_000))
+        fence.clearFrames()
+        fence.codecFrame(old.codecFormatId, 1920, 1080, 5L, 130_000, 128_000)
+        assertFalse(fence.allows(surface, next.generation, 130_000, 135_000))
     }
 }

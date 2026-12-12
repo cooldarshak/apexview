@@ -1321,7 +1321,14 @@ class AppState(
             else it.feed.clearProtectedCompositionVideoRole()
             val localTarget=app.grandvisor.cast.local.ReceiverTimeline.restorePosition(
                 receiverOrigin,target,it.feed.windowStartMs())
-            if(finiteHost==null||it===finiteHost)it.feed.seekFromControls(localTarget)
+            if(finiteHost==null||it===finiteHost){
+                val priorAtlas=it.feed.installedArchiveAtlas
+                it.feed.seekFromControls(localTarget)
+                if(it===finiteHost && it.feed.installedArchiveAtlas!=null && it.feed.installedArchiveAtlas!==priorAtlas){
+                    bindInstalledClearScene(it.feed,returning)
+                    layoutRequest++
+                }
+            }
         }
         if(single&&finiteHost==null)singleDecoderFallbackTileId=fallback
         applyVideoBudget()
@@ -12960,7 +12967,7 @@ class AppState(
             val programme=clearOwner.installedArchiveProgrammeLabel
             if(programme!=null && tiles.map{it.feed.sourceStream.profileLabel}==spliceSeekSource.sourceLabels){
                 try {
-                    clearOwner.startArchiveVodPlayback(spliceSeekSource,target,playing,programme)
+                    clearOwner.seekFromControls(target)
                     bindInstalledClearScene(clearOwner,tiles.toList())
                     layoutRequest++
                     positionMs=target

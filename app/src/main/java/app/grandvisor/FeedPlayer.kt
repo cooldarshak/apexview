@@ -425,10 +425,10 @@ class FeedPlayer(
 
     internal fun publishArchiveVideoSplice(incumbent: HevcArchiveVodSession, candidate: HevcArchiveVodSession): Boolean {
         val previous = installedArchiveAtlas ?: return false
-        if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable() ||
-            incumbent.localVideoSplice.firstSubmission(candidate) == null) return false
+        if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable()) return false
+        val firstPts = incumbent.localVideoSplice.firstSubmission(candidate) ?: return false
         val next = archiveAtlasDescriptor(candidate,previous)
-        if (!sceneCodecCorrelation.atlasFence.relabelCompatible(previous,next)) return false
+        if (!sceneCodecCorrelation.atlasFence.relabelCompatible(previous,next,firstPts)) return false
         check(incumbent.localVideoSplice.publish(candidate))
         installedArchiveAtlas = next
         archiveForwardBuffers.retargetProduction(candidate.bufferProduction)
@@ -1701,6 +1701,12 @@ class FeedPlayer(
 
     internal fun seekFromControls(positionMs: Long) {
         if (isDescriptorOnly) return
+        val splice = archiveSpliceSeekSource(positionMs)
+        if (splice != null) {
+            val programme = archiveProgrammeLabel ?: return
+            startArchiveVodPlayback(splice,positionMs,player.playWhenReady,programme)
+            return
+        }
         if (!player.isCurrentMediaItemLive && archiveVodSession == null) fit.fastStart = true
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
         player.seekTo(positionMs)
