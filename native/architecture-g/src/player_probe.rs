@@ -1,6 +1,7 @@
 //! Shared bounded video-only NDK comparison. HTTP is restricted to the isolated loopback fixture.
 #[cfg(target_os = "android")]
 mod android {
+    #[cfg(feature = "programme-audio-probe")]
     mod audio;
     use jni::{
         objects::{JClass, JObject, JString},
