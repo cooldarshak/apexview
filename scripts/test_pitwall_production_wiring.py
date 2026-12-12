@@ -1527,7 +1527,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("backendConfirmed = knownRolling || retainForFiniteProbe",finite)
         self.assertIn("protectedRollingScene?.sourceLabels == selected.map",finite)
         self.assertIn("val programmeClockFeed = programmeClockTile.feed",finite)
-        self.assertIn("capture.prepareVod(sourcePlan.feeds, probePositionMs, programmeClockFeed.sourceStream.profileLabel",finite)
+        self.assertIn("capture.prepareVod(sourcePlan.feeds, capturePosition, programmeClockFeed.sourceStream.profileLabel",finite)
+        self.assertIn("reservedReplacement && previousVideoGraph?.nextPickerMediaWindow",finite)
+        self.assertIn("}?.positionMs ?: probePositionMs",finite)
         self.assertIn("val target = programmeClockFeed.player.currentPosition",finite)
         self.assertIn("restorePositionOverride=preparedHandoffPosition.takeIf { retainingRollingForClear }",finite)
         self.assertLess(finite.index("clearHandoff.beginDecoderRelease()"),finite.index("protectedRollingScene = null"))
@@ -1536,6 +1538,18 @@ class ProductionWiringTests(unittest.TestCase):
         install=player.split("internal fun startArchiveVodPlayback(",1)[1].split("private fun applyArchiveAudioTrack(",1)[0]
         self.assertIn("protectedLiveDashSource = previousProtected",install)
         self.assertLess(install.index("player.prepare()"),install.index("previousProtected?.release()"))
+
+    def test_camera_selection_retains_submitted_geometry_and_requires_explicit_restart(self):
+        app=contents("app/src/main/java/app/grandvisor/AppState.kt")
+        scene=app.split("internal fun videoScene(",1)[1].split("private fun logStitchingEngine",1)[0]
+        self.assertIn("owner === atlas",scene)
+        self.assertIn("!selectionMatchesInstalledAtlas(atlas)",scene)
+        self.assertIn("previous.copy(windows = previous.windows.filter { it.source in retainedSlots })",scene)
+        finite=app.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]
+        release=finite.split("releaseSources = release@{",1)[1].split("replaceHost = { session ->",1)[0]
+        self.assertLess(release.index("if (preserveProgramme || reservedReplacement)"),release.index("clearHandoff.freezeClock()"))
+        retry=app.split("fun retrySingleDecoder()",1)[1].split("fun chooseDecoderMode",1)[0]
+        self.assertIn("allowPersistentVideoSplice = false",retry)
 
     def test_plan_r_progressive_aligned_picture_plans_require_full_proof(self):
         prefix="app/src/main/java/app/grandvisor/tiled/"

@@ -62,7 +62,7 @@ mod jni_bridge;
 mod player_probe;
 #[cfg(any(test, all(target_os = "android", feature = "programme-audio-probe")))]
 #[path = "player_probe/adaptive.rs"]
-mod player_probe_adaptive;
+mod adaptive_replay;
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "player_probe/loopback.rs"]
 mod loopback_probe_test;

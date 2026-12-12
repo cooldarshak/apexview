@@ -136,6 +136,7 @@ class AppState(
     )
     private var clearProjection: ClearProjection? = null
     private var submittedClearScene: app.grandvisor.scene.VideoScene? = null
+    private var stableClearScene: Pair<app.grandvisor.scene.InstalledAtlasDescriptor,app.grandvisor.scene.VideoScene>? = null
     private class VideoSplicePreview(val atlas: app.grandvisor.scene.InstalledAtlasDescriptor, val slots: Set<Int>)
     private var videoSplicePreview by mutableStateOf<VideoSplicePreview?>(null)
 
@@ -152,8 +153,11 @@ class AppState(
 
     internal fun onClearSceneSubmitted(host: FeedPlayer, scene: app.grandvisor.scene.VideoScene) {
         val atlas = host.installedArchiveAtlas ?: return
-        if (isInstalledClearSceneOwner(host, atlas) && scene.atlasGeneration == atlas.generation)
+        if (isInstalledClearSceneOwner(host, atlas) && scene.atlasGeneration == atlas.generation) {
             submittedClearScene = scene
+            if (scene.windows.isNotEmpty() && videoSpliceVisibleSlots(atlas) == null && selectionMatchesInstalledAtlas(atlas))
+                stableClearScene = atlas to scene
+        }
     }
 
     internal fun projectedSelectionReady(sinceNs: Long): Boolean {
@@ -344,6 +348,7 @@ class AppState(
         val atlas = checkNotNull(host.installedArchiveAtlas)
         clearProjection = null
         submittedClearScene = null
+        stableClearScene = null
         clearSceneBinding = InstalledSceneBinding(atlas, InstalledClearTileBinding(atlas.sourceLabels,
             selected.map { it.id to it.feed.sourceStream.profileLabel }), installedTilePresentation(selected))
         selectionTransitions.publishInstalled(clearSceneBinding)
@@ -2793,6 +2798,15 @@ class AppState(
         }
         val binding = bindingFor(atlas)?.tiles
         val retainedSlots = videoSpliceVisibleSlots(atlas)
+        if (binding != null && !inPip && !arranging && survivor == null && !protectedRollingSceneActive &&
+            !selectionMatchesInstalledAtlas(atlas)) {
+            // Keep the visible programme in its last submitted position
+            // until the new mapping has a frame on the installed output.
+            val previous = stableClearScene?.takeIf { (owner,scene) -> owner === atlas &&
+                scene.width == width && scene.height == height }?.second
+            if (previous != null) return if (retainedSlots == null) previous
+                else previous.copy(windows = previous.windows.filter { it.source in retainedSlots })
+        }
         val windows = visibleTiles.mapNotNull { tile ->
             val label = tile.feed.sourceStream.profileLabel
             val source = binding?.source(tile.id,label) ?: -1
@@ -2957,7 +2971,7 @@ class AppState(
         val leader = leaderTile() ?: return
         playbackWork.cancelRetry()
         android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_VOD_RETRY requested=USER")
-        startArchiveSingleDecoderComposition(leader.contentId)
+        startArchiveSingleDecoderComposition(leader.contentId, allowPersistentVideoSplice = false)
     }
 
     fun chooseDecoderMode(mode: DecoderMode, force:Boolean=false) {
@@ -5152,6 +5166,7 @@ class AppState(
                 freed.map { RemovedAtlasFeed(it.id, it.channel, it.feed.sourceStream) }
             clearProjection = ClearProjection(binding.atlas.generation, tiles.map { it.id }.toSet(), System.nanoTime(), hidden)
             submittedClearScene = null
+            stableClearScene = null
             selectionTrace?.takeIf { it.contentId == contentId }?.bindWindowIdentities(
                 tiles.associate { it.id to it.feed.sourceStream.profileLabel })
             requestFeedSelectionLayout(removedFeeds = freed.isNotEmpty())
@@ -5248,6 +5263,8 @@ class AppState(
                 replacementOffers[it]?.second ?: it.feed.sourceStream
             } + plan.additions.map { offers.getValue(it) }
             val prospectiveChanged = (plan.removals + replacementOffers.keys).toSet()
+            if (!fromStart && prospectiveChanged.none { it.audible || it === protectedCompositionHost } &&
+                rejectIncompatibleProgrammeSelection(contentId,finalStreams)) return@taskWithJob
             val prospectiveKeepHost = finalStreams.size >= 2 &&
                 canRetainFiniteHost(contentId, finalStreams) &&
                 prospectiveChanged.all { canRetainFiniteHost(contentId,finalStreams,it) }
@@ -5444,7 +5461,7 @@ class AppState(
                     if (preview != null) preview.feed.playerOrNull?.playWhenReady=playing
                     applyVideoBudget()
                     startArchiveSingleDecoderComposition(contentId, actionTrace = actionTrace,
-                        allowPersistentVideoSplice = allowClearProjection)
+                        allowPersistentVideoSplice = allowClearProjection, preserveProgrammeOnSelection = true)
                 } else {
                     singleDecoderFailure=null
                     tiles.forEach {
@@ -5530,6 +5547,7 @@ class AppState(
         actionTrace:SelectionPresentationTrace? = null,
         allowPersistentVideoSplice: Boolean = !PlanRBenchmarkRequest.running,
         reservedStartupPositionMs: Long? = null,
+        preserveProgrammeOnSelection: Boolean = false,
     ) {
         cancelQualityRestart()
         if (castPlaybackHandedOff) { applyVideoBudget(); return }
@@ -5546,6 +5564,21 @@ class AppState(
                 tiles.forEach { it.feed.playerOrNull?.playWhenReady = false }
                 applyVideoBudget()
             }
+            return
+        }
+        // A layout selection can keep a working programme when its requested
+        // cameras need a new decoder picture. The user can retry explicitly;
+        // a quality change and the benchmark control still measure a handoff.
+        val runningOwner = runningClearProgramme(contentId)?.takeIf { owner -> selected.any { it.feed === owner } }
+        val runningGraph = runningOwner?.archiveVideoGraph
+        val preserveProgramme = preserveProgrammeOnSelection && allowPersistentVideoSplice && runningGraph != null
+        fun leaveProgrammePlaying(reason: String) {
+            singleDecoderFailure = reason
+            recordPlaybackActionError("ARCHIVE_SELECTION_RESTART_REQUIRED",reason)
+            message = "$reason. The current programme is still playing. Use Retry to apply the change."
+        }
+        if (preserveProgramme && runningGraph?.reservedAtlasSlots?.let { selected.size > it } == true) {
+            leaveProgrammePlaying("This layout needs a larger decoder picture")
             return
         }
         logStitchingEngine(NativeStitchingSelection.Path.CLEAR_CANDIDATE)
@@ -5573,6 +5606,10 @@ class AppState(
                 selected.single().feed.stopProtectedComposedPlayback(reservedStartupPositionMs,
                     playWhenReady = playing, enableVideo = true)
                 resumeLocalSingleFallback(selected)
+                return
+            }
+            if (preserveProgramme) {
+                leaveProgrammePlaying("These feeds need a different playback format")
                 return
             }
             val activeFixed = protectedCompositionHost?.feed?.archiveVideoGraph?.reservedAtlasSlots
@@ -5991,7 +6028,8 @@ class AppState(
                                 if(videoSplicePreview===preview)videoSplicePreview=null
                             }
                         }
-                        if (reservedReplacement) throw IOException("Camera missed the compatible archive boundary; the current programme is still playing")
+                        if (preserveProgramme || reservedReplacement)
+                            throw IOException("No compatible archive boundary was ready for this camera change")
                         if (!castingActive && !castPlaybackHandedOff && !bakedQualityReplacement) {
                             val fixedStart = reservedStartupPositionMs ?: diagnosticAnchorMs
                             if(fixedStart!=null){
@@ -6163,6 +6201,7 @@ class AppState(
                             clearProjection=ClearProjection(atlas.generation,selected.map{it.id}.toSet(),System.nanoTime(),
                                 emptyList(),layoutOnly=false)
                             submittedClearScene=null
+                            stableClearScene = null
                             observeSelectionOwner(host.feed,actionTrace)
                             host.feed.traceInstalledCodec(actionTrace,session,atlas)
                             planRHostInstalledAtMs=android.os.SystemClock.elapsedRealtime()
@@ -6233,6 +6272,7 @@ class AppState(
                         }
                         clearProjection = null
                         submittedClearScene = null
+                        stableClearScene = null
                         clearSceneBinding = InstalledSceneBinding(installed, tileBinding, installedTilePresentation(selected))
                         selectionTransitions.publishInstalled(clearSceneBinding)
                         observeSelectionOwner(host.feed,actionTrace)
@@ -6357,14 +6397,12 @@ class AppState(
                     kotlinx.coroutines.delay(500L)
                 }
             } catch (backend: app.grandvisor.tiled.ArchiveVodBackendRequired) {
-                if(reserveAtStartup || reservedReplacement){
+                if(reserveAtStartup || reservedReplacement || preserveProgramme){
                     if (reserveAtStartup) {
                         restore()
                         resumeNativeFallback()
                     } else {
-                        singleDecoderFailure="The requested feeds cannot share the running archive format."
-                        recordPlaybackActionError("ARCHIVE_RESERVED_CANDIDATE", "Incompatible playback route")
-                        message=singleDecoderFailure
+                        leaveProgrammePlaying("These feeds need a different playback format")
                     }
                     android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_RESERVED_BACKEND_DECLINED initial=$reserveAtStartup")
                 }else if(fixedDiagnosticTrial!=null){
@@ -6416,7 +6454,7 @@ class AppState(
                     is app.grandvisor.tiled.ArchiveVodMediaException -> error.retryable
                     else -> app.grandvisor.tiled.CaptureFailure.from(error).retryable
                 }
-                if (reservedReplacement) retryableFailure = false
+                if (reservedReplacement || preserveProgramme) retryableFailure = false
                 // Strict HTTP/3 cannot silently switch transport. A failed
                 // experiment on a retained scene restores STANDARD promptly
                 // rather than retrying the same unavailable QUIC path for 60s.
@@ -6469,6 +6507,8 @@ class AppState(
                 message = "Single decoder could not start: $failure. " +
                     (if (singleDecoderFallbackTileId != null && !singleDecoderSceneActive)
                         "Showing one feed while you retry."
+                    else if (preserveProgramme && runningOwner?.playerOrNull?.isPlaying == true && !clearHandoff.decoderReleaseStarted)
+                        "The current programme is still playing. Use Retry to apply the change."
                     else "Use Retry or select Multiple decoders in Settings.")
                 android.util.Log.w("GrandVisorSingleDecoder", "ARCHIVE_VOD_FAILED stage=$failedAt " +
                     "retryable=$retryableFailure fallback=${singleDecoderFallbackTileId != null} reason=$failure")
@@ -7048,6 +7088,7 @@ class AppState(
                             clearSceneBinding = null
                             clearProjection = null
                             submittedClearScene = null
+                            stableClearScene = null
                             selectionTransitions.publishInstalled(null)
                             protectedCompositionHost = null
                             protectedCompositionAudioMaster = null
@@ -7799,6 +7840,7 @@ class AppState(
         clearSceneBinding = null
         clearProjection = null
         submittedClearScene = null
+        stableClearScene = null
         selectionTransitions.publishInstalled(null)
         protectedCompositionAudioMaster = null
         composedArchiveOriginMs = null
@@ -7899,6 +7941,25 @@ class AppState(
             stream.licenseUrl == null && ManifestProtocol.fromUrl(stream.url) != ManifestProtocol.UNKNOWN &&
             singleDecoderScenePlayer?.archiveSceneSession != null
 
+    private fun runningClearProgramme(contentId: Long): FeedPlayer? {
+        val host = protectedCompositionHost ?: return null
+        if (host.contentId != contentId || !singleDecoderSceneActive || protectedRollingSceneActive ||
+            !playing || isLive || inPip || castingActive || castBusy || castPlaybackHandedOff ||
+            externalDisplayActive || externalDisplayRequested || replayClipRunning || replayClipRequested ||
+            PlanRBenchmarkRequest.running || settings.decoderMode != DecoderMode.SINGLE) return null
+        val owner = host.feed
+        val programme = tiles.singleOrNull { it.audible }?.feed?.sourceStream?.profileLabel ?: return null
+        return owner.takeIf { it.archiveVideoGraph != null && it.playerOrNull?.isPlaying == true &&
+            it.hasRenderedFirstFrame && it.observedAudioDecoderCount == 1 && it.installedArchiveProgrammeLabel == programme }
+    }
+
+    private fun rejectIncompatibleProgrammeSelection(contentId: Long, offers: List<PlayInfo>): Boolean {
+        if (runningClearProgramme(contentId) == null || ArchiveCompositionSourcePolicy.select(offers).mayContainClearArchive) return false
+        recordPlaybackActionError("ARCHIVE_SELECTION_RESTART_REQUIRED","Selected camera uses a different playback format")
+        message = "That camera uses a different playback format. The current programme is still playing."
+        return true
+    }
+
     private fun addFeeds(contentId: Long, requested: List<Channel>, fromStart: Boolean = false,
                          actionTrace:SelectionPresentationTrace? = null, added: (Tile) -> Unit = {}) {
         if (requested.isEmpty()) return
@@ -7952,6 +8013,8 @@ class AppState(
                 } else message = "No feed would start.\n" + failures.joinToString("\n")
                 return@task
             }
+            if (!fromStart && rejectIncompatibleProgrammeSelection(contentId,tiles.map { it.feed.sourceStream } + streams.map { it.second }))
+                return@task
 
             if (!fromStart && dropped == 0 && streams.size == picks.size && failures.isEmpty()) {
                 val restored = projectFiniteArchiveSelection(contentId, emptyList(), streams.toMap(), pendingOffer = true)
@@ -8150,7 +8213,8 @@ class AppState(
             // not limited to the two-feed diagnostic tile-test workflow.
             if (decoderMode == DecoderMode.SINGLE && (tiles.size >= 2 || reserveInitialAtlas))
                 startArchiveSingleDecoderComposition(contentId, actionTrace = actionTrace,
-                    reservedStartupPositionMs = if (reserveInitialAtlas) startAt ?: 0L else null)
+                    reservedStartupPositionMs = if (reserveInitialAtlas) startAt ?: 0L else null,
+                    preserveProgrammeOnSelection = !fromStart)
             else startTvLiveCompositionIfEligible(contentId)
             }finally{
                 val installed=tiles.map{it.feed}.toSet()
@@ -8873,6 +8937,7 @@ class AppState(
         nativeArchiveTiles=emptyList()
         clearProjection=null
         submittedClearScene=null
+        stableClearScene = null
         clearSceneBinding=null
         selectionTransitions.publishInstalled(null)
         protectedCompositionHost=null
@@ -9100,6 +9165,8 @@ class AppState(
             val stream = streamFor(tile.contentId, channel, failures, standalone = isTclG09() && tiles.size == 1, actionTrace = actionTrace)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if(!currentSwitch())return@taskWithJob
+            if (!tile.audible && tile !== protectedCompositionHost && rejectIncompatibleProgrammeSelection(tile.contentId,
+                    tiles.map { if (it === tile) stream else it.feed.sourceStream })) return@taskWithJob
             val old = requestedOwner
             // Start where the tile was (switching the leader from the start once pulled every
             // other feed back with it), allowing for the time a feed takes to start while playing,
@@ -9191,7 +9258,7 @@ class AppState(
                 if (failures.isNotEmpty()) message = failures.joinToString("\n")
                 selectionTransitions.accept(transition)
                 if (restartComposition && decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
-                    startArchiveSingleDecoderComposition(tile.contentId, actionTrace = actionTrace)
+                    startArchiveSingleDecoderComposition(tile.contentId, actionTrace = actionTrace, preserveProgrammeOnSelection = true)
                 else { tiles.forEach { it.feed.clearProtectedCompositionVideoRole() }; applyVideoBudget() }
             } finally {
                 if (tile.feed !== feed) retirePlaybackOwners(listOf(feed), { it.release() }) { error ->
@@ -11749,7 +11816,8 @@ class AppState(
             handPlaced = false
             requestFeedSelectionLayout(removedFeeds = true)
             if (settings.decoderMode == DecoderMode.SINGLE && tiles.all { it.contentId == tile.contentId }) decoderMode = DecoderMode.SINGLE
-            if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2) startArchiveSingleDecoderComposition(tile.contentId)
+            if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
+                startArchiveSingleDecoderComposition(tile.contentId, preserveProgrammeOnSelection = true)
             else {
                 singleDecoderFailure = null
                 tiles.forEach {
