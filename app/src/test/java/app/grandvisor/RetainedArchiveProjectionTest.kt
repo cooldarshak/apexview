@@ -18,6 +18,14 @@ class RetainedArchiveProjectionTest {
         assertFalse(RetainedArchiveProjection.admitted(binding, 4, listOf(main, one.copy(requestedHeight = 720)), 1080, 1080))
     }
 
+    @Test fun readditionCanUseAllInstalledWindowsButStillRequiresExactIdentityAndQuality() {
+        val all = listOf(main, one, one.copy(tileId = 3, label = "two"), one.copy(tileId = 4, label = "three"))
+        assertFalse(RetainedArchiveProjection.admitted(binding, 4, all, 1080, 1080))
+        assertTrue(RetainedArchiveProjection.admitted(binding, 4, all, 1080, 1080, restoring = true))
+        assertFalse(RetainedArchiveProjection.admitted(binding, 4, all, 1080, 720, restoring = true))
+        assertFalse(RetainedArchiveProjection.admitted(binding, 4, all.dropLast(1) + all.first(), 1080, 1080, restoring = true))
+    }
+
     @Test fun rejectsRelabelingSingleFeedAndExcessHiddenSources() {
         assertFalse(RetainedArchiveProjection.admitted(binding, 4, listOf(main, one.copy(label = "two")), 1080, 1080))
         assertFalse(RetainedArchiveProjection.admitted(binding, 4, listOf(main, main), 1080, 1080))

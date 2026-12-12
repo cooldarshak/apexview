@@ -1233,7 +1233,7 @@ class ProductionWiringTests(unittest.TestCase):
         state=contents(prefix+"AppState.kt")
         scenario=state.split("internal fun planRScenarioAdmission(",1)[1].split("internal val planRPreparationActive",1)[0]
         self.assertIn("traceSelection(contentId,channels,\"SCRIPTED_SELECTION\")",scenario)
-        self.assertIn("applyPickedFeedBatch(contentId,freed,adds,false,actionTrace)",scenario)
+        self.assertIn("applyPickedFeedBatch(contentId,freed,adds,false,actionTrace,allowClearProjection)",scenario)
         self.assertIn("observedActiveVideoDecoders==1",scenario)
         self.assertIn("if(freed.any{it.audible})return false",scenario)
         self.assertNotIn("prefs.edit()",scenario)

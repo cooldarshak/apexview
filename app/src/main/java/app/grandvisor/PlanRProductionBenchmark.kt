@@ -872,7 +872,12 @@ internal object PlanRProductionBenchmark {
             .put("energyMwh",if(powerStatus(system)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
                 (first.energyNwh-last.energyNwh)/1_000_000.0 else JSONObject.NULL)
 
-            return if (geometry.verdict == PlanSVisualEvidence.Verdict.FAIL) "GEOMETRY_FAILED" else outcome
+        return when {
+            geometry.verdict == PlanSVisualEvidence.Verdict.FAIL -> "GEOMETRY_FAILED"
+            listOf(initial, final).any { it.optBoolean("layoutOnlyClearProjection") &&
+                it.optInt("decodedAtlasSourceCount") != cell.count } -> "DECODED_SOURCE_COUNT_MISMATCH"
+            else -> outcome
+        }
         } finally {
             nativeBoundaryProbe?.let{window->
                 row.put("partialNativeBoundaryProbe",NativeA3BoundaryReceipt.finish(window))
@@ -1346,7 +1351,7 @@ internal object PlanRProductionBenchmark {
                                     (owner!==priorOwner||owner.planRFirstFrameSerial>priorSerial)) ||
                                     (owner===priorOwner&&owner.renderedVideoFrames>priorFrames)
                                  else (owner.planRFirstFrameAtMs>=started&&app.planRHostGeneration>priorGeneration) ||
-                                 app.projectedRemovalReady(startedNs))
+                                 app.projectedSelectionReady(startedNs))
                             val verdict=PlanA22SelectionOutcome.observe(ready,app.playbackActionErrorRevision!=failureRevision,
                                 app.planA22SelectionSettled,SystemClock.elapsedRealtime()>=deadline)
                             if(verdict!=PlanA22SelectionOutcome.WAITING) {

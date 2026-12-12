@@ -1450,7 +1450,7 @@ private fun ScrubberFlags(app: AppState, duration: Long) {
 private fun Messages(app: AppState, modifier: Modifier) {
     val text = app.message ?: return
     val incumbent=app.benchmarkPlaybackOwner
-    if(text=="Updating selected feeds..." && incumbent?.hasRenderedFirstFrame==true &&
+    if(text in setOf("Updating selected feeds...", "Starting feeds...") && incumbent?.hasRenderedFirstFrame==true &&
         incumbent.playerOrNull?.isPlaying==true && app.observedActiveVideoDecoders==1){
         // The installed programme keeps playing: no duplicate status badge
         // over the map or moving picture. Actual readiness remains measured.
