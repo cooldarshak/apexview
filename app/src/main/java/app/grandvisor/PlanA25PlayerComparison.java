@@ -37,6 +37,24 @@ final class PlanA25PlayerComparison {
         return null;
     }
 
+    static String audioRejection(JSONObject media, JSONObject rust) {
+        String common = rejection(media, rust);
+        if (common != null) return common;
+        for (String dimension : new String[] {"sampleRate", "channels"}) {
+            if (media.optInt(dimension) <= 0 || media.optInt(dimension) != rust.optInt(dimension))
+                return "PCM_OUTPUT_FORMAT_MISMATCH";
+        }
+        if (media.optLong("firstSinkProgressMs", -1) < 0 || rust.optLong("firstSinkProgressMs", -1) < 0)
+            return "SINK_PROGRESS_UNVERIFIED";
+        return null;
+    }
+
+    static boolean cutoverObserved(long boundaryUs, long[] receipt) {
+        return receipt.length == 4 && receipt[0] >= 0 && receipt[0] < boundaryUs &&
+            boundaryUs - receipt[0] <= SEEK_TOLERANCE_US &&
+            targetFrame(boundaryUs, receipt[1]) && receipt[2] >= 0 && receipt[3] >= 0;
+    }
+
     static long[] seekTriggers(long durationUs) {
         return new long[] {durationUs / 5, durationUs * 3 / 5 + durationUs / 8};
     }

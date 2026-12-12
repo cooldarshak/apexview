@@ -132,9 +132,19 @@ class AppState(
         val tileIds: Set<Int>,
         val committedNs: Long,
         val removed: List<RemovedAtlasFeed>,
+        val layoutOnly: Boolean = true,
     )
     private var clearProjection: ClearProjection? = null
     private var submittedClearScene: app.grandvisor.scene.VideoScene? = null
+    private class VideoSplicePreview(val atlas: app.grandvisor.scene.InstalledAtlasDescriptor, val slots: Set<Int>)
+    private var videoSplicePreview by mutableStateOf<VideoSplicePreview?>(null)
+
+    private fun videoSpliceVisibleSlots(atlas: app.grandvisor.scene.InstalledAtlasDescriptor): Set<Int>? =
+        videoSplicePreview?.takeIf { it.atlas === atlas }?.slots ?:
+            singleDecoderScenePlayer?.takeIf { it.installedArchiveAtlas === atlas }?.spliceVisibleSlots()
+
+    internal fun presentingArchiveSplicePreview(atlas: app.grandvisor.scene.InstalledAtlasDescriptor): Boolean =
+        videoSpliceVisibleSlots(atlas)!=null
 
     private fun activeClearProjection(atlas: app.grandvisor.scene.InstalledAtlasDescriptor?): ClearProjection? =
         clearProjection?.takeIf { atlas != null && it.generation == atlas.generation &&
@@ -2766,10 +2776,11 @@ class AppState(
             else -> tiles
         }
         val binding = bindingFor(atlas)?.tiles
+        val retainedSlots = videoSpliceVisibleSlots(atlas)
         val windows = visibleTiles.mapNotNull { tile ->
             val label = tile.feed.sourceStream.profileLabel
             val source = binding?.source(tile.id,label) ?: -1
-            if (source < 0 || tile.w <= 0f || tile.h <= 0f) null
+            if (source < 0 || retainedSlots?.contains(source) == false || tile.w <= 0f || tile.h <= 0f) null
             else if (inPip) app.grandvisor.scene.VideoWindow(tile.id, source, 0f, 0f, width, height, tile.z)
             else app.grandvisor.scene.VideoWindow(tile.id, source, tile.x, tile.y, tile.w, tile.h, tile.z)
         }
@@ -5391,7 +5402,8 @@ class AppState(
                 if (single && tiles.size>=2) {
                     if (preview != null) preview.feed.playerOrNull?.playWhenReady=playing
                     applyVideoBudget()
-                    startArchiveSingleDecoderComposition(contentId, actionTrace = actionTrace)
+                    startArchiveSingleDecoderComposition(contentId, actionTrace = actionTrace,
+                        allowPersistentVideoSplice = allowClearProjection)
                 } else {
                     singleDecoderFailure=null
                     tiles.forEach {
@@ -5423,11 +5435,58 @@ class AppState(
     /** Replay composition is a finite on-demand source, not a moving live capture window. */
     private val rollingRouteHint = ArchiveRollingRouteHint<FeedPlayer>()
 
+    private suspend fun prepareArchiveVideoSplice(
+        host: FeedPlayer,
+        incumbent: app.grandvisor.tiled.HevcArchiveVodSession,
+        candidate: app.grandvisor.tiled.HevcArchiveVodSession,
+        previous: InstalledSceneBinding,
+        programme: String,
+        current: () -> Unit,
+    ): app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>? {
+        if (host.installedArchiveProgrammeLabel != programme || host.observedAudioDecoderCount != 1 ||
+            !host.player.isPlaying || installedAtlasFor(host) !== previous.atlas) return null
+        val before = incumbent.sourceLabels
+        val after = candidate.sourceLabels
+        val retained = before.indices.filter { before[it] == after.getOrNull(it) }.toSet()
+        if (before == after || before.indexOf(programme) !in retained ||
+            before.intersect(after.toSet()).size != retained.size) return null
+        val compatible = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            incumbent.spliceCompatible(candidate, programme)
+        }
+        if (!compatible) return null
+        val deadline = android.os.SystemClock.elapsedRealtime() + 2_500L
+        repeat(2) {
+            current()
+            val spec = incumbent.nextSplice(candidate, host.player.currentPosition, retained) ?: return null
+            val left = deadline - android.os.SystemClock.elapsedRealtime()
+            if (left <= 0) return null
+            val exactPosition = (spec.startUs + 999L) / 1_000L
+            val ready = try {
+                kotlinx.coroutines.withTimeoutOrNull(left) {
+                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                        candidate.prepareHandoffAt(exactPosition, retainForDecoder = true)
+                    }
+                    true
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: IOException) {
+                false
+            }
+            current()
+            if (ready != true || !candidate.hasRetainedHandoffAt(exactPosition)) return null
+            val available = incumbent.nextSplice(candidate,host.player.currentPosition,retained) ?: return null
+            if (available.group == spec.group) return spec
+        }
+        return null
+    }
+
     private fun startArchiveSingleDecoderComposition(
         contentId: Long, attempt: Int = 0, bakedQualityReplacement: Boolean = false,
         suppressCompactTrial: Boolean = false,
         diagnosticAnchorMs: Long? = null,
         actionTrace:SelectionPresentationTrace? = null,
+        allowPersistentVideoSplice: Boolean = !PlanRBenchmarkRequest.running,
     ) {
         cancelQualityRestart()
         if (castPlaybackHandedOff) { applyVideoBudget(); return }
@@ -5561,6 +5620,8 @@ class AppState(
         val clearHandoff=app.grandvisor.tiled.ClearHandoffBoundary()
         val previousScene=host.feed.archiveSceneSession
         val previousBinding=clearSceneBinding
+        var videoSplice:app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>?=null
+        var videoSpliceReady=false
         fun compatibleHostHandoff(session: app.grandvisor.tiled.HevcArchiveVodSession): Boolean =
             replacingActiveScene && previousScene != null &&
             host.feed.archiveSceneSession === previousScene && compactTrialBaseline == null &&
@@ -5793,13 +5854,58 @@ class AppState(
                             throw error
                         }
                     },
-                    releaseSources = {
+                    releaseSources = release@{
                         // Capture/encoder and audio are tied to the old archive. Keep
                         // them alive through validation, then retire before replacing
                         // the one decoder. The waiting quality job owns reconnection.
                         validateSelection()
                         val session = requireNotNull(prepared)
                         compositionHandoffOwner = capture
+                        val spec=videoSplice
+                        if(spec!=null && previousScene!=null && previousBinding!=null &&
+                            compatibleHostHandoff(session) && host.feed.player.isPlaying){
+                            val preview=VideoSplicePreview(previousBinding.atlas,spec.retainedSlots)
+                            videoSplicePreview=preview
+                            try {
+                                val commonSubmitted=kotlinx.coroutines.withTimeoutOrNull(400L){
+                                    while(submittedClearScene?.let { common ->
+                                            common.atlasGeneration==preview.atlas.generation &&
+                                                common.windows.isNotEmpty() && common.windows.all { it.source in preview.slots }
+                                        }!=true){
+                                        validateSelection()
+                                        kotlinx.coroutines.delay(16L)
+                                    }
+                                    true
+                                }
+                                if(commonSubmitted==true && compatibleHostHandoff(session) &&
+                                    host.feed.beginArchiveVideoSplice(previousScene,spec)){
+                                    // The graph owns the candidate until the first submitted boundary
+                                    // frame, or until its original source is retired.
+                                    transferred=true
+                                    try {
+                                        session.startupStage("COMPATIBLE_VIDEO_SPLICE_ARMED")
+                                        val ready=kotlinx.coroutines.withTimeoutOrNull(8_000L){
+                                            while(previousScene.localVideoSplice.firstSubmission(session)==null){
+                                                validateSelection()
+                                                if(host.feed.player.playerError!=null)throw IOException("Compatible video splice load failed")
+                                                kotlinx.coroutines.delay(20L)
+                                            }
+                                            true
+                                        }
+                                        if(ready==true){
+                                            videoSpliceReady=true
+                                            return@release
+                                        }
+                                    } finally {
+                                        if(!videoSpliceReady && host.feed.cancelArchiveVideoSplice(previousScene,session))
+                                            transferred=false
+                                    }
+                                    if(transferred)throw IOException("Compatible video splice output unconfirmed")
+                                }
+                            } finally {
+                                if(videoSplicePreview===preview)videoSplicePreview=null
+                            }
+                        }
                         if (!castingActive && !castPlaybackHandedOff && !bakedQualityReplacement) {
                             if(diagnosticAnchorMs!=null){
                                 // This is an explicit benchmark restart, not an ordinary
@@ -5958,6 +6064,28 @@ class AppState(
                         validateSelection()
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during handoff")
+                        if (videoSpliceReady) {
+                            check(previousScene!=null && compatibleHostHandoff(session) &&
+                                host.feed.publishArchiveVideoSplice(previousScene,session)) {
+                                "Compatible video splice owner changed before publication"
+                            }
+                            val atlas=checkNotNull(host.feed.installedArchiveAtlas)
+                            selected.filter { it!==host }.forEach { it.feed.suspendForArchiveComposition() }
+                            nativeArchiveTiles=selected
+                            clearSceneBinding=InstalledSceneBinding(atlas,tileBinding,installedTilePresentation(selected))
+                            selectionTransitions.publishInstalled(clearSceneBinding)
+                            clearProjection=ClearProjection(atlas.generation,selected.map{it.id}.toSet(),System.nanoTime(),
+                                emptyList(),layoutOnly=false)
+                            submittedClearScene=null
+                            observeSelectionOwner(host.feed,actionTrace)
+                            host.feed.traceInstalledCodec(actionTrace,session,atlas)
+                            planRHostInstalledAtMs=android.os.SystemClock.elapsedRealtime()
+                            singleDecoderFallbackTileId=null
+                            archiveCompositionStarting=false
+                            session.startupStage("COMPATIBLE_VIDEO_SPLICE_SUBMITTED")
+                            phase="ACTIVE"
+                            return@traceActionStage
+                        }
                         if (retainCompatibleHostDecoder) {
                             check(observedActiveVideoDecoders == 1 && host.feed.archiveSceneSession === previousScene &&
                                 host.feed.canRetainArchiveDecoder(session,programme)) { "Compatible decoder owner changed before installation" }
@@ -6070,11 +6198,16 @@ class AppState(
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during preparation")
                         preparedProgramme=programme
                         val timelineExperiment = settings.archiveTimelinePreflightExperiment && DiagnosticLogs.recording
+                        if(allowPersistentVideoSplice && diagnosticAnchorMs==null && previousScene!=null && previousBinding!=null &&
+                            playing && !isTv && !inPip && !arranging && !handPlaced && !laptopActive &&
+                            layoutMode in listOf(LayoutMode.GRID, LayoutMode.FEATURED) && compatibleHostHandoff(session)) {
+                            videoSplice=prepareArchiveVideoSplice(host.feed,previousScene,session,previousBinding,programme,::validateSelection)
+                        }
                         // Preserve the benchmark control. Ordinary compatible playback can prepare
                         // the exact replacement source while the incumbent is still advancing.
                         val compatibleLookAhead = !PlanRBenchmarkRequest.running && diagnosticAnchorMs == null &&
                             playing && programmeClockFeed.player.isPlaying && compatibleHostHandoff(session)
-                        if ((timelineExperiment || compatibleLookAhead) &&
+                        if (videoSplice==null && (timelineExperiment || compatibleLookAhead) &&
                             !retainingRollingForClear && !bakedQualityReplacement && compactTrialBaseline==null &&
                             !castingActive && !castBusy && !castPlaybackHandedOff &&
                             !externalDisplayActive && !externalDisplayRequested && !replayClipRunning &&
@@ -11030,9 +11163,15 @@ class AppState(
             }
             if (deferArchiveAudioSelection(owner, tile, byUser)) return
             if (restartBaked) releaseCastRelay()
+            val priorAtlas=owner.installedArchiveAtlas
             if (!owner.selectArchiveAudio(label)) {
                 message = "This audio feed is unavailable in the current composition."
                 return
+            }
+            if (owner.installedArchiveAtlas!=null && owner.installedArchiveAtlas!==priorAtlas &&
+                tiles.map { it.feed.sourceStream.profileLabel }==owner.archiveSceneLabels) {
+                bindInstalledClearScene(owner,tiles.toList())
+                layoutRequest++
             }
             if (byUser) mutedAll = false
             tiles.forEach { it.audible = it === tile; it.feed.setAudible(false) }
@@ -12299,7 +12438,8 @@ class AppState(
             .put("outputDisplayId", owner?.planSOutputDisplayId() ?: JSONObject.NULL)
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
             .put("decodedAtlasSourceCount",installedAtlas?.sourceLabels?.size ?: JSONObject.NULL)
-            .put("layoutOnlyClearProjection",activeClearProjection(installedAtlas)!=null)
+            .put("layoutOnlyClearProjection",activeClearProjection(installedAtlas)?.layoutOnly==true)
+            .put("persistentClearVideoSplice",activeClearProjection(installedAtlas)?.layoutOnly==false)
             .put("installedAtlasCodecFormatId", installedAtlas?.codecFormatId ?: JSONObject.NULL)
             .put("presentedCodecFormatId", presentation?.identity?.formatId ?: JSONObject.NULL)
             .put("submittedAtlasFrames", owner?.sceneCodecCorrelation?.atlasFence?.submittedFrameCount() ?: JSONObject.NULL)
@@ -12367,8 +12507,54 @@ class AppState(
     internal var planA23ReplayProbePreparing by mutableStateOf(false)
         private set
 
-    /** Explicit video-only experiment on the exact already authorized,
-     * installed clear composition. No streaming/DRM route is redirected. */
+    /** Capture the adjacent group with one genuinely different, authorized
+     * camera without changing the active player's selection or clock. */
+    private suspend fun capturePlayerSwitchProbe(
+        contentId: Long, incumbent: app.grandvisor.tiled.HevcArchiveVodSession,
+        group: Int, programme: String?, destination: java.io.File, current: () -> Boolean,
+    ): String {
+        if (programme == null || tiles.size !in 2..4 || group+1>=incumbent.segmentCount)
+            return "REPLAY_SWITCH_SCOPE_UNAVAILABLE"
+        val selected=tiles.toList()
+        val slot=selected.indexOfLast { !it.audible && it.feed.sourceStream.profileLabel!=programme }
+        if(slot<0)return "NON_PROGRAMME_CAMERA_UNAVAILABLE"
+        val height=incumbent.actualSourceDimensions.values.map { it.second }.distinct().singleOrNull()
+            ?:return "COMMON_RENDITION_UNAVAILABLE"
+        val catalog=channelsOf(contentId)
+        val replacement=catalog.firstOrNull{channel->selected.none{it.channel==channel}}
+            ?:return "REPLACEMENT_CAMERA_UNAVAILABLE"
+        if(!current())return "SELECTION_OR_ROUTE_CHANGED"
+        val offer=streamFor(contentId,replacement,mutableListOf())
+        if(!current())return "SELECTION_OR_ROUTE_CHANGED"
+        if(offer.licenseUrl!=null || selected.any{it.feed.sourceStream.profileLabel==offer.profileLabel})
+            return "CLEAR_REPLACEMENT_UNAVAILABLE"
+        val offers=selected.mapIndexed{index,tile->if(index==slot)offer else tile.feed.sourceStream}
+        val plan=ArchiveCompositionSourcePolicy.select(offers)
+        if(!plan.mayContainClearArchive)return "CLEAR_REPLACEMENT_UNAVAILABLE"
+        val positionUs=incumbent.probeGroupStartUs(group+1) ?: return "REPLAY_SWITCH_SCOPE_UNAVAILABLE"
+        val positionMs=(positionUs+999L)/1_000L
+        val capture=F1ArchiveFeedCapture(userAgent,api.ascendon.orEmpty(),api.entitlement.orEmpty(),
+            finiteMetadataReuse=finiteArchiveMetadataReuse)
+        try {
+            capture.prepareVod(plan.feeds,positionMs,incumbent.clockLabel,height,settings.commentary,
+                preferredHeights=offers.associate{it.profileLabel to height},primaryProgramme=programme,
+                startupContext=context).use{next->
+                if(!current())return "SELECTION_OR_ROUTE_CHANGED"
+                return kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO){
+                    if(!incumbent.spliceCompatible(next,programme))"REPLACEMENT_FORMAT_OR_TIMELINE_MISMATCH"
+                    else {
+                        next.copyClearProbeVideo(group+1,destination,16_000_000L)
+                        "AVAILABLE"
+                    }
+                }
+            }
+        } finally {
+            capture.reset()
+        }
+    }
+
+    /** Isolated screen on the exact authorized clear replay and programme.
+     * Capture uses the incumbent route's existing offers and no extra player. */
     internal fun startPlanA23ReplayProbe(){
         val content=tiles.firstOrNull()?.contentId
         fun available()=BuildConfig.DEBUG&&content!=null&&playing&&planRScenarioRouteAllowed(content)&&
@@ -12381,6 +12567,8 @@ class AppState(
         val token=java.util.UUID.randomUUID().toString()
         val sample=java.io.File(context.cacheDir,"a23-$token.fmp4")
         val extraSample=java.io.File(context.cacheDir,"a23-$token-extra.fmp4")
+        val audioSample=java.io.File(context.cacheDir,"a23-$token-programme.fmp4")
+        val switchSample=java.io.File(context.cacheDir,"a23-$token-switch.fmp4")
         planA23ReplayProbePreparing=true
         layoutSheetOpen=false
         scope.launch {
@@ -12426,8 +12614,8 @@ class AppState(
                 val number=exactSession.segmentAt(position*1000L)
                 kotlinx.coroutines.withTimeout(20_000L){
                     kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO){
-                        // Only the video initialization and one exact verified
-                        // clear group. No audio, cookies, tokens or source URLs.
+                        // Keep the exact clear video group isolated from
+                        // the optional commentary comparison.
                         exactSession.initializationLease().use{init->
                             exactSession.segmentLease(number).use{media->
                                 require(init.size.toLong()+media.size in 1L..32_000_000L){"Replay sample exceeds probe budget"}
@@ -12451,6 +12639,37 @@ class AppState(
                         }
                     }
                 }
+                val programme=exactHost.installedArchiveProgrammeLabel
+                val audioCodec=exactHost.activeArchiveAudioDecoderName
+                val network=DefaultNetworkEpoch.snapshot()
+                val audioDisposition=when {
+                    programme==null || audioCodec==null || exactHost.observedAudioDecoderCount!=1 -> "PROGRAMME_CODEC_UNAVAILABLE"
+                    else -> try {
+                        val copied=kotlinx.coroutines.withTimeoutOrNull(8_000L){
+                            kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO){
+                                exactSession.copyProgrammeProbeAudio(programme,number,audioSample)
+                            }
+                        }
+                        when {
+                            !admitted() || exactHost.installedArchiveProgrammeLabel!=programme ||
+                                exactHost.activeArchiveAudioDecoderName!=audioCodec || DefaultNetworkEpoch.snapshot()!=network ->
+                                    "PROGRAMME_OWNER_OR_ROUTE_CHANGED"
+                            copied==null -> "PROGRAMME_READ_DEADLINE"
+                            !copied -> "NO_ELIGIBLE_CLEAR_AAC_EXCERPT"
+                            else -> "AVAILABLE"
+                        }
+                    } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch(_:Exception) { "PROGRAMME_SAMPLE_READ_FAILED" }
+                }
+                if(audioDisposition!="AVAILABLE")audioSample.delete()
+                val switchDisposition=try{
+                    kotlinx.coroutines.withTimeoutOrNull(15_000L){
+                        capturePlayerSwitchProbe(contentId,exactSession,number,programme,switchSample,::admitted)
+                    }?:"REPLACEMENT_CAPTURE_DEADLINE"
+                }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+                catch(_:Exception){"REPLACEMENT_CAPTURE_UNAVAILABLE"}
+                if(switchDisposition!="AVAILABLE")switchSample.delete()
+                val switchCutoverUs=exactSession.probeGroupDurationUs(number)?:-1L
                 check(admitted()){"Replay changed before probe"}
                 retiring=exactHost
                 exactHost.setProtectedCompositionVideoRole(false,1,1)
@@ -12460,6 +12679,10 @@ class AppState(
                 PlanA23ReplayProbeReturn.pendingToken=token
                 context.startActivity(android.content.Intent(context,PlanA23ReplayProbeActivity::class.java)
                     .putExtra("token",token).putExtra("codec",exactCodec)
+                    .putExtra("audioDisposition",audioDisposition)
+                    .putExtra("audioCodec",audioCodec.takeIf{audioDisposition=="AVAILABLE"})
+                    .putExtra("switchDisposition",switchDisposition)
+                    .putExtra("switchCutoverUs",switchCutoverUs)
                     .putExtra("feedCount",selected.size).putExtra("replayPositionMs",position).putExtra("group",number)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 launched=true
@@ -12468,7 +12691,7 @@ class AppState(
                 toast("Replay player comparison could not start: "+(if(error is kotlinx.coroutines.TimeoutCancellationException)
                     "setup timed out" else error.message?.let(DiagnosticRedaction::redact)?.take(120)?:error.javaClass.simpleName))
             }finally{
-                if(!launched){sample.delete();extraSample.delete();PlanA23ReplayProbeReturn.pendingToken=null}
+                if(!launched){sample.delete();extraSample.delete();audioSample.delete();switchSample.delete();PlanA23ReplayProbeReturn.pendingToken=null}
                 planA23ReplayProbePreparing=false
             }
         }
@@ -12731,6 +12954,27 @@ class AppState(
         // stops at the live edge itself). Clamping to an unknown length sent skips back to 0.
         val duration = leader.feed.player.duration.takeIf { it > 0 } ?: durationMs.takeIf { it > 0 }
         val target = if (duration != null) targetMs.coerceIn(0L, duration) else targetMs.coerceAtLeast(0L)
+        val clearOwner=singleDecoderScenePlayer
+        val spliceSeekSource=clearOwner?.archiveSpliceSeekSource(target)
+        if(clearOwner!=null && spliceSeekSource!=null){
+            val programme=clearOwner.installedArchiveProgrammeLabel
+            if(programme!=null && tiles.map{it.feed.sourceStream.profileLabel}==spliceSeekSource.sourceLabels){
+                try {
+                    clearOwner.startArchiveVodPlayback(spliceSeekSource,target,playing,programme)
+                    bindInstalledClearScene(clearOwner,tiles.toList())
+                    layoutRequest++
+                    positionMs=target
+                    recordBenchmarkSeekDispatch(target)
+                    showChrome()
+                } catch(error:Exception){
+                    recordPlaybackActionError("SPLICE_SEEK_RESTORE",error.javaClass.simpleName)
+                    message="Could not seek the composed replay. Retry."
+                }
+                return
+            }
+            message="The replay changed before the seek could be applied."
+            return
+        }
         // Use the actual composed host (including layout/Cast handoff), not
         // a stale selected tile. Only the committed seek advances its epoch.
         if (singleDecoderSceneActive) singleDecoderScenePlayer?.prioritizeArchiveSeek(target)

@@ -40,4 +40,20 @@ class PlanA25PlayerComparisonTest {
         assertFalse(PlanA25PlayerComparison.targetFrame(targets[1], triggers[1]))
         assertTrue(PlanA25PlayerComparison.targetFrame(targets[1], targets[1] + 20_000))
     }
+
+    @Test fun programmePairRequiresMatchedPcmAndActualSinkProgress() {
+        val media = arm().put("sampleRate", 48_000).put("channels", 2).put("firstSinkProgressMs", 80)
+        val rust = arm().put("sampleRate", 48_000).put("channels", 2).put("firstSinkProgressMs", 100)
+        assertNull(PlanA25PlayerComparison.audioRejection(media, rust))
+        assertEquals("PCM_OUTPUT_FORMAT_MISMATCH", PlanA25PlayerComparison.audioRejection(media, rust.put("channels", 1)))
+        assertEquals("SINK_PROGRESS_UNVERIFIED", PlanA25PlayerComparison.audioRejection(media,
+            rust.put("channels", 2).put("firstSinkProgressMs", -1)))
+    }
+
+    @Test fun cameraCutoverRequiresFramesOnBothSidesOfTheExactBoundary() {
+        val boundary = 2_000_000L
+        assertTrue(PlanA25PlayerComparison.cutoverObserved(boundary, longArrayOf(1_980_000, 2_000_000, 20_000, 2100)))
+        assertFalse(PlanA25PlayerComparison.cutoverObserved(boundary, longArrayOf(1_980_000, 2_125_000, 15_000, 2100)))
+        assertFalse(PlanA25PlayerComparison.cutoverObserved(boundary, longArrayOf(-1, 2_000_000, 20_000, 2100)))
+    }
 }

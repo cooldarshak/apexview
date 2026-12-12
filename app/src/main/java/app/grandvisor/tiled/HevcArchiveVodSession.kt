@@ -987,6 +987,49 @@ internal class HevcArchiveVodSession(
         } finally { if (!transferred) lease.close() }
     }
 
+    internal val localVideoSplice = ArchiveVideoSplice<HevcArchiveVodSession>()
+
+    /** A static DASH source hashes its own representation ID and publishes a
+     * fixed segment timeline. Reuse its video loader only for exact media
+     * times, coded layout, programme, and complete initialization bytes. */
+    internal fun spliceCompatible(next: HevcArchiveVodSession, programme: String): Boolean {
+        val primary = audioUris[programme] ?: return false
+        if (closed || next.closed || owners.get() != 1 || next.owners.get() != 1 ||
+            localProgressiveEnabled || next.localProgressiveEnabled || compactTrialActive || next.compactTrialActive ||
+            archiveStartTimeMs == null || archiveStartTimeMs != next.archiveStartTimeMs ||
+            primary != next.audioUris[programme] || primary !in stableAudioUris || primary !in next.stableAudioUris ||
+            captionSources[programme] != next.captionSources[programme] ||
+            width != next.width || height != next.height || codedWidth != next.codedWidth || codedHeight != next.codedHeight ||
+            atlasColumns != next.atlasColumns || sourceCodedWidth != next.sourceCodedWidth ||
+            sourceCodedHeight != next.sourceCodedHeight || sourceDisplayWidth != next.sourceDisplayWidth ||
+            sourceDisplayHeight != next.sourceDisplayHeight || mixedSourceRects != next.mixedSourceRects ||
+            frameRate != next.frameRate ||
+            timescale != next.timescale || presentationOffsetTicks != next.presentationOffsetTicks ||
+            groups.size != next.groups.size) return false
+        if (groups.indices.any {
+            val before = groups[it]; val after = next.groups[it]
+            before.startUs != after.startUs || before.durationUs != after.durationUs
+        }) return false
+        return matchesInitialization(next)
+    }
+
+    internal fun nextSplice(
+        next: HevcArchiveVodSession, positionMs: Long, retainedSlots: Set<Int>,
+    ): ArchiveVideoSplice.Spec<HevcArchiveVodSession>? {
+        val positionUs = ArchiveTimelineSearch.msToUs(positionMs)
+        val number = localVideoSplice.nextAfter(segmentAt(positionUs)) ?: return null
+        val group = groups.getOrNull(number) ?: return null
+        if (group.startUs - positionUs !in 1..7_000_000) return null
+        return ArchiveVideoSplice.Spec(next, number, group.startUs, group.startUs + group.durationUs, retainedSlots)
+    }
+
+    internal fun closeAfterReplacingGraph(retained: HevcArchiveVodSession?) {
+        val steps = ArchiveRetirementSteps()
+        steps.run { localVideoSplice.closeExcept(retained)?.close() }
+        steps.run { close() }
+        steps.finish()
+    }
+
     fun dataSourceFactory(): DataSource.Factory = DataSource.Factory { ResourceDataSource(this) }
 
     internal fun preparedProgrammeDataSourceFactory(fallback: DataSource.Factory): DataSource.Factory =
@@ -2189,6 +2232,30 @@ internal class HevcArchiveVodSession(
         }
     }
 
+    internal fun probeGroupStartUs(number: Int): Long? = groups.getOrNull(number)?.startUs
+
+    internal fun probeGroupDurationUs(number: Int): Long? = groups.getOrNull(number)?.durationUs
+
+    internal fun copyClearProbeVideo(number: Int, file: java.io.File, limit: Long = 32_000_000L) {
+        initializationLease().use { init ->
+            segmentLease(number).use { media ->
+                require(init.size.toLong()+media.size in 1L..limit) { "Replay sample exceeds probe budget" }
+                file.outputStream().use { output ->
+                    init.writeTo(output,0,init.size)
+                    media.writeTo(output,0,media.size)
+                }
+            }
+        }
+    }
+
+    internal fun copyProgrammeProbeAudio(programme: String, group: Int, file: java.io.File): Boolean {
+        checkOpen()
+        val uri = audioUris[programme] ?: return false
+        if (uri !in stableAudioUris) return false
+        val source = groups.getOrNull(group) ?: return false
+        return ProgrammeAudioProbeSample.copy(reader, uri, source.startUs, file)
+    }
+
     internal fun initializationLease(): ArchiveFragmentLease = synchronized(cacheLock) {
         checkOpen(); ArchiveFragmentLease.shared(requireNotNull(initialization))
     }
@@ -2196,6 +2263,7 @@ internal class HevcArchiveVodSession(
     override fun close() {
         if (baseReleased.compareAndSet(false, true)) {
             val retirement=ArchiveRetirementSteps()
+            retirement.run { localVideoSplice.closeExcept(null)?.close() }
             retirement.run { synchronized(cacheLock) { preparedHandoff.clear() } }
             retirement.run { releaseOwner() }
             retirement.finish()
@@ -2263,6 +2331,7 @@ internal class HevcArchiveVodSession(
         private var diagnosticRead: (() -> Unit)? = null
         private var deliveryNumber: Int? = null
         private var deliveryEpoch: Long? = null
+        private var deliverySession: HevcArchiveVodSession? = null
         override fun addTransferListener(listener: TransferListener) {}
         override fun getUri(): Uri? = uri
         override fun open(spec: DataSpec): Long {
@@ -2273,9 +2342,10 @@ internal class HevcArchiveVodSession(
                 else -> {
                     val number = name?.let { Regex("s-(\\d+)\\.m4s").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
                         ?: throw IOException("Unknown archive resource")
-                    val epoch = session.captureLocalDeliveryEpoch()
-                    val production = session.productionEpoch
-                    val fault = session.activeDiagnosticTrial()?.let {
+                    val source = session.localVideoSplice.sourceFor(number) ?: session
+                    val epoch = source.captureLocalDeliveryEpoch()
+                    val production = source.productionEpoch
+                    val fault = source.activeDiagnosticTrial()?.let {
                         app.grandvisor.PlanSProgressiveDiagnostics.forTrial(it.id)?.segmentOpen
                     }
                     if (fault != null && fault.isArmed()) {
@@ -2295,11 +2365,12 @@ internal class HevcArchiveVodSession(
                             return extent
                         }catch(failure:Throwable){close();throw failure}
                     }
-                    session.localSegmentLease(number, production).also {
-                        if (app.grandvisor.DiagnosticLogs.recording && !session.firstMedia3FragmentOpened.getAndSet(true))
-                            session.startupStage("MEDIA3_FIRST_FRAGMENT_OPEN")
+                    source.localSegmentLease(number, production).also {
+                        if (app.grandvisor.DiagnosticLogs.recording && !source.firstMedia3FragmentOpened.getAndSet(true))
+                            source.startupStage("MEDIA3_FIRST_FRAGMENT_OPEN")
                         deliveryNumber = number
                         deliveryEpoch = epoch
+                        deliverySession = source
                     }
                 }
             }
@@ -2315,6 +2386,10 @@ internal class HevcArchiveVodSession(
             val available = body.size.toLong() - spec.position
             end = (spec.position + if (spec.length == C.LENGTH_UNSET.toLong())
                 available else minOf(available, spec.length)).toInt()
+            val source = deliverySession
+            val number = deliveryNumber
+            if (source != null && source !== session && number != null && cursor == 0 && end == body.size)
+                session.localVideoSplice.opened(source, number, System.nanoTime())
             return (end - cursor).toLong()
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -2336,8 +2411,7 @@ internal class HevcArchiveVodSession(
             val count = minOf(length, end - cursor)
             body.readInto(buffer, offset, cursor, count)
             diagnosticRead?.invoke(); diagnosticRead = null
-            if(delivered==0L && deliveryNumber!=null)
-                session.startupMediaStageOnce(StartupMediaStage.MEDIA3_FIRST_FRAGMENT_READ)
+            if(delivered==0L)deliverySession?.startupMediaStageOnce(StartupMediaStage.MEDIA3_FIRST_FRAGMENT_READ)
             delivered += count
             cursor += count
             return count
@@ -2349,15 +2423,16 @@ internal class HevcArchiveVodSession(
             val body = resource
             val number = deliveryNumber
             val epoch = deliveryEpoch
-            if (delivered > 0) session.media3DeliveredBytes.addAndGet(delivered)
+            val source = deliverySession ?: session
+            if (delivered > 0) source.media3DeliveredBytes.addAndGet(delivered)
             try {
                 if (body != null && number != null && epoch != null &&
                     delivered == body.size.toLong() && cursor == end && end == body.size) {
-                    session.completeLocalDelivery(number, body, epoch)
+                    source.completeLocalDelivery(number, body, epoch)
                 }
             } finally {
                 delivered = 0
-                deliveryNumber = null; deliveryEpoch = null
+                deliveryNumber = null; deliveryEpoch = null; deliverySession = null
                 resource = null; uri = null; cursor = 0; end = 0
                 body?.close()
             }

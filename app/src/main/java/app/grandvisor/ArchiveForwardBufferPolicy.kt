@@ -110,6 +110,11 @@ internal class ArchiveForwardBufferPolicy(private val guardInFlightService: Bool
         scheduler = schedulerWindow
         reset(false)
     }
+    /** Video bytes changed at a verified boundary within the same MediaPeriod.
+     * Its audio/video ranges and outstanding load receipts still apply. */
+    @Synchronized fun retargetProduction(window: ProductionWindow) {
+        production = window
+    }
     /** Retire a session-owned production observer only on source ownership
      * retirement, not when changing its captions or selected audio lane. */
     @Synchronized fun unbindProduction() {

@@ -19,8 +19,9 @@ internal class InstalledAtlasDescriptor(
     rects: List<VideoSourceRect>,
     val frameRate: Double,
     val codecFormatId: String? = null,
+    reusedInputGeneration: Long? = null,
 ) {
-    val generation: Long = nextGeneration.incrementAndGet()
+    val generation: Long = reusedInputGeneration ?: nextGeneration.incrementAndGet()
     val sourceLabels: List<String> = Collections.unmodifiableList(ArrayList(labels))
     val sourceRects: List<VideoSourceRect> = Collections.unmodifiableList(ArrayList(rects))
 

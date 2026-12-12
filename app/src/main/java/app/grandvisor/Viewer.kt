@@ -1490,7 +1490,8 @@ internal fun PlaybackVideoCanvas(
     val atlas = host?.let(app::installedAtlasFor)
     val requested = atlas?.let { app.videoScene(width, height, it) }
     var previous by remember(atlas, app.inPip) { mutableStateOf<app.grandvisor.scene.VideoScene?>(null) }
-    val selectionMatches = atlas == null || app.selectionMatchesInstalledAtlas(atlas)
+    val selectionMatches = atlas == null || app.selectionMatchesInstalledAtlas(atlas) ||
+        app.presentingArchiveSplicePreview(atlas)
     val scene = requested?.duringSelection(previous, selectionMatches, app.inPip)
     androidx.compose.runtime.SideEffect { previous = scene }
     // A private clear presentation must never fall through to ordinary or
@@ -2984,7 +2985,7 @@ private fun LayoutSheet(app: AppState) {
                 PlayerSecondaryButton("Run complete Plan A2.5 benchmark (20 min)"){PlanRProductionBenchmark.startA22(app)}
                 if(BuildConfig.DEBUG){
                 Text("Compares both players on a clear replay. The test sets up a second feed if needed and stops ordinary playback before measuring.",style=Type.footnote)
-                PlayerSecondaryButton("Compare Media3 and Rust NDK (decode, seek, streaming recovery)"){app.startPlanA23ReplayProbe()}
+                PlayerSecondaryButton("Compare Media3 and Rust NDK (video, audio, seeks, and recovery)"){app.startPlanA23ReplayProbe()}
                 }
                 PlayerSecondaryButton("Run quick Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.QUICK)}
                 PlayerSecondaryButton("Run extended Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.EXTENDED)}

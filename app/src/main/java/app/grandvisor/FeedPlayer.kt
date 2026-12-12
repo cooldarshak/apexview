@@ -317,7 +317,7 @@ class FeedPlayer(
     private var restoredArchiveOwner:HevcArchiveVodSession?=null
     internal fun archiveRollbackDispatched(session:HevcArchiveVodSession,
         atlas:app.grandvisor.scene.InstalledAtlasDescriptor):Boolean =
-        restoredArchiveOwner===session && archiveVodSession===session &&
+        archiveSceneSession===session && restoredArchiveOwner===archiveVodSession &&
             installedComposedSource!=null && installedArchiveAtlas===atlas &&
             sceneCodecCorrelation.atlasFence.installedDescriptor()===atlas
     private fun priorMediaSource()=Media3SourceRollback.Prior(installedComposedSource,
@@ -351,13 +351,13 @@ class FeedPlayer(
             if (value == null) installedArchiveAtlas = null
         }
 
-    private fun archiveAtlasDescriptor(session: HevcArchiveVodSession) =
+    private fun archiveAtlasDescriptor(session: HevcArchiveVodSession, reuse: app.grandvisor.scene.InstalledAtlasDescriptor? = null) =
         app.grandvisor.scene.InstalledAtlasDescriptor(
             this, session.sourceLabels, session.width, session.height, session.codedWidth,
             session.codedHeight, session.atlasColumns, session.sourceCodedWidth,
             session.sourceCodedHeight, session.sourceDisplayWidth, session.sourceDisplayHeight,
             session.mixedSourceRects.map { app.grandvisor.scene.VideoSourceRect(it.x, it.y, it.width, it.height) },
-            session.frameRate, session.codecFormatId,
+            session.frameRate, reuse?.codecFormatId ?: session.codecFormatId, reuse?.generation,
         )
     internal fun rollingAtlasRepresentationId(): String = checkNotNull(protectedLiveDashSource).codecFormatId
 
@@ -375,7 +375,7 @@ class FeedPlayer(
     private val codecActionBinding = java.util.concurrent.atomic.AtomicReference<CodecActionBinding?>(null)
     internal fun traceInstalledCodec(trace:SelectionPresentationTrace?, session:HevcArchiveVodSession,
                                      atlas:app.grandvisor.scene.InstalledAtlasDescriptor) {
-        if (trace == null || archiveVodSession !== session || installedArchiveAtlas !== atlas ||
+        if (trace == null || archiveSceneSession !== session || installedArchiveAtlas !== atlas ||
             !trace.beginStage(PlanAActionTrace.Stage.CODEC)) return
         codecActionBinding.set(CodecActionBinding(trace,session,atlas))
     }
@@ -395,11 +395,49 @@ class FeedPlayer(
     private lateinit var directSources: () -> androidx.media3.exoplayer.source.MediaSource.Factory
     private lateinit var archiveAudioSources: (HevcArchiveVodSession, Long) -> (Int, String) -> HlsMediaSource.Factory
     internal val isArchiveVodPlayback: Boolean get() = archiveVodSession != null
-    internal val archiveSceneLabels: List<String> get() = archiveVodSession?.sourceLabels.orEmpty()
-    internal val archiveSceneWidth: Int get() = archiveVodSession?.width ?: 0
-    internal val archiveSceneHeight: Int get() = archiveVodSession?.height ?: 0
-    internal val archiveSceneSession: HevcArchiveVodSession? get() = archiveVodSession
-    internal fun archiveSessionForCast(): HevcArchiveVodSession? = archiveVodSession
+    internal val archiveSceneLabels: List<String> get() = archiveSceneSession?.sourceLabels.orEmpty()
+    internal val archiveSceneWidth: Int get() = archiveSceneSession?.width ?: 0
+    internal val archiveSceneHeight: Int get() = archiveSceneSession?.height ?: 0
+    internal val archiveSceneSession: HevcArchiveVodSession? get() =
+        archiveVodSession?.let { it.localVideoSplice.active() ?: it }
+    internal fun archiveSessionForCast(): HevcArchiveVodSession? = archiveSceneSession
+
+    internal fun spliceVisibleSlots(): Set<Int>? = archiveVodSession?.localVideoSplice?.visibleOldSlots()
+    internal fun archiveSpliceSeekSource(targetMs: Long): HevcArchiveVodSession? =
+        archiveVodSession?.localVideoSplice?.sourceForSeekReset(targetMs.coerceIn(0L, Long.MAX_VALUE / 1000L) * 1000L)
+
+    internal fun beginArchiveVideoSplice(
+        incumbent: HevcArchiveVodSession, spec: app.grandvisor.tiled.ArchiveVideoSplice.Spec<HevcArchiveVodSession>,
+    ): Boolean {
+        if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable() || !incumbent.localVideoSplice.arm(spec))
+            return false
+        sceneCodecCorrelation.atlasFence.compatibleSubmission = { pts, callback ->
+            incumbent.localVideoSplice.submitted(pts, callback)
+        }
+        return true
+    }
+
+    internal fun cancelArchiveVideoSplice(incumbent: HevcArchiveVodSession, candidate: HevcArchiveVodSession): Boolean {
+        if (archiveVodSession !== incumbent || !incumbent.localVideoSplice.cancelBeforeRead(candidate)) return false
+        sceneCodecCorrelation.atlasFence.compatibleSubmission = null
+        return true
+    }
+
+    internal fun publishArchiveVideoSplice(incumbent: HevcArchiveVodSession, candidate: HevcArchiveVodSession): Boolean {
+        val previous = installedArchiveAtlas ?: return false
+        if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable() ||
+            incumbent.localVideoSplice.firstSubmission(candidate) == null) return false
+        val next = archiveAtlasDescriptor(candidate,previous)
+        if (!sceneCodecCorrelation.atlasFence.relabelCompatible(previous,next)) return false
+        check(incumbent.localVideoSplice.publish(candidate))
+        installedArchiveAtlas = next
+        archiveForwardBuffers.retargetProduction(candidate.bufferProduction)
+        return true
+    }
+
+    private fun archivedSpliceOutputUnavailable(): Boolean =
+        player.playerError != null || activeVideoDecoderCount != 1 || !hasRenderedFirstFrame ||
+            installedArchiveAtlas?.let{sceneCodecCorrelation.activeEpochFor(it)}==null
 
     internal var composedSurfaceWidth: Int = 0
         private set
@@ -534,6 +572,8 @@ class FeedPlayer(
     internal var deferredClearOrdinarySource = false
         private set
     private var activeAudioDecoders = 0
+    internal var activeArchiveAudioDecoderName: String? = null
+        private set
     internal val observedAudioDecoderCount get()=activeAudioDecoders
     internal var audioDecoderLifecycleEvents = 0L
         private set
@@ -972,7 +1012,7 @@ class FeedPlayer(
                     val atlas = binding.atlas
                     val dimensionsMatch = (format.width == atlas.displayWidth && format.height == atlas.displayHeight) ||
                         (format.width == atlas.codedWidth && format.height == atlas.codedHeight)
-                    if (archiveVodSession === binding.session && installedArchiveAtlas === atlas &&
+                    if (archiveSceneSession === binding.session && installedArchiveAtlas === atlas &&
                         format.id == atlas.codecFormatId && dimensionsMatch && presentationTimeUs >= 0L) {
                         val epoch = sceneCodecCorrelation.activeEpochFor(atlas)
                         if (epoch != null && binding.trace.bindInstalledOwner(this@FeedPlayer,atlas.generation,epoch) &&
@@ -1279,11 +1319,13 @@ class FeedPlayer(
             override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
                                                    initializedTimestampMs: Long, initializationDurationMs: Long) {
                 activeAudioDecoders++
+                activeArchiveAudioDecoderName = decoderName
                 audioDecoderLifecycleEvents++
                 updateMemoryOwner()
             }
             override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
                 activeAudioDecoders = (activeAudioDecoders - 1).coerceAtLeast(0)
+                if (activeAudioDecoders == 0) activeArchiveAudioDecoderName = null
                 audioDecoderLifecycleEvents++
                 trimInactivePool()
                 updateMemoryOwner()
@@ -2188,7 +2230,8 @@ class FeedPlayer(
                     sceneCodecCorrelation.atlasFence.install(previousAtlasFence)
                     archiveBufferSourceToken = previousBufferSourceToken
                     archiveBufferScheduler = previousBufferScheduler
-                    if (previousArchive != null) archiveForwardBuffers.bindProduction(previousArchive.bufferProduction,previousBufferScheduler)
+                    if (previousArchive != null) archiveForwardBuffers.bindProduction(
+                        (previousArchive.localVideoSplice.active() ?: previousArchive).bufferProduction,previousBufferScheduler)
                     else archiveForwardBuffers.unbindProduction()
                     archiveSelectedAudioUri = previousAudio
                     archiveAudioChildren = previousAudioChildren
@@ -2218,7 +2261,7 @@ class FeedPlayer(
         installedArchiveAtlas = candidateAtlas
         // Media3's loader/source replacement must precede retiring old CMAF bytes.
         try {
-            if (previousArchive !== session) previousArchive?.close()
+            if (previousArchive !== session) previousArchive?.closeAfterReplacingGraph(session)
         } finally { previousProtected?.release() }
     }
 
@@ -2270,7 +2313,7 @@ class FeedPlayer(
     }
 
     internal fun selectArchiveAudio(label: String): Boolean {
-        val session = archiveVodSession ?: return false
+        val session = archiveSceneSession ?: return false
         val audio = session.audioUris[label] ?: return false
         if (session.programmePending(label)) return false
         val captionReady = label !in session.trackOffersSnapshot().captions || label in archiveCaptionChildren
@@ -2318,11 +2361,11 @@ class FeedPlayer(
 
     internal fun canSeekPreparedArchive(positionMs:Long):Boolean=
         pendingSeekAtMs==null&&player.playbackState==Player.STATE_READY&&
-            archiveVodSession?.hasPreparedSeek(positionMs)==true
+            archiveSceneSession?.hasPreparedSeek(positionMs)==true
 
-    internal fun hintArchiveSeek(positionMs: Long) { archiveVodSession?.hintSeek(positionMs) }
-    internal fun prioritizeArchiveSeek(positionMs: Long) { archiveVodSession?.prioritizeSeek(positionMs) }
-    internal fun updateArchiveThermalStatus(status: Int) { archiveVodSession?.updateThermalStatus(status) }
+    internal fun hintArchiveSeek(positionMs: Long) { archiveSceneSession?.hintSeek(positionMs) }
+    internal fun prioritizeArchiveSeek(positionMs: Long) { archiveSceneSession?.prioritizeSeek(positionMs) }
+    internal fun updateArchiveThermalStatus(status: Int) { archiveSceneSession?.updateThermalStatus(status) }
 
     internal val isParkedArchiveProgramme get() = parkedForArchive && (playerOrNull?.mediaItemCount ?: 0) == 0
 

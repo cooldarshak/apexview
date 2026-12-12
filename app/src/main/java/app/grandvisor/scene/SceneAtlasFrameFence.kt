@@ -16,6 +16,9 @@ internal class SceneAtlasFrameFence {
     private var wake: (() -> Unit)? = null
     private var next = 0L
     private var eligibleLatch = 0L
+    private var eligiblePtsUs = -1L
+    private var eligibleCallbackNs = 0L
+    @Volatile var compatibleSubmission: ((Long, Long) -> Unit)? = null
     private var submitted = 0L
     private var lastSubmittedLatch = 0L
     private var uniqueSubmissions = 0L
@@ -33,10 +36,25 @@ internal class SceneAtlasFrameFence {
         if (installed === descriptor) return
         require(descriptor == null || !descriptor.codecFormatId.isNullOrBlank())
         installed = descriptor
+        compatibleSubmission = null
         submitted = 0L
         // A rollback may return to the still-attached old Surface. Its actual
         // output acknowledgement remains valid, but none of its old frame metadata does.
         clearFrames()
+    }
+
+    /** The encoded image, Media3 format ID and attached Surface stay the same.
+     * The caller may publish new labels only after observing the new media. */
+    @Synchronized fun relabelCompatible(
+        previous: InstalledAtlasDescriptor, next: InstalledAtlasDescriptor,
+    ): Boolean {
+        if (installed !== previous || next.owner !== previous.owner ||
+            next.generation != previous.generation || !outputAcknowledged ||
+            !previous.scene(1f, 1f, emptyList()).sameEncodedAtlasAs(next.scene(1f, 1f, emptyList())) ||
+            previous.codecFormatId != next.codecFormatId) return false
+        installed = next
+        compatibleSubmission = null
+        return true
     }
 
     @Synchronized fun current(generation: Long): Boolean =
@@ -118,7 +136,11 @@ internal class SceneAtlasFrameFence {
         }
         val allowed = match >= 0 && dimensionsMatch[match] &&
             representations[match] == atlas.codecFormatId
-        if (allowed) eligibleLatch = latchNs
+        if (allowed) {
+            eligibleLatch = latchNs
+            eligiblePtsUs = pts[match] / 1000L
+            eligibleCallbackNs = callbacks[match]
+        }
         return allowed
     }
 
@@ -131,6 +153,7 @@ internal class SceneAtlasFrameFence {
         if (latchNs > lastSubmittedLatch) {
             lastSubmittedLatch = latchNs
             uniqueSubmissions++
+            compatibleSubmission?.invoke(eligiblePtsUs, eligibleCallbackNs)
         }
         submitted = generation
         return true

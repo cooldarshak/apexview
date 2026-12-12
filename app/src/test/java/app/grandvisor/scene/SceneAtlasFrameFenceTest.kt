@@ -125,4 +125,27 @@ class SceneAtlasFrameFenceTest {
         assertTrue(fence.allows(surface, atlas.generation, 200_000, 210_000))
         assertTrue(fence.recordSubmission(surface, atlas.generation, 210_000))
     }
+
+    @Test fun compatibleLabelPublicationKeepsTheLiveDecoderInputAndItsReceipts() {
+        val old = descriptor("archive-grid-1")
+        val next = InstalledAtlasDescriptor(old.owner, listOf("main", "new-camera"), 1920, 1080, 1920, 1088, 2,
+            960, 1088, 960, 1080, emptyList(), 50.0, old.codecFormatId, old.generation)
+        val fence = SceneAtlasFrameFence()
+        val surface = Any()
+        fence.install(old)
+        fence.attach(surface, old.generation)
+        assertFalse(fence.relabelCompatible(old, next))
+        assertTrue(fence.acknowledgeOutput(surface))
+        val receipt = mutableListOf<Pair<Long, Long>>()
+        fence.compatibleSubmission = { pts, callback -> receipt += pts to callback }
+        fence.codecFrame(old.codecFormatId, 1920, 1080, 10, 100_000, 90_000)
+        assertTrue(fence.allows(surface, old.generation, 100_000, 110_000))
+        assertTrue(receipt.isEmpty())
+        assertTrue(fence.recordSubmission(surface, old.generation, 110_000))
+        assertEquals(listOf(10L to 90_000L), receipt)
+        assertTrue(fence.relabelCompatible(old, next))
+        assertTrue(fence.attachedTo(surface, next))
+        assertSame(next, fence.installedDescriptor())
+        assertEquals(1L, fence.submittedFrameCount())
+    }
 }

@@ -1,6 +1,7 @@
 //! Shared bounded video-only NDK comparison. HTTP is restricted to the isolated loopback fixture.
 #[cfg(target_os = "android")]
 mod android {
+    mod audio;
     use jni::{
         objects::{JClass, JObject, JString},
         sys::{jint, jlong, jlongArray},
@@ -155,6 +156,7 @@ mod android {
         Pilot,
         Replay,
         Seek(i64),
+        Cutover(i64),
         Loopback(JString<'a>),
     }
 
@@ -166,6 +168,7 @@ mod android {
         name: &CStr,
         stage: &impl Fn(&str),
         mut script: Option<SeekScript>,
+        cutover_us: Option<i64>,
     ) -> Result<[i64; 8], i64> {
         let Input { fd, length, replay_sample, loopback } = input;
         let started = Instant::now();
@@ -233,6 +236,8 @@ mod android {
         let mut frames = 0i64;
         let mut first = -1i64;
         let mut clock: Option<(Instant, i64)> = None;
+        let mut before_cut = None;
+        let mut cut_receipt = [-1i64; 4];
         stage("NATIVE_DECODE");
         while started.elapsed() < Duration::from_secs(15) {
             if !input_done {
@@ -296,6 +301,18 @@ mod android {
                     return Err(-15);
                 }
                 if render {
+                    if let Some(cut) = cutover_us {
+                        let at = Instant::now();
+                        if info.pts < cut {
+                            before_cut = Some((info.pts, at));
+                        } else if cut_receipt[1] < 0 {
+                            if let Some((before_pts, before_at)) = before_cut {
+                                cut_receipt = [before_pts, info.pts,
+                                    at.duration_since(before_at).as_micros() as i64,
+                                    started.elapsed().as_millis() as i64];
+                            }
+                        }
+                    }
                     if let Some(script) = script.as_mut() {
                         if let Some(dispatched) = script.pending.take() {
                             let index = script.applied - 1;
@@ -341,6 +358,8 @@ mod android {
                     if let Some(script) = script {
                         result[4..6].copy_from_slice(&script.elapsed_ms);
                         result[6..8].copy_from_slice(&script.first_pts_us);
+                    } else if cutover_us.is_some() {
+                        result[4..8].copy_from_slice(&cut_receipt);
                     }
                     return Ok(result);
                 }
@@ -381,6 +400,14 @@ mod android {
         play(env, fd, length, surface, codec, log_path, ProbeMode::Loopback(url))
     }
 
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeReplayCutover(
+        env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
+        codec: JString, log_path: JString, cutover_us: jlong,
+    ) -> jlongArray {
+        play(env, fd, length, surface, codec, log_path, ProbeMode::Cutover(cutover_us))
+    }
+
     fn permitted_loopback(url: &str) -> bool {
         let Some((port, path)) = url.strip_prefix("http://127.0.0.1:")
             .and_then(|rest| rest.split_once('/')) else { return false };
@@ -395,7 +422,7 @@ mod android {
 
     fn play(mut env: JNIEnv, fd:jint,length:jlong,surface:JObject,codec:JString,log_path:JString,
             mode:ProbeMode<'_>) -> jlongArray {
-        let extended = matches!(mode, ProbeMode::Seek(_));
+        let extended = matches!(mode, ProbeMode::Seek(_) | ProbeMode::Cutover(_));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
             let name = CString::new(name).map_err(|_| -19i64)?;
@@ -427,8 +454,13 @@ mod android {
                 }
                 _ => (None, None),
             };
+            let cutover_us = match mode {
+                ProbeMode::Cutover(pts) if (200_000..=9_000_000).contains(&pts) => Some(pts),
+                ProbeMode::Cutover(_) => return Err(-28),
+                _ => None,
+            };
             let input = Input { fd, length, replay_sample, loopback: loopback.as_deref() };
-            unsafe { run(input, &window, &name, &stage, script) }
+            unsafe { run(input, &window, &name, &stage, script, cutover_us) }
         }))
         .unwrap_or(Err(-21));
         let values = result.unwrap_or_else(|code| [code, -1, 0, -1, -1, -1, -1, -1]);

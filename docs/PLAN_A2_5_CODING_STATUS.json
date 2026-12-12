@@ -7,8 +7,8 @@
     "A2.5-01": {
       "topic": "Instant clear replay selection",
       "coding": "PARTIAL",
-      "implemented": "Reuse the installed decoder and programme source for exact mapped removals and reauthorized re-additions. Limit hidden feeds to two and keep explicit or automatic rendition policy. Require actual submitted scene evidence in continuity rounds.",
-      "pending": "Unseen and replacement feeds, transitions to the ordinary single feed, and changes in rendition still use a prepared handoff. A persistent one-decoder source switch with a validated media boundary and programme clock is open."
+      "implemented": "Compatible removals and exact re-additions retain the decoder and programme. The phone clear-replay path also prepares and inserts a compatible new camera at an unopened, validated fragment boundary without replacing the Media3 source or audio track. It publishes the new camera mapping after an exact submitted video frame. A backwards seek crossing the cutover reopens the confirmed selection at the requested position.",
+      "pending": "Measure eligible feed appearance, incumbent motion and audio on a real replay. A format-changing handoff, TV output, and return to ordinary single feed follow the existing prepared paths. Sustained hidden atlas overhead and source-switch coverage depend on device results."
     },
     "A2.5-02": {
       "topic": "Continuity evidence",
@@ -31,8 +31,8 @@
     "A2.5-05": {
       "topic": "Media3 and Rust NDK comparison",
       "coding": "PARTIAL",
-      "implemented": "Prepare an exact clear replay sample from one-tap setup, compare the same hardware HEVC codec, video-only decode, forward and backward seeks and loopback HTTP with delay and truncated-response recovery. Persist completed pairs, arm rejections and available second samples.",
-      "pending": "Matched actual programme audio, feed changes, authorized adaptive streaming and rendition recovery on a Rust player. Test supported DRM and Cast routes separately. Production defaults to Media3."
+      "implemented": "One-tap authorized replay comparison with matched hardware HEVC decode, forward and backward seeks, progressive HTTP delay and disconnect/retry, same-codec clear AAC programme output, and in-stream cutover between two distinct authorized camera compositions. Temperature and per-arm outcomes are recorded.",
+      "pending": "Synchronized programme audio and video, player-owned network feed switches, real adaptive rendition recovery, and supported DRM and Cast parity still need work. Media3 remains the production player. Physical results and independent promotion review remain separate."
     },
     "A2.5-06": {
       "topic": "Outstanding A2 screening",
