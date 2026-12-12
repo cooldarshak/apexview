@@ -4743,7 +4743,7 @@ jobs:
             tests+=(--tests "app.grandvisor.$name")
           done
           if [[ "$GITHUB_REF" == "refs/heads/native-rust" ]]; then
-            for name in A3DeviceQualificationTest NativeRetainedHudGlTest HudDeadlineQueueTest OverlayTowerSamplerTest RollingTimingIndexTest PickerWarmSelectionPolicyTest tiled.ArchiveBufferPolicyTest; do
+            for name in A3DeviceQualificationTest NativeRetainedHudGlTest HudDeadlineQueueTest OverlayTowerSamplerTest RollingTimingIndexTest PickerWarmSelectionPolicyTest tiled.ArchiveBufferPolicyTest tiled.ArchiveVideoSpliceTest PlanA25PlayerComparisonTest PlanA25LoopbackOriginTest PlanA22ContinuityEvidenceTest; do
               tests+=(--tests "app.grandvisor.$name")
             done
           fi

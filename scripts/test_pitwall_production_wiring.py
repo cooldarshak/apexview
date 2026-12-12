@@ -734,7 +734,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("rewritten.verifyHeader(outputSps, outputPps)", grid)
         self.assertIn("(!preserveOpaqueCabacTail && clearNalBytes == sourceLength)", rewriter)
         self.assertIn("cache.readLease(number)", delivery)
-        self.assertIn("session.localSegmentLease(number, production)", session)
+        self.assertIn("val source = session.localVideoSplice.sourceFor(number) ?: session", session)
+        self.assertIn("val production = source.productionEpoch", session)
+        self.assertIn("source.localSegmentLease(number, production)", session)
         self.assertIn("delivery.obtainLease(number) { !closed && productionEpoch == epoch }", session)
         self.assertIn("if (!currentGeneration() || !foreground", delivery)
         self.assertIn("body.readInto(buffer, offset, cursor, count)", session)
@@ -744,8 +746,9 @@ class ProductionWiringTests(unittest.TestCase):
             "override fun close()", 1)[1].split("companion object", 1)[0]
         self.assertIn("val body = resource", close)
         self.assertIn("delivered == body.size.toLong() && cursor == end && end == body.size", close)
-        self.assertIn("session.completeLocalDelivery(number, body, epoch)", close)
-        self.assertLess(close.index("session.completeLocalDelivery("), close.index("} finally {"))
+        self.assertIn("val source = deliverySession ?: session", close)
+        self.assertIn("source.completeLocalDelivery(number, body, epoch)", close)
+        self.assertLess(close.index("source.completeLocalDelivery("), close.index("} finally {"))
         cleanup = close.split("} finally {", 1)[1]
         self.assertIn("resource = null", cleanup)
         self.assertIn("body?.close()", cleanup)
