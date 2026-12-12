@@ -136,7 +136,7 @@ internal object PlanA2AutomaticRunner {
                     }
                     val before=app.planRObservationFields()
                     row.put("beforeExperiment",before)
-                    evidence=PlanA2ActivationEvidence.begin()
+                    if (!pair.factor.overlayOnly) evidence=PlanA2ActivationEvidence.begin()
                     if(pair.factor==PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE&&pair.count==1&&candidate){
                         result="NOT_EXERCISED_SINGLE_FEED_ROUTE"
                         row.put("ineligibilityReason","NATIVE_SESSION_CANDIDATE_REQUIRES_INSTALLED_CLEAR_MULTI_FEED_COMPOSITION")
@@ -145,6 +145,22 @@ internal object PlanA2AutomaticRunner {
                     configure(pair.factor,candidate)
                     row.put("retainedFlagsAtStart",Flags.read(app).json()).put("rendererRequestAtStart",app.settings.planJSelection.canonicalized().vector.toString())
                     if(Flags.read(app)!=flags){result="NOT_RUN_OPTION_UNAVAILABLE";continue}
+                    val rendererArm=pair.factor.rendererPair?.let{if(candidate)it.candidate else it.reference}
+                    if (rendererArm!=null) {
+                        // Let the newly requested renderer commit a frame before starting
+                        // arm counters. Do not discard contamination after admission.
+                        val rendererDeadline=SystemClock.elapsedRealtime()+2_000L
+                        while(!PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,rendererArm,tower)){
+                            guard()
+                            if(SystemClock.elapsedRealtime()>=rendererDeadline){
+                                result="RENDERER_NOT_STABLE_BEFORE_ARM"
+                                break
+                            }
+                            delay(50L)
+                        }
+                        if(result=="RENDERER_NOT_STABLE_BEFORE_ARM")continue
+                    }
+                    if (pair.factor.overlayOnly) evidence=PlanA2ActivationEvidence.begin()
                     val transitionStart=SystemClock.elapsedRealtime()
                     val transitionCpuStart=android.os.Process.getElapsedCpuTime()
                     val transitionWindow=PlanA2ActivationEvidence.beginWindow()
@@ -177,7 +193,6 @@ internal object PlanA2AutomaticRunner {
                     row.put("stableRenditionPreWindow",stableRendition.first)
                         .put("renditionStablePreWindowMs",stableRendition.second)
                     row.put("targetMeasurementStartMs",anchor+(app.playbackSpeed*measurementLeadMs).toLong())
-                    val rendererArm=pair.factor.rendererPair?.let{if(candidate)it.candidate else it.reference}
                     rendererArm?.let{row.put("rendererArm",it).put("rendererStart",app.settings.planJRuntimeStatus)}
                     val proof=rendererArm?.let{OverlayRendererProofWindows.begin()}
                     try{

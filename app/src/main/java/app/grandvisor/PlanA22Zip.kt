@@ -69,6 +69,9 @@ internal object PlanA22Zip {
                     val cells=report.optJSONArray("cells")?:JSONArray()
                     for(i in 0 until cells.length()){val row=cells.getJSONObject(i);if(row.optString("result")!="OBSERVED")out.put(row)}
                 }.toString())
+                entry("archive-write-timing.json",JSONObject()
+                    .put("runElapsedAtLastEntryMs",android.os.SystemClock.elapsedRealtime()-run)
+                    .put("scope","BEFORE_ZIP_CLOSE_AND_DOWNLOAD_PUBLICATION").toString())
                 entry("log-inventory.json",JSONObject().put("missingSegments",missing)
                     .put("scope","CURRENT_DIAGNOSTIC_CAPTURE_NOT_PHYSICAL_WITNESS").toString())
             }
