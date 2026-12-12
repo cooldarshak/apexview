@@ -12366,23 +12366,14 @@ class AppState(
     /** Explicit video-only experiment on the exact already authorized,
      * installed clear composition. No streaming/DRM route is redirected. */
     internal fun startPlanA23ReplayProbe(){
-        val host=singleDecoderScenePlayer
-        val session=host?.archiveSceneSession
-        val codec=host?.activeVideoDecoderName
         val content=tiles.firstOrNull()?.contentId
-        fun admitted()=BuildConfig.DEBUG&&host!=null&&session!=null&&codec!=null&&content!=null&&
-            singleDecoderScenePlayer===host&&host.archiveSceneSession===session&&
-            host.activeVideoDecoderHardware=="hardware YES"&&observedActiveVideoDecoders==1&&
-            tiles.size>=2&&tiles.all{it.contentId==content&&it.feed.sourceStream.licenseUrl==null}&&
-            planRScenarioRouteAllowed(content)&&!busy&&!planRPreparationActive&&!benchmarkSeekPending&&
+        fun available()=BuildConfig.DEBUG&&content!=null&&playing&&planRScenarioRouteAllowed(content)&&
             !PlanRBenchmarkRequest.running&&!PlanJBenchmarkRequest.running
         fun toast(text:String){android.widget.Toast.makeText(context,text,android.widget.Toast.LENGTH_LONG).show()}
-        if(planA23ReplayProbePreparing||!admitted()){
-            toast("Start an ordinary clear composed replay with two or more feeds first.");return
+        if(planA23ReplayProbePreparing||!available()||busy||planRPreparationActive||benchmarkSeekPending){
+            toast("Start a local recorded replay and finish other playback actions first.");return
         }
-        val exactHost=checkNotNull(host);val exactSession=checkNotNull(session)
-        val exactCodec=checkNotNull(codec)
-        val selected=tiles.map{it.id to it.feed}
+        val contentId=checkNotNull(content)
         val token=java.util.UUID.randomUUID().toString()
         val sample=java.io.File(context.cacheDir,"a23-$token.fmp4")
         val extraSample=java.io.File(context.cacheDir,"a23-$token-extra.fmp4")
@@ -12390,7 +12381,43 @@ class AppState(
         layoutSheetOpen=false
         scope.launch {
             var launched=false
+            var retiring:FeedPlayer?=null
             try{
+                val first=tiles.singleOrNull()
+                if(first!=null){
+                    val feed=first.feed
+                    val channel=first.channel
+                    val neighbour=kotlinx.coroutines.withTimeout(15_000L){channelsOf(contentId)}
+                        .firstOrNull { it!=channel } ?: throw IOException("No second replay feed available")
+                    check(available()&&tiles.singleOrNull()===first&&first.feed===feed&&first.channel==channel) {
+                        "Replay changed during comparison setup"
+                    }
+                    val requested=listOf(channel,neighbour)
+                    val failureRevision=playbackActionErrorRevision
+                    check(planRScenarioSelect(contentId,requested)){"Second replay feed unavailable"}
+                    val requestedSet=requested.toSet()
+                    kotlinx.coroutines.withTimeout(60_000L){
+                        while(true){
+                            check(available()&&first in tiles&&first.feed===feed&&tiles.all{it.channel in requestedSet}){
+                                "Replay changed during comparison setup"
+                            }
+                            if(tiles.map{it.channel}.toSet()==requestedSet&&planRScenarioPlaybackReady(2))break
+                            check(!planA22SelectionSettled||playbackActionErrorRevision==failureRevision){
+                                "Could not prepare the comparison feeds"
+                            }
+                            kotlinx.coroutines.delay(50L)
+                        }
+                    }
+                }
+                val exactHost=checkNotNull(singleDecoderScenePlayer){"Clear replay decoder unavailable"}
+                val exactSession=checkNotNull(exactHost.archiveSceneSession){"Clear replay sample unavailable"}
+                val exactCodec=checkNotNull(exactHost.activeVideoDecoderName)
+                val selected=tiles.map{it.id to it.feed}
+                fun admitted()=available()&&singleDecoderScenePlayer===exactHost&&exactHost.archiveSceneSession===exactSession&&
+                    exactHost.activeVideoDecoderHardware=="hardware YES"&&observedActiveVideoDecoders==1&&
+                    selected.size>=2&&tiles.map{it.id to it.feed}==selected&&tiles.all{it.feed.sourceStream.licenseUrl==null}&&
+                    !busy&&!planRPreparationActive&&!benchmarkSeekPending
+                check(admitted()){"Comparison needs a clear replay using one hardware decoder"}
                 val position=exactHost.player.currentPosition.coerceAtLeast(0L)
                 val number=exactSession.segmentAt(position*1000L)
                 kotlinx.coroutines.withTimeout(20_000L){
@@ -12420,7 +12447,8 @@ class AppState(
                         }
                     }
                 }
-                check(admitted()&&tiles.map{it.id to it.feed}==selected){"Replay changed before probe"}
+                check(admitted()){"Replay changed before probe"}
+                retiring=exactHost
                 exactHost.setProtectedCompositionVideoRole(false,1,1)
                 check(exactHost.awaitVideoDecoderRelease(3_000L)&&observedActiveVideoDecoders==0){"Main decoder retirement unconfirmed"}
                 check(tiles.map{it.id to it.feed}==selected){"Replay changed during retirement"}
@@ -12432,8 +12460,9 @@ class AppState(
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 launched=true
             }catch(error:Exception){
-                if(tiles.map{it.id to it.feed}==selected)stopAll()
-                toast("Replay player comparison could not start: "+error.javaClass.simpleName)
+                if(retiring!=null&&singleDecoderScenePlayer===retiring)stopAll()
+                toast("Replay player comparison could not start: "+(if(error is kotlinx.coroutines.TimeoutCancellationException)
+                    "setup timed out" else error.message?.let(DiagnosticRedaction::redact)?.take(120)?:error.javaClass.simpleName))
             }finally{
                 if(!launched){sample.delete();extraSample.delete();PlanA23ReplayProbeReturn.pendingToken=null}
                 planA23ReplayProbePreparing=false
