@@ -7,6 +7,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA25LoopbackOriginTest {
+    @Test fun pacedDeliveryReportsObservedPayloadRate() {
+        val fixture = File.createTempFile("a25-paced", ".mp4")
+        val input = ByteArray(96_000) { (it % 251).toByte() }
+        fixture.writeBytes(input)
+        try {
+            PlanA25LoopbackOrigin(fixture,bandwidthBps=1_536_000L).use { origin ->
+                val client = URI(origin.url).toURL().openConnection() as HttpURLConnection
+                client.connectTimeout=2_000
+                client.readTimeout=3_000
+                try {
+                    assertArrayEquals(input,client.inputStream.use { it.readBytes() })
+                    assertTrue(origin.measuredBandwidthBps in 900_000L..1_570_000L)
+                    assertEquals(input.size.toLong(),origin.servedBytes)
+                    assertFalse(origin.gapInjected)
+                } finally { client.disconnect() }
+            }
+        } finally { fixture.delete() }
+    }
+
     @Test fun servesExactLocalRangesAndRejectsOtherPaths() {
         val fixture = File.createTempFile("a25-probe", ".mp4")
         val input = ByteArray(160_000) { (it % 253).toByte() }

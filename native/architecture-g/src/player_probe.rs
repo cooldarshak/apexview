@@ -1,4 +1,5 @@
-//! Shared bounded video-only NDK comparison. HTTP is restricted to the isolated loopback fixture.
+//! Bounded NDK comparison. HTTP is restricted to the isolated loopback fixture.
+
 #[cfg(target_os = "android")]
 #[path = "player_probe/loopback.rs"]
 mod loopback;
@@ -22,6 +23,13 @@ mod android {
         time::{Duration, Instant},
     };
     type Handle = *mut c_void;
+    #[cfg(feature = "programme-audio-probe")]
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeHigherRendition(
+        _env: JNIEnv, _class: JClass, estimate_bps: jlong, demand_bps: jlong, already_high: jni::sys::jboolean,
+    ) -> jni::sys::jboolean {
+        jni::sys::jboolean::from(crate::player_probe_adaptive::higher_rendition(estimate_bps, demand_bps, already_high != 0))
+    }
     #[repr(C)]
     #[derive(Default)]
     struct Info {

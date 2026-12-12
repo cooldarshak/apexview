@@ -13,10 +13,11 @@ internal object RetainedArchiveProjection {
         requestedAutoHeight: Int,
         restoring: Boolean = false,
         allowSingle: Boolean = false,
+        maximumHidden: Int = 2,
     ): Boolean {
         val minimumHidden = if (restoring) 0 else 1
         val minimumVisible = if (allowSingle) 1 else 2
-        if (retained.size < minimumVisible || atlasSourceCount - retained.size !in minimumHidden..2) return false
+        if (retained.size < minimumVisible || atlasSourceCount - retained.size !in minimumHidden..maximumHidden) return false
         if (retained.map { it.tileId }.distinct().size != retained.size ||
             retained.map { it.label }.distinct().size != retained.size) return false
         return retained.all { feed ->

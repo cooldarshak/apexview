@@ -37,6 +37,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static native long[] nativePlay(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeSeek(int fd,long length,Surface surface,String codec,String logPath,long durationUs);
     private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url,long cutoverUs);
+    private static native boolean nativeHigherRendition(long estimateBps,long demandBps,boolean alreadyHigh);
     private static native long[] nativeReplayCutover(int fd,long length,Surface surface,String codec,String logPath,long cutoverUs);
     private static native long[] nativeProgrammeAudio(int fd,long length,String codec);
     private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs,String loopbackUrl);
@@ -51,7 +52,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private android.os.PowerManager power;
     private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
     private File raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,switchNormalized,
-        renditionRaw,renditionNormalized,events,reportFile;
+        renditionRaw,renditionNormalized,adaptiveDirectory,events,reportFile;
     private TextView status;
     private String snapshot="{}";
     private boolean started,admitted;
@@ -109,6 +110,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         switchNormalized=new File(getCacheDir(),"a23-"+token+"-switch.mp4");
         renditionRaw=new File(getCacheDir(),"a23-"+token+"-rendition.fmp4");
         renditionNormalized=new File(getCacheDir(),"a23-"+token+"-rendition.mp4");
+        adaptiveDirectory=new File(getCacheDir(),"a23-"+token+"-adaptive");
         events=new File(getFilesDir(),"a23-"+token+"-events.log");
         reportFile=new File(getFilesDir(),"a23-last.json");
         if(!raw.isFile()||raw.length()>32_000_000){finish();return;}
@@ -238,6 +240,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             JSONArray httpPairs=runHttpPhase(report,surface,codec,count,rustFirst,false);
             JSONArray recoveryPairs=runHttpPhase(report,surface,codec,count,!rustFirst,true);
             runRenditionPhase(report,surface,codec,count,rustFirst);
+            JSONObject adaptive=runAdaptivePhase(report,surface,codec,!rustFirst);
             if(extraRaw.isFile()){
                 phase("Preparing second cached replay sample",20000);
                 JSONObject extra=new JSONObject();
@@ -267,17 +270,19 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     }
                 }
             }else report.put("secondSample",new JSONObject().put("availability","NO_CACHED_NEIGHBOUR"));
-            report.put("playerCapabilityGaps",new JSONArray().put("PLAYER_OWNED_NETWORK_FEED_SWITCH")
-                .put("AUTHORISED_ADAPTIVE_STREAMING").put("DRM").put("CAST"));
+            report.put("playerCapabilityGaps",new JSONArray().put("PLAYER_OWNED_LIVE_PROVIDER_ABR")
+                .put("DRM").put("CAST"));
             report.put("productionRouteCoverage",new JSONObject()
-                .put("clearAdaptiveReplay","UNIMPLEMENTED_RUST_ADAPTIVE_ENGINE")
+                .put("clearAdaptiveReplay",adaptive.optString("result"))
+                .put("liveProviderAdaptivePlayback","PRODUCTION_PROVIDER_RUNTIME_UNAVAILABLE")
                 .put("protectedPlayback","MEDIA3_SECURE_CODEC_AND_LICENCE_PATH_ONLY")
                 .put("cast","PRODUCTION_RECEIVER_PATH_ONLY")
                 .put("promotionEligible",false));
             boolean qualified=seekRows.length()==4&&"MATCHED_PROGRAMME_AUDIO_SCREEN".equals(programme.optString("result"))&&
                 "MATCHED_CAMERA_CUTOVER_SCREEN".equals(cutover.optString("result"))&&
                 "MATCHED_PROGRAMME_AV_SCREEN".equals(sync.optString("result"))&&
-                "MATCHED_FORCED_RENDITION_SCREEN".equals(report.getJSONObject("renditionChange").optString("result"));
+                "MATCHED_FORCED_RENDITION_SCREEN".equals(report.getJSONObject("renditionChange").optString("result"))&&
+                "MATCHED_ADAPTIVE_REPLAY_SCREEN".equals(adaptive.optString("result"));
             for(int i=1;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONArray seekPairs=report.optJSONArray("seekPairs");
             if(seekPairs!=null)for(int i=0;i<seekPairs.length();i++)qualified&=seekPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
@@ -763,6 +768,93 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         checkpoint(report);
     }
 
+    private record AdaptiveClip(File file,int frames,long durationUs) {
+        long demandBps(){return file.length()*8_000_000L/durationUs;}
+    }
+
+    private JSONObject runAdaptivePhase(JSONObject report,Surface surface,String codec,boolean rustFirst)throws Exception{
+        JSONObject result=new JSONObject().put("scope","AUTHORIZED_ALIGNED_REPLAY_GROUPS_PACED_HTTP_COMMON_RUST_POLICY")
+            .put("decoderTransitions","SEQUENTIAL_VIDEO_REOPEN").put("physicalPresentation","UNVERIFIED");
+        report.put("adaptiveRendition",result);
+        AdaptiveClip[][] clips=new AdaptiveClip[2][3];
+        phase("Preparing aligned adaptive rendition samples",20000);
+        try {
+            for(int variant=0;variant<2;variant++)for(int group=0;group<3;group++){
+                String base=(variant==0?"low-":"high-")+group;
+                File rawClip=new File(adaptiveDirectory,base+".fmp4");
+                File normalizedClip=new File(adaptiveDirectory,base+".mp4");
+                NormalizedSample sample=normalizeTrack(rawClip,normalizedClip,"video/hevc",4_000_000,4_000_000);
+                rawClip.delete();
+                if(sample.durationUs()<500_000||sample.durationUs()>6_000_000)throw new IOException("Adaptive sample duration outside budget");
+                clips[variant][group]=new AdaptiveClip(normalizedClip,sample.samples(),sample.durationUs());
+            }
+            for(int group=0;group<3;group++){
+                AdaptiveClip low=clips[0][group],high=clips[1][group];
+                if (low.frames()!=high.frames()||Math.abs(low.durationUs()-high.durationUs())>1_000||low.demandBps()>=high.demandBps())
+                    throw new IOException("Renditions have unmatched cadence or byte demand");
+            }
+        } catch(IOException|RuntimeException rejected) {
+            result.put("result","UNAVAILABLE").put("reason","NO_COMPLETE_ALIGNED_ADAPTIVE_REPLAY_LADDER");
+            checkpoint(report);
+            return result;
+        }
+        long slow=Math.min(clips[1][0].demandBps(),clips[1][1].demandBps());
+        if(clips[1][0].file().length()*8_000_000L/slow>10_000_000L){
+            result.put("result","UNAVAILABLE").put("reason","ALIGNED_GROUPS_EXCEED_PACED_READ_BUDGET");
+            checkpoint(report);
+            return result;
+        }
+        long fast=Math.max(clips[1][1].demandBps(),clips[1][2].demandBps())*4L;
+        JSONArray arms=new JSONArray(),pairs=new JSONArray();
+        result.put("result","IN_PROGRESS").put("arms",arms).put("pairs",pairs)
+            .put("pacingBps",new JSONArray().put(slow).put(fast));
+        boolean[] order=PlanA25PlayerComparison.order(rustFirst,2);
+        boolean qualified=true;
+        for(int i=0;i<order.length;i++){
+            boolean rust=order[i],high=true;
+            long elapsed=0,cpu=0,lastTexture=-1,estimate=0;
+            int thermalFirst=thermal();
+            boolean valid=true,drift=false;
+            JSONArray groups=new JSONArray();
+            JSONObject arm=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("result","IN_PROGRESS").put("groups",groups);
+            arms.put(arm);
+            for(int group=0;group<3;group++){
+                if(group>0)high=nativeHigherRendition(estimate,clips[1][group].demandBps(),high);
+                AdaptiveClip clip=clips[high?1:0][group];
+                phase("Adaptive HTTP arm "+(i+1)+"/"+order.length+" group "+(group+1)+"/3",35000);
+                checkpoint(report);
+                try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(clip.file(),false,group==0?slow:fast)){
+                    JSONObject row=runArm(surface,codec,rust,clip.frames(),false,origin,clip.file(),-1,false);
+                    long first=row.optLong("firstTextureElapsedMs",-1);
+                    row.put("group",group).put("selectedRendition",high?"HIGH":"LOW").put("selectionEstimateBps",estimate)
+                        .put("selectedDemandBps",clip.demandBps()).put("higherRenditionDemandBps",clips[1][group].demandBps())
+                        .put("previousTextureToCurrentMs",lastTexture>=0&&first>=lastTexture?first-lastTexture:JSONObject.NULL);
+                    estimate=origin.getMeasuredBandwidthBps();
+                    lastTexture=row.optLong("lastTextureElapsedMs",-1);
+                    elapsed+=row.optLong("elapsedMs");cpu+=row.optLong("processCpuMs");
+                    drift|=row.optBoolean("thermalChangedDuringArm")||row.optInt("thermalStart",-1)!=thermalFirst||row.optInt("thermalEnd",-1)!=thermalFirst;
+                    valid&="OBSERVED".equals(row.optString("result"))&&high==(group!=1)&&estimate>0;
+                    groups.put(row);
+                }
+                checkpoint(report);
+            }
+            arm.put("result",valid?"OBSERVED":"UNVERIFIED").put("codecActual",codec).put("elapsedMs",elapsed)
+                .put("processCpuMs",cpu).put("thermalStart",thermalFirst).put("thermalEnd",thermal()).put("thermalChangedDuringArm",drift);
+            if(i%2==1){
+                JSONObject first=arms.getJSONObject(i-1),second=arms.getJSONObject(i);
+                String reason=PlanA25PlayerComparison.rejection(rust?first:second,rust?second:first);
+                qualified&=reason==null;
+                pairs.put(new JSONObject().put("firstEngine",first.getString("arm"))
+                    .put("status",reason==null?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
+                    .put("reason",reason==null?JSONObject.NULL:reason));
+            }
+            checkpoint(report);
+        }
+        result.put("result",qualified?"MATCHED_ADAPTIVE_REPLAY_SCREEN":"UNVERIFIED_ADAPTIVE_REPLAY_PAIRS");
+        checkpoint(report);
+        return result;
+    }
+
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,PlanA25LoopbackOrigin origin)throws Exception{
         return runArm(surface,codec,rust,count,seek,origin,normalized,-1);
     }
@@ -858,7 +950,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
         if(origin!=null){
             transportEvidence(row,origin);
-            if(!origin.getGapInjected()||origin.getServedBytes()<=origin.getGapAtBytes()){
+            if(origin.getBandwidthBps()>0){
+                observed&=origin.getMeasuredBandwidthBps()>0&&origin.getServedBytes()>=input.length()&&origin.getFailureCount()==0;
+            }else if(!origin.getGapInjected()||origin.getServedBytes()<=origin.getGapAtBytes()){
                 observed=false;
                 row.put("reason","INCOMPLETE_HTTP_INTERRUPTION_EVIDENCE");
             }else if(origin.getFaultOffset()>=0&&origin.getFirstResumeOffset()<0){
@@ -871,6 +965,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
 
     private static JSONObject transportEvidence(JSONObject row,PlanA25LoopbackOrigin origin)throws Exception{
         return row.put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
+            .put("httpPacedBandwidthBps",origin.getBandwidthBps()).put("httpMeasuredBandwidthBps",origin.getMeasuredBandwidthBps())
             .put("httpOriginErrors",origin.getFailureCount()).put("httpInterruptionReached",origin.getGapInjected())
             .put("httpInterruptionAtBytes",origin.getGapAtBytes()).put("httpTruncatedFileOffset",origin.getFaultOffset())
             .put("httpFirstRequestCoveringTruncationOffset",origin.getFirstResumeOffset());
@@ -1008,6 +1103,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private void cleanup(){
         for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,
             switchNormalized,renditionRaw,renditionNormalized}) if(file!=null)file.delete();
+        if(adaptiveDirectory!=null){
+            File[] clips=adaptiveDirectory.listFiles();
+            if(clips!=null)for(File clip:clips)clip.delete();
+            adaptiveDirectory.delete();
+        }
     }
     private void exportReport(){
         try{

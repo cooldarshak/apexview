@@ -14,7 +14,10 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /** Private loopback origin for the isolated clear replay transport fixtures. */
-internal class PlanA25LoopbackOrigin(private val file: File, private val disconnectOnce: Boolean = false) : AutoCloseable {
+internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
+    private val file: File, private val disconnectOnce: Boolean = false, val bandwidthBps: Long = 0L,
+) : AutoCloseable {
+    init { require(bandwidthBps >= 0L && (!disconnectOnce || bandwidthBps == 0L)) }
     private val size = file.length().also { require(it in 1..32_000_000) }.toInt()
     private val route = "/${UUID.randomUUID()}.mp4"
     private val server = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
@@ -22,6 +25,8 @@ internal class PlanA25LoopbackOrigin(private val file: File, private val disconn
     private val gap = AtomicBoolean(false)
     private val requests = AtomicInteger()
     private val bytes = AtomicLong()
+    private val firstPayloadNs = AtomicLong()
+    private val lastPayloadNs = AtomicLong()
     private val stalledAtBytes = AtomicLong(-1)
     @Volatile var gapAtNs = 0L
         private set
@@ -37,6 +42,11 @@ internal class PlanA25LoopbackOrigin(private val file: File, private val disconn
     val failureCount: Int get() = faults.get()
     val faultOffset: Long get() = interruptionOffset.get()
     val firstResumeOffset: Long get() = resumedAtOffset.get()
+    val measuredBandwidthBps: Long get() {
+        val first = firstPayloadNs.get()
+        val elapsed = lastPayloadNs.get() - first
+        return if (first != 0L && elapsed > 0L) bytes.get() * 8_000_000_000L / elapsed else 0L
+    }
     private val worker = thread(name = "a25-probe-origin", isDaemon = true) {
         while (!closed.get() && requests.get() < 64) {
             val connection = runCatching { server.accept() }.getOrNull() ?: break
@@ -110,7 +120,7 @@ internal class PlanA25LoopbackOrigin(private val file: File, private val disconn
             var remaining = extent.length
             while (!closed.get() && remaining > 0) {
                 val delivered = bytes.get()
-                if (delivered >= size / 2 && gap.compareAndSet(false, true)) {
+                if (bandwidthBps == 0L && delivered >= size / 2 && gap.compareAndSet(false, true)) {
                     stalledAtBytes.set(delivered)
                     gapAtNs = System.nanoTime()
                     if (disconnectOnce) {
@@ -120,11 +130,19 @@ internal class PlanA25LoopbackOrigin(private val file: File, private val disconn
                     }
                     Thread.sleep(600)
                 }
-                val beforeFault = if (gap.get()) Long.MAX_VALUE else (size / 2L - delivered).coerceAtLeast(1L)
+                val beforeFault = if (bandwidthBps > 0L || gap.get()) Long.MAX_VALUE else (size / 2L - delivered).coerceAtLeast(1L)
                 val amount = minOf(buffer.size.toLong(), remaining.toLong(), beforeFault).toInt()
                 source.readFully(buffer, 0, amount)
+                if (bandwidthBps > 0L) {
+                    firstPayloadNs.compareAndSet(0L, System.nanoTime())
+                    val remainingNs = (delivered + amount) * 8_000_000_000L / bandwidthBps -
+                        (System.nanoTime() - firstPayloadNs.get())
+                    if (remainingNs > 0L) java.util.concurrent.TimeUnit.NANOSECONDS.sleep(remainingNs)
+                    if (closed.get()) return
+                }
                 output.write(buffer, 0, amount)
                 bytes.addAndGet(amount.toLong())
+                if (bandwidthBps > 0L) lastPayloadNs.set(System.nanoTime())
                 remaining -= amount
             }
         }

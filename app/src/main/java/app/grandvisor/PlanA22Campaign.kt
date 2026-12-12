@@ -113,6 +113,12 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             "HUD_OFF" to (false to false), "MAP_ONLY" to (true to false),
             "TOWER_ONLY" to (false to true), "HUD_BOTH" to (true to true))
         val selectionCounts = listOf(4,2,4,8,4,1,2,4,5,1)
+
+        fun fixedAtlasProofCounts(capacity: Int): List<Int> {
+            val growth = listOf(2,1,2,4,8).takeWhile { it <= capacity }
+            val largest = growth.lastOrNull() ?: return emptyList()
+            return if (largest > 2) growth + listOf(1,largest) else growth
+        }
     }
 }
 
@@ -155,9 +161,7 @@ internal object PlanA22ContinuityRunner {
                     app.planA25ReservedSlots != null && app.planRScenarioPlaybackReady(1)
                 } == true
             val reservation = app.planA25ReservedSlots.takeIf { fixedReady } ?: 0
-            val fixedCounts = listOf(2, 1, 2, 4, 8).takeWhile {
-                it <= minOf(reservation, channels.size, app.feedSelectionLimit)
-            }
+            val fixedCounts = PlanA22CampaignMode.fixedAtlasProofCounts(minOf(reservation,channels.size,app.feedSelectionLimit))
             if (index == 0) report.put("fixedAtlasSelection", JSONObject()
                 .put("reservedSlots", reservation).put("plannedCounts", JSONArray(listOf(1) + fixedCounts))
                 .put("result", if (fixedReady) "READY" else "UNAVAILABLE").put("actions", JSONArray()))
@@ -171,7 +175,11 @@ internal object PlanA22ContinuityRunner {
             val unsupported=org.json.JSONArray()
             var replacementDone=false
             var renditionChecked=false
-            val counts = if (fixedReady) listOf(2, 1, 2, 4, 8, 4, 5, 4, 1, 4, 1)
+            val counts = if (fixedReady) fixedCounts + when (fixedCounts.last()) {
+                8 -> listOf(4,5,4,1)
+                4 -> listOf(8,4,5,4,1)
+                else -> listOf(4,8,4,5,4,1)
+            }
                 else PlanA22CampaignMode.selectionCounts
             for((selectionIndex,n) in counts.withIndex()){
                 if(n>channels.size||n>app.feedSelectionLimit||n in incompatibleCounts){unsupported.put(n);continue}

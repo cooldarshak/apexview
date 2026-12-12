@@ -5092,21 +5092,26 @@ class AppState(
         val host = protectedCompositionHost ?: return null
         val binding = clearSceneBinding ?: return null
         val archive = host.feed.archiveSceneSession ?: return null
-        val reservedHeight = archive.selectedHeight.takeIf { host.feed.archiveVideoGraph?.reservedAtlasSlots != null }
+        val reservedSlots = host.feed.archiveVideoGraph?.reservedAtlasSlots
         val programme = tiles.singleOrNull { it.audible } ?: return null
         val retained = tiles.filter { it !in freed }
-        val previouslyRemoved = activeClearProjection(binding.atlas)?.removed.orEmpty()
+        val priorProjection = activeClearProjection(binding.atlas)
+        val previouslyRemoved = priorProjection?.removed.orEmpty()
         // Re-show a hidden window only after receiving the same authorized offer
         // again. A new token, route, camera or licence follows normal preparation.
         val restored = additions.map { (channel, offer) ->
             previouslyRemoved.singleOrNull { it.channel == channel && it.offer == offer } ?: return null
         }
         val finalOffers = retained.map { it.feed.sourceStream } + additions.values
+        val retainedHeight = archive.selectedHeight.takeIf {
+            reservedSlots != null || finalOffers.size == 1 || priorProjection != null
+        }
         if (host in freed || tiles.any { it.contentId != contentId } ||
             bindingFor(binding.atlas) !== binding || !isInstalledClearSceneOwner(host.feed, binding.atlas) ||
             host.feed.installedArchiveProgrammeLabel != programme.feed.sourceStream.profileLabel ||
             !host.feed.player.isPlaying || host.feed.observedAudioDecoderCount != 1 ||
-            !canRetainFiniteHost(contentId, finalOffers) || finalOffers.size > feedSelectionLimit) return null
+            !canRetainFiniteHost(contentId, finalOffers, allowSingleProjection = retainedHeight != null) ||
+            finalOffers.size > feedSelectionLimit) return null
         val requestedFeeds = (retained.map { it.id to it.feed.sourceStream } + restored.map { it.id to it.offer })
             .map { (id, offer) ->
                 val label = offer.profileLabel
@@ -5114,9 +5119,9 @@ class AppState(
                     archive.actualSourceDimensions[label]?.second)
             }
         if (!RetainedArchiveProjection.admitted(binding.tiles, binding.atlas.sourceLabels.size, requestedFeeds,
-                reservedHeight ?: ComposedAutoQualityPolicy.finiteReplayBaseline(binding.atlas.sourceLabels.size),
-                reservedHeight ?: ComposedAutoQualityPolicy.finiteReplayBaseline(finalOffers.size), restoring = restored.isNotEmpty(),
-                allowSingle = reservedHeight != null)) return null
+                retainedHeight ?: ComposedAutoQualityPolicy.finiteReplayBaseline(binding.atlas.sourceLabels.size),
+                retainedHeight ?: ComposedAutoQualityPolicy.finiteReplayBaseline(finalOffers.size), restoring = restored.isNotEmpty(),
+                allowSingle = retainedHeight != null, maximumHidden = reservedSlots?.minus(1) ?: 2)) return null
 
         val transition = if (pendingOffer) null else
             selectionTransitions.begin(binding, BatchSelectionIntent(freed.map { it.id }, emptyList()))
@@ -7870,7 +7875,8 @@ class AppState(
             (backendConfirmed || !ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive)
     }
 
-    private fun canRetainFiniteHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null):Boolean{
+    private fun canRetainFiniteHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null,
+                                    allowSingleProjection:Boolean=false):Boolean{
         if(canRetainRollingHost(contentId,streams,changedTile))return true
         val host=protectedCompositionHost?:return false
         val atlas=clearSceneBinding?.atlas
@@ -7883,7 +7889,7 @@ class AppState(
             !castingActive&&!castBusy&&!castPlaybackHandedOff&&!externalDisplayActive&&!externalDisplayRequested&&
             !replayClipRunning&&!replayClipRequested&&
             (changedTile==null||changedTile!==host&&!changedTile.audible)&&
-            streams.size in (if(host.feed.archiveVideoGraph?.reservedAtlasSlots!=null) 1 else 2)..MAX_SINGLE_DECODER_FEEDS&&
+            streams.size in (if(allowSingleProjection || host.feed.archiveVideoGraph?.reservedAtlasSlots!=null) 1 else 2)..MAX_SINGLE_DECODER_FEEDS&&
             streams.map{it.profileLabel}.distinct().size==streams.size&&
             ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive
     }
@@ -12685,7 +12691,7 @@ class AppState(
      * programme group. No bearer URLs or media offers leave the playback owner. */
     private suspend fun capturePlayerRenditionProbe(
         incumbent: app.grandvisor.tiled.HevcArchiveVodSession, group: Int, programme: String?,
-        destination: java.io.File, current: () -> Boolean,
+        destination: java.io.File, adaptive: java.io.File, current: () -> Boolean,
     ): Int? {
         if (programme == null || group + 1 >= incumbent.segmentCount || !current()) return null
         val labels = incumbent.sourceLabels
@@ -12713,6 +12719,32 @@ class AppState(
                 kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
                     next.copyClearProbeVideo(group + 1,destination,16_000_000L)
                 }
+                // The adaptive comparison gets the same programme groups at both exact
+                // source rungs. It can make its own choice after measuring HTTP delivery.
+                val groups = (group..group+2).toList()
+                if (groups.all { number ->
+                        incumbent.probeGroupStartUs(number)?.let { it == next.probeGroupStartUs(number) } == true &&
+                            incumbent.probeGroupDurationUs(number)?.let { it in 500_000L..6_000_000L &&
+                                it == next.probeGroupDurationUs(number) } == true
+                    } && adaptive.mkdir()) {
+                    var complete = false
+                    try {
+                        complete = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                            for ((step, number) in groups.withIndex()) {
+                                if (!current()) return@withTimeoutOrNull false
+                                kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                                    val higher = if (height > alternate) incumbent else next
+                                    val lower = if (height > alternate) next else incumbent
+                                    higher.copyClearProbeVideo(number,java.io.File(adaptive,"high-$step.fmp4"),4_000_000L)
+                                    lower.copyClearProbeVideo(number,java.io.File(adaptive,"low-$step.fmp4"),4_000_000L)
+                                }
+                            }
+                            true
+                        } == true
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Preserve the forced rendition comparison. */ }
+                    finally { if (!complete) adaptive.deleteRecursively() }
+                }
                 alternate
             }
         } finally { capture.reset() }
@@ -12735,6 +12767,7 @@ class AppState(
         val audioSample=java.io.File(context.cacheDir,"a23-$token-programme.fmp4")
         val switchSample=java.io.File(context.cacheDir,"a23-$token-switch.fmp4")
         val renditionSample=java.io.File(context.cacheDir,"a23-$token-rendition.fmp4")
+        val adaptiveSamples=java.io.File(context.cacheDir,"a23-$token-adaptive")
         planA23ReplayProbePreparing=true
         layoutSheetOpen=false
         scope.launch {
@@ -12837,8 +12870,8 @@ class AppState(
                 if(switchDisposition!="AVAILABLE")switchSample.delete()
                 val switchCutoverUs=exactSession.probeGroupDurationUs(number)?:-1L
                 val renditionHeight=try {
-                    kotlinx.coroutines.withTimeoutOrNull(15_000L) {
-                        capturePlayerRenditionProbe(exactSession,number,programme,renditionSample,::admitted)
+                    kotlinx.coroutines.withTimeoutOrNull(25_000L) {
+                        capturePlayerRenditionProbe(exactSession,number,programme,renditionSample,adaptiveSamples,::admitted)
                     }
                 } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch(_:Exception) { null }
@@ -12867,7 +12900,7 @@ class AppState(
                 toast("Replay player comparison could not start: "+(if(error is kotlinx.coroutines.TimeoutCancellationException)
                     "setup timed out" else error.message?.let(DiagnosticRedaction::redact)?.take(120)?:error.javaClass.simpleName))
             }finally{
-                if(!launched){sample.delete();extraSample.delete();audioSample.delete();switchSample.delete();renditionSample.delete();PlanA23ReplayProbeReturn.pendingToken=null}
+                if(!launched){sample.delete();extraSample.delete();audioSample.delete();switchSample.delete();renditionSample.delete();adaptiveSamples.deleteRecursively();PlanA23ReplayProbeReturn.pendingToken=null}
                 planA23ReplayProbePreparing=false
             }
         }

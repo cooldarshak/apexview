@@ -40,4 +40,14 @@ class RetainedArchiveProjectionTest {
         assertTrue(RetainedArchiveProjection.admitted(fixed, 2, listOf(main, one), 1080, 1080,
             restoring = true, allowSingle = true))
     }
+
+    @Test fun fixedEightCameraAtlasCanHideBackToProgrammeAndRestoreAllDecodedCameras() {
+        val names = (1..8).map { "camera-$it" }
+        val binding = InstalledClearTileBinding(names,names.mapIndexed { index,name -> (index+1) to name })
+        val all = names.mapIndexed { index,name -> RetainedArchiveProjection.Feed(index+1,name,0,540) }
+        assertFalse(RetainedArchiveProjection.admitted(binding,8,all.take(1),540,540,allowSingle=true))
+        assertTrue(RetainedArchiveProjection.admitted(binding,8,all.take(1),540,540,allowSingle=true,maximumHidden=7))
+        assertTrue(RetainedArchiveProjection.admitted(binding,8,all,540,540,restoring=true,allowSingle=true,maximumHidden=7))
+        assertFalse(RetainedArchiveProjection.admitted(binding,8,all.take(1),540,1080,allowSingle=true,maximumHidden=7))
+    }
 }
