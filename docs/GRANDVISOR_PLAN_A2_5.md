@@ -23,6 +23,8 @@ Reconcile individual checkpoints. Verify fresh metadata reuse without relaxing f
 
 ## Run the automated checks on a device
 
+After an update, reopen the same replay with the same playback settings. Use **Layout → Diagnostics → Run remaining benchmark tests** to continue from the checkpoint kept by the installed app. Exact-build resume carries forward verified whole pairs and observed phases. After an APK update, earlier pairs remain historical and the follow-up selects missing, unqualified and changed comparisons. It repeats the fixed-decoder proof and the retained Rust map/HUD and tower comparisons. Its elapsed time describes the follow-up. The full benchmark still measures whether all scheduled work fits into one 20-minute run. Keep the app's data when installing an update so the checkpoint remains available.
+
 1. Open a long recorded race and start the main broadcast at 1× using single-decoder playback.
 2. Open **Layout → Diagnostics → Run complete Plan A2.5 benchmark (20 min)**. Leave GrandVisor in the foreground. The test manages the feeds, map, timing tower and experimental settings.
 3. When the toast appears and playback returns to the catalogue, find the latest `GrandVisor-A22-*.zip` in `Download/Pitwall/Benchmark/PlanR`. If the toast reports an incomplete run, the ZIP contains the observed results. **Export last Plan A2.2 benchmark ZIP** includes the original terminal publication receipt. **Resume incomplete Plan A2.2 benchmark** can reuse qualified pairs when the replay, device, build, settings, and network match.

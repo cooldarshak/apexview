@@ -1,6 +1,7 @@
 package app.grandvisor
 
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -30,5 +31,32 @@ class PlanA22ResumeTest {
         assertEquals(listOf("speed"),PlanA22Resume.mismatchKeys(persisted,live))
         persisted.getJSONObject("resumeScope").put("speed","1")
         assertFalse(PlanA22Resume.matches(persisted,live))
+    }
+
+    @Test fun apkUpgradeUsesPreviousReportOnlyForScheduling() {
+        val prior=scope().put("campaignMode","COMPLETE")
+        val current=scope()
+        current.getJSONObject("resumeScope").put("sourceSha","c".repeat(40)).put("apkSha256","d".repeat(64))
+        assertTrue(PlanA22Resume.followsPreviousBuild(prior,current))
+        assertFalse(PlanA22Resume.matches(prior,current))
+        current.getJSONObject("resumeScope").put("content",4)
+        assertFalse(PlanA22Resume.followsPreviousBuild(prior,current))
+    }
+
+    @Test fun followupRechecksFixedDecoderButSkipsObservedContinuity() {
+        val prior=scope().put("networkRouteStable",true).put("artifactIdentityVerified",true)
+            .put("fixedAtlasSelection",JSONObject().put("result","OBSERVED_INTERNAL_ONLY"))
+            .put("exactRenditionTransition",JSONObject().put("result","READY"))
+            .put("continuity",JSONArray().put(JSONObject().put("index",0).put("result","OBSERVED_INTERNAL_ONLY"))
+                .put(JSONObject().put("index",1).put("result","OBSERVED_INTERNAL_ONLY"))
+                .put(JSONObject().put("index",2).put("result","NOT_RUN_BUDGET")))
+        val upgraded=scope()
+        PlanA22Resume.inheritPhases(prior,upgraded,PlanA22CampaignMode.COMPLETE,true)
+        assertFalse(upgraded.getBoolean("fixedAtlasPreviouslyObserved"))
+        assertEquals("[1]",upgraded.getJSONArray("previouslyObservedContinuity").toString())
+        val sameBuild=scope()
+        PlanA22Resume.inheritPhases(prior,sameBuild,PlanA22CampaignMode.COMPLETE,false)
+        assertTrue(sameBuild.getBoolean("fixedAtlasPreviouslyObserved"))
+        assertEquals("[0,1]",sameBuild.getJSONArray("previouslyObservedContinuity").toString())
     }
 }

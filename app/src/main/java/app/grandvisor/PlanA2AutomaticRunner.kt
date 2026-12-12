@@ -476,6 +476,11 @@ internal object PlanA2AutomaticRunner {
                 displayMismatch(a)!=null||displayMismatch(b)!=null->"DISPLAY_SCOPE_UNVERIFIED"
                 thermalStates(a).size!=1||thermalStates(a)!=thermalStates(b)->"THERMAL_SCOPE_UNMATCHED"
                 aScope==null||bScope==null||aScope!=bScope->"PLAYBACK_WINDOW_SCOPE_UNMATCHED"
+                timelinePair && proof=="SOURCE_TIMELINE_FALLBACK_OBSERVED"->"SOURCE_TIMELINE_PREFLIGHT_FELL_BACK"
+                pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD &&
+                    proof=="NATIVE_INDEX_MISS_ONLY_WARM_REUSE_NOT_EXERCISED" &&
+                    (b.optJSONObject("metadataAdmissionDeltas")?.optLong("PLAYLIST_STORE_NO_FRESHNESS") ?: 0) > 0 ->
+                    "PROVIDER_DID_NOT_OFFER_FRESH_CACHEABLE_METADATA"
                 else->"ACTIVATION_OR_TRANSITION_EVIDENCE_UNVERIFIED"
             }
             output.put(JSONObject().put("pair",pair.id).put("status",if(qualified && timelinePair)"MATCHED_TRANSITION_SCREEN_ONLY" else if(qualified)"MATCHED_SCREENING_ONLY" else "UNVERIFIED_OR_INCOMPLETE")

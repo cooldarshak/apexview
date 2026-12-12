@@ -24,8 +24,14 @@ internal object PlanA25CampaignDisposition {
                 val existing = (0 until rows.length()).mapNotNull(rows::optJSONObject)
                     .firstOrNull { it.opt(id) == identity.get(id) }
                 if (existing == null) {
-                    rows.put(identity.put("result", if (reason == BUDGET) NOT_RUN_BUDGET else "NOT_RUN")
-                        .put("reason", reason))
+                    val prior = report.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
+                    val observedEarlier = if (key == "continuity") (0 until prior.length()).any { prior.opt(it) == identity.get(id) }
+                        else report.optBoolean("hudPreviouslyObserved")
+                    rows.put(identity.put("result", when {
+                        observedEarlier -> "OBSERVED_IN_PREVIOUS_RUN"
+                        reason == BUDGET -> NOT_RUN_BUDGET
+                        else -> "NOT_RUN"
+                    }).put("reason", if (observedEarlier) "SEE_PREVIOUS_RUN_REPORT" else reason))
                 } else if (!existing.has("result")) {
                     existing.put("result", if (reason == BUDGET) INTERRUPTED_BUDGET else "INCOMPLETE")
                         .put("reason", reason)
@@ -64,12 +70,14 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,
             PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW,
             PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE) } else all
-        val ordered=if(this==COMPLETE)selected.sortedBy { (factor,_) ->
+        val ordered=if(this==COMPLETE)selected.sortedBy { (factor,count) ->
             when (factor) {
                 PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE -> 0
+                PlanA2AutomaticSchedule.Factor.ATLAS, PlanA2AutomaticSchedule.Factor.INSTANCING -> 1
+                PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY -> if(count==8)1 else 3
                 PlanA2AutomaticSchedule.Factor.ROW_OFFSCREEN, PlanA2AutomaticSchedule.Factor.SELECTION_SHADOW,
-                PlanA2AutomaticSchedule.Factor.MAP_POSE, PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW -> 1
-                else -> 2
+                PlanA2AutomaticSchedule.Factor.MAP_POSE, PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW -> 2
+                else -> 3
             }
         } else selected
         val first=ordered.map{(factor,count)->PlanA2AutomaticSchedule.Pairing(factor,count,rng.nextBoolean())}
@@ -135,7 +143,7 @@ internal object PlanA22ContinuityRunner {
         indices:List<Int> = mode.timelineOrder().indices.toList(),checkpoint:suspend(Int)->Unit):String? {
         configure(null,false)
         visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-        if(!report.has("mapGeometry")){
+        if(!report.has("mapGeometry") && !report.optBoolean("geometryPreviouslyObserved")){
             val geometry=JSONObject()
             report.put("mapGeometry",geometry)
             app.planA22MapGeometry(geometry,guard)
@@ -152,20 +160,29 @@ internal object PlanA22ContinuityRunner {
                 arm.put("result",resetFailure).put("actionEnd",actions.length())
                 return resetFailure
             }
-            val fixedReady = index == 0 && channels.size >= 2 && app.planA25PrepareFixedReplay(anchor) &&
-                kotlinx.coroutines.withTimeoutOrNull(15_000L) {
-                    while (app.planRPreparationActive) {
-                        guard()
-                        kotlinx.coroutines.delay(50L)
-                    }
-                    app.planA25ReservedSlots != null && app.planRScenarioPlaybackReady(1)
-                } == true
-            val reservation = app.planA25ReservedSlots.takeIf { fixedReady } ?: 0
+            val fixedRequested = index == 0 && minOf(channels.size,app.feedSelectionLimit) >= 2 && app.planA25PrepareFixedReplay(anchor)
+            val reservedPlaybackReady = fixedRequested && kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                // Installing the source clears the preparation flag before MediaCodec
+                // is ready. Wait for the submitted frame from the reserved graph.
+                while (app.planA25ReservedSlots == null || !app.planRScenarioPlaybackReady(1)) {
+                    guard()
+                    kotlinx.coroutines.delay(50L)
+                }
+                true
+            } == true
+            val reservation = app.planA25ReservedSlots.takeIf { reservedPlaybackReady } ?: 0
             val fixedCounts = PlanA22CampaignMode.fixedAtlasProofCounts(minOf(reservation,channels.size,app.feedSelectionLimit))
+            val fixedReady = fixedCounts.isNotEmpty()
             if (index == 0) report.put("fixedAtlasSelection", JSONObject()
                 .put("reservedSlots", reservation).put("plannedCounts", JSONArray(listOf(1) + fixedCounts))
-                .put("result", if (fixedReady) "READY" else "UNAVAILABLE").put("actions", JSONArray()))
-            seek(anchor,"A22_ANCHOR_$index")
+                .put("result", if (fixedReady) "READY" else "UNAVAILABLE")
+                .put("reason", when {
+                    fixedReady -> JSONObject.NULL
+                    reservedPlaybackReady -> "FEED_LIMIT_CHANGED_BEFORE_RESERVED_TEST"
+                    fixedRequested -> "RESERVED_FRAME_NOT_READY_BEFORE_DEADLINE"
+                    else -> "RESERVED_STARTUP_NOT_ADMITTED"
+                }).put("actions", JSONArray()))
+            if (!fixedReady) seek(anchor,"A22_ANCHOR_$index")
             configure(PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,candidate)
             // Retain the initial ordinary-playback baseline for each setting.
             // Later repetitions reuse that baseline and still run every action.
@@ -192,10 +209,15 @@ internal object PlanA22ContinuityRunner {
                     val lifecycleBefore = before?.optJSONObject("decoderLifecycle")
                     val lifecycleAfter = after?.optJSONObject("decoderLifecycle")
                     val generation = before?.optLong("installedAtlasGeneration", -1L) ?: -1L
-                    val preserved = failure == null && generation > 0 && after != null &&
-                        generation == after.optLong("installedAtlasGeneration", -1L) &&
+                    val presentedGeneration = after?.optLong("installedAtlasGeneration", -1L) ?: -1L
+                    val preserved = failure == null && generation > 0 && presentedGeneration > 0 &&
+                        before != null && after != null &&
+                        after.optLong("submittedAtlasGeneration", -1L) == presentedGeneration &&
+                        before.opt("installedAtlasCodecFormatId") == after.opt("installedAtlasCodecFormatId") &&
+                        before.optString("hostGeneration") == after.optString("hostGeneration") &&
                         lifecycleBefore != null && lifecycleAfter != null &&
                         lifecycleBefore.optLong("videoEvents") == lifecycleAfter.optLong("videoEvents") &&
+                        lifecycleBefore.optLong("audioEvents") == lifecycleAfter.optLong("audioEvents") &&
                         lifecycleBefore.optLong("audioTrackEvents") == lifecycleAfter.optLong("audioTrackEvents") &&
                         lifecycleAfter.optInt("activeAudioTracks") == 1 && after.optInt("localActiveVideoDecoders") == 1
                     proof.getJSONArray("actions").put(JSONObject().put("feeds",n).put("graphAndOutputsRetained",preserved)

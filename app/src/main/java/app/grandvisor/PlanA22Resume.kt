@@ -30,6 +30,67 @@ internal object PlanA22Resume {
         return mismatchKeys(saved,current).isEmpty()&&b.optString("apkSha256").matches(Regex("[a-f0-9]{64}"))&&
             b.optString("sourceSha").matches(Regex("[a-f0-9]{40}"))&&b.optString("networkKey").isNotEmpty()
     }
+    /** APK upgrades may carry completed cases forward for scheduling only. */
+    fun followsPreviousBuild(saved: JSONObject, current: JSONObject): Boolean {
+        val savedScope = saved.optJSONObject("resumeScope") ?: return false
+        val currentScope = current.optJSONObject("resumeScope") ?: return false
+        val differences = mismatchKeys(saved, current)
+        val buildKeys = setOf("apkSha256", "sourceSha")
+        return saved.optString("campaignMode") == PlanA22CampaignMode.COMPLETE.name &&
+            differences.any { it in buildKeys } && differences.all { it in buildKeys || it == "networkKey" } &&
+            listOf(savedScope, currentScope).all { scope ->
+                scope.optString("apkSha256").matches(Regex("[a-f0-9]{64}")) &&
+                    scope.optString("sourceSha").matches(Regex("[a-f0-9]{40}")) &&
+                    scope.optString("networkKey").isNotBlank()
+            }
+    }
+
+    fun completedContinuity(saved: JSONObject): Set<Int> {
+        val rows = saved.optJSONArray("continuity") ?: return emptySet()
+        return (0 until rows.length()).mapNotNull { index ->
+            rows.optJSONObject(index)?.takeIf { it.optString("result") == "OBSERVED_INTERNAL_ONLY" }
+                ?.optInt("index", -1)
+        }.toSet()
+    }
+
+    fun completedHud(saved: JSONObject, names: List<String>): Boolean {
+        val rows = saved.optJSONArray("baselineWindows") ?: return names.isEmpty()
+        return names.all { name ->
+            (0 until rows.length()).mapNotNull(rows::optJSONObject).any {
+                it.optString("name") == name && it.optString("result") == "OBSERVED"
+            }
+        }
+    }
+
+    fun completedGeometry(saved: JSONObject): Boolean = saved.optJSONObject("mapGeometry")?.let {
+        it.optString("result") == "PASS_INTERNAL_GEOMETRY" && it.optJSONArray("positions")?.length() == 108
+    } == true
+
+    fun historicalPairs(saved: JSONObject, pairs: List<PlanA2AutomaticSchedule.Pairing>): Set<String> {
+        // The new bitmap upload path changes the work measured in these arms.
+        val changed = setOf(PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD,
+            PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER)
+        return ids(validReceipts(saved, pairs.filterNot { it.factor in changed }))
+    }
+
+    fun inheritPhases(saved: JSONObject, current: JSONObject, mode: PlanA22CampaignMode, previousBuild: Boolean) {
+        val eligible = saved.optBoolean("networkRouteStable") && saved.optBoolean("artifactIdentityVerified")
+        val prior = saved.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
+        val observed = (0 until prior.length()).map { prior.optInt(it, -1) }.toSet() +
+            if (eligible) completedContinuity(saved) else emptySet()
+        val fixedProof = !previousBuild && (saved.optBoolean("fixedAtlasPreviouslyObserved") ||
+            eligible && saved.optJSONObject("fixedAtlasSelection")?.optString("result") == "OBSERVED_INTERNAL_ONLY")
+        val exactRendition = saved.optJSONObject("exactRenditionTransition")
+        current.put("previouslyObservedContinuity", JSONArray(mode.timelineOrder().indices.filter {
+            it in observed && (it != 0 || fixedProof) && (it != 1 || saved.optBoolean("renditionPreviouslyObserved") ||
+                eligible && exactRendition?.optString("result") in setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540"))
+        })).put("fixedAtlasPreviouslyObserved", fixedProof)
+            .put("hudPreviouslyObserved", saved.optBoolean("hudPreviouslyObserved") ||
+                eligible && completedHud(saved, PlanA22CampaignMode.hudWindows.map { it.first }))
+            .put("geometryPreviouslyObserved", saved.optBoolean("geometryPreviouslyObserved") || completedGeometry(saved))
+            .put("renditionPreviouslyObserved", saved.optBoolean("renditionPreviouslyObserved") ||
+                eligible && exactRendition?.optString("result") in setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540"))
+    }
     fun validReceipts(saved:JSONObject,pairs:List<PlanA2AutomaticSchedule.Pairing>):JSONArray {
         val out=JSONArray()
         val receipts=saved.optJSONArray("sealedPairReceipts")?:return out

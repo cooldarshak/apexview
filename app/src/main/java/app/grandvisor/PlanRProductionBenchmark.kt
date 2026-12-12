@@ -1855,8 +1855,14 @@ internal object PlanRProductionBenchmark {
                     .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)
                     .put("channels",JSONArray(channels.map{it.channelId?.toString()?:it.title}))
                     .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature))
-                val receipts=if(prior==null)JSONArray()else{
-                    if(!PlanA22Resume.matches(prior,report)){
+                val previousBuild=prior!=null && PlanA22Resume.followsPreviousBuild(prior,report)
+                val exactResume=prior!=null && PlanA22Resume.matches(prior,report)
+                val historicalIds=if(previousBuild)PlanA22Resume.historicalPairs(checkNotNull(prior),a2Pairs)
+                    else prior?.takeIf { exactResume }?.optJSONArray("historicalPairIds")?.let { ids ->
+                        (0 until ids.length()).map { ids.getString(it) }.toSet()
+                    }.orEmpty()
+                val receipts=if(prior==null || previousBuild)JSONArray()else{
+                    if(!exactResume){
                         report.put("resumeMismatchKeys",JSONArray(PlanA22Resume.mismatchKeys(prior,report)))
                         // No qualified pair can be lost. Restart independent
                         // tests rather than reject an empty checkpoint forever.
@@ -1868,12 +1874,19 @@ internal object PlanRProductionBenchmark {
                         JSONArray()
                     }else PlanA22Resume.validReceipts(prior,a2Pairs)
                 }
+                if(prior!=null && (previousBuild || exactResume)) {
+                    PlanA22Resume.inheritPhases(prior, report, a22, previousBuild)
+                    if(historicalIds.isNotEmpty()) report.put("historicalPairIds",JSONArray(historicalIds.sorted()))
+                        .put("historicalRun",if(previousBuild)prior.optLong("run") else prior.optLong("historicalRun"))
+                        .put("historicalBuild",if(previousBuild)prior.optString("sourceSha") else prior.optString("historicalBuild"))
+                }
                 resumeAdmitted=true
                 report.put("sealedPairReceipts",receipts)
                     .put("resumedPairIds",JSONArray(PlanA22Resume.ids(receipts).sorted()))
                     .put("originalRun",prior?.optLong("run")?:JSONObject.NULL)
                     .put("totalRequestedPairs",a2Pairs.size).put("resumedPairCount",receipts.length())
-                a2Pairs=a2Pairs.filterNot{it.id in PlanA22Resume.ids(receipts)}
+                a2Pairs=a2Pairs.filterNot{it.id in PlanA22Resume.ids(receipts) || it.id in historicalIds}
+                report.put("currentRequestedPairs",JSONArray(a2Pairs.map { it.id }))
                 if(expected!=setOf(originalChannel)){
                     selectOutcome(listOf(originalChannel),"A22_INITIAL_SINGLE")?.let{result="PARTIAL: "+it;return}
                 }
@@ -1883,9 +1896,11 @@ internal object PlanRProductionBenchmark {
                 if(a22!=null){
                     withContext(Dispatchers.IO){PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS"))}
                     visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-                    val geometry=JSONObject()
-                    report.put("mapGeometry",geometry)
-                    app.planA22MapGeometry(geometry,::guard)
+                    if(!report.optBoolean("geometryPreviouslyObserved")) {
+                        val geometry=JSONObject()
+                        report.put("mapGeometry",geometry)
+                        app.planA22MapGeometry(geometry,::guard)
+                    }
                     report.put("plannedContinuityArms",a22.timelineOrder().size)
                         .put("measurementLeadMs",a22.measurementLeadMs)
                     report.put("plannedBaselineWindows",if(a22==PlanA22CampaignMode.QUICK)0 else 6)
@@ -1893,13 +1908,19 @@ internal object PlanRProductionBenchmark {
                 }
                 if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
                 var continuityCompletedSlots=0
-                var baselineStarted=false
+                val priorContinuity=report.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
+                val pendingContinuity=a22?.timelineOrder()?.indices?.filterNot { index ->
+                    (0 until priorContinuity.length()).any { priorContinuity.optInt(it,-1)==index }
+                }.orEmpty()
+                var baselineStarted=report.optBoolean("hudPreviouslyObserved")
                 var phaseFailure:String?=null
                 suspend fun continuitySlice(indices:List<Int>):Boolean {
                     val mode=a22?:return true
+                    val pending=indices.filter { it in pendingContinuity }
+                    if(pending.isEmpty())return true
                     phaseFailure=PlanA22ContinuityRunner.run(mode,app,channels,anchor,originalVisual,report,actions,
                         ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,
-                        {count->qualityTransition(count,exact1080To540=true)},indices) {
+                        {count->qualityTransition(count,exact1080To540=true)},pending) {
                         withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report)}
                     }
                     return phaseFailure==null
@@ -1943,7 +1964,7 @@ internal object PlanRProductionBenchmark {
                                 continuityCompletedSlots+=2
                                 continuitySlice(listOf(first,first+1))
                             }
-                            a22==PlanA22CampaignMode.COMPLETE&&index==5->baselineSlice()
+                            a22==PlanA22CampaignMode.COMPLETE&&index==5&&!baselineStarted->baselineSlice()
                             else->true
                         }
                     })
@@ -1965,20 +1986,28 @@ internal object PlanRProductionBenchmark {
                         result="PARTIAL: "+phaseFailure;return
                     }
                     val continuity=report.optJSONArray("continuity")?:JSONArray()
-                    val continuityComplete=continuity.length()==a22.timelineOrder().size&&
-                        (0 until continuity.length()).all{continuity.optJSONObject(it)?.optString("result")=="OBSERVED_INTERNAL_ONLY"}
+                    val continuityComplete=pendingContinuity.all { index ->
+                        (0 until continuity.length()).any {
+                            val row=continuity.optJSONObject(it)
+                            row?.optInt("index",-1)==index && row.optString("result")=="OBSERVED_INTERNAL_ONLY"
+                        }
+                    }
                     val baseline=report.optJSONArray("baselineWindows")?:JSONArray()
                     val expectedWindows=report.optInt("plannedBaselineWindows")
-                    val baselineComplete=baseline.length()==expectedWindows&&
+                    val baselineComplete=report.optBoolean("hudPreviouslyObserved") || baseline.length()==expectedWindows&&
                         (0 until baseline.length()).all{baseline.optJSONObject(it)?.optString("result")=="OBSERVED"}
                     result=when {
                         !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
+                        !report.optBoolean("fixedAtlasPreviouslyObserved") &&
+                            report.optJSONObject("fixedAtlasSelection")?.optString("result")!="OBSERVED_INTERNAL_ONLY" ->
+                            "PARTIAL: fixed decoder continuity unavailable; "+pairResult
                         !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
-                        report.optJSONObject("mapGeometry")?.optString("result")!="PASS_INTERNAL_GEOMETRY"->
+                        !report.optBoolean("geometryPreviouslyObserved") && report.optJSONObject("mapGeometry")?.optString("result")!="PASS_INTERNAL_GEOMETRY"->
                             "PARTIAL: map geometry unavailable or failed; "+pairResult
-                        report.optJSONObject("exactRenditionTransition")?.optString("result") !in
+                        !report.optBoolean("renditionPreviouslyObserved") && report.optJSONObject("exactRenditionTransition")?.optString("result") !in
                             setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540") ->
                             "PARTIAL: exact rendition transition failed or unavailable; "+pairResult
+                        report.optJSONArray("historicalPairIds") != null->"Follow-up: $pairResult (earlier APK results separate)"
                         else->pairResult
                     }
                 }
