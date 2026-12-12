@@ -1,0 +1,125 @@
+package app.grandvisor
+
+import app.grandvisor.cast.RelayHttpRange
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
+
+/** Private loopback origin for the isolated video-only transport fixture. */
+internal class PlanA25LoopbackOrigin(private val file: File) : AutoCloseable {
+    private val size = file.length().also { require(it in 1..32_000_000) }.toInt()
+    private val route = "/${UUID.randomUUID()}.mp4"
+    private val server = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
+    private val closed = AtomicBoolean(false)
+    private val gap = AtomicBoolean(false)
+    private val requests = AtomicInteger()
+    private val bytes = AtomicLong()
+    private val stalledAtBytes = AtomicLong(-1)
+    private val faults = AtomicInteger()
+    @Volatile private var active: Socket? = null
+    val url: String = "http://127.0.0.1:${server.localPort}$route"
+    val servedBytes: Long get() = bytes.get()
+    val gapInjected: Boolean get() = gap.get()
+    val gapAtBytes: Long get() = stalledAtBytes.get()
+    val requestCount: Int get() = requests.get()
+    val failureCount: Int get() = faults.get()
+    private val worker = thread(name = "a25-probe-origin", isDaemon = true) {
+        while (!closed.get() && requests.get() < 64) {
+            val connection = runCatching { server.accept() }.getOrNull() ?: break
+            active = connection
+            try {
+                connection.use { client ->
+                    if (!closed.get()) {
+                        client.soTimeout = 2_000
+                        requests.incrementAndGet()
+                        serve(client)
+                    }
+                }
+            } catch (_: Exception) {
+                if (!closed.get()) faults.incrementAndGet()
+            } finally {
+                active = null
+            }
+        }
+    }
+
+    private fun line(input: BufferedInputStream): String = buildString {
+        while (length < 4096) {
+            val next = input.read()
+            require(next >= 0)
+            if (next == 10) return@buildString
+            if (next != 13) append(next.toChar())
+        }
+        error("Overlong loopback request line")
+    }
+
+    private fun serve(client: Socket) {
+        val input = BufferedInputStream(client.getInputStream())
+        val request = line(input).split(' ')
+        require(request.size == 3 && request[2] in setOf("HTTP/1.0", "HTTP/1.1"))
+        var range: String? = null
+        var headerBytes = 0
+        while (true) {
+            val header = line(input)
+            if (header.isEmpty()) break
+            headerBytes += header.length
+            require(headerBytes <= 16_384)
+            if (header.substringBefore(':').equals("Range", ignoreCase = true)) {
+                require(range == null)
+                range = header.substringAfter(':').trim()
+            }
+        }
+        val output = client.getOutputStream()
+        val common = "Cache-Control: no-store\r\nConnection: close\r\n"
+        fun headers(code: String, body: String) {
+            output.write(("HTTP/1.1 $code\r\n$common$body\r\n").toByteArray(Charsets.US_ASCII))
+        }
+        if (request[1] != route || request[0] !in setOf("GET", "HEAD")) {
+            headers("404 Not Found", "Content-Length: 0\r\n")
+            return
+        }
+        val extent = RelayHttpRange.parse(range, size)
+        if (extent == null) {
+            headers("416 Range Not Satisfiable", "Content-Range: bytes */$size\r\nContent-Length: 0\r\n")
+            return
+        }
+        val contentRange = if (range == null) "" else "Content-Range: bytes ${extent.start}-${extent.end}/$size\r\n"
+        headers(if (range == null) "200 OK" else "206 Partial Content",
+            "Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: ${extent.length}\r\n$contentRange")
+        if (request[0] != "GET") return
+        RandomAccessFile(file, "r").use { source ->
+            source.seek(extent.start.toLong())
+            val buffer = ByteArray(64 * 1024)
+            var remaining = extent.length
+            while (!closed.get() && remaining > 0) {
+                val delivered = bytes.get()
+                if (delivered >= size / 2 && gap.compareAndSet(false, true)) {
+                    stalledAtBytes.set(delivered)
+                    Thread.sleep(600)
+                }
+                val amount = minOf(buffer.size, remaining)
+                source.readFully(buffer, 0, amount)
+                output.write(buffer, 0, amount)
+                bytes.addAndGet(amount.toLong())
+                remaining -= amount
+            }
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        runCatching { server.close() }
+        runCatching { active?.close() }
+        worker.interrupt()
+        worker.join(1_000)
+        check(!worker.isAlive) { "Loopback origin did not retire" }
+    }
+}

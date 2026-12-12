@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PlanA23ReplayProbeActivity extends Activity {
     private static native long[] nativePlay(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeSeek(int fd,long length,Surface surface,String codec,String logPath,long durationUs);
+    private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url);
     private long sampleDurationUs;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final AtomicBoolean finished=new AtomicBoolean();
@@ -53,10 +54,16 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static class Observation {
         final long start=SystemClock.elapsedRealtime();
         volatile long first=-1,last=Long.MIN_VALUE;
+        volatile long lastUpdateMs=-1, maxTextureUpdateGapMs;
         volatile int frames;
         void update(long timestamp){
             if(timestamp<=0||timestamp==last)return;
-            last=timestamp;if(first<0)first=SystemClock.elapsedRealtime()-start;frames++;
+            long now=SystemClock.elapsedRealtime();
+            last=timestamp;
+            if(first<0)first=now-start;
+            if(lastUpdateMs>=0)maxTextureUpdateGapMs=Math.max(maxTextureUpdateGapMs,now-lastUpdateMs);
+            lastUpdateMs=now;
+            frames++;
         }
     }
     private synchronized void checkpoint(JSONObject report) throws Exception{
@@ -182,10 +189,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 boolean rust=order[i];
                 phase("Decode arm "+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),35000);
                 report.put("activeArm",i+1);checkpoint(report);
-                rows.put(runArm(surface,codec,rust,count,false).put("cohort",i<2?"INITIAL_PAIR":"WARM"));
+                rows.put(runArm(surface,codec,rust,count,false,null).put("cohort",i<2?"INITIAL_PAIR":"WARM"));
                 checkpoint(report);
             }
-            JSONArray pairs=pairedRows(rows,false);
+            JSONArray pairs=pairedRows(rows,false,true);
             report.put("pairs",pairs);
             JSONArray seekRows=new JSONArray();
             report.put("seekArms",seekRows).put("seekScope","IN_SESSION_CLEAR_LOCAL_VIDEO_FRAME_SUBMISSION");
@@ -195,17 +202,31 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     boolean rust=seekOrder[i];
                     phase("Seek arm "+(i+1)+"/"+seekOrder.length+" "+(rust?"Rust NDK":"Media3"),35000);
                     checkpoint(report);
-                    seekRows.put(runArm(surface,codec,rust,count,true));
+                    seekRows.put(runArm(surface,codec,rust,count,true,null));
                     checkpoint(report);
                 }
-                report.put("seekPairs",pairedRows(seekRows,true));
+                report.put("seekPairs",pairedRows(seekRows,true,false));
             }else report.put("seekUnavailableReason","SAMPLE_SHORTER_THAN_TWO_SECONDS");
+            JSONArray httpRows=new JSONArray();
+            report.put("httpArms",httpRows).put("httpScope","LOOPBACK_PROGRESSIVE_CLEAR_VIDEO_RANGE_WITH_600_MS_SEND_PAUSE");
+            boolean[] httpOrder=PlanA25PlayerComparison.order(rustFirst,2);
+            for(int i=0;i<httpOrder.length;i++){
+                boolean rust=httpOrder[i];
+                phase("HTTP arm "+(i+1)+"/"+httpOrder.length+" "+(rust?"Rust NDK":"Media3"),35000);
+                try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(normalized)){
+                    httpRows.put(runArm(surface,codec,rust,count,false,origin));
+                }
+                checkpoint(report);
+            }
+            JSONArray httpPairs=pairedRows(httpRows,false,false);
+            report.put("httpPairs",httpPairs);
             report.put("playerCapabilityGaps",new JSONArray().put("FEED_SWITCH").put("PROGRAMME_AUDIO")
                 .put("AUTHORISED_STREAMING").put("DRM").put("CAST"));
             boolean qualified=seekRows.length()==4;
             for(int i=1;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONArray seekPairs=report.optJSONArray("seekPairs");
             if(seekPairs!=null)for(int i=0;i<seekPairs.length();i++)qualified&=seekPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
+            for(int i=0;i<httpPairs.length();i++)qualified&=httpPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             report.put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
             phase("Retiring output",10000);surface.release();checkpoint(report);
             if(finished.compareAndSet(false,true)){cleanup();
@@ -215,7 +236,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             });}
         }catch(Throwable error){abort(error.getClass().getSimpleName()+": "+String.valueOf(error.getMessage()));}
     }
-    private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek)throws Exception{
+    private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,PlanA25LoopbackOrigin origin)throws Exception{
         Thread.sleep(300);
         long pssBefore=android.os.Debug.getPss();
         armThermal=thermal();
@@ -232,9 +253,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             if(rust){
                 long[] nativeResult;
                 try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(normalized,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    nativeResult=seek?nativeSeek(fd.getFd(),normalized.length(),surface,codec,events.getAbsolutePath(),sampleDurationUs):
+                    nativeResult=origin!=null?nativeHttp(fd.getFd(),normalized.length(),surface,codec,events.getAbsolutePath(),origin.getUrl()):
+                        seek?nativeSeek(fd.getFd(),normalized.length(),surface,codec,events.getAbsolutePath(),sampleDurationUs):
                         nativePlay(fd.getFd(),normalized.length(),surface,codec,events.getAbsolutePath());
                 }
+                if(origin!=null&&nativeResult!=null&&nativeResult.length==4&&nativeResult[0]==-3)
+                    return new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
+                        .put("reason","NDK_EXTRACTOR_DID_NOT_OPEN_LOOPBACK_SOURCE").put("httpBytes",origin.getServedBytes())
+                        .put("httpRequests",origin.getRequestCount());
                 if(nativeResult==null||nativeResult.length!=(seek?8:4)||nativeResult[0]!=0)
                     throw new IOException("Rust decoder failed "+java.util.Arrays.toString(nativeResult));
                 decoded=nativeResult[2];actual=codec;firstRelease=nativeResult[1];
@@ -243,7 +269,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     System.arraycopy(nativeResult,6,seekPts,0,2);
                 }
             }else{
-                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts);
+                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null);
                 decoded=result.getLong("decoded");actual=result.optString("actual");
             }
         }finally{current=null;}
@@ -252,6 +278,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         JSONObject row=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("codecActual",actual)
             .put("decodedFrames",decoded).put("textureUpdates",observation.frames).put("firstTextureUpdateMs",observation.first)
             .put("elapsedMs",elapsed).put("processCpuMs",cpuMs)
+            .put("maxTextureUpdateGapMs",observation.maxTextureUpdateGapMs)
             .put("processCpuPercent",100.0*cpuMs/Math.max(1,elapsed))
             .put("thermalStart",armThermal).put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged)
             .put("pssBeforeKiB",pssBefore).put("pssAfterKiB",android.os.Debug.getPss()).put("nativeFirstReleaseRequestMs",firstRelease);
@@ -267,17 +294,30 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }
             row.put("seekSteps",steps);
         }else observed&=decoded>=count*9/10&&observation.frames>=count*9/10;
+        if(origin!=null){
+            row.put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
+                .put("httpOriginErrors",origin.getFailureCount()).put("httpSendPauseReached",origin.getGapInjected())
+                .put("httpSendPauseAtBytes",origin.getGapAtBytes());
+            if(!origin.getGapInjected()||origin.getServedBytes()<=origin.getGapAtBytes()){
+                observed=false;
+                row.put("reason","INCOMPLETE_HTTP_PAUSE_RECOVERY_EVIDENCE");
+            }
+        }
         return row.put("result",observed?"OBSERVED":"UNVERIFIED");
     }
 
-    private JSONArray pairedRows(JSONArray rows,boolean seek)throws Exception{
+    private JSONArray pairedRows(JSONArray rows,boolean seek,boolean initialPair)throws Exception{
         JSONArray pairs=new JSONArray();
         for(int i=0;i<rows.length();i+=2){
             JSONObject first=rows.getJSONObject(i),second=rows.getJSONObject(i+1);
             JSONObject media="MEDIA3".equals(first.optString("arm"))?first:second;
             JSONObject rust=media==first?second:first;
             String reason=PlanA25PlayerComparison.rejection(media,rust);
-            if(!seek&&i==0&&reason==null)reason="INITIAL_PROCESS_PAIR_REPORTED_SEPARATELY";
+            if("ARM_EVIDENCE_INCOMPLETE".equals(reason)){
+                String specific=rust.optString("reason",media.optString("reason"));
+                if(!specific.isEmpty())reason=specific;
+            }
+            if(initialPair&&i==0&&reason==null)reason="INITIAL_PROCESS_PAIR_REPORTED_SEPARATELY";
             JSONObject pair=new JSONObject().put("firstEngine",first.getString("arm"))
                 .put("status",reason==null?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
                 .put("reason",reason==null?JSONObject.NULL:reason);
@@ -330,7 +370,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
     }
 
-    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts)throws Exception{
+    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url)throws Exception{
         CountDownLatch ended=new CountDownLatch(1);String[] actual={""};PlaybackException[] error={null};
         ExoPlayer player=onMain(()->{
             DefaultRenderersFactory factory=new DefaultRenderersFactory(this).setMediaCodecSelector((mime,secure,tunnel)->{
@@ -353,7 +393,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     public void onPlaybackStateChanged(int s){if(s==Player.STATE_ENDED)ended.countDown();}
                     public void onPlayerError(PlaybackException e){error[0]=e;ended.countDown();}
                 });
-                p.setVideoSurface(surface);p.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(normalized)));p.prepare();p.play();return p;
+                p.setVideoSurface(surface);p.setMediaItem(MediaItem.fromUri(url==null?android.net.Uri.fromFile(normalized):android.net.Uri.parse(url)));p.prepare();p.play();return p;
             }catch(RuntimeException e){p.release();throw e;}
         });
         try{

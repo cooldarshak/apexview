@@ -1,4 +1,4 @@
-//! Shared bounded video-only NDK comparison decoder. No DRM or network access.
+//! Shared bounded video-only NDK comparison. HTTP is restricted to the isolated loopback fixture.
 #[cfg(target_os = "android")]
 mod android {
     use jni::{
@@ -26,6 +26,7 @@ mod android {
     extern "C" {
         fn AMediaExtractor_new() -> Handle;
         fn AMediaExtractor_delete(h: Handle) -> i32;
+        fn AMediaExtractor_setDataSource(h: Handle, location: *const c_char) -> i32;
         fn AMediaExtractor_setDataSourceFd(h: Handle, fd: c_int, offset: i64, size: i64) -> i32;
         fn AMediaExtractor_getTrackCount(h: Handle) -> usize;
         fn AMediaExtractor_getTrackFormat(h: Handle, i: usize) -> Handle;
@@ -153,6 +154,7 @@ mod android {
         stage: &impl Fn(&str),
         replay_sample: bool,
         mut script: Option<SeekScript>,
+        loopback: Option<&CStr>,
     ) -> Result<[i64; 8], i64> {
         let started = Instant::now();
         if fd < 0 || !(1..=if replay_sample {32_000_000} else {2_000_000}).contains(&length) {
@@ -164,9 +166,12 @@ mod android {
             return Err(-2);
         }
         let ex = Extractor(raw);
-        if AMediaExtractor_setDataSourceFd(ex.0, fd, 0, length) != 0
-            || AMediaExtractor_getTrackCount(ex.0) != 1
-        {
+        let opened = if let Some(location) = loopback {
+            AMediaExtractor_setDataSource(ex.0, location.as_ptr())
+        } else {
+            AMediaExtractor_setDataSourceFd(ex.0, fd, 0, length)
+        };
+        if opened != 0 || AMediaExtractor_getTrackCount(ex.0) != 1 {
             return Err(-3);
         }
         let raw = AMediaExtractor_getTrackFormat(ex.0, 0);
@@ -339,25 +344,45 @@ mod android {
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, false, None)
+        play(env, fd, length, surface, codec, log_path, false, None, None)
     }
     #[no_mangle]
     pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay(
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, true, None)
+        play(env, fd, length, surface, codec, log_path, true, None, None)
     }
     #[no_mangle]
     pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeSeek(
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString, duration_us: jlong,
     ) -> jlongArray {
-        play(env, fd, length, surface, codec, log_path, true, Some(duration_us))
+        play(env, fd, length, surface, codec, log_path, true, Some(duration_us), None)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeHttp(
+        env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
+        codec: JString, log_path: JString, url: JString,
+    ) -> jlongArray {
+        play(env, fd, length, surface, codec, log_path, true, None, Some(url))
+    }
+
+    fn permitted_loopback(url: &str) -> bool {
+        let Some((port, path)) = url.strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.split_once('/')) else { return false };
+        if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit())
+            || !port.parse::<u16>().is_ok_and(|port| port > 0) { return false }
+        let Some(token) = path.strip_suffix(".mp4") else { return false };
+        token.len() == 36 && token.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) { byte == b'-' }
+            else { byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte) }
+        })
     }
 
     fn play(mut env: JNIEnv, fd:jint,length:jlong,surface:JObject,codec:JString,log_path:JString,
-            replay_sample:bool, duration_us:Option<i64>) -> jlongArray {
+            replay_sample:bool, duration_us:Option<i64>, url:Option<JString>) -> jlongArray {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let name: String = env.get_string(&codec).map_err(|_| -19i64)?.into();
             let name = CString::new(name).map_err(|_| -19i64)?;
@@ -380,7 +405,12 @@ mod android {
             }
             let window = Window(raw);
             let script = duration_us.map(SeekScript::new).transpose()?;
-            unsafe { run(fd, length, &window, &name, &stage, replay_sample, script) }
+            let loopback = url.as_ref().map(|value| {
+                let value: String = env.get_string(value).map_err(|_| -27i64)?.into();
+                if !permitted_loopback(&value) { return Err(-27); }
+                CString::new(value).map_err(|_| -27i64)
+            }).transpose()?;
+            unsafe { run(fd, length, &window, &name, &stage, replay_sample, script, loopback.as_deref()) }
         }))
         .unwrap_or(Err(-21));
         let values = result.unwrap_or_else(|code| [code, -1, 0, -1, -1, -1, -1, -1]);
