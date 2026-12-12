@@ -93,7 +93,8 @@ internal object PlanA2AutomaticRunner {
         seek:suspend(Long,String)->Unit,coldSingle:suspend(Long,String)->Unit,
         observe:suspend(PlanRScenarioSchedule.Cell,JSONObject,Boolean)->String,
         publish:suspend(Int,JSONObject)->Unit,budgetMs:Long=PlanA2AutomaticSchedule.TOTAL_MS,
-        reserveMs:Long=PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,measurementLeadMs:Long=5_000L,beforePair:suspend(Int)->Boolean={true}):Boolean {
+        reserveMs:Long=PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,measurementLeadMs:Long=5_000L,
+        reuseOverlayScene:Boolean=false,beforePair:suspend(Int)->Boolean={true}):Boolean {
         var budgetExhausted=false
         pairLoop@ for((index,pair) in pairs.withIndex()){
             if(!beforePair(index))return false
@@ -118,7 +119,8 @@ internal object PlanA2AutomaticRunner {
                     if(channels.size<pair.count||app.feedSelectionLimit<pair.count){result="NOT_RUN_CHANNELS";continue}
                     row.put("started",true)
                     configure(null,false)
-                    val baselineCount=selectionCandidateBaseline(pair.factor,pair.count)
+                    val sharedOverlayScene=reuseOverlayScene&&pair.factor.overlayOnly
+                    val baselineCount=if(sharedOverlayScene)pair.count else selectionCandidateBaseline(pair.factor,pair.count)
                     select(channels.take(baselineCount),"A2_RESET_$id")?.let { result=it;return false }
                     val map=if(pair.factor.mapPoseCandidate||pair.factor.overlayOnly)MapMode.TRACK else original.second
                     val tower=if(pair.factor.overlayOnly)true else original.third
@@ -164,7 +166,9 @@ internal object PlanA2AutomaticRunner {
                     val transitionStart=SystemClock.elapsedRealtime()
                     val transitionCpuStart=android.os.Process.getElapsedCpuTime()
                     val transitionWindow=PlanA2ActivationEvidence.beginWindow()
-                    if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
+                    if(sharedOverlayScene) {
+                        row.put("selectionSetup","RETAINED_RENDERER_ONLY_WORKLOAD")
+                    } else if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
                     else {
                         val failure=select(channels.take(pair.count),"A2_SELECT_$id")
                         if(failure!=null){
@@ -174,7 +178,7 @@ internal object PlanA2AutomaticRunner {
                         }
                     }
                     transitionWindow?.let{window->PlanA2ActivationEvidence.finishWindow(window)?.let{row.put("selectionNativeWindow",it.json())}}
-                    row.put("selectionTransitionObservation",JSONObject()
+                    if(!sharedOverlayScene)row.put("selectionTransitionObservation",JSONObject()
                         .put("scope","PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
                         .put("elapsedMs",SystemClock.elapsedRealtime()-transitionStart)
                         .put("processCpuMs",android.os.Process.getElapsedCpuTime()-transitionCpuStart))
@@ -261,7 +265,7 @@ internal object PlanA2AutomaticRunner {
         }
         if(budgetExhausted)return false
         configure(null,false)
-        if(select(channels.take(1),"A2_RESTORE_ONE")!=null)return false
+        if(!reuseOverlayScene&&select(channels.take(1),"A2_RESTORE_ONE")!=null)return false
         return true
     }
 

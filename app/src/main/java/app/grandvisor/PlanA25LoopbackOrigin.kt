@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /** Private loopback origin for the isolated video-only transport fixture. */
-internal class PlanA25LoopbackOrigin(private val file: File) : AutoCloseable {
+internal class PlanA25LoopbackOrigin(private val file: File, private val disconnectOnce: Boolean = false) : AutoCloseable {
     private val size = file.length().also { require(it in 1..32_000_000) }.toInt()
     private val route = "/${UUID.randomUUID()}.mp4"
     private val server = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
@@ -24,6 +24,8 @@ internal class PlanA25LoopbackOrigin(private val file: File) : AutoCloseable {
     private val bytes = AtomicLong()
     private val stalledAtBytes = AtomicLong(-1)
     private val faults = AtomicInteger()
+    private val interruptionOffset = AtomicLong(-1)
+    private val resumedAtOffset = AtomicLong(-1)
     @Volatile private var active: Socket? = null
     val url: String = "http://127.0.0.1:${server.localPort}$route"
     val servedBytes: Long get() = bytes.get()
@@ -31,6 +33,8 @@ internal class PlanA25LoopbackOrigin(private val file: File) : AutoCloseable {
     val gapAtBytes: Long get() = stalledAtBytes.get()
     val requestCount: Int get() = requests.get()
     val failureCount: Int get() = faults.get()
+    val faultOffset: Long get() = interruptionOffset.get()
+    val firstResumeOffset: Long get() = resumedAtOffset.get()
     private val worker = thread(name = "a25-probe-origin", isDaemon = true) {
         while (!closed.get() && requests.get() < 64) {
             val connection = runCatching { server.accept() }.getOrNull() ?: break
@@ -95,6 +99,9 @@ internal class PlanA25LoopbackOrigin(private val file: File) : AutoCloseable {
         headers(if (range == null) "200 OK" else "206 Partial Content",
             "Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: ${extent.length}\r\n$contentRange")
         if (request[0] != "GET") return
+        val fault = interruptionOffset.get()
+        if (fault >= 0 && extent.start <= fault && extent.end >= fault)
+            resumedAtOffset.compareAndSet(-1, extent.start.toLong())
         RandomAccessFile(file, "r").use { source ->
             source.seek(extent.start.toLong())
             val buffer = ByteArray(64 * 1024)
@@ -103,6 +110,11 @@ internal class PlanA25LoopbackOrigin(private val file: File) : AutoCloseable {
                 val delivered = bytes.get()
                 if (delivered >= size / 2 && gap.compareAndSet(false, true)) {
                     stalledAtBytes.set(delivered)
+                    if (disconnectOnce) {
+                        interruptionOffset.set(extent.end.toLong() - remaining + 1L)
+                        output.flush()
+                        return
+                    }
                     Thread.sleep(600)
                 }
                 val amount = minOf(buffer.size, remaining)

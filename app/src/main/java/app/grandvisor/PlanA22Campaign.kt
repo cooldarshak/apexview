@@ -33,6 +33,8 @@ internal object PlanA25CampaignDisposition {
                 }
             }
         }
+        report.optJSONObject("mapGeometry")?.takeIf{it.optString("result")=="IN_PROGRESS"}
+            ?.put("result",if(reason==BUDGET)INTERRUPTED_BUDGET else "INCOMPLETE")?.put("reason",reason)
         finishRows("continuity", timelineOrder.mapIndexed { index, candidate ->
             JSONObject().put("index", index).put("candidate", candidate)
         }, "index")
@@ -75,11 +77,16 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
     fun timelineOrder():List<Boolean> = (0 until continuityRepetitions).flatMap{
         if(it%2==0)listOf(false,true) else listOf(true,false)
     }
-    fun coverage(report: org.json.JSONObject, rows: org.json.JSONArray): org.json.JSONObject {
+    fun coverage(report: JSONObject, rows: JSONArray, comparisons: JSONArray = JSONArray()): JSONObject {
         val attempts = (0 until rows.length()).mapNotNull(rows::optJSONObject)
         val continuity = report.optJSONArray("continuity") ?: org.json.JSONArray()
         val baseline = report.optJSONArray("baselineWindows") ?: org.json.JSONArray()
         return org.json.JSONObject()
+            .put("qualifiedCurrentPairs",(0 until comparisons.length()).count {
+                comparisons.optJSONObject(it)?.optString("status") in setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")
+            })
+            .put("mapPositionsPlanned",108)
+            .put("mapPositionsObserved",report.optJSONObject("mapGeometry")?.optJSONArray("positions")?.length()?:0)
             .put("startedArms", attempts.count { it.optBoolean("started") })
             .put("measuredArms", attempts.count { it.optLong("cpuObservationMs") > 0 })
             .put("budgetSkippedArms", attempts.count { it.optString("result") == PlanA25CampaignDisposition.NOT_RUN_BUDGET })
@@ -114,7 +121,11 @@ internal object PlanA22ContinuityRunner {
         indices:List<Int> = mode.timelineOrder().indices.toList(),checkpoint:suspend(Int)->Unit):String? {
         configure(null,false)
         visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-        if(!report.has("mapGeometry"))report.put("mapGeometry",app.planA22MapGeometry(guard))
+        if(!report.has("mapGeometry")){
+            val geometry=JSONObject()
+            report.put("mapGeometry",geometry)
+            app.planA22MapGeometry(geometry,guard)
+        }
         val continuity=report.getJSONArray("continuity")
         val incompatibleCounts=mutableSetOf<Int>()
         for(index in indices){
@@ -183,6 +194,28 @@ internal object PlanA22ContinuityRunner {
  * A/A rows deliberately use identical flags; no qualification is inferred
  * without matching thermal/display/route evidence. */
 internal object PlanA22BaselineRunner {
+    fun cpuEffects(rows:JSONArray,networkStable:Boolean,identityVerified:Boolean):JSONObject {
+        val windows=(0 until rows.length()).mapNotNull(rows::optJSONObject)
+            .associate { it.getString("name") to PlanVOverlayComparison.summary(it) }
+        fun delta(from:String,to:String):JSONObject {
+            val reference=windows[from]
+            val other=windows[to]
+            val scope=listOf("feeds","routeEvidence","displayEvidence","thermal","playbackSpeed","targetMeasurementStartMs")
+            if(!networkStable||!identityVerified||reference==null||other==null||
+                reference.optString("qualification")!="QUALIFIED_INTERNAL"||
+                other.optString("qualification")!="QUALIFIED_INTERNAL"||
+                scope.any{reference.isNull(it)||reference.optString(it)!=other.optString(it)})
+                return JSONObject().put("matched",false).put("cpuPercentagePointDelta",JSONObject.NULL)
+            return JSONObject().put("matched",true).put("cpuPercentagePointDelta",
+                other.getDouble("cpuPercentOneCore")-reference.getDouble("cpuPercentOneCore"))
+        }
+        return JSONObject().put("scope","MATCHED_PROCESS_CPU_SCREEN")
+            .put("AA_DRIFT",delta("AA_FIRST","AA_SECOND"))
+            .put("MAP_ONLY",delta("HUD_OFF","MAP_ONLY"))
+            .put("TOWER_ONLY",delta("HUD_OFF","TOWER_ONLY"))
+            .put("HUD_BOTH",delta("HUD_OFF","HUD_BOTH"))
+    }
+
     suspend fun run(mode:PlanA22CampaignMode,app:AppState,channels:List<Channel>,anchor:Long,
         visual:Triple<LayoutMode,MapMode,Boolean>,report:org.json.JSONObject,
         guard:()->Unit,select:suspend(List<Channel>,String)->String?,
@@ -202,6 +235,8 @@ internal object PlanA22BaselineRunner {
             guard()
             val row=JSONObject().put("name",name).put("feeds",count)
                 .put("targetMeasurementStartMs",anchor+(app.playbackSpeed*mode.measurementLeadMs).toLong())
+                .put("map",flags.first).put("tower",flags.second).put("block",0)
+                .put("detailedObserver",false).put("playbackSpeed",app.playbackSpeed)
             rows.put(row)
             visuals(Triple(visual.first,if(flags.first)MapMode.TRACK else MapMode.OFF,flags.second),"A22_$name")
             seek(anchor,"A22_BASELINE_ANCHOR_$name")

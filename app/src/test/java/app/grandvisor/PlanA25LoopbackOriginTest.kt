@@ -49,4 +49,36 @@ class PlanA25LoopbackOriginTest {
             fixture.delete()
         }
     }
+
+    @Test fun truncatedResponseCanBeResumedAtTheExactByte() {
+        val fixture = File.createTempFile("a25-disconnect", ".mp4")
+        val input = ByteArray(180_000) { (it % 251).toByte() }
+        fixture.writeBytes(input)
+        try {
+            PlanA25LoopbackOrigin(fixture, disconnectOnce = true).use { origin ->
+                val url = URI(origin.url).toURL()
+                java.net.Socket(url.host, url.port).use { socket ->
+                    socket.soTimeout = 2000
+                    socket.getOutputStream().write("GET ${url.path} HTTP/1.1\r\nHost: ${url.host}\r\n\r\n".toByteArray())
+                    val bytes = socket.getInputStream().readBytes()
+                    val split = bytes.toString(Charsets.ISO_8859_1).indexOf("\r\n\r\n")
+                    assertTrue(split >= 0)
+                    val prefix = bytes.copyOfRange(split + 4, bytes.size)
+                    assertTrue(prefix.size in 1 until input.size)
+                    assertEquals(prefix.size.toLong(), origin.faultOffset)
+                    assertEquals(-1L, origin.firstResumeOffset)
+                    val resume = url.openConnection() as HttpURLConnection
+                    resume.connectTimeout = 2000
+                    resume.readTimeout = 2000
+                    resume.setRequestProperty("Range", "bytes=${prefix.size}-")
+                    assertEquals(206, resume.responseCode)
+                    assertArrayEquals(input, prefix + resume.inputStream.use { it.readBytes() })
+                    assertEquals(prefix.size.toLong(), origin.firstResumeOffset)
+                    resume.disconnect()
+                }
+            }
+        } finally {
+            fixture.delete()
+        }
+    }
 }

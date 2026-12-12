@@ -1621,8 +1621,13 @@ internal object PlanRProductionBenchmark {
                 val identityVerified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true &&
                     BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))
                 val comparisonRows=PlanA2AutomaticRunner.comparisons(rows,a2Pairs,networkStable,identityVerified)
-                if(a22!=null)report.put("coverage",a22.coverage(report,rows))
-                    .put("measurementElapsedMs",SystemClock.elapsedRealtime()-run)
+                if(a22!=null){
+                    report.put("coverage",a22.coverage(report,rows,comparisonRows))
+                        .put("measurementElapsedMs",SystemClock.elapsedRealtime()-run)
+                    report.optJSONArray("baselineWindows")?.let {
+                        report.put("hudCpuEffects",PlanA22BaselineRunner.cpuEffects(it,networkStable,identityVerified))
+                    }
+                }
                 if(a3)report.put("rerunRecommendedPairs",JSONArray((0 until comparisonRows.length()).mapNotNull{i->
                     comparisonRows.optJSONObject(i)?.takeIf{it.optString("status") !in setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")}?.optString("pair")
                 }))
@@ -1738,7 +1743,8 @@ internal object PlanRProductionBenchmark {
                     })
             }
             overlaySuite=null;pickerSuite=false;a2Suite=false;a3Suite=false;a3Target=null;a3TargetCount=4;a22Suite=null;a22Resume=null;PlanRBenchmarkRequest.overlayComparisonSpeed=null
-            running=false;stopRequested=false;scenariosOnly=false;progressiveScenarios=false;deviceWindowsOnly=false
+            if(a22==null){running=false;stopRequested=false}
+            scenariosOnly=false;progressiveScenarios=false;deviceWindowsOnly=false
             if(progressive)profile=PlanRProductionProfile.STANDARD
             status=(when{a22!=null->"Plan A2.2 unified campaign ";a3->"Plan A3 focused Rust candidate screen ";a2->"Plan A2 Rust screening ";overlay!=null->"Overlay CPU ";picker->"Ordinary picker ";progressive->"Progressive actions ";deviceWindows->"Matched device windows ";else->"Scenario matrix "})+result+
                 (if(progressive)" · evidence "+report.optString("internalEvidenceVerdict","UNVERIFIED")+"; physical unverified" else "")+
@@ -1748,6 +1754,7 @@ internal object PlanRProductionBenchmark {
                     app.tiles.any{it===origin&&it.audible}&&!app.castingActive&&!app.castPlaybackHandedOff
                 val stopped=owned&&runCatching{app.stopAll();app.tiles.isEmpty()}.getOrDefault(false)
                 report.put("terminalDisposition",if(stopped)"OWNED_REPLAY_STOPPED" else "REPLAY_ALREADY_STOPPED_OR_OWNERSHIP_CHANGED")
+                    .put("terminalViewerSelectionCleared",app.tiles.isEmpty())
             }
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
             withContext(NonCancellable+Dispatchers.IO){
@@ -1755,14 +1762,14 @@ internal object PlanRProductionBenchmark {
                 android.util.Log.i("PitwallPlanR","PLAN_R_SCENARIO_REPORT run=$run saved=$saved")
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
                 if(a22!=null&&resumeAdmitted){
-                    val exported=runCatching{PlanA22Zip.checkpoint(context,report);PlanA22Zip.save(context,run,report)}.isSuccess
-                    val elapsed=SystemClock.elapsedRealtime()-run
-                    DiagnosticLogs.append(context,"PLAN_A25_ZIP run=$run saved=$exported elapsedMs=$elapsed withinBudget=${elapsed<=budgetMs}")
-                    if(!exported)result="PARTIAL: benchmark ZIP export failed"
-                    else if(elapsed>budgetMs)result="PARTIAL: end-to-end benchmark exceeded budget"
+                    val terminal=PlanA22Zip.finish(context,run,budgetMs,report)
+                    DiagnosticLogs.append(context,"PLAN_A25_ZIP run=$run "+terminal)
+                    result=terminal.getString("result")
                 }
             }
             if(a22!=null)withContext(NonCancellable+Dispatchers.Main.immediate){
+                status="Plan A2.5 campaign "+result
+                running=false;stopRequested=false
                 android.widget.Toast.makeText(context,"GrandVisor benchmark: "+result,android.widget.Toast.LENGTH_LONG).show()
                 DiagnosticLogs.append(context,"PLAN_A25_TOAST run=$run dispatched=true elapsedMs=${SystemClock.elapsedRealtime()-run}")
             }
@@ -1843,7 +1850,9 @@ internal object PlanRProductionBenchmark {
                 if(a22!=null){
                     withContext(Dispatchers.IO){PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS"))}
                     visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-                    report.put("mapGeometry",app.planA22MapGeometry(::guard))
+                    val geometry=JSONObject()
+                    report.put("mapGeometry",geometry)
+                    app.planA22MapGeometry(geometry,::guard)
                     report.put("plannedContinuityArms",a22.timelineOrder().size)
                         .put("measurementLeadMs",a22.measurementLeadMs)
                     report.put("plannedBaselineWindows",if(a22==PlanA22CampaignMode.QUICK)0 else 6)
@@ -1856,14 +1865,15 @@ internal object PlanRProductionBenchmark {
                 suspend fun continuitySlice(indices:List<Int>):Boolean {
                     val mode=a22?:return true
                     phaseFailure=PlanA22ContinuityRunner.run(mode,app,channels,anchor,originalVisual,report,actions,
-                        ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,indices) { index ->
-                        withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report);save(context,run,report,"-a22-checkpoint-$index")}
+                        ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,indices) {
+                        withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report)}
                     }
                     return phaseFailure==null
                 }
                 suspend fun baselineSlice():Boolean {
                     val mode=a22?:return true
                     baselineStarted=true
+                    configureA2(null,false)
                     phaseFailure=PlanA22BaselineRunner.run(mode,app,channels,anchor,
                         Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
                         observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
@@ -1891,7 +1901,7 @@ internal object PlanRProductionBenchmark {
                             if(receipts.length()!=previousCount)PlanA22Zip.checkpoint(context,report)
                         }
                     }},budgetMs=budgetMs,reserveMs=if(a22!=null)30_000L else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
-                    measurementLeadMs=a22?.measurementLeadMs?:5_000L,
+                    measurementLeadMs=a22?.measurementLeadMs?:5_000L,reuseOverlayScene=a22==PlanA22CampaignMode.COMPLETE,
                     beforePair={index->
                         when {
                             a22==PlanA22CampaignMode.COMPLETE&&index in listOf(3,7,11)->{
@@ -1930,6 +1940,8 @@ internal object PlanRProductionBenchmark {
                     result=when {
                         !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
                         !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
+                        report.optJSONObject("mapGeometry")?.optString("result")!="PASS_INTERNAL_GEOMETRY"->
+                            "PARTIAL: map geometry unavailable or failed; "+pairResult
                         else->pairResult
                     }
                 }

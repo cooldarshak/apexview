@@ -116,7 +116,7 @@ internal object PlanVOverlayComparison {
         select(channels.take(1),"OVERLAY_RESTORE_ONE")
     }
 
-    private fun summary(row:JSONObject):JSONObject {
+    internal fun summary(row:JSONObject):JSONObject {
         val out=JSONObject()
         for(key in listOf("cell","feeds","block","map","tower","result","playbackSpeed","detailedObserver",
             "durationMs","cpuMs","windowStartElapsedMs","windowEndElapsedMs","windowStartMonoNs","windowEndMonoNs","advancedMs","renderedBuffers","uniqueComposedFrameSubmissions","geometryVerdict",

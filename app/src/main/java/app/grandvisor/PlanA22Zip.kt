@@ -3,6 +3,7 @@ package app.grandvisor
 import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
+import android.os.SystemClock
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.File
@@ -15,12 +16,43 @@ import java.util.zip.ZipOutputStream
  * whole log archive. Missing segments stay visible in the inventory. */
 internal object PlanA22Zip {
     private fun journal(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-last.json"))
+    private fun terminalFile(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-terminal.json"))
+
+    private fun write(file:AtomicFile, value:JSONObject) {
+        val output=file.startWrite()
+        try{output.write(value.toString().toByteArray(Charsets.UTF_8));file.finishWrite(output)}
+        catch(error:Exception){file.failWrite(output);throw error}
+    }
+
+    internal fun terminalReceipt(run:Long,budgetMs:Long,elapsedMs:Long,exported:Boolean,result:String):JSONObject {
+        val withinBudget=elapsedMs in 0..budgetMs
+        return JSONObject().put("run",run).put("elapsedThroughZipPublicationMs",elapsedMs)
+            .put("budgetMs",budgetMs).put("zipPublished",exported)
+            .put("withinBudget",withinBudget).put("measurementResult",result)
+            .put("result",when {
+                !exported->"PARTIAL: benchmark ZIP export failed"
+                !withinBudget->"PARTIAL: end-to-end benchmark exceeded budget"
+                else->result
+            })
+    }
+
+    fun finish(context:Context,run:Long,budgetMs:Long,report:JSONObject):JSONObject {
+        val checkpointSaved=runCatching{checkpoint(context,report)}.isSuccess
+        val exported=runCatching{save(context,run,report)}.isSuccess
+        val receipt=terminalReceipt(run,budgetMs,SystemClock.elapsedRealtime()-run,exported,report.getString("result"))
+            .put("checkpointSaved",checkpointSaved)
+        if(runCatching{write(terminalFile(context),receipt)}.isFailure)receipt.put("terminalReceiptSaved",false)
+        return receipt
+    }
+
+    private fun withTerminalReceipt(context:Context,report:JSONObject):JSONObject {
+        val receipt=runCatching { terminalFile(context).openRead().bufferedReader().use { JSONObject(it.readText()) } }.getOrNull()
+        if(receipt!=null&&receipt.optLong("run",-1)==report.optLong("run",-2))report.put("terminalArchiveReceipt",receipt)
+        return report
+    }
     @Synchronized fun checkpoint(context:Context,report:JSONObject) {
         val envelope=JSONObject().put("report",report).put("segments",JSONArray(DiagnosticLogs.benchmarkSegments().map{it.toString()}))
-        val file=journal(context)
-        val output=file.startWrite()
-        try{output.write(envelope.toString().toByteArray(Charsets.UTF_8));file.finishWrite(output)}
-        catch(error:Exception){file.failWrite(output);throw error}
+        write(journal(context),envelope)
     }
     private fun readEnvelope(context:Context):JSONObject? =runCatching{journal(context).openRead().use{stream->
             check(stream.channel.size()<=64*1024*1024){"Diagnostic checkpoint too large"}
@@ -28,9 +60,10 @@ internal object PlanA22Zip {
             JSONObject(bytes.toString(Charsets.UTF_8))
         }}.getOrNull()
     @Synchronized fun readLast(context:Context):JSONObject?=readEnvelope(context)?.optJSONObject("report")
+        ?.let{withTerminalReceipt(context,it)}
     @Synchronized fun exportLast(context:Context):Boolean {
         val envelope=readEnvelope(context)?:return false
-        val report=envelope.getJSONObject("report")
+        val report=withTerminalReceipt(context,envelope.getJSONObject("report"))
         val segments=envelope.getJSONArray("segments")
         save(context,report.getLong("run"),report,(0 until segments.length()).map{Uri.parse(segments.getString(it))})
         return true
@@ -52,7 +85,8 @@ internal object PlanA22Zip {
                 entry("summary.json",report.toString())
                 for((name,key) in listOf("comparison-results.json" to "comparisons",
                     "resumed-whole-pair-receipts.json" to "sealedPairReceipts","playback-continuity.json" to "continuity","playback-transition-timings.json" to "actions",
-                    "map-position-results.json" to "mapGeometry","native-activation-results.json" to "cells")){
+                    "map-position-results.json" to "mapGeometry","native-activation-results.json" to "cells",
+                    "hud-cpu-results.json" to "hudCpuEffects")){
                     entry(name,report.opt(key)?.toString()?:"null")
                 }
                 val missing=org.json.JSONArray()
@@ -66,14 +100,22 @@ internal object PlanA22Zip {
                 entry("device-information.json",report.optJSONObject("deviceQualification")?.toString()?:"null")
                 entry("build-identity.json",JSONObject().put("sourceSha",report.opt("sourceSha")).put("apkSha256",report.opt("apkSha256")).toString())
                 entry("failed-and-skipped-tests.json",JSONArray().also{out->
-                    val cells=report.optJSONArray("cells")?:JSONArray()
-                    for(i in 0 until cells.length()){val row=cells.getJSONObject(i);if(row.optString("result")!="OBSERVED")out.put(row)}
+                    for((key,pass) in listOf("cells" to "OBSERVED","actions" to "READY",
+                        "continuity" to "OBSERVED_INTERNAL_ONLY","baselineWindows" to "OBSERVED")){
+                        val rows=report.optJSONArray(key)?:continue
+                        for(i in 0 until rows.length()){
+                            val row=rows.getJSONObject(i)
+                            if(row.optString("result")==pass)continue
+                            out.put(JSONObject().put("section",key).put("index",i).put("result",row.opt("result"))
+                                .put("reason",row.opt("reason")).put("id",row.opt("cell")?:row.opt("action")?:row.opt("name")))
+                        }
+                    }
                 }.toString())
-                entry("archive-write-timing.json",JSONObject()
-                    .put("runElapsedAtLastEntryMs",android.os.SystemClock.elapsedRealtime()-run)
-                    .put("scope","BEFORE_ZIP_CLOSE_AND_DOWNLOAD_PUBLICATION").toString())
                 entry("log-inventory.json",JSONObject().put("missingSegments",missing)
                     .put("scope","CURRENT_DIAGNOSTIC_CAPTURE_NOT_PHYSICAL_WITNESS").toString())
+                entry("archive-write-timing.json",report.optJSONObject("terminalArchiveReceipt")?.toString()?:JSONObject()
+                    .put("runElapsedAtLastEntryMs",SystemClock.elapsedRealtime()-run)
+                    .put("scope","BEFORE_ZIP_CLOSE_AND_DOWNLOAD_PUBLICATION").toString())
             }
             check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
         } catch(error:Exception){resolver.delete(uri,null,null);throw error}

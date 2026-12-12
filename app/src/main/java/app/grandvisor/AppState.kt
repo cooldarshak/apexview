@@ -10034,13 +10034,15 @@ class AppState(
 
     /** Diagnostic moves through the actual map gesture path, never saves user
      * preferences or claims touch/orientation/scanout coverage. */
-    internal suspend fun planA22MapGeometry(guard:()->Unit):JSONObject {
+    internal suspend fun planA22MapGeometry(report:JSONObject,guard:()->Unit) {
         val panel=activeMapPanel
         val outline=timing?.outline
         if(canvasW<=0f||canvasH<=0f||outline==null||outline.size<4||!panel.placed||
             mapMode!=MapMode.TRACK||laptopActive||mapReserve||
-            combinedOverlaysDocked&&!trackLogoAnchored&&layoutMode!=LayoutMode.TV)
-            return JSONObject().put("result","NOT_EXERCISED_LAYOUT_OR_TRACK_UNAVAILABLE")
+            combinedOverlaysDocked&&!trackLogoAnchored&&layoutMode!=LayoutMode.TV) {
+            report.put("result","NOT_EXERCISED_LAYOUT_OR_TRACK_UNAVAILABLE")
+            return
+        }
         val width=canvasW;val height=canvasH
         val saved=panel.toJson(width,height,mapOpacity)
         val wasLocked=mapLocked
@@ -10049,6 +10051,7 @@ class AppState(
         val expanded=towerExpandedForMapMove
         val priorHeight=towerHeightBeforeMapMove;val priorY=towerYBeforeMapMove
         val rows=JSONArray()
+        report.put("result","IN_PROGRESS").put("positions",rows).put("physicalTouchOrientationReopen","NOT_EXERCISED")
         val density=androidx.compose.ui.unit.Density(context)
         try {
             mapLocked=false
@@ -10058,7 +10061,10 @@ class AppState(
                     arrangeMap(androidx.compose.ui.geometry.Offset.Zero,scale,turn)
                     for(y in listOf(0f,.5f,1f))for(x in listOf(0f,.5f,1f)){
                         guard()
-                        if(canvasW!=width||canvasH!=height)return JSONObject().put("result","NOT_EXERCISED_CANVAS_CHANGED")
+                        if(canvasW!=width||canvasH!=height){
+                            report.put("result","NOT_EXERCISED_CANVAS_CHANGED")
+                            return
+                        }
                         val dx=when(x){0f->-width*2;1f->width*2;else->width*.5f-(panel.x+panel.w*.5f)}
                         val dy=when(y){0f->-height*2;1f->height*2;else->height*.5f-(panel.y+panel.h*.5f)}
                         arrangeMap(androidx.compose.ui.geometry.Offset(dx,dy),1f,0f)
@@ -10082,10 +10088,10 @@ class AppState(
             arrangeMap(androidx.compose.ui.geometry.Offset(200f,200f),1f,0f)
             val lockPreserved=panel.toJson(width,height,mapOpacity)==temporary
             panel.restore(temporary,width,height)
-            return JSONObject().put("result",if((0 until rows.length()).all{rows.getJSONObject(it).optString("result")=="GEOMETRY_PASS"}&&lockPreserved)"PASS_INTERNAL_GEOMETRY" else "FAIL_INTERNAL_GEOMETRY")
-                .put("positions",rows).put("lockPreserved",lockPreserved)
-                .put("snapshotRoundTrip",panel.toJson(width,height,mapOpacity)==temporary)
-                .put("physicalTouchOrientationReopen","NOT_EXERCISED")
+            val roundTrip=panel.toJson(width,height,mapOpacity)==temporary
+            val passed=rows.length()==108&&(0 until rows.length()).all{rows.getJSONObject(it).optString("result")=="GEOMETRY_PASS"}
+            report.put("result",if(passed&&lockPreserved&&roundTrip)"PASS_INTERNAL_GEOMETRY" else "FAIL_INTERNAL_GEOMETRY")
+                .put("lockPreserved",lockPreserved).put("snapshotRoundTrip",roundTrip)
         } finally {
             panel.restore(saved,canvasW.takeIf{it>0f}?:width,canvasH.takeIf{it>0f}?:height);panel.placed=wasPlaced;mapLocked=wasLocked
             val scaleX=canvasW.takeIf{it>0f}?.div(width)?:1f

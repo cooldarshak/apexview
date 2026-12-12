@@ -193,6 +193,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 phase("Decode arm "+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),35000);
                 report.put("activeArm",i+1);checkpoint(report);
                 rows.put(runArm(surface,codec,rust,count,false,null).put("cohort",i<2?"INITIAL_PAIR":"WARM"));
+                report.put("pairs",pairedRows(rows,false,true));
                 checkpoint(report);
             }
             JSONArray pairs=pairedRows(rows,false,true);
@@ -210,19 +211,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 }
                 report.put("seekPairs",pairedRows(seekRows,true,false));
             }else report.put("seekUnavailableReason","SAMPLE_SHORTER_THAN_TWO_SECONDS");
-            JSONArray httpRows=new JSONArray();
-            report.put("httpArms",httpRows).put("httpScope","LOOPBACK_PROGRESSIVE_CLEAR_VIDEO_RANGE_WITH_600_MS_SEND_PAUSE");
-            boolean[] httpOrder=PlanA25PlayerComparison.order(rustFirst,2);
-            for(int i=0;i<httpOrder.length;i++){
-                boolean rust=httpOrder[i];
-                phase("HTTP arm "+(i+1)+"/"+httpOrder.length+" "+(rust?"Rust NDK":"Media3"),35000);
-                try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(normalized)){
-                    httpRows.put(runArm(surface,codec,rust,count,false,origin));
-                }
-                checkpoint(report);
-            }
-            JSONArray httpPairs=pairedRows(httpRows,false,false);
-            report.put("httpPairs",httpPairs);
+            JSONArray httpPairs=runHttpPhase(report,surface,codec,count,rustFirst,false);
+            JSONArray recoveryPairs=runHttpPhase(report,surface,codec,count,!rustFirst,true);
             if(extraRaw.isFile()){
                 phase("Preparing second cached replay sample",20000);
                 JSONObject extra=new JSONObject();
@@ -258,7 +248,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             for(int i=1;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONArray seekPairs=report.optJSONArray("seekPairs");
             if(seekPairs!=null)for(int i=0;i<seekPairs.length();i++)qualified&=seekPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
-            for(int i=0;i<httpPairs.length();i++)qualified&=httpPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
+            for(JSONArray transportPairs:new JSONArray[]{httpPairs,recoveryPairs})
+                for(int i=0;i<transportPairs.length();i++)
+                    qualified&=transportPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             report.put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
             phase("Retiring output",10000);surface.release();checkpoint(report);
             if(finished.compareAndSet(false,true)){cleanup();
@@ -268,7 +260,29 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             });}
         }catch(Throwable error){abort(error.getClass().getSimpleName()+": "+String.valueOf(error.getMessage()));}
     }
+    private JSONArray runHttpPhase(JSONObject report,Surface surface,String codec,int count,boolean rustFirst,boolean disconnect)throws Exception{
+        String key=disconnect?"httpRecovery":"http";
+        JSONArray rows=new JSONArray();
+        report.put(key+"Arms",rows).put(key+"Scope",disconnect?
+            "LOOPBACK_PROGRESSIVE_CLEAR_VIDEO_TRUNCATED_RESPONSE_AND_RETRY":
+            "LOOPBACK_PROGRESSIVE_CLEAR_VIDEO_RANGE_WITH_600_MS_SEND_PAUSE");
+        boolean[] order=PlanA25PlayerComparison.order(rustFirst,2);
+        JSONArray pairs=new JSONArray();
+        for(int i=0;i<order.length;i++){
+            boolean rust=order[i];
+            phase((disconnect?"HTTP recovery arm ":"HTTP arm ")+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),35000);
+            try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(normalized,disconnect)){
+                rows.put(runArm(surface,codec,rust,count,false,origin));
+            }
+            pairs=pairedRows(rows,false,false);
+            report.put(key+"Pairs",pairs);
+            checkpoint(report);
+        }
+        return pairs;
+    }
+
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,PlanA25LoopbackOrigin origin)throws Exception{
+        if(finished.get())throw new InterruptedException("Comparison stopped");
         Thread.sleep(300);
         long pssBefore=android.os.Debug.getPss();
         armThermal=thermal();
@@ -290,9 +304,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         nativePlay(fd.getFd(),normalized.length(),surface,codec,events.getAbsolutePath());
                 }
                 if(origin!=null&&nativeResult!=null&&nativeResult.length==4&&nativeResult[0]==-3)
-                    return new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
-                        .put("reason","NDK_EXTRACTOR_DID_NOT_OPEN_LOOPBACK_SOURCE").put("httpBytes",origin.getServedBytes())
-                        .put("httpRequests",origin.getRequestCount());
+                    return transportEvidence(new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
+                        .put("reason","NDK_EXTRACTOR_DID_NOT_OPEN_LOOPBACK_SOURCE"),origin);
                 if(nativeResult==null||nativeResult.length!=(seek?8:4)||nativeResult[0]!=0)
                     throw new IOException("Rust decoder failed "+java.util.Arrays.toString(nativeResult));
                 decoded=nativeResult[2];actual=codec;firstRelease=nativeResult[1];
@@ -304,6 +317,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null);
                 decoded=result.getLong("decoded");actual=result.optString("actual");
             }
+        }catch(PlaybackException error){
+            JSONObject failure=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("result","UNVERIFIED")
+                .put("reason",error.getErrorCodeName());
+            return origin==null?failure:transportEvidence(failure,origin);
         }finally{current=null;}
         long elapsed=SystemClock.elapsedRealtime()-observation.start;
         long cpuMs=android.os.Process.getElapsedCpuTime()-cpu;
@@ -327,20 +344,28 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             row.put("seekSteps",steps);
         }else observed&=decoded>=count*9/10&&observation.frames>=count*9/10;
         if(origin!=null){
-            row.put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
-                .put("httpOriginErrors",origin.getFailureCount()).put("httpSendPauseReached",origin.getGapInjected())
-                .put("httpSendPauseAtBytes",origin.getGapAtBytes());
+            transportEvidence(row,origin);
             if(!origin.getGapInjected()||origin.getServedBytes()<=origin.getGapAtBytes()){
                 observed=false;
-                row.put("reason","INCOMPLETE_HTTP_PAUSE_RECOVERY_EVIDENCE");
+                row.put("reason","INCOMPLETE_HTTP_INTERRUPTION_EVIDENCE");
+            }else if(origin.getFaultOffset()>=0&&origin.getFirstResumeOffset()<0){
+                observed=false;
+                row.put("reason","NO_REQUEST_RESUMED_TRUNCATED_RESPONSE");
             }
         }
         return row.put("result",observed?"OBSERVED":"UNVERIFIED");
     }
 
+    private static JSONObject transportEvidence(JSONObject row,PlanA25LoopbackOrigin origin)throws Exception{
+        return row.put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
+            .put("httpOriginErrors",origin.getFailureCount()).put("httpInterruptionReached",origin.getGapInjected())
+            .put("httpInterruptionAtBytes",origin.getGapAtBytes()).put("httpTruncatedFileOffset",origin.getFaultOffset())
+            .put("httpFirstRequestCoveringTruncationOffset",origin.getFirstResumeOffset());
+    }
+
     private JSONArray pairedRows(JSONArray rows,boolean seek,boolean initialPair)throws Exception{
         JSONArray pairs=new JSONArray();
-        for(int i=0;i<rows.length();i+=2){
+        for(int i=0;i+1<rows.length();i+=2){
             JSONObject first=rows.getJSONObject(i),second=rows.getJSONObject(i+1);
             JSONObject media="MEDIA3".equals(first.optString("arm"))?first:second;
             JSONObject rust=media==first?second:first;

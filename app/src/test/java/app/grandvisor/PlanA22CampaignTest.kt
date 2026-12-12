@@ -56,4 +56,25 @@ class PlanA22CampaignTest {
         assertEquals("NOT_RUN_BUDGET", report.getJSONArray("continuity").getJSONObject(1).getString("result"))
         assertEquals("NOT_RUN_BUDGET", report.getJSONArray("baselineWindows").getJSONObject(0).getString("result"))
     }
+
+    @Test fun terminalReceiptDistinguishesMeasurementFromExportOutcome() {
+        val savedInTime = PlanA22Zip.terminalReceipt(1000, 1200000, 1199999, true, "COMPLETE")
+        val savedLate = PlanA22Zip.terminalReceipt(1000, 1200000, 1200001, true, "COMPLETE")
+        val failed = PlanA22Zip.terminalReceipt(1000, 1200000, 1000, false, "COMPLETE")
+        assertEquals("COMPLETE", savedInTime.getString("result"))
+        assertEquals("COMPLETE", savedLate.getString("measurementResult"))
+        assertFalse(savedLate.getBoolean("withinBudget"))
+        assertTrue(savedLate.getBoolean("zipPublished"))
+        assertEquals("PARTIAL: end-to-end benchmark exceeded budget", savedLate.getString("result"))
+        assertEquals("PARTIAL: benchmark ZIP export failed", failed.getString("result"))
+    }
+
+    @Test fun interruptedGeometryKeepsAlreadyObservedPositions() {
+        val positions = org.json.JSONArray().put(org.json.JSONObject().put("result", "GEOMETRY_PASS"))
+        val geometry = org.json.JSONObject().put("result", "IN_PROGRESS").put("positions", positions)
+        val report = org.json.JSONObject().put("mapGeometry", geometry)
+        PlanA25CampaignDisposition.finalizePhases(report, emptyList(), emptyList(), 0, PlanA25CampaignDisposition.BUDGET)
+        assertEquals(PlanA25CampaignDisposition.INTERRUPTED_BUDGET, geometry.getString("result"))
+        assertEquals(1, PlanA22CampaignMode.COMPLETE.coverage(report, org.json.JSONArray()).getInt("mapPositionsObserved"))
+    }
 }
