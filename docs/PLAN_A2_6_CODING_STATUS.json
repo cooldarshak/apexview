@@ -120,14 +120,55 @@
     ]
   },
   "checkpoints": {
-    "adaptiveVideo": "PENDING",
-    "activeCanvas": "PENDING",
-    "presentation": "PENDING",
-    "benchmark": "PENDING",
-    "playerComparison": "PENDING",
-    "nativePerformance": "PENDING",
-    "verification": "PENDING"
+    "adaptiveVideo": "IMPLEMENTED_CLEAR_FINITE_HEVC_HARDWARE_CONDITIONAL",
+    "activeCanvas": "IMPLEMENTED_HOST_DECODE_VERIFIED",
+    "presentation": "IMPLEMENTED_DEVICE_TIMING_UNVERIFIED",
+    "benchmark": "IMPLEMENTED_COMPLETE_AND_RESUME_DEVICE_DURATION_UNVERIFIED",
+    "playerComparison": "IMPLEMENTED_ANDROID_RUNTIME_UNVERIFIED",
+    "nativePerformance": "IMPLEMENTED_HOST_PARITY_DEVICE_GAINS_UNVERIFIED",
+    "verification": "LOCAL_TESTS_AND_PACKAGING_PASSED"
   },
   "physical": "PENDING",
-  "promotion": "NONE"
+  "promotion": "NONE",
+  "localEvidence": {
+    "lastCodeCommit": "813daf3329cef92efd813908a9f43a8d5e2c5cb9",
+    "appJvm": {
+      "passed": 2113,
+      "skipped": 0,
+      "failed": 0
+    },
+    "rust": 195,
+    "pythonScripts": 660,
+    "syntheticMemory": 9,
+    "lint": {
+      "errors": 0,
+      "warnings": 234,
+      "hints": 10
+    },
+    "adaptiveSynthetic": {
+      "widths": [
+        256,
+        512,
+        256
+      ],
+      "height": 128,
+      "frames": 150,
+      "retainedLuma": "EXACT"
+    },
+    "androidTargets": [
+      "armeabi-v7a",
+      "arm64-v8a",
+      "x86",
+      "x86_64"
+    ],
+    "phoneOrTvRuns": 0,
+    "localApk": "SIGNATURE_ALIGNMENT_AND_FOUR_ABI_JNI_EXPORTS_VERIFIED"
+  },
+  "evidenceRequired": [
+    "phone and TV codec reuse, retained motion, latency and acoustic continuity",
+    "20-minute complete campaign and export, interruption and compatible resume",
+    "map and tower per-device CPU, memory, cadence and thermal comparison",
+    "Android Media3 and Rust NDK comparison, including seeking, adaptation and recovery",
+    "independent review before promotion"
+  ]
 }
