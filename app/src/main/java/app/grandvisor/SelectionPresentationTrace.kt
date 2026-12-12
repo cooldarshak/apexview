@@ -42,10 +42,10 @@ internal class SelectionPresentationTrace(
     private var firstMovingAtlasGeneration: Long? = null
     private var directFrame:DirectSelectionFrameReceipt?=null
     private var warmedMetadataConsumption:JSONObject?=null
-    @Synchronized fun recordWarmedMetadataConsumption(epoch:Long,playlists:Int,initializations:Int){
-        if(epoch<=0||playlists<0||initializations<0)return
+    @Synchronized fun recordWarmedMetadataConsumption(epoch:Long,playlists:Int,initializations:Int,fragments:Int){
+        if(epoch<=0||playlists<0||initializations<0||fragments<0)return
         warmedMetadataConsumption=JSONObject().put("scope","EXACT_PROMOTED_PICKER_RECEIPT")
-            .put("cacheEpoch",epoch).put("playlists",playlists).put("initializations",initializations)
+            .put("cacheEpoch",epoch).put("playlists",playlists).put("initializations",initializations).put("fragments",fragments)
     }
     @Synchronized fun directRendered(receipt:DirectSelectionFrameReceipt):Boolean {
         val tap=tapElapsedMs?:return false

@@ -127,10 +127,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     var clearOutput: Boolean? = null
         private set
 
-    /** Explicitly selected, already authorized finite replay candidate only.
-     * No new PLAY, media fragments, decoder, DRM session or quality change.
-     * The ordinary composition still validates the same source and its media. */
+    data class PickerMediaWindow(val positionMs: Long, val programmeStartUs: Long, val durationUs: Long)
+
+    /** Use the current offer for a picked clear replay camera. Fixed graphs
+     * may also prepare the exact next unopened programme group. */
     suspend fun warmMetadata(feed: F1DashFeedCapture.Feed, positionMs: Long, height: Int,
+                             upcoming: PickerMediaWindow? = null,
                              stillCurrent: () -> Boolean): Boolean = withContext(Dispatchers.IO) {
         require(speculativeMetadata && finiteReuse != null && height > 0)
         fun admitted() = stillCurrent() && !Thread.currentThread().isInterrupted
@@ -154,7 +156,55 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         coroutineContext.ensureActive()
         if (!admitted() || init.report.tracks.none { it.handler == "vide" && it.hevcConfiguration != null } ||
             init.report.tracks.any { it.encrypted }) return@withContext false
-        publishFiniteMetadata(warmup = true)
+        val stored = publishFiniteMetadata(warmup = true)
+        if (!stored || upcoming == null || !playlist.hasProgramDateTime) return@withContext stored
+        val sourceIndex = indexedStarts(playlist, playlist.startTimeUs).lastAtOrBefore(upcoming.programmeStartUs + 1_000L)
+        val next = playlist.segments.getOrNull(sourceIndex) ?: return@withContext stored
+        val nextMap = next.initializationSegment ?: return@withContext stored
+        if (kotlin.math.abs(playlist.startTimeUs + next.relativeStartTimeUs - upcoming.programmeStartUs) > 1_000L ||
+            kotlin.math.abs(next.durationUs - upcoming.durationUs) > 1_000L || next.hasGapTag ||
+            next.drmInitData != null || next.fullSegmentEncryptionKeyUri != null ||
+            nextMap.drmInitData != null || nextMap.fullSegmentEncryptionKeyUri != null || nextMap.url != map.url ||
+            nextMap.byteRangeOffset != map.byteRangeOffset || nextMap.byteRangeLength != map.byteRangeLength)
+            return@withContext stored
+        val network = metadataScope() ?: return@withContext stored
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(800L) {
+                runInterruptible {
+                    if (admitted()) warmPickerFragment(playlist, next, init, network) {
+                        admitted() && metadataScope() == network
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Foreground retains the ordinary verified fetch path. */ }
+        stored
+    }
+
+    private fun warmPickerFragment(playlist: HlsMediaPlaylist, segment: HlsMediaPlaylist.Segment, init: Init,
+                                   network: Any, admitted: () -> Boolean) {
+        val reuse = finiteReuse ?: return
+        val ticket = reuse.fragmentTicket() ?: return
+        val uri = UriUtil.resolveToUri(playlist.baseUri, segment.url)
+        val limit = 4 * 1024 * 1024
+        val response = reader.read(uri,limit,segment.byteRangeOffset,segment.byteRangeLength,
+            speculative=true,cacheMetadata=true,validateClearFraming=true,trackClearMemory=true)
+        try {
+            if (!admitted() || response.uri != uri || response.metadataTtlMs <= 0L) return
+            val inspected = HevcClearCmafGridComposer.InspectedMedia.inspect(response.bytes,init.report)
+            val report = inspected.reportFor(response.bytes,init.report)
+            val fragment = report.fragments.singleOrNull() ?: return
+            if (report.errors.isNotEmpty() || report.tracks.any { it.encrypted } ||
+                fragment.sampleEncryptionBoxPresent || fragment.sampleAuxiliarySizesPresent ||
+                fragment.sampleAuxiliaryOffsetsPresent || fragment.sampleGroupEncryptionPresent ||
+                !fragment.timingComplete || fragment.sampleTimings.firstOrNull()?.sampleFlags?.let { it and 0x10000L == 0L } != true ||
+                !admitted()) return
+            val key = FiniteArchiveMetadataReuse.FragmentKey(uri.toString(),segment.byteRangeOffset,segment.byteRangeLength,
+                ClearCompositionCertificates.digest(init.bytes),segment.relativeStartTimeUs,segment.durationUs,
+                playlist.discontinuitySequence+segment.relativeDiscontinuitySequence)
+            reuse.rememberPickerFragment(key,response.bytes,response.metadataExpiresAtMs-android.os.SystemClock.elapsedRealtime(),
+                limit.toLong(),ticket,network)
+        } finally { response.bytes.fill(0);response.closeCharge() }
     }
 
     private fun expandedArchiveReservation(context: android.content.Context?, format: Format?,
@@ -344,7 +394,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline,
                     finiteReuse=finiteReuse, requireNativeOutput = productionContext != null,
                     preparedProgrammePlaylists = programmePlaylists, actionTrace = actionTrace,
-                    reservedAtlasSlots = atlasSlots)
+                    reservedAtlasSlots = atlasSlots, fragmentNetworkScope = metadataScope)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)

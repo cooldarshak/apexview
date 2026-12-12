@@ -56,6 +56,7 @@ internal class HevcArchiveVodSession(
     private val preparedProgrammePlaylists: PreparedArchivePlaylistStore? = null,
     private val actionTrace: app.grandvisor.SelectionPresentationTrace? = null,
     val reservedAtlasSlots: Int? = null,
+    private val fragmentNetworkScope: () -> Any? = app.grandvisor.PlanRMediaTransport::metadataCacheScope,
 ) : AutoCloseable {
     @Volatile private var actionProbe: Pair<Int, Long>? = null
     private inline fun <T> traceSourceStage(stage: app.grandvisor.PlanAActionTrace.Stage, number: Int,
@@ -1021,13 +1022,27 @@ internal class HevcArchiveVodSession(
         return matchesInitialization(next)
     }
 
-    internal fun nextSplice(
-        next: HevcArchiveVodSession, positionMs: Long, retainedSlots: Set<Int>,
-    ): ArchiveVideoSplice.Spec<HevcArchiveVodSession>? {
+    private fun unopenedVideoGroup(positionMs: Long): Int? {
         val positionUs = ArchiveTimelineSearch.msToUs(positionMs)
         val number = localVideoSplice.nextAfter(segmentAt(positionUs)) ?: return null
         val group = groups.getOrNull(number) ?: return null
-        if (group.startUs - positionUs !in 1..7_000_000) return null
+        return number.takeIf { group.startUs - positionUs in 1..7_000_000 }
+    }
+
+    internal fun nextPickerMediaWindow(positionMs: Long): F1HlsFeedCapture.PickerMediaWindow? {
+        val group = groups[unopenedVideoGroup(positionMs) ?: return null]
+        if (group.partIndex != null) return null
+        val clock = sourceInputs.singleOrNull { it.label == clockLabel }?.playlist ?: return null
+        if (!clock.hasProgramDateTime) return null
+        return F1HlsFeedCapture.PickerMediaWindow((group.startUs + 999L) / 1_000L,
+            clock.startTimeUs + group.startUs, group.durationUs)
+    }
+
+    internal fun nextSplice(
+        next: HevcArchiveVodSession, positionMs: Long, retainedSlots: Set<Int>,
+    ): ArchiveVideoSplice.Spec<HevcArchiveVodSession>? {
+        val number = unopenedVideoGroup(positionMs) ?: return null
+        val group = groups[number]
         return ArchiveVideoSplice.Spec(next, number, group.startUs, group.startUs + group.durationUs, retainedSlots)
     }
 
@@ -2056,7 +2071,7 @@ internal class HevcArchiveVodSession(
                 FiniteArchiveMetadataReuse.FragmentKey(uri.toString(),segment.byteRangeOffset,segment.byteRangeLength,
                     sourceInitDigests[i],segment.relativeStartTimeUs,segment.durationUs,discontinuities[i])else null
             val readStarted = System.nanoTime()
-            val cachedSource=reuseKey?.let{finiteReuse?.fragment(it,fragmentBudget)}
+            val cachedSource=reuseKey?.let{finiteReuse?.fragment(it,fragmentBudget,fragmentNetworkScope())}
             val progressiveFeed=networkCapture?.feed(i)
             val response=if(cachedSource==null) traceSourceStage(app.grandvisor.PlanAActionTrace.Stage.BODY,
                 number, fetchEpoch, i) {

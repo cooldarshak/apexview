@@ -33,10 +33,16 @@ internal class FiniteArchiveMetadataReuse(
     class WarmReceipt internal constructor(internal val owner: FiniteArchiveMetadataReuse, internal val epoch: Long) {
         private val consumed = java.util.concurrent.atomic.AtomicInteger()
         private val consumedInit = java.util.concurrent.atomic.AtomicInteger()
+        private val consumedMedia = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile internal var hasPreparedFragment = false
+            private set
         internal fun consumedPlaylist() { consumed.incrementAndGet() }
         internal fun consumedInitialization() { consumedInit.incrementAndGet() }
+        internal fun consumedFragment() { consumedMedia.incrementAndGet() }
+        internal fun preparedFragment() { hasPreparedFragment = true }
         fun consumedPlaylists(): Int = consumed.get()
         fun consumedInitializations():Int = consumedInit.get()
+        fun consumedFragments():Int = consumedMedia.get()
         fun isCurrent():Boolean=owner.generation==epoch
     }
     data class DirectInitProof(val report:CmafBoxInspector.Report,val digest:String)
@@ -49,7 +55,8 @@ internal class FiniteArchiveMetadataReuse(
     }
     private val playlists=LinkedHashMap<PlaylistKey,PlaylistEntry>(16,.75f,true)
     private val inits=LinkedHashMap<InitKey,InitEntry>(8,.75f,true)
-    private data class FragmentEntry(val bytes:ByteArray,val expires:Long)
+    private data class FragmentEntry(val bytes:ByteArray,val expires:Long,
+                                     val warmReceipt:WarmReceipt? = null,val networkScope:Any? = null)
     private val fragments=LinkedHashMap<FragmentKey,FragmentEntry>(8,.75f,true)
     /** One retained backing per eligible clear metadata payload. The
      * platform parser still consumes a bounded copy; the cache does not
@@ -348,9 +355,12 @@ internal class FiniteArchiveMetadataReuse(
         fun rememberDirectInit(key:InitKey,bytes:ByteArray,ttl:Long,proof:DirectInitProof): Boolean =
             owner.rememberInit(epoch,key,bytes,ttl,false,proof)
         fun fragmentTicket():Long?=owner.fragmentTicket(epoch)
-        fun fragment(key:FragmentKey,budget:Long=MAX_FRAGMENT_BYTES):ByteArray?=owner.fragment(epoch,key,budget)
+        fun fragment(key:FragmentKey,budget:Long=MAX_FRAGMENT_BYTES,networkScope:Any?=null):ByteArray?=
+            owner.fragment(epoch,key,budget,expectedReceipt,networkScope)
         fun rememberFragment(key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?=fragmentTicket())=
             owner.rememberFragment(epoch,key,bytes,ttl,budget,ticket)
+        fun rememberPickerFragment(key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?,networkScope:Any):Boolean =
+            warmReceipt?.let { owner.rememberFragment(epoch,key,bytes,ttl,budget,ticket,it,networkScope) } == true
         fun trimFragments()=owner.trimFragments(epoch)
     }
     /** The native index decides candidate membership before Kotlin looks up a
@@ -474,7 +484,7 @@ internal class FiniteArchiveMetadataReuse(
     }
     @Synchronized private fun fragmentTicket(epoch:Long):Long?=
         mediaEpoch.takeIf{epoch==generation&&mediaAllowed}
-    @Synchronized private fun fragment(epoch:Long,key:FragmentKey,budget:Long):ByteArray?{
+    @Synchronized private fun fragment(epoch:Long,key:FragmentKey,budget:Long,expected:WarmReceipt?,networkScope:Any?):ByteArray?{
         if (epoch != generation) {
             count(Lookup.STALE_SCOPE)
             return null
@@ -493,27 +503,39 @@ internal class FiniteArchiveMetadataReuse(
             }
             accountFragments()
         }
-        val entry = fragments[key]
+        val entry = fragments[key]?.takeIf { it.warmReceipt == null || it.warmReceipt === expected && it.networkScope == networkScope }
         count(if (entry == null) Lookup.FRAGMENT_MISS else Lookup.FRAGMENT_HIT)
+        if(entry?.warmReceipt != null){
+            fragments.remove(key)
+            fragmentBytes-=entry.bytes.size
+            accountFragments()
+            entry.warmReceipt.consumedFragment()
+            return entry.bytes
+        }
         return entry?.bytes?.copyOf()
     }
     @Synchronized private fun trimFragments(epoch:Long){
         if(epoch==generation)clearFragmentsLocked()
     }
-    @Synchronized private fun rememberFragment(epoch:Long,key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?){
-        if(epoch!=generation||!mediaAllowed||ticket!=mediaEpoch||ttl<=0||bytes.isEmpty())return
+    @Synchronized private fun rememberFragment(epoch:Long,key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?,
+                                                warmReceipt:WarmReceipt?=null,networkScope:Any?=null):Boolean{
+        if(epoch!=generation||!mediaAllowed||ticket!=mediaEpoch||ttl<=0||bytes.isEmpty())return false
         val cap=budget.coerceIn(0L,MAX_FRAGMENT_BYTES)
-        if(bytes.size.toLong()>cap||bytes.size>8*1024*1024)return
+        if(bytes.size.toLong()>cap||bytes.size>8*1024*1024)return false
         prune()
+        // A speculative request may never replace an already useful demand entry.
+        if(warmReceipt!=null && fragments[key]?.let { it.warmReceipt == null } == true)return false
         // Replace the same response; never renew its lifetime on a cache hit.
         fragments.remove(key)?.let{fragmentBytes-=it.bytes.size;it.bytes.fill(0)}
         while(fragments.isNotEmpty()&&(fragmentBytes+bytes.size>cap||fragments.size>=8)){
             val it=fragments.entries.iterator();val old=it.next().value
             fragmentBytes-=old.bytes.size;old.bytes.fill(0);it.remove()
         }
-        fragments[key]=FragmentEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(MAX_TTL))
+        fragments[key]=FragmentEntry(bytes.copyOf(),nowMs()+ttl.coerceAtMost(if(warmReceipt==null)MAX_TTL else 4_000L),warmReceipt,networkScope)
+        warmReceipt?.preparedFragment()
         fragmentBytes+=bytes.size
         accountFragments()
+        return true
     }
     private fun prune():Long{
         if(nativeMetadataBytes>0L&&indexMode()!=IndexMode.CANDIDATE)retireNativeMetadataLocked()

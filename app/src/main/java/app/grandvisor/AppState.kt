@@ -3310,9 +3310,11 @@ class AppState(
         val feedCount:Int,val outcome:java.util.concurrent.atomic.AtomicReference<PickerWarmOutcome>,
         val receipt:app.grandvisor.tiled.FiniteArchiveMetadataReuse.WarmReceipt,
         val network:DefaultNetworkEpochReducer.Snapshot,
+        val upcoming: app.grandvisor.tiled.F1HlsFeedCapture.PickerMediaWindow?,
     )
     private data class PickerWarmConsumption(val epoch:Long,
-        val receipt:app.grandvisor.tiled.FiniteArchiveMetadataReuse.WarmReceipt)
+        val receipt:app.grandvisor.tiled.FiniteArchiveMetadataReuse.WarmReceipt,
+        val upcoming: app.grandvisor.tiled.F1HlsFeedCapture.PickerMediaWindow?)
     private var pickerMetadataWarm:PickerMetadataWarm?=null
     private var promotedPickerWarm:PickerMetadataWarm?=null
     private val promotedPickerEpoch=java.util.concurrent.atomic.AtomicLong(-1L)
@@ -4756,6 +4758,9 @@ class AppState(
         val (warmScope, warmReceipt) = metadataScope.withWarmReceipt()
         val height = pickerMetadataHeight(sheet, stream.profileLabel)
         val position = castFramePositionMs
+        val upcoming = owner.archiveVideoGraph?.takeIf {
+            it.selectedHeight == height && it.reservedAtlasSlots?.let { slots -> pickedCount(sheet) in 2..slots } == true
+        }?.nextPickerMediaWindow(owner.player.currentPosition)
         result("SCHEDULED height=$height positionMs=$position")
         pickerWarmupCandidate = candidate
         pickerWarmupAttempts++
@@ -4779,7 +4784,7 @@ class AppState(
                     val capture = app.grandvisor.tiled.F1HlsFeedCapture(factory,finiteReuse=warmScope,speculativeMetadata=true)
                     try {
                         val warmed = kotlinx.coroutines.withTimeoutOrNull(2_500L) {
-                            capture.warmMetadata(F1DashFeedCapture.Feed(stream.profileLabel,url,height),position,height) {
+                            capture.warmMetadata(F1DashFeedCapture.Feed(stream.profileLabel,url,height),position,height,upcoming) {
                                 pickerWarmStillOwned(epoch) && warmReceipt.isCurrent() && DefaultNetworkEpoch.snapshot()==networkEpoch &&
                                     PlanRProduction.current === trial && PlanSProgressiveNetwork.observe(context) == network
                             }
@@ -4806,7 +4811,7 @@ class AppState(
         }
         pickerWarmupJob=job
         pickerMetadataWarm=PickerMetadataWarm(sheet.contentId,candidate,stream.profileLabel,url,height,position,epoch,trial,job,
-            pickedCount(sheet),outcomeReceipt,warmReceipt,networkEpoch)
+            pickedCount(sheet),outcomeReceipt,warmReceipt,networkEpoch,upcoming)
         job.start()
     }
 
@@ -4858,7 +4863,8 @@ class AppState(
                     receipt==PickerWarmOutcome.STORED -> "FOREGROUND_JOINED_STORED"
                     else -> "FOREGROUND_JOINED_NO_REUSABLE_ENTRY"
                 }} outcome=${receipt.name} consumption=NOT_PROVEN")
-            return if (ready && receipt == PickerWarmOutcome.STORED) PickerWarmConsumption(warm.epoch,warm.receipt) else null
+            return if (ready && receipt == PickerWarmOutcome.STORED) PickerWarmConsumption(warm.epoch,warm.receipt,
+                warm.upcoming.takeIf { warm.receipt.hasPreparedFragment }) else null
         }finally{
             if(promotedPickerWarm===warm)retirePromotedPickerWarm()
         }
@@ -5854,8 +5860,11 @@ class AppState(
                         val minimumHeight = reservedHeight ?: if (composedQuality == VideoQuality.P1080 && !allowLocalCompatibleRung) 1080 else 0
                         val warmConsumption = consumePromotedPickerMetadata(contentId,sourcePlan.feeds,probePositionMs,preferredHeight,captureHeights)
                         validateSelection()
+                        val capturePosition = warmConsumption?.upcoming?.takeIf { window ->
+                            reservedReplacement && previousVideoGraph?.nextPickerMediaWindow(host.feed.player.currentPosition) == window
+                        }?.positionMs ?: probePositionMs
                         val session = try {
-                            capture.prepareVod(sourcePlan.feeds, probePositionMs, programmeClockFeed.sourceStream.profileLabel,
+                            capture.prepareVod(sourcePlan.feeds, capturePosition, programmeClockFeed.sourceStream.profileLabel,
                                 preferredHeight, settings.commentary, minimumHeight, captureHeights,
                                 autoBandwidthBps = compositionBandwidthBudget(selected.map(::qualityFor)),
                                 coldNativeProbe = context,
@@ -5881,10 +5890,11 @@ class AppState(
                             if (warmConsumption != null && DiagnosticLogs.recording)
                                 android.util.Log.i("PitwallPlanT", "PICKER_WARM epoch=${warmConsumption.epoch} " +
                                     "result=FOREGROUND_LOOKUP consumption=${warmConsumption.receipt.consumedPlaylists()} " +
-                                    "initConsumption=${warmConsumption.receipt.consumedInitializations()}")
+                                    "initConsumption=${warmConsumption.receipt.consumedInitializations()} " +
+                                    "fragmentConsumption=${warmConsumption.receipt.consumedFragments()}")
                             if(warmConsumption!=null)actionTrace?.recordWarmedMetadataConsumption(
                                 warmConsumption.receipt.epoch,warmConsumption.receipt.consumedPlaylists(),
-                                warmConsumption.receipt.consumedInitializations())
+                                warmConsumption.receipt.consumedInitializations(),warmConsumption.receipt.consumedFragments())
                             if (playbackWork.capture === capture)
                                 recordQualityOffers(selected, capture.offeredSourceDimensions)
                         }

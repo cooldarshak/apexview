@@ -1,6 +1,7 @@
 package app.grandvisor.tiled
 
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -1163,6 +1164,38 @@ seg.m4s
             assertNotNull(scope.initialization(FiniteArchiveMetadataReuse.InitKey(
                 "https://media.test/f0/init.mp4",0,androidx.media3.common.C.LENGTH_UNSET.toLong())))
             assertEquals(1L,cache.lookupTotals().getValue("WARMED_INIT_USED"))
+        } finally { capture.reset(); cache.clear() }
+    }
+
+    @Test fun pickerWarmsOnlyTheMatchingProgrammedFragmentAndHandsItOverOnce() = runBlocking<Unit> {
+        val tileDir = System.getenv("GRANDVISOR_HEVC_TILE_FIXTURE_DIR")?.let(::File)
+        assumeTrue("Tiled VOD fixtures are not configured", tileDir != null)
+        val files = network(1,samplesPerFragment=50,annexBFile=File(tileDir!!,"source_vod_tiled_2x2.hevc"),
+            repeatIndependentGroups=2).files.toMutableMap()
+        val root = "https://media.test/f0/"
+        files[root+"video.m3u8"] = files.getValue(root+"video.m3u8").decodeToString()
+            .replace("#EXT-X-MAP:","#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z\n#EXT-X-MAP:").encodeToByteArray()
+        val net = Network(files,mapOf("Cache-Control" to listOf("max-age=30")))
+        val cache = FiniteArchiveMetadataReuse()
+        val scope = cache.scope("ua","auth","entitlement")
+        val (speculative,receipt) = scope.withWarmReceipt()
+        val network = Any()
+        val capture = F1HlsFeedCapture(net.factory,finiteReuse=speculative,speculativeMetadata=true,metadataScope={network})
+        try {
+            val pdt = java.time.Instant.parse("2026-01-01T00:00:00Z").toEpochMilli()*1_000L
+            val upcoming = F1HlsFeedCapture.PickerMediaWindow(2_000L,pdt+2_000_000L,2_000_000L)
+            assertTrue(capture.warmMetadata(feeds(1).first(),100,128,upcoming) { true })
+            assertEquals(listOf(root+"s1.m4s"),net.requested.filter { it.endsWith(".m4s") })
+            assertTrue(receipt.hasPreparedFragment)
+            val digest = ClearCompositionCertificates.digest(files.getValue(root+"init.mp4"))
+            val key = FiniteArchiveMetadataReuse.FragmentKey(root+"s1.m4s",0,C.LENGTH_UNSET.toLong(),digest,
+                2_000_000L,2_000_000L,0)
+            val foreground = scope.expectingReceipt(receipt)
+            assertNull(scope.fragment(key,networkScope=network))
+            assertNull(foreground.fragment(key,networkScope=Any()))
+            assertArrayEquals(files.getValue(root+"s1.m4s"),foreground.fragment(key,networkScope=network))
+            assertEquals(1,receipt.consumedFragments())
+            assertNull(foreground.fragment(key,networkScope=network))
         } finally { capture.reset(); cache.clear() }
     }
 
