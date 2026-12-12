@@ -294,7 +294,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("productionEpoch != epoch", fast)
         self.assertIn("lifecycleUnchanged=$unchanged", player)
         self.assertIn("private suspend fun runScenarioMatrix", benchmark)
-        self.assertIn("::guard,::select,::visuals,::seek,::resume,::qualityTransition", benchmark)
+        self.assertIn("::guard,::select,::visuals,::seek,::resume,{count->qualityTransition(count)}", benchmark)
         self.assertIn("if (retired && !responseRecorded)", transport)
 
     def test_plan_s_progressive_rolling_storage_and_compatible_host(self):

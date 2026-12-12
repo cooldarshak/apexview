@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independently decode a fixed one-to-two-camera Rust HEVC replay switch."""
+"""Independently decode fixed-atlas Rust HEVC replay switches."""
 import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,27 +17,38 @@ def main():
         inputs.mkdir()
         output = root / "native"
         sources = inputs / "uniform"
-        generate(sources, 2, False)
-        for camera_state in ("reserved_empty", "reserved_filled"):
-            run([options.probe.resolve(), inputs, output, camera_state])
-        initial = (output / "reserved_empty-init.mp4").read_bytes()
-        require(initial == (output / "reserved_filled-init.mp4").read_bytes(), "decoder initialization changed")
-        stream = output / "switch.mp4"
-        stream.write_bytes(initial + (output / "reserved_empty-fragment-0.m4s").read_bytes()
-                           + (output / "reserved_filled-fragment-1.m4s").read_bytes())
-        width, height = TILE
-        dims, clock = packet_timeline(stream, FPS)
-        require(dims == (2 * width, height), "fixed coded geometry changed")
-        require(clock == packet_timeline(sources / "feed-0.mp4", FPS)[1], "programme clock changed")
-        main = hashes(sources / "feed-0.mp4")
-        camera = hashes(sources / "feed-1.mp4")
-        require(len(main) == len(camera) == FRAMES and main != camera, "distinct aligned source frames required")
-        require(hashes(stream, (0, 0, width, height)) == main, "main picture changed at the boundary")
-        secondary = hashes(stream, (width, 0, width, height))
-        half = FRAMES // 2
-        require(secondary == main[:half] + camera[half:], "new camera did not enter at the exact programme time")
-        print(f"A25_FIXED_ATLAS_PASS frames={FRAMES} continuous_programme=true "
-              f"first_camera_frame={half} unchanged_init=true scope=HOST_SOFTWARE_DECODE")
+        generate(sources, 8, False)
+        decoded_sources = [hashes(sources / f"feed-{slot}.mp4") for slot in range(8)]
+        require(all(len(frames) == FRAMES for frames in decoded_sources) and
+                len({tuple(frames) for frames in decoded_sources}) == 8, "distinct aligned source frames required")
+        programme_clock = packet_timeline(sources / "feed-0.mp4", FPS)[1]
+        for columns, rows in ((2, 1), (2, 2), (4, 2)):
+            verify_switch(options.probe.resolve(), inputs, output, decoded_sources,
+                          programme_clock, columns, rows)
+
+
+def verify_switch(probe, inputs, output, decoded_sources, programme_clock, columns, rows):
+    slots = columns * rows
+    start = f"reserved-{slots}-1"
+    end = f"reserved-{slots}-{slots}"
+    for state in (start, end):
+        run([probe, inputs, output, state])
+    initial = (output / f"{start}-init.mp4").read_bytes()
+    require(initial == (output / f"{end}-init.mp4").read_bytes(), "decoder initialization changed")
+    stream = output / f"switch-{slots}.mp4"
+    stream.write_bytes(initial + (output / f"{start}-fragment-0.m4s").read_bytes()
+                       + (output / f"{end}-fragment-1.m4s").read_bytes())
+    width, height = TILE
+    dims, clock = packet_timeline(stream, FPS)
+    require(dims == (columns * width, rows * height), "fixed coded geometry changed")
+    require(clock == programme_clock, "programme clock changed")
+    half = FRAMES // 2
+    for slot in range(slots):
+        crop = ((slot % columns) * width, (slot // columns) * height, width, height)
+        expected = decoded_sources[0][:half] + decoded_sources[slot][half:]
+        require(hashes(stream, crop) == expected, f"slot {slot} did not deliver exact in-sync video")
+    print(f"A25_FIXED_ATLAS_PASS frames={FRAMES} slots={slots} continuous_programme=true "
+          f"first_camera_frame={half} unchanged_init=true scope=HOST_SOFTWARE_DECODE")
 
 
 if __name__ == "__main__":

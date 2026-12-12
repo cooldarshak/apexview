@@ -5858,6 +5858,7 @@ class AppState(
                                 expectedWarmReceipt = warmConsumption?.receipt,
                                 allowLocalCompatibleRung = allowLocalCompatibleRung,
                                 reservedAtlasSlots = reservedSlots,
+                                expandReservedAtlas = reserveAtStartup && playbackSpeed == 1f,
                                 startupClock = if (!reserveAtStartup && !castingActive && !castPlaybackHandedOff) ({
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                                         validateSelection()

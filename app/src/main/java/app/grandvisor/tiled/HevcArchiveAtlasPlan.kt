@@ -18,6 +18,20 @@ internal data class HevcArchiveAtlasPlan(val columns: Int, val rows: Int) {
                 if(height%ctb==0)maxHeight else minOf(maxHeight,height))
         }
 
+        /** Grow from a single camera only when the exact source size and tile
+         * grid fit the composed decoder's supported output envelope. */
+        fun expandedReservation(width: Int, height: Int, ctb: Int, sourceCells: Int,
+                                maxWidth: Int, supported: (Int, Int) -> Boolean): Int? {
+            if (sourceCells <= 0) return null
+            for (capacity in listOf(8, 4)) {
+                val plan = chooseUniform(capacity, width, height, ctb, maxWidth, MAX_CODED_HEIGHT) ?: continue
+                val codedCells = plan.columns * plan.rows
+                if (codedCells > 256 / sourceCells) continue
+                if (supported(plan.columns * width, plan.rows * height)) return capacity
+            }
+            return null
+        }
+
         /** Isolated candidate only: return a strictly smaller uniform atlas, or null
          * to retain the existing route. The caller must independently admit exact
          * source partitions and the actual selected codec/rate/protection. The

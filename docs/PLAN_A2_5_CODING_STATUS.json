@@ -7,8 +7,8 @@
     "A2.5-01": {
       "topic": "Instant clear replay selection",
       "coding": "PARTIAL",
-      "implemented": "Eligible clear replays on phone and TV can start with one visible feed and a fixed two-slot Rust composition. A compatible camera enters at an unopened fragment boundary while the existing Media3 source and programme track remain installed. Compatible removals and exact authorized re-additions retain the decoder and programme. Each splice mapping is published after an exact submitted frame. A synthetic Rust-to-FFmpeg proof checks identical initialization, the programme clock and per-frame pixel continuity across a one-to-two-camera switch.",
-      "pending": "A camera that is not already decoded still waits for prepared media and a compatible unopened boundary. Increasing coded capacity past two slots and changing to an incompatible encoded format use the existing prepared handoff. Continuous handoff for those changes remains open.",
+      "implemented": "Eligible clear replays on phone and TV can start with one visible feed and fixed capacity for two, four or eight cameras. Expansion keeps the exact source quality and requires supported geometry, rate, tile count, memory and thermal state. Compatible cameras enter at an unopened fragment boundary with the same Media3 source and programme track. Compatible removals and exact authorized re-additions retain the decoder and programme. Each splice mapping is published after an exact submitted frame. A synthetic Rust-to-FFmpeg proof checks identical initialization, the programme clock and per-frame pixel continuity across switches to two, four and eight cameras.",
+      "pending": "A cold camera still waits for prepared media and an unopened random-access boundary. Changes that exceed the running atlas capacity or require an incompatible encoded format use the existing prepared handoff. Continuous handoff for those cases remains open.",
       "physical": "Measure eligible feed appearance, incumbent motion, programme audio and the CPU cost of retaining hidden atlas slots on a real replay."
     },
     "A2.5-02": {
@@ -20,7 +20,7 @@
     "A2.5-03": {
       "topic": "Complete 20-minute benchmark",
       "coding": "IMPLEMENTED",
-      "implemented": "Retain 30 arms and 15 pairs, six continuity rounds, six HUD windows and 108 map positions. The campaign records a focused one-to-two-to-one-to-two fixed atlas case and an exact 1080p-to-540p action when offered. Reuse the composed route for renderer-only comparisons, retain exact pair and partial geometry evidence, publish terminal ZIP timing and return an owned replay to the catalogue with a toast.",
+      "implemented": "Retain 30 arms and 15 pairs, six continuity rounds, six HUD windows and 108 map positions. The campaign records a focused one-to-two-to-one-to-two fixed atlas case, extends it through four and eight when supported, and runs a separate exact 1080p-to-540p action when offered. Reuse the composed route for renderer-only comparisons, retain exact pair and partial geometry evidence, publish terminal ZIP timing and return an owned replay to the catalogue with a toast.",
       "physical": "Verify complete inventory, ZIP publication within 20 minutes, terminal behavior and whole-pair resume on device. An interrupted run reports partial coverage and retains qualified whole pairs."
     },
     "A2.5-04": {

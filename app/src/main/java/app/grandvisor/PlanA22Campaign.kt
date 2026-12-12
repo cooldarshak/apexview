@@ -147,7 +147,12 @@ internal object PlanA22ContinuityRunner {
                     }
                     app.planA25ReservedSlots != null && app.planRScenarioPlaybackReady(1)
                 } == true
-            if (index == 0) report.put("fixedAtlasSelection", JSONObject().put("plannedCounts", JSONArray(listOf(1, 2, 1, 2)))
+            val reservation = app.planA25ReservedSlots.takeIf { fixedReady } ?: 0
+            val fixedCounts = listOf(2, 1, 2, 4, 8).takeWhile {
+                it <= minOf(reservation, channels.size, app.feedSelectionLimit)
+            }
+            if (index == 0) report.put("fixedAtlasSelection", JSONObject()
+                .put("reservedSlots", reservation).put("plannedCounts", JSONArray(listOf(1) + fixedCounts))
                 .put("result", if (fixedReady) "READY" else "UNAVAILABLE").put("actions", JSONArray()))
             seek(anchor,"A22_ANCHOR_$index")
             configure(PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,candidate)
@@ -164,7 +169,7 @@ internal object PlanA22ContinuityRunner {
             for((selectionIndex,n) in counts.withIndex()){
                 if(n>channels.size||n>app.feedSelectionLimit||n in incompatibleCounts){unsupported.put(n);continue}
                 val failure=select(channels.take(n),"A22_CONTINUITY_${index}_TO_$n")
-                if (fixedReady && selectionIndex < 3) {
+                if (selectionIndex < fixedCounts.size) {
                     val proof = report.getJSONObject("fixedAtlasSelection")
                     val last = actions.optJSONObject(actions.length() - 1)
                     val before = last?.optJSONObject("before")
@@ -184,7 +189,7 @@ internal object PlanA22ContinuityRunner {
                     val entries = proof.getJSONArray("actions")
                     proof.put("result", when {
                         (0 until entries.length()).any { !entries.getJSONObject(it).getBoolean("graphAndOutputsRetained") } -> "UNVERIFIED"
-                        entries.length() == 3 -> "OBSERVED_INTERNAL_ONLY"
+                        entries.length() == fixedCounts.size -> "OBSERVED_INTERNAL_ONLY"
                         else -> "IN_PROGRESS"
                     })
                 }
@@ -200,11 +205,12 @@ internal object PlanA22ContinuityRunner {
                     }
                     failed=failure;break
                 }
-                if (index == 0 && n == 4 && !renditionChecked) {
+                // Keep the deliberate format change out of the capacity-retention sequence.
+                if (index == 1 && n == 4 && !renditionChecked) {
                     renditionChecked = true
                     testExactRendition(n)
                 }
-                if(n==4&&channels.size>=5&&!replacementDone){
+                if(n==4&&channels.size>=5&&!replacementDone&&selectionIndex>=fixedCounts.lastIndex){
                     replacementDone=true
                     val replaced=channels.take(3)+channels[4]
                     val replacedFailure=select(replaced,"A22_REPLACE_$index")

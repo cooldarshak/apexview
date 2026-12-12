@@ -243,9 +243,19 @@ fn main() {
         (value(3), value(4), value(5))
     } else { (128, 64, 25) };
     assert!(geometry == (128, 64, 25) || geometry == (960, 512, 50));
-    if let Some(case @ ("reserved_empty" | "reserved_filled")) = selected {
-        let feeds = if case == "reserved_empty" { 1 } else { 2 };
-        compose(&dir.join("uniform"), out, (case, feeds, 2, 1, false), geometry);
+    if let Some(case) = selected.filter(|case| case.starts_with("reserved-")) {
+        let (_, sizes) = case.split_once('-').expect("reservation case");
+        let (slots, feeds) = sizes.split_once('-').expect("reservation slots and feeds");
+        let slots = slots.parse::<usize>().expect("reservation slot count");
+        let feeds = feeds.parse::<usize>().expect("reservation feed count");
+        let (columns, rows) = match slots {
+            2 => (2, 1),
+            4 => (2, 2),
+            8 => (4, 2),
+            _ => panic!("unknown reservation capacity"),
+        };
+        assert!((1..=slots).contains(&feeds));
+        compose(&dir.join("uniform"), out, (case, feeds, columns, rows, false), geometry);
         return;
     }
     let cases = [

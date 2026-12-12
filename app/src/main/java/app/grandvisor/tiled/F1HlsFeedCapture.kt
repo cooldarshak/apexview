@@ -157,6 +157,25 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         publishFiniteMetadata(warmup = true)
     }
 
+    private fun expandedArchiveReservation(context: android.content.Context?, format: Format?,
+                                           report: CmafBoxInspector.Report): Int? {
+        val appContext = context ?: return null
+        val headroom = NativeStitchingDeviceBudget.sample(appContext) ?: return null
+        if (headroom.lowRam || NativeStitchingDeviceBudget.observePressure(headroom)) return null
+        val power = appContext.getSystemService(android.os.PowerManager::class.java) ?: return null
+        if (power.currentThermalStatus !in android.os.PowerManager.THERMAL_STATUS_NONE..android.os.PowerManager.THERMAL_STATUS_LIGHT)
+            return null
+        val config = report.tracks.singleOrNull { it.handler == "vide" }?.hevcConfiguration ?: return null
+        val sps = config.sps.singleOrNull() ?: return null
+        val pps = config.pps.singleOrNull() ?: return null
+        val cells = if (pps.tilesEnabled) pps.numTileColumns * pps.numTileRows else 1
+        val fps = format?.frameRate?.takeIf { it.isFinite() && it > 0f }?.toDouble() ?: 60.0
+        return HevcArchiveAtlasPlan.expandedReservation(sps.width, sps.height, sps.ctbSize, cells,
+            maximumOutputWidth) { width, height ->
+            HevcArchiveDecoderCapability.supportsClearAtlas(width, height, fps)
+        }
+    }
+
     /** Prepare one fixed replay segment and a full VOD timeline. No player/PLAY session is opened. */
     suspend fun prepareVod(
         feeds: List<F1DashFeedCapture.Feed>, positionMs: Long, clockLabel: String,
@@ -171,6 +190,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         startupContext: android.content.Context? = null,
         allowLocalCompatibleRung: Boolean = false,
         reservedAtlasSlots: Int? = null,
+        expandReservedAtlas: Boolean = false,
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
         // A one-owner cache of exact, fresh authorized HLS bytes. Never
@@ -210,6 +230,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             val offersReadyMs = offersReady.get()
             val (selected, playlists, inits) = loadFittingVod(ladders.map { it.first }, preferredHeight, minimumHeight,
                 positionMs, clockLabel, preferredHeights, startupWorkers, ladders.mapNotNull { it.second }, allowLocalCompatibleRung)
+            val atlasSlots = if (expandReservedAtlas && reservedAtlasSlots == 2 && selected.size == 1)
+                expandedArchiveReservation(productionContext, selected.single().format, inits.single().report) ?: reservedAtlasSlots
+            else reservedAtlasSlots
             val videoReadyMs = android.os.SystemClock.elapsedRealtime()
             val probeIndexes = probeSegmentIndexes(selected, playlists, positionMs, clockLabel)
             playlists.forEachIndexed { index, playlist ->
@@ -321,7 +344,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     offeredSourceDimensions = offeredSourceDimensions, compactTrialBaseline = compactTrialBaseline,
                     finiteReuse=finiteReuse, requireNativeOutput = productionContext != null,
                     preparedProgrammePlaylists = programmePlaylists, actionTrace = actionTrace,
-                    reservedAtlasSlots = reservedAtlasSlots)
+                    reservedAtlasSlots = atlasSlots)
                 // A seek cancels blocking capture, rather than waiting for
                 // the obsolete probe to fetch and compose an entire group.
                 val preparedSession = requireNotNull(session)
@@ -354,7 +377,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                         }
                         val (stableAudioUris, audioReadyMs) = audioTask.await()
                         val (captionSources, captionReadyMs) = captionTask.await()
-                        if (reservedAtlasSlots != null && selectableAudioUris[primaryProgramme] !in stableAudioUris)
+                        if (atlasSlots != null && selectableAudioUris[primaryProgramme] !in stableAudioUris)
                             throw java.io.IOException("The programme audio clock cannot be retained in a fixed archive atlas")
                         preparedSession.installPreparedTracks(stableAudioUris, captionSources)
                         // This scope is owned by the session, not the disposable

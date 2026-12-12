@@ -832,14 +832,14 @@ seg.m4s
         } finally { session.close(); capture.reset() }
     }
 
-    @Test fun fixedArchiveFirstCameraAndTwoCameraSwitchShareOneStream() = runBlocking<Unit> {
+    @Test fun fixedArchiveFirstCameraAndLargerSelectionsShareOneStream() = runBlocking<Unit> {
         val tileDir = System.getenv("GRANDVISOR_HEVC_TILE_FIXTURE_DIR")?.let(::File)
         assumeTrue("Tiled VOD fixtures are not configured", tileDir != null)
         val primary = File(tileDir!!, "source_vod_tiled_2x2.hevc")
         val secondary = File(tileDir, "source_vod_alt_tiled_2x2.hevc")
-        val files = network(2, samplesPerFragment = 50, annexBFile = primary,
+        val files = network(8, samplesPerFragment = 50, annexBFile = primary,
             alternateAnnexBFile = secondary, repeatIndependentGroups = 2).files.toMutableMap()
-        for (i in 0..1) {
+        for (i in 0 until 8) {
             val base = "https://media.test/f$i/"
             val start = "#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z\n"
             val playlist = files.getValue(base + "video.m3u8").decodeToString()
@@ -851,49 +851,51 @@ seg.m4s
             files[base + "en.m3u8"] = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n" + start +
                 "#EXTINF:2,\na0.aac\n#EXTINF:2,\na1.aac\n#EXT-X-ENDLIST\n").encodeToByteArray()
         }
-        val net = Network(files)
-        val rootCapture = F1HlsFeedCapture(net.factory)
-        val candidateCapture = F1HlsFeedCapture(net.factory)
-        try {
-            rootCapture.prepareVod(feeds(1), 0, "channel-0", commentary = "en", reservedAtlasSlots = 2).use { root ->
-                assertEquals(listOf("channel-0"), root.sourceLabels)
-                assertEquals(2, root.encodedSlotCount)
-                assertEquals(512, root.width)
-                assertEquals(2, root.mixedSourceRects.size)
-                assertFalse(net.requested.any { it.contains("/f1/") })
-                candidateCapture.prepareVod(feeds(2), 2_000, "channel-0", commentary = "en", reservedAtlasSlots = 2).use { next ->
-                    assertEquals(listOf("channel-0", "channel-1"), next.sourceLabels)
-                    assertTrue(root.spliceCompatible(next, "channel-0"))
-                    assertArrayEquals(root.initialization(), next.initialization())
-                    val first = root.segment(0)
-                    val replacement = next.segment(1)
-                    assertFalse(root.segment(1).contentEquals(replacement))
-                    val splice = requireNotNull(root.nextSplice(next, 1_000, setOf(0)))
-                    assertTrue(root.localVideoSplice.arm(splice))
-                    val ds = root.dataSourceFactory().createDataSource()
-                    try {
-                        val length = ds.open(DataSpec(Uri.parse("content://pitwall-archive/s-1.m4s")))
-                        val decodedInput = ByteArray(length.toInt())
-                        var offset = 0
-                        while (offset < decodedInput.size) {
-                            val read = ds.read(decodedInput, offset, decodedInput.size - offset)
-                            check(read > 0)
-                            offset += read
-                        }
-                        assertArrayEquals(replacement, decodedInput)
-                        assertTrue(root.localVideoSplice.submitted(splice.startUs, System.nanoTime()))
-                        assertNotNull(root.localVideoSplice.publish(next))
-                    } finally { ds.close() }
-                    System.getenv("GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR")?.let { directory ->
-                        File(directory, "a25_fixed_archive_switch.mp4").outputStream().use { output ->
-                            output.write(root.initialization())
-                            output.write(first)
-                            output.write(replacement)
+        for (capacity in listOf(2, 4, 8)) {
+            val net = Network(files)
+            val rootCapture = F1HlsFeedCapture(net.factory)
+            val candidateCapture = F1HlsFeedCapture(net.factory)
+            try {
+                rootCapture.prepareVod(feeds(1), 0, "channel-0", commentary = "en", reservedAtlasSlots = capacity).use { root ->
+                    assertEquals(listOf("channel-0"), root.sourceLabels)
+                    assertEquals(capacity, root.encodedSlotCount)
+                    assertEquals(256 * capacity, root.width)
+                    assertEquals(capacity, root.mixedSourceRects.size)
+                    assertTrue(net.requested.all { it.contains("/f0/") })
+                    candidateCapture.prepareVod(feeds(capacity), 2_000, "channel-0", commentary = "en", reservedAtlasSlots = capacity).use { next ->
+                        assertEquals((0 until capacity).map { "channel-$it" }, next.sourceLabels)
+                        assertTrue(root.spliceCompatible(next, "channel-0"))
+                        assertArrayEquals(root.initialization(), next.initialization())
+                        val first = root.segment(0)
+                        val replacement = next.segment(1)
+                        assertFalse(root.segment(1).contentEquals(replacement))
+                        val splice = requireNotNull(root.nextSplice(next, 1_000, setOf(0)))
+                        assertTrue(root.localVideoSplice.arm(splice))
+                        val ds = root.dataSourceFactory().createDataSource()
+                        try {
+                            val length = ds.open(DataSpec(Uri.parse("content://pitwall-archive/s-1.m4s")))
+                            val decodedInput = ByteArray(length.toInt())
+                            var offset = 0
+                            while (offset < decodedInput.size) {
+                                val read = ds.read(decodedInput, offset, decodedInput.size - offset)
+                                check(read > 0)
+                                offset += read
+                            }
+                            assertArrayEquals(replacement, decodedInput)
+                            assertTrue(root.localVideoSplice.submitted(splice.startUs, System.nanoTime()))
+                            assertNotNull(root.localVideoSplice.publish(next))
+                        } finally { ds.close() }
+                        System.getenv("GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR")?.let { directory ->
+                            File(directory, "a25_fixed_archive_switch_$capacity.mp4").outputStream().use { output ->
+                                output.write(root.initialization())
+                                output.write(first)
+                                output.write(replacement)
+                            }
                         }
                     }
                 }
-            }
-        } finally { rootCapture.reset(); candidateCapture.reset() }
+            } finally { rootCapture.reset(); candidateCapture.reset() }
+        }
     }
 
     @Test fun fiveTiledSourcesProduceOneFiniteTrackWithoutDiscardingCameraTiles() = runBlocking {

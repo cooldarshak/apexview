@@ -58,4 +58,15 @@ class HevcArchiveAtlasPlanTest {
     @Test fun rejectsASelectionThatCannotFitAnyRowsOrColumns() {
         assertNull(HevcArchiveAtlasPlan.choose(24, 1920, 1088, 4096, 2160))
     }
+
+    @Test fun expandsTheReservationWithoutChangingSourceQuality() {
+        assertEquals(4, HevcArchiveAtlasPlan.expandedReservation(1920, 1088, 64, 4, 4096) { w, h ->
+            w == 3840 && h == 2176
+        })
+        assertEquals(8, HevcArchiveAtlasPlan.expandedReservation(960, 576, 64, 4, 4096) { _, _ -> true })
+        assertEquals(4, HevcArchiveAtlasPlan.expandedReservation(960, 576, 64, 4, 4096) { _, h -> h == 576 })
+        assertEquals(4, HevcArchiveAtlasPlan.expandedReservation(960, 576, 64, 64, 4096) { _, _ -> true })
+        assertNull(HevcArchiveAtlasPlan.expandedReservation(1920, 1080, 64, 4, 4096) { _, _ -> true })
+        assertNull(HevcArchiveAtlasPlan.expandedReservation(960, 576, 64, 4, 4096) { _, _ -> false })
+    }
 }
