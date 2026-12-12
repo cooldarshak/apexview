@@ -746,10 +746,10 @@ internal object PlanRProductionBenchmark {
      * suspend invalidate foreground qualification; IO never runs on main. */
     private suspend fun observeOverlayWithCpu(app:AppState,view:View,context:Context,trial:PlanRProduction.Trial,
             cell:PlanRScenarioSchedule.Cell,row:JSONObject,guard:()->Unit,windowMs:Long,lean:Boolean,
-            threadEndpoints:Boolean=!lean):String {
+            threadEndpoints:Boolean=!lean, compactNetwork:Boolean=false):String {
         if(!threadEndpoints) {
             row.put("threadCpuEvidence",JSONObject().put("status","NOT_REQUESTED").put("surfaceFlinger","UNKNOWN").put("gpu","UNKNOWN"))
-            return observeScenarioWindow(app,context,trial,cell,row,guard,windowMs,lean)
+            return observeScenarioWindow(app,context,trial,cell,row,guard,windowMs,lean,compactNetwork)
         }
         val lifecycle=view.findViewTreeLifecycleOwner()?.lifecycle
         var revision=0L
@@ -768,7 +768,7 @@ internal object PlanRProductionBenchmark {
             val threadStartElapsed=SystemClock.elapsedRealtime()
             val threadStartMonoNs=System.nanoTime()
             val first=withContext(Dispatchers.IO){PlanAThreadCpuSampler.sample()}
-            val result=observeScenarioWindow(app,context,trial,cell,row,guard,windowMs,lean)
+            val result=observeScenarioWindow(app,context,trial,cell,row,guard,windowMs,lean,compactNetwork)
             val last=withContext(Dispatchers.IO){PlanAThreadCpuSampler.sample()}
             val threadEndElapsed=SystemClock.elapsedRealtime()
             val threadEndMonoNs=System.nanoTime()
@@ -789,7 +789,7 @@ internal object PlanRProductionBenchmark {
 
     private suspend fun observeScenarioWindow(app: AppState, context: Context, trial: PlanRProduction.Trial,
                                               cell: PlanRScenarioSchedule.Cell, row: JSONObject,
-                                              guard: () -> Unit, windowMs:Long=WINDOW_MS, lean:Boolean=false): String {
+                                              guard: () -> Unit, windowMs:Long=WINDOW_MS, lean:Boolean=false, compactNetwork:Boolean=false): String {
         guard()
         val owner=checkNotNull(app.benchmarkPlaybackOwner)
         val first=sample(context,true,owner.planSOutputDisplayId())
@@ -801,7 +801,7 @@ internal object PlanRProductionBenchmark {
             if(app.castFramePositionMs<target)return "WARMUP_STALLED"
         }
         val initial=app.planRObservationFields()
-        val networkStart=trial.snapshot()
+        val networkStart=trial.snapshot(includeRawSamples=!compactNetwork)
         val decoderStart=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
         val positionStart=app.castFramePositionMs
         val begin=SystemClock.elapsedRealtime()
@@ -843,7 +843,7 @@ internal object PlanRProductionBenchmark {
         val rendered=if(decoderStart>=0&&decoderEnd>=decoderStart)decoderEnd-decoderStart else -1
         val advanced=app.castFramePositionMs-positionStart
         val overlay=PlanROverlayEvidence.end(overlayWindow);overlayClosed=true
-        val networkEnd=trial.snapshot()
+        val networkEnd=trial.snapshot(includeRawSamples=!compactNetwork)
         val last=sample(context,true,owner.planSOutputDisplayId());system.put(last.json())
         guard()
         val submitted = final.optLong("submittedAtlasFrames") - initial.optLong("submittedAtlasFrames")
@@ -1850,13 +1850,13 @@ internal object PlanRProductionBenchmark {
                     phaseFailure=PlanA22BaselineRunner.run(mode,app,channels,anchor,
                         Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
                         observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
-                            PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true)})
+                            PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true,compactNetwork=true)})
                     return phaseFailure==null
                 }
                 val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
                     ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
                     observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
-                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed)},
+                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed,compactNetwork=a22!=null)},
                     publish={index,row->withContext(NonCancellable+Dispatchers.IO){
                         save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
                             .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)

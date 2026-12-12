@@ -237,7 +237,7 @@ internal object PlanRProduction {
             if(sorted.isEmpty())return -1
             return sorted[(kotlin.math.ceil(sorted.size*p).toInt()-1).coerceIn(0,sorted.lastIndex)]
         }
-        @Synchronized fun snapshot():JSONObject {
+        @Synchronized fun snapshot(includeRawSamples:Boolean = true):JSONObject {
             val nativeMetrics=if(transportProfile.rustProtocol>0) runCatching { NativePlanRHttp.metrics(transportProfile.rustProtocol) }.getOrNull()?.takeIf{it.size==7} else null
             val sortedTimes=times.sorted()
             val sortedFirst=firstBytes.sorted()
@@ -291,7 +291,10 @@ internal object PlanRProduction {
             .put("transferSampleCount",times.size).put("transferP50Ms",percentile(sortedTimes,.50))
             .put("transferP95Ms",percentile(sortedTimes,.95)).put("transferP99Ms",percentile(sortedTimes,.99))
             .put("p99Qualified",times.size>=100).put("firstByteP50Ms",percentile(sortedFirst,.50))
-            .put("rawTransferMs",JSONArray(times)).put("rawFirstByteMs",JSONArray(firstBytes))
+            .also { snapshot ->
+                if (includeRawSamples) snapshot.put("rawTransferMs",JSONArray(times)).put("rawFirstByteMs",JSONArray(firstBytes))
+                else snapshot.put("rawSampleScope","CAMPAIGN_TOTALS_ONLY")
+            }
         }
     }
 }
