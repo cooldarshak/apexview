@@ -148,6 +148,90 @@ def overlay_contrasts(valid, cells):
     return results
 
 
+def endurance_window(record, duration_ms):
+    """Summarise one endurance window, keeping thermal stops as observations."""
+    samples = record.get("samples") or []
+    times = [s["elapsedMs"] for s in samples]
+    if (len(times)<3 or not all(number(t) for t in times) or times[0]!=0 or times[-1]!=duration_ms
+            or any(a>=b for a,b in zip(times,times[1:]))):
+        raise ValueError("Invalid endurance clock")
+    levels=[s.get("thermalStatus") for s in samples]
+    measured=all(type(s) is int and 0<=s<=6 for s in levels)
+    severe=next((t for t,s in zip(times,levels) if type(s) is int and 3<=s<=6),None)
+    counts=[s.get("renderedFrames") for s in samples]
+    fps=[]
+    if all(type(f) is int and f>=0 for f in counts) and all(b>=a for a,b in zip(counts,counts[1:])):
+        fps=[1000*(b-a)/(t1-t0) for a,b,t0,t1 in zip(counts,counts[1:],times,times[1:])]
+    values=[s.get("energyNwh") for s in samples]
+    discharge=(all(number(v) for v in values) and all(s.get("batteryPlugged")==0 for s in samples)
+               and all(a>=b for a,b in zip(values,values[1:])) and values[0]>values[-1])
+    energy=(values[0]-values[-1])*0.0036 if discharge else None
+    frames=counts[-1]-counts[0] if fps else None
+    temp=[s.get("batteryTemperatureDeciC") for s in samples]
+    have_temp=all(number(v) for v in temp)
+    return dict(durationMs=duration_ms, observedSamples=len(samples),
+                maxSamplingIntervalMs=max(b-a for a,b in zip(times,times[1:])),
+                firstSevereSampleMs=severe, thermalCoverage=measured,
+                initialThermal=levels[0], peakThermal=max(levels) if measured else None,
+                initialBatteryC=temp[0]/10 if have_temp else None,
+                batteryRiseC=(temp[-1]-temp[0])/10 if have_temp else None,
+                frames=frames, meanFps=1000*frames/duration_ms if fps else None,
+                slowestIntervalFps=min(fps) if fps else None, lastIntervalFps=fps[-1] if fps else None,
+                joulesPerMinute=energy*60/duration_ms if discharge else None,
+                milliJoulesPerFrame=energy/frames if discharge and frames else None)
+
+
+def endurance(seal, checked, indexed, root):
+    cells={c["id"]:c for c in seal["inventory"] if c["kind"]=="ENDURANCE"}
+    observations, missing, valid=[],Counter(),defaultdict(list)
+    dimensions=("joulesPerMinute","milliJoulesPerFrame","batteryRiseC","meanFps","slowestIntervalFps","peakThermal")
+    for pair in checked["pairs"]:
+        cell=pair["cell"]
+        if cell not in cells:
+            continue
+        arms=[indexed.get((cell,pair["pair"],name)) for name in ("CONTROL","CANDIDATE")]
+        if not any(arms):
+            missing[pair["status"]]+=1
+            continue
+        item=dict(pair)
+        observations.append(item)
+        windows=[]
+        for arm in arms:
+            if not arm:
+                continue
+            try:
+                paths=[root/name for name in arm["artifacts"] if name.endswith("-a31-metrics.json")]
+                if len(paths)!=1:
+                    raise ValueError("Missing capture")
+                record=json.loads(paths[0].read_text())
+                if any(record[k]!=arm[k] for k in ("cell","pair","arm","scopeSha256","apkSha256","appSourceSha",
+                        "startMonotonicNs","endMonotonicNs","physicalDeviceTag","bootEpochTag")):
+                    raise ValueError("Unmatched capture")
+                measured=endurance_window(record,(arm["endMonotonicNs"]-arm["startMonotonicNs"])/1e6)
+                item[arm["arm"]]=measured
+                windows.append((record,measured))
+            except (ValueError,KeyError,TypeError,OSError):
+                item[arm["arm"]]=dict(reason="MISSING_OR_INVALID_ENDURANCE_METRICS")
+        if any(m["firstSevereSampleMs"] is not None for _,m in windows):
+            item["comparison"]="THERMAL_STRESS_ONLY"
+        elif pair["status"]!="RAW_CAPTURE_PAIR_READY_FOR_INDEPENDENT_REVIEW" or len(windows)!=2:
+            item["comparison"]="PARTIAL_OR_FAILED"
+        elif not all(m["thermalCoverage"] and m["frames"] and r.get("actualOwnerVerified") is True
+                     for r,m in windows):
+            item["comparison"]="THERMAL_CADENCE_OR_OWNER_UNVERIFIED"
+        elif ([s["elapsedMs"] for s in windows[0][0]["samples"]]!=[s["elapsedMs"] for s in windows[1][0]["samples"]]
+              or any(windows[0][1][k]!=windows[1][1][k] for k in ("initialThermal","initialBatteryC"))):
+            item["comparison"]="UNMATCHED_START_OR_SAMPLING"
+        else:
+            a,b=[m for _,m in windows]
+            delta={k:None if a[k] is None or b[k] is None else b[k]-a[k] for k in dimensions}
+            delta["order"]="AB" if arms[0]["captureOrdinal"]<arms[1]["captureOrdinal"] else "BA"
+            item.update(comparison="PAIRED_OBSERVATIONS_ONLY",candidateMinusControl=delta)
+            valid[cell].append(delta)
+    return dict(attempts=observations, absentPairs=missing,
+                statistics={cell:{k:estimate(rows,k) for k in dimensions} for cell,rows in valid.items()})
+
+
 def analyze(seal, receipts, root, processor=None):
     checked = review(seal, receipts, root)
     indexed = {(r["cell"], r["pair"], r["arm"]): r for r in receipts}
@@ -241,7 +325,7 @@ def analyze(seal, receipts, root, processor=None):
             rows[cell]["absoluteTargets"] = dict(cpuPct=cpu, pssMiB=pss,
                 medianCpuWithin=median(t["candidate"]["cpuPct"] for t in trials) <= cpu,
                 allPeaksWithin=all(t["candidate"]["peakPssMiB"] <= pss for t in trials))
-    return {"steadyCells": rows, "overlayIncrement": overlay_contrasts(valid, cells), "excludedPairs": dict(rejected), "physicalAcceptance": "PENDING",
+    return {"endurance":endurance(seal,checked,indexed,root), "steadyCells": rows, "overlayIncrement": overlay_contrasts(valid, cells), "excludedPairs": dict(rejected), "physicalAcceptance": "PENDING",
             "promotion": "NONE", "scope": "STEADY_PAIRED_RESOURCES_ONLY"}
 
 

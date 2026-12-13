@@ -9,6 +9,64 @@ def capture(cpu):
 
 
 class Confirmation(unittest.TestCase):
+    def test_endurance_counts_frozen_intervals_and_keeps_severe_stops_separate(self):
+        from plan_a31_confirmation import endurance_window
+        data=capture(60000)
+        for i,r in enumerate(data["samples"]):
+            r.update(renderedFrames=min(i,1)*3000,elapsedMs=i*300000,batteryTemperatureDeciC=300+i)
+        data["samples"][-1]["thermalStatus"]=3
+        window=endurance_window(data,600000)
+        self.assertEqual(600000,window["firstSevereSampleMs"])
+        self.assertEqual(0,window["slowestIntervalFps"])
+        self.assertAlmostEqual(0.12,window["milliJoulesPerFrame"])
+        self.assertAlmostEqual(0.2,window["batteryRiseC"])
+        data["samples"][1]["batteryPlugged"]=1
+        data["samples"][1]["thermalStatus"]=None
+        window=endurance_window(data,600000)
+        self.assertFalse(window["thermalCoverage"])
+        self.assertIsNone(window["joulesPerMinute"])
+        with self.assertRaises(ValueError):
+            endurance_window(data,599999)
+
+    def test_endurance_is_bound_to_the_original_pair_and_keeps_partial_stress_data(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from plan_a2_physical_campaign import seal
+        from plan_a2_qualification import digest
+        from plan_a31_confirmation import analyze
+        campaign = seal(dict(appSourceSha="a"*40, apkSha256="b"*64),
+                        dict(appSourceSha="c"*40, apkSha256="d"*64), 11, 6)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            rows=[]
+            for i,entry in enumerate(campaign["schedule"]):
+                if not entry["cell"].startswith("ENDURANCE-"):
+                    continue
+                f=root/f"endurance-{i}-a31-metrics.json"
+                row=dict(entry, **campaign[entry["arm"].lower()], scopeSha256="e"*64,
+                         outcome="OBSERVED", captureOrdinal=i,physicalDeviceTag="test-phone",
+                         bootEpochTag="boot",startMonotonicNs=i*601_000_000_000,
+                         endMonotonicNs=i*601_000_000_000+600_000_000_000)
+                data=capture(100000)
+                for j,s in enumerate(data["samples"]):
+                    s.update(elapsedMs=j*300000,renderedFrames=j*15000)
+                f.write_text(json.dumps({**row, **data}))
+                rows.append(dict(row, artifacts={f.name:digest(f)}))
+                if len(rows)==2:
+                    break
+            comparison=analyze(campaign,rows,root)["endurance"]["attempts"][0]
+            self.assertEqual(50,comparison["CANDIDATE"]["meanFps"])
+            self.assertEqual(0,comparison["candidateMinusControl"]["joulesPerMinute"])
+            last=json.loads(f.read_text())
+            last["samples"][1]["thermalStatus"]=3
+            f.write_text(json.dumps(last))
+            rows[-1].update(artifacts={f.name:digest(f)},outcome="FAILED")
+            stress=analyze(campaign,rows,root)["endurance"]["attempts"][0]
+            self.assertEqual("THERMAL_STRESS_ONLY",stress["comparison"])
+            self.assertNotIn("candidateMinusControl",stress)
+            self.assertEqual(300000,stress[rows[-1]["arm"]]["firstSevereSampleMs"])
+
     def test_power_units_and_missing_energy(self):
         a, b = capture(60000), capture(48000)
         result = paired_metrics(a, b)
