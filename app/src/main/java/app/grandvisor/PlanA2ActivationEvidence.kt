@@ -38,7 +38,7 @@ internal object PlanA2ActivationEvidence {
         TOWER_BASELINE_HIT, TOWER_BASELINE_MEASURE, TOWER_TEXT_DRAW_CALLS,
         TOWER_TEXT_DRAW_NS, TOWER_TEXT_MEASURE_NS, TOWER_RASTER_PAINT_NS,
         TOWER_RASTER_CREATED_BYTES, TOWER_RASTER_PIN_BYTES, TOWER_RASTER_UNPIN_BYTES,
-        TOWER_RASTER_RECYCLED_BYTES
+        TOWER_RASTER_RECYCLED_BYTES, TOWER_VISUAL_KEYS_REUSED, TOWER_VISUAL_KEYS_BUILT
     }
     /** Bounded diagnostic-only boundary clocks; payload bytes are declared
      * lengths, not allocator or total copy counts. JNI wall time includes

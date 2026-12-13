@@ -20,6 +20,17 @@ internal data class TowerRegionVisualKeys(
         sectors, tyre,
     )
 
+    /** The retained row can skip reconstructing keys when its immutable text
+     * snapshot is still current and the non-text painter inputs match. */
+    fun matchesStyle(
+        driver: DriverInfo?, state: CardState, currentTyre: Tyre?, highlight: Boolean,
+        density: Float, fontScale: Float,
+    ): Boolean = base.teamColor == driver?.color && base.retired == state.retired &&
+        base.inPit == state.inPit && base.selected == highlight &&
+        base.lastPace == state.lastLap?.pace && base.bestPace == state.bestLap?.pace &&
+        base.density == density && base.fontScale == fontScale &&
+        tyre.compound == currentTyre?.compound && tyre.laps == currentTyre?.laps
+
     internal data class Base(
         val name: String, val position: String, val positionChange: Int?,
         val retired: Boolean, val inPit: Boolean, val selected: Boolean,

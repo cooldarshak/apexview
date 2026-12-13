@@ -457,8 +457,15 @@ internal class TowerSpriteCache(private val density: Density, private val direct
     private val assets = LinkedHashMap<Key, OverlaySpriteAsset>(128, .75f, true)
     // Reuse only the immutable placements of still-resident assets. Replay
     // touches the original LRU keys so a steady row cannot starve dirty rows.
-    private class Row(val visual:TowerRegionVisualKeys,val width:Int,val height:Int,val top:Int,
-        val keys:List<Key>,val placements:List<OverlaySpritePlacement>)
+    private data class Row(
+        val text: TowerRowText,
+        val visual: TowerRegionVisualKeys,
+        val width: Int,
+        val height: Int,
+        val top: Int,
+        val keys: List<Key>,
+        val placements: List<OverlaySpritePlacement>,
+    )
     private val rows = LinkedHashMap<String, Row>(32, .75f, true)
     private var eviction=0L
     private var bytes = 0L
@@ -479,12 +486,21 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         val startedNs=if(tracing)System.nanoTime() else 0L
         var newAssets=0; var assetsUsed=0
         val content = preparedText ?: textCache.prepare(number, driver?.tla ?: number, state, kmh, gear, speedUnit, normalizedSectors)
-        val keys = towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, density.fontScale)
-        val prior=rows[number]
+        val prior = rows[number]
+        val sameTextAndStyle = prior != null && prior.text === content &&
+            prior.visual.matchesStyle(driver, state, tyre, highlight, density.density, towerFontScale)
+        val keys = if (sameTextAndStyle) {
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_VISUAL_KEYS_REUSED)
+            checkNotNull(prior).visual
+        } else {
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_VISUAL_KEYS_BUILT)
+            towerRegionVisualKeys(driver, state, content, tyre, highlight, density.density, towerFontScale)
+        }
         if (prior!=null && prior.width==width && prior.height==height && prior.visual==keys) {
             for (key in prior.keys) checkNotNull(assets[key])
             if (prior.top==top) {
                 for (placement in prior.placements) out.add(placement)
+                if (prior.text !== content) rows[number] = prior.copy(text = content)
                 PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_ROW_REPLAY)
             } else {
                 // Scrolling moves the clip and the sprite together. Reuse the
@@ -492,7 +508,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
                 val moved=prior.placements.map { p ->
                     p.copy(y=top.toFloat(),clip=p.clip?.copy(top=top.toFloat(),bottom=(top+height).toFloat()))
                 }
-                rows[number]=Row(prior.visual,width,height,top,prior.keys,moved)
+                rows[number] = prior.copy(text = content, top = top, placements = moved)
                 for (placement in moved) out.add(placement)
                 PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_ROW_REPOSITION)
             }
@@ -579,7 +595,7 @@ internal class TowerSpriteCache(private val density: Density, private val direct
         appendRegion(1,-1,keys.sectors,floor(200f*unit).toInt(),ceil(332f*unit).toInt())
         appendRegion(2,-1,keys.tyre,floor(330f*unit).toInt(),ceil(361f*unit).toInt())
         if (rowKeys.isNotEmpty() && (generation==eviction || rowKeys.all(assets::containsKey))) {
-            rows[number]=Row(keys,width,height,top,rowKeys,out.subList(rowStart,out.size).toList())
+            rows[number] = Row(content,keys,width,height,top,rowKeys,out.subList(rowStart,out.size).toList())
             if (rows.size>32) rows.remove(rows.keys.first())
         }
         if(tracing){

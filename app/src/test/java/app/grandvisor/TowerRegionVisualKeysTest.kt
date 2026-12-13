@@ -52,6 +52,31 @@ class TowerRegionVisualKeysTest {
         assertEquals(5,afterEviction.size)
     }
 
+    @Test fun towerReusesVisualKeysOnlyForTheSamePreparedTextAndStyle() {
+        val cache = TowerSpriteCache(androidx.compose.ui.unit.Density(1f),androidx.compose.ui.unit.LayoutDirection.Ltr,false)
+        val active = PlanA2ActivationEvidence.begin()
+        fun append(state: CardState, tyre: Tyre?, highlight: Boolean = false, top: Int = 0) =
+            mutableListOf<OverlaySpritePlacement>().also {
+                cache.beginFrame()
+                cache.append(it,361,30,top,driver,"44",state,tyre,240,4,Settings.KMH,highlight,null)
+                cache.endFrame()
+            }
+        try {
+            val initial = append(state,tyre)
+            val moved = append(state.copy(runningMs=5000),tyre,top=88)
+            assertTrue(initial.indices.all { initial[it].asset === moved[it].asset })
+            val changedTyre = append(state,Tyre("MEDIUM",5))
+            assertNotSame(initial.last().asset,changedTyre.last().asset)
+            val highlighted = append(state,Tyre("MEDIUM",5),highlight=true)
+            assertNotSame(changedTyre.first().asset,highlighted.first().asset)
+            val pace = state.copy(bestLap=state.bestLap?.copy(pace=Pace.GREEN))
+            val changedPace = append(pace,Tyre("MEDIUM",5),highlight=true)
+            assertNotSame(highlighted.first().asset,changedPace.first().asset)
+            assertEquals(1L, active.metrics.get(PlanA2ActivationEvidence.Metric.TOWER_VISUAL_KEYS_REUSED.ordinal))
+            assertEquals(4L, active.metrics.get(PlanA2ActivationEvidence.Metric.TOWER_VISUAL_KEYS_BUILT.ordinal))
+        } finally { PlanA2ActivationEvidence.end(active) }
+    }
+
     private fun keys(
         state: CardState = this.state, tyre: Tyre? = this.tyre,
         speed: Int = 267, gear: Int = 7, highlighted: Boolean = false
