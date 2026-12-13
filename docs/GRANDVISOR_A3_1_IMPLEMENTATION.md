@@ -56,3 +56,37 @@ python3 -B scripts/plan_a31_parity.py --receipts "$parity" --source "$source_sha
 ## Post-claim recovery
 
 An unclaimed request can be cancelled without releasing the incumbent. A decoder that already took new bytes changes the safe recovery options. On failed publication, the current capture must still own the graph and the candidate must match the claimed source. Retire that mapping, reject late timestamps and seek reuse, invalidate its atlas, and retain the leases until graph close. Restore through the existing authorized recovery path and report an interruption. A stale callback cannot retire a successor. Deferred descriptor restoration, obsolete capture cancellation and actual decoder recovery need device fault injection.
+
+## Local verification on 13 December 2026
+
+| Check | Local observation | Limit |
+| --- | --- | --- |
+| Application at [0ea61ef3](https://github.com/cooldarshak/apexview/commit/0ea61ef3fcf18c3254ea377041adb058dec7351a) | 2,149 JVM tests passed, zero skipped. Lint completed with zero errors, 234 warnings and 10 hints. Android test sources and app and macrobenchmark variants compiled. | No installed build or connected instrumentation run. |
+| Rust at [bc930805](https://github.com/cooldarshak/apexview/commit/bc9308050e7508622b8090a6cca51907c3bc25d2) | 200 tests passed, zero ignored. Strict host Clippy passed. Fresh release libraries linked for ARMv7, ARM64, x86 and x86-64. All 157 required app Java bindings resolved before and after stripping. Build IDs survived and LOAD alignment met 16 KiB on 64-bit and 4 KiB on 32-bit. Removing the rapid seek export made verification fail. | The three additional probe and standalone Pilot exports have separate consumers. Packaged symbols, alignment inside the ZIP, signing and upgrade are pending. |
+| Inspection tools at [4f26a435](https://github.com/cooldarshak/apexview/commit/4f26a435f0d176d29aa12567051cb7bd8b3c91b7) | 700 Python tests passed. All three Node receiver programs passed. The standalone Pilot passed verification with all four native targets. | The Pilot is a synthetic fixture. Its results cannot authorize playback replacement. |
+| Host JNI and media | 4,000 archive demand cases and 4,000 foreground-worker cases accepted. Mesa checked 16,384 glyph pixels, held and retired allocations, and texture reuse. HTTP/1.1, HTTP/2 and HTTP/3 each returned 4,194,304 expected bytes on controlled origins. The HEVC fixture yielded 150 frames at widths 256 → 512 → 256 with exactly matching retained luma. | No provider hit-rate, display timing, audio output or device power conclusion. Host profile comparisons use synthetic input. |
+| Failure injection | Three picker cancellation cases passed over 50 repetitions. The integrated suite includes five storage and receipt tests. The checker accepted the exact fixture archive with its matching public receipt and rejected mismatched identities. | Real Android low-storage behavior, thermal interruption, worker death and terminal cleanup latency remain open. |
+| Cloud test isolation | One instrumentation runner test previously left 69 orphaned `tr` children. The shell now waits on the full pipeline. The same test left zero, and the full suite produced no further orphaned `tr` processes. | Already exited processes remain owned by the environment's PID 1. The shell fix prevents new leaks from this operation. |
+
+The hashes above identify the last changes to the respective source sets. The status ledger distinguishes each scoped result from complete checkpoint verification. No percentage of CPU, RAM, energy or thermal improvement is claimed for the new code. The offline overlay review recomputes the Build 1191 deltas against the raw measured process times. That comparison is useful for prioritizing the map and cannot qualify a later revision.
+
+### Reproduction
+
+Use the project Android SDK, NDK, JDK and Rust toolchains, the same authorized local test fixtures and the four native ABI libraries. The application checks used Gradle 9.3.1 with two workers and the Kotlin compiler in process. The media test requires the files emitted into `GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR` during the unit tests. The native checks use the lockfile and already available dependencies.
+
+```sh
+(cd native/architecture-g && cargo test --offline --locked && cargo clippy --offline --locked --all-targets -- -D warnings)
+gradle --offline --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
+  testDebugUnitTest :app:lintDebug :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin \
+  :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin --continue
+python3 -B scripts/plan_a26_adaptive_hevc_probe.py "$GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR"
+python3 -B -m unittest discover -s scripts -p 'test_*.py'
+for test in tools/test_*receiver.mjs; do node "$test" || exit 1; done
+(cd experiments/plan-a21-native-player && bash verify-and-package.sh --verify-only)
+```
+
+### What still prevents closure
+
+* **Production ownership and duplication** remain open for untraced calls, per-frame reference work, map labels and geometry, tower dirty text and uploads, layout effects and recovery, and byte lifetimes across transport and cache boundaries.
+* **Playback and tests** require actual sample consumption, uninterrupted audio and captions, exact buffering at matched network faults, stale texture checks, rapid seek audio, lifecycle and terminal fault coverage. The automatic campaign and the isolated player comparison have separate budgets. Passing the checker on a fixture does not show that a real 1,200-second run succeeded.
+* **Physical proof** requires the installed candidate, observed owners, externally synchronized picture and sound, balanced resource trials with calibrated observer cost, sustained energy and thermal traces, parity and rollback on the actual devices. Independent review and any production change remain separate decisions.

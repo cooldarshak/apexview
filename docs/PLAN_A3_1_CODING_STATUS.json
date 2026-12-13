@@ -35,6 +35,51 @@
   "physical": "PENDING",
   "statusPolicy": "Coding and verification refer to the new revision. Older results remain in their source ledgers. OPEN includes inherited work that still requires changes or evidence. The repair does not qualify an entire checkpoint.",
   "implementation": "GRANDVISOR_A3_1_IMPLEMENTATION.md",
+  "localEvidence": {
+    "dateUtc": "2026-12-13",
+    "scope": "LOCAL_SCOPED_CHECKS_ONLY",
+    "appSource": "0ea61ef3fcf18c3254ea377041adb058dec7351a",
+    "nativeSource": "bc9308050e7508622b8090a6cca51907c3bc25d2",
+    "verificationTools": "4f26a435f0d176d29aa12567051cb7bd8b3c91b7",
+    "appJvm": {
+      "tests": 2149,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "androidLint": {
+      "errors": 0,
+      "warnings": 234,
+      "hints": 10
+    },
+    "androidTestCompilation": "PASSED",
+    "benchmarkCompilation": "PASSED",
+    "macrobenchmarkCompilation": "PASSED",
+    "rustPassed": 200,
+    "rustIgnored": 0,
+    "hostClippy": "PASSED_DENY_WARNINGS",
+    "pythonPassed": 700,
+    "androidNativeAbis": [
+      "armeabi-v7a",
+      "arm64-v8a",
+      "x86",
+      "x86_64"
+    ],
+    "appJavaJniExportsPerAbi": 157,
+    "unstrippedAndStrippedChecks": "SYMBOLS_BUILD_ID_LOAD_ALIGNMENT_PASSED",
+    "hostHevc": {
+      "frames": 150,
+      "widths": [
+        256,
+        512,
+        256
+      ],
+      "retainedLuma": "EXACT"
+    },
+    "pilot": "VERIFY_ONLY_PASSED",
+    "candidateDispatch": "WITHHELD",
+    "physicalQualification": "PENDING"
+  },
   "checkpoints": {
     "A3.1-01": {
       "title": "Production ownership audit",
@@ -134,7 +179,8 @@
         "c344a5bb897566fabc600ae0fd6228e530f35341",
         "1b9d6c940b094db4f8167ce62821dfdc1402a679",
         "9f9a518195f81634af50f8cd4f8d1451616cb4e9",
-        "fe6a956105701c4018bf15172c707ed01076f15b"
+        "fe6a956105701c4018bf15172c707ed01076f15b",
+        "4f26a435f0d176d29aa12567051cb7bd8b3c91b7"
       ],
       "delivered": "Reused retained geometry, passed XY positions from leased buffers and compared incremental CPU against overlay-off controls. Exercised all 108 simulated placement and restoration cases across both canvas shapes and checked uniqueness of the separate 108 in-app cases.",
       "remainingCode": [
@@ -153,7 +199,8 @@
       "promotion": "NONE",
       "commits": [
         "c344a5bb897566fabc600ae0fd6228e530f35341",
-        "1b9d6c940b094db4f8167ce62821dfdc1402a679"
+        "1b9d6c940b094db4f8167ce62821dfdc1402a679",
+        "4f26a435f0d176d29aa12567051cb7bd8b3c91b7"
       ],
       "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons.",
       "remainingCode": [
@@ -263,9 +310,10 @@
         "3e099fdee63d6892370bbf39e62fb0a3d6beb3a6",
         "1b9d6c940b094db4f8167ce62821dfdc1402a679",
         "fe6a956105701c4018bf15172c707ed01076f15b",
-        "28876012d7d7dc9d4bf38e07bf68d4df761aa5b3"
+        "28876012d7d7dc9d4bf38e07bf68d4df761aa5b3",
+        "4f26a435f0d176d29aa12567051cb7bd8b3c91b7"
       ],
-      "delivered": "Added matched campaign and device analysis, confidence intervals, incremental overlay and energy measurements. Separated the warmup from endpoint inventory and counted same-UID process lifetimes, CPU ticks and sampled PSS. Flat energy counters remain unavailable.",
+      "delivered": "Added matched campaign and device analysis, confidence intervals, incremental overlay and energy measurements. Separated the warmup from endpoint inventory and counted same-UID process lifetimes, CPU ticks and sampled PSS. Flat energy counters remain unavailable. Verified overlay deltas from raw CPU and wall time against six matched windows, separately from observer calibration.",
       "remainingCode": [
         "Calibrate observer-on/off, include workers between samples and external media services, and integrate sustained power, thermal and frame measurements."
       ],
