@@ -34,136 +34,267 @@
   "promotion": "NONE",
   "physical": "PENDING",
   "statusPolicy": "Coding and verification refer to the new revision. Older results remain in their source ledgers. OPEN includes inherited work that still requires changes or evidence. The repair does not qualify an entire checkpoint.",
+  "implementation": "GRANDVISOR_A3_1_IMPLEMENTATION.md",
   "checkpoints": {
     "A3.1-01": {
       "title": "Production ownership audit",
-      "coding": "AUDIT_STARTED",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "9eb840de479c96257bb7f3fecd7b790045125a33",
+        "66e642fec72700ee71455acd46e3360e82422cbb"
+      ],
+      "delivered": "Updated the route manifest and reconciled per-arm thread, lease, fallback and shadow counters.",
+      "remainingCode": [
+        "Trace operation identity, epoch, lease retirement and fallback across every production route."
+      ],
+      "acceptance": "Verify ordinary, experimental and benchmark paths against the exact installed APK."
     },
     "A3.1-02": {
       "title": "Remove duplicate execution and close A3-40",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "c344a5bb897566fabc600ae0fd6228e530f35341",
+        "27f6f64219ac5520baa3c9b56134689fd2880aa5",
+        "cff9f874e119f9ec30071edfd81aadb224a618a0",
+        "66e642fec72700ee71455acd46e3360e82422cbb"
+      ],
+      "delivered": "Removed pose repacking on accepted leased frames, retained ranks and unnecessary progressive copy adapter. Rust claims the next admission in one transaction.",
+      "remainingCode": [
+        "Finish frame-level reference invocation guards and account for copies, lock waits and lifetime across the remaining owners."
+      ],
+      "acceptance": "Prove no unintended Kotlin work and no leaks through pressure and restart."
     },
     "A3.1-03": {
       "title": "Camera changes and adaptive picture size",
-      "coding": "PARTIAL_REPAIR",
-      "localVerification": "REPAIR_ONLY_PASSED",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "cbefe2e728b94fa68876916ae27dbbcad6f8aeb3",
+        "afa96398fff2a221625078e6a0617d62d40342de",
+        "7e7d041a28f518d088005ba801885f2dd7e3d598"
+      ],
+      "delivered": "Prepared advancing groups, separated pinned and inherited heights, classified refusals, bounded queue rearm and recorded cache reuse.",
+      "remainingCode": [
+        "Finish picker-to-consumer attribution, preemption and rollback coverage for every failure after claim."
+      ],
+      "acceptance": "Observe actual decoded dimensions, retained audio, captions, 1/4/8, 5 to 1, 3 to 4 to 3 and exact 1080 plus 540 transitions."
     },
     "A3.1-04": {
       "title": "Visible continuity and honest latency",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "d1ad03cbd4932da581534498a153bd686f3dfc7b",
+        "3b3621e7148e326b6a1ad0b0f0dace0be955af55",
+        "a331105265fa09d4e1bf1a724870ecb95fbbd554"
+      ],
+      "delivered": "Classified interrupted reads and joined per-window advancing EGL timestamps to continuity, audio and wait-indicator evidence.",
+      "remainingCode": [
+        "Correlate source markings, UI response, decoder submission, presentation and audio through lifecycle transitions."
+      ],
+      "acceptance": "Verify independent motion and sound, investigate gaps above 100 ms video or 20 ms audio and measure prepared p95."
     },
     "A3.1-05": {
       "title": "Finish the map path first",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "c344a5bb897566fabc600ae0fd6228e530f35341",
+        "1b9d6c940b094db4f8167ce62821dfdc1402a679"
+      ],
+      "delivered": "Reused retained geometry, passed XY positions from leased buffers and compared incremental CPU against overlay-off controls.",
+      "remainingCode": [
+        "Complete measured relocation of remaining per-frame geometry, label and collision work where beneficial."
+      ],
+      "acceptance": "Prove touch and remote positioning, persistence and all 108 cases. Measure incremental CPU reduction of at least 25%."
     },
     "A3.1-06": {
       "title": "Finish tower and shared rendering",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "c344a5bb897566fabc600ae0fd6228e530f35341",
+        "1b9d6c940b094db4f8167ce62821dfdc1402a679"
+      ],
+      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons.",
+      "remainingCode": [
+        "Complete dirty-cell glyph, shaping and atlas upload attribution and remove proven redundant row work."
+      ],
+      "acceptance": "Profile Unicode, scroll, seeks, context loss, pressure, 1.5x and row offscreen regression."
     },
     "A3.1-07": {
       "title": "Consolidate session intent, timing and scheduling",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "27f6f64219ac5520baa3c9b56134689fd2880aa5",
+        "5f8997db73dabdaa537b37313658caa22f5ea40a"
+      ],
+      "delivered": "Bound quality, speed, audio and decoder decisions to the Rust selection session. Added atomic archive claims.",
+      "remainingCode": [
+        "Unify eligible layout, cancellation, recovery, scheduling and stale effect acknowledgement paths."
+      ],
+      "acceptance": "Prove bounded queues and fair foreground work during rapid selection, seek, cancellation and restart."
     },
     "A3.1-08": {
       "title": "Media preparation, cache, networking and recovery",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "7ce691dfda607186290caeb37524c6e82f7a535c",
+        "27f6f64219ac5520baa3c9b56134689fd2880aa5"
+      ],
+      "delivered": "Removed raw manifest copies from parsed-only hits and exercised native admission and delivery probes.",
+      "remainingCode": [
+        "Finish single native preparation and recovery policy, positive provider payload reuse and full byte-lifetime accounting."
+      ],
+      "acceptance": "Verify authorization, exact expiry, cache hits, pressure, protocol and cancellation on provider routes."
     },
     "A3.1-09": {
       "title": "Repair comparison inputs and finish the player decision",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "d1ad03cbd4932da581534498a153bd686f3dfc7b",
+        "12e660d7f17f8ebf302dae592bbb95c1306d62b5",
+        "c4b44c3ec78f6e9d3d96c83d6aa807163758b53f",
+        "328b4b49e94b8a7f6e5794fe55a6e7c9472a3a9c",
+        "d39e38de6aae02df8412457da7477fd6923f69f5",
+        "331d2198f090d9d82d358d9d2be019c85cfc5e15"
+      ],
+      "delivered": "Repaired final sample duration, resize and camera capture, added fault phases, warm-pair recovery, worker exit reporting, PCM prefill, audio and video traces, and replay audit.",
+      "remainingCode": [
+        "Complete cross-group rapid seek and exact buffered-time matching. Validate failure-specific repairs against new traces."
+      ],
+      "acceptance": "Require new matched real camera, AAC, seek, resize, streaming and endurance results. Retain Media3."
     },
     "A3.1-10": {
       "title": "One-click automation and trustworthy resume",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "3b3621e7148e326b6a1ad0b0f0dace0be955af55",
+        "c4b44c3ec78f6e9d3d96c83d6aa807163758b53f",
+        "328b4b49e94b8a7f6e5794fe55a6e7c9472a3a9c",
+        "a331105265fa09d4e1bf1a724870ecb95fbbd554",
+        "e8eaa432824a8221633f858e7e42590ffec00110"
+      ],
+      "delivered": "Added per-arm journal, safe resume, continuity and heat checks, ZIP readback, independent receipt, common results view and bounded Pilot import.",
+      "remainingCode": [
+        "Complete end-to-end interruption, storage failure and timing injection for both terminal workflows."
+      ],
+      "acceptance": "Prove all 15 pairs, six rounds, six HUD windows and 108 positions within 1200 seconds from a fresh start. Verify failure cleanup and resume separately."
     },
     "A3.1-11": {
       "title": "CPU, memory, battery and thermal evidence",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "d4a85b556e93e2146be8f71f7ee0dab0f5399844",
+        "3e099fdee63d6892370bbf39e62fb0a3d6beb3a6",
+        "1b9d6c940b094db4f8167ce62821dfdc1402a679"
+      ],
+      "delivered": "Added matched campaign and device analysis, confidence intervals, incremental overlay and energy measurements.",
+      "remainingCode": [
+        "Integrate calibrated observer-on/off, complete process inventory, power source and thermal time-series collection."
+      ],
+      "acceptance": "Collect balanced 60 to 120 second comparisons, independent power and endurance evidence for both devices."
     },
     "A3.1-12": {
       "title": "Product parity, device qualification and conditional alternatives",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "8f65357206f009611e570c23457d1bbf2102fb8f",
+        "a80256c4a484eda7560894b1ef7aa0f2beacb3a0",
+        "3e099fdee63d6892370bbf39e62fb0a3d6beb3a6"
+      ],
+      "delivered": "Reconciled the A1 inventory, added 92 product receipt cases and checked every application JNI adapter.",
+      "remainingCode": [
+        "Finish feature-equivalent automation for product, release profile and applicable conditional routes."
+      ],
+      "acceptance": "Separate Samsung, TCL G09 and foldable evidence. Keep unsupported cases visible and preserve platform services."
     },
     "A3.1-13": {
       "title": "Coding, verification, promotion and rollback",
-      "coding": "OPEN",
-      "localVerification": "OPEN",
+      "coding": "PARTIAL",
+      "localVerification": "SCOPED_CHECKS_PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
       "independentReview": "PENDING",
-      "promotion": "NONE"
+      "promotion": "NONE",
+      "commits": [
+        "8f65357206f009611e570c23457d1bbf2102fb8f",
+        "3e099fdee63d6892370bbf39e62fb0a3d6beb3a6"
+      ],
+      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls.",
+      "remainingCode": [
+        "Complete packaged activation and rollback verification against a qualified candidate after all coding work."
+      ],
+      "acceptance": "Check signing, upgrades and packaged libraries, obtain independent review and explicit promotion authority."
     }
   },
   "inheritance": {

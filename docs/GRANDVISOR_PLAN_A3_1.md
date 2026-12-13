@@ -15,6 +15,10 @@
 
 ## Current delivery
 
+See the [A3.1 implementation and verification record](GRANDVISOR_A3_1_IMPLEMENTATION.md) and [current ledger](PLAN_A3_1_CODING_STATUS.json) for the work after the initial camera repair. No physical acceptance or player promotion has been recorded.
+
+### Initial repair baseline
+
 The [camera change repair](https://github.com/cooldarshak/apexview/commit/cbefe2e728b94fa68876916ae27dbbcad6f8aeb3) covers part of A3.1-03. The audit begins A3.1-01. The plan carries forward 156 source items or named sections under 13 checkpoints. Other work is scheduled below. The repair passed 2,118 JVM tests with no skips, 660 Python tests, Android test and benchmark compilation, and Android lint with zero errors, 234 warnings and 10 hints. The independent HEVC check decoded 150 frames through widths 256 → 512 → 256 with exact retained luma. These are host checks. No signed A3.1 APK or physical qualification is claimed.
 
 ## Order of work and ownership
