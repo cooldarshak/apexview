@@ -50,12 +50,21 @@ class PlanA25PlayerComparisonTest {
     @Test fun phaseTrialRequiresMovingOutputAndMatchedReadAhead() {
         fun sample(bytes:Long) = arm().put("httpFaultMode","DURING_OUTPUT")
             .put("httpPausePlacement","DURING_TEXTURE_OUTPUT").put("httpPacedBandwidthBps",8_000_000)
+            .put("httpQueueSampleNs",1000).put("decoderInitializations",1)
+            .put("httpClientScope", ReplayBufferWindow.SCOPE).put("httpClientHighUs",200_000)
+            .put("httpClientSamples",10).put("httpClientPrefixEnd",970).put("httpClientLastSampleEnd",940)
             .put("httpInterruptionAtBytes",bytes).put("httpFaultFileOffset",bytes)
             .also { PlanA25PlayerComparison.recordQueue(it,longArrayOf(10_000,70_000,150_000)) }
         assertEquals("HTTP_CODEC_WINDOW_MISSING",PlanA25PlayerComparison.rejection(sample(0),sample(0).put("httpCodecQueuedUs",-1)))
         assertEquals("HTTP_CODEC_CLOCK_UNMATCHED",PlanA25PlayerComparison.rejection(sample(0),sample(0).put("httpCodecClockUs",160_001)))
         assertEquals("HTTP_CODEC_BUFFER_UNMATCHED",PlanA25PlayerComparison.rejection(sample(0),sample(0).put("httpCodecQueuedUs",140_001)))
         assertNull(PlanA25PlayerComparison.rejection(sample(1000), sample(2000)))
+        for ((field, bad) in listOf("httpClientHighUs" to 138_999,"httpQueueSampleNs" to 5_000_001,"decoderInitializations" to 2,"httpClientSamples" to 0,
+                "httpClientPrefixEnd" to 939,"httpClientHighUs" to 10_000_001)) {
+            assertEquals("HTTP_CLIENT_WINDOW_MISSING",PlanA25PlayerComparison.rejection(sample(1000),sample(2000).put(field,bad)))
+        }
+        assertEquals("HTTP_CLIENT_BUFFER_UNMATCHED",PlanA25PlayerComparison.rejection(sample(1000),
+            sample(2000).put("httpClientHighUs",260_001)))
         assertEquals("HTTP_READ_AHEAD_UNMATCHED",PlanA25PlayerComparison.rejection(sample(1000), sample(300000)))
         assertEquals("HTTP_FAULT_MODE_MISMATCH",PlanA25PlayerComparison.rejection(sample(1000),sample(1000).put("httpFaultMode","BYTE")))
     }

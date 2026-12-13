@@ -916,6 +916,13 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             "httpStartup":disconnect?"httpRecovery":"http";
         // Pace both moving trials equally. Never block an extractor on a frame
         // it may need more data to produce. A missed injection fails closed.
+        ReplayBufferWindow.Index clip=null;
+        if(moving) {
+            try { clip=ReplayBufferWindow.inspect(normalized,count); }
+            catch(IOException | RuntimeException unavailable) {
+                report.put("httpMovingClientIndex","UNAVAILABLE");
+            }
+        }
         long pace=moving?Math.max(1_000_000L,normalized.length()*12_000_000L/Math.max(1,sampleDurationUs)):0;
         JSONArray rows=new JSONArray();
         report.put(key+"Arms",rows).put(key+"Scope",disconnect?
@@ -929,6 +936,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             report.put("activeHttpPhase",key);
             checkpoint(report);
             try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(normalized,disconnect,pace,mode)){
+                if(clip!=null)origin.setUpstream(new ReplayBufferWindow(clip));
                 rows.put(runArm(surface,codec,rust,count,false,origin));
             }
             pairs=pairedRows(rows,false,false);
@@ -1184,7 +1192,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
 
     private PlanA25RustStream openRustStream(PlanA25LoopbackOrigin origin,long size) {
         if(origin==null)return null;
-        try { return new PlanA25RustStream(this,origin.getUrl(),size); }
+        try { return new PlanA25RustStream(this,origin.getUrl(),size,origin.getUpstream()); }
         catch(IOException unavailable) {
             android.util.Log.i("PitwallPlayerProbe","Rust seekable input unavailable before any reads; using NDK source",unavailable);
             return null;
@@ -1232,8 +1240,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         DecoderQueueWindow window=moving&&!rust?new DecoderQueueWindow():null;
         long[] timestamps=new long[3];
         long lease=moving&&rust?nativeQueueWindow(0,timestamps):0;
-        if(moving)origin.setQueueReader(()->rust?
-            (lease>0 && nativeQueueWindow(lease,timestamps)==1?timestamps:null):window.snapshot());
+        ReplayBufferWindow upstream=moving?origin.getUpstream():null;
+        if(moving)origin.setQueueReader(()->{
+            if(upstream!=null)upstream.freeze();
+            return rust?(lease>0 && nativeQueueWindow(lease,timestamps)==1?timestamps:null):window.snapshot();
+        });
         try {
             if(rust){
                 long[] nativeResult;
@@ -1280,9 +1291,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     System.arraycopy(nativeResult,6,seekPts,0,2);
                 }
             }else{
-                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths,rapid,window,observation.seekTrace);
+                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths,rapid,window,observation.seekTrace,upstream);
                 decoded=result.getLong("decoded");actual=result.optString("actual");
-                if(seek||cutoverUs>=0||resize!=null)rowDecoderInitializations=result.optInt("decoderInitializations",-1);
+                rowDecoderInitializations=result.optInt("decoderInitializations",-1);
             }
         }catch(PlaybackException error){
             JSONObject failure=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("result","UNVERIFIED")
@@ -1306,6 +1317,13 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("pssBeforeKiB",pssBefore).put("pssAfterKiB",android.os.Debug.getPss()).put("nativeFirstReleaseRequestMs",firstRelease);
         if(origin!=null)row.put("httpSource",rust?rustSource:"MEDIA3_HTTP");
         boolean observed=codec.equals(actual)&&observation.first>=0;
+        if(moving){
+            row.put("decoderInitializations",rowDecoderInitializations);
+            if(rowDecoderInitializations!=1) {
+                row.put("reason","HTTP_DECODER_REINITIALIZED_OR_MISSING");
+                observed=false;
+            }
+        }
         if(resize!=null){
             boolean reached=PlanA25PlayerComparison.continuousResize(widths,resize[0],resize[1],rowDecoderInitializations);
             row.put("decoderInitializations",rowDecoderInitializations).put("outputWidthRuns",widths[3])
@@ -1375,6 +1393,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static JSONObject transportEvidence(JSONObject row,PlanA25LoopbackOrigin origin)throws Exception{
         long[] queue=origin.getFaultQueue();
         if(queue!=null)PlanA25PlayerComparison.recordQueue(row,queue);
+        if(origin.getUpstream()!=null) {
+            origin.getUpstream().write(row);
+            row.put("httpQueueSampleNs",origin.getQueueSampleNs());
+        }
         return row.put("httpFaultMode",origin.getFaultMode().name()).put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
             .put("httpPacedBandwidthBps",origin.getBandwidthBps()).put("httpMeasuredBandwidthBps",origin.getMeasuredBandwidthBps())
             .put("cancelledHttpResponses", origin.getCancelledResponses())
@@ -1453,7 +1475,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
     }
 
-    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths,PlanA25PlayerComparison.RapidSeek rapid,DecoderQueueWindow window,SeekTextureTrace textureTrace)throws Exception{
+    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths,PlanA25PlayerComparison.RapidSeek rapid,DecoderQueueWindow window,SeekTextureTrace textureTrace,ReplayBufferWindow upstream)throws Exception{
         CountDownLatch ended=new CountDownLatch(1);String[] actual={""};PlaybackException[] error={null};
         int[] initializations={0};
         long startedAt=SystemClock.elapsedRealtime();
@@ -1469,7 +1491,16 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     if(info.name.equals(codec))list.add(info);
                 return list;
             });
-            ExoPlayer p=new ExoPlayer.Builder(this,factory).build();
+            ExoPlayer.Builder builder=new ExoPlayer.Builder(this,factory);
+            if(upstream!=null){
+                androidx.media3.datasource.DataSource.Factory reads=()->{
+                    var source=new androidx.media3.datasource.DefaultHttpDataSource.Factory().createDataSource();
+                    source.addTransferListener(upstream.listener());
+                    return source;
+                };
+                builder.setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(reads));
+            }
+            ExoPlayer p=builder.build();
             try{
                 if(widths!=null){
                     p.setVideoFrameMetadataListener((pts,release,format,output)->{

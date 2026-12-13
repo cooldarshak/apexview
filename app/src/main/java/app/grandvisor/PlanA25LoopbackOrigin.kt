@@ -20,7 +20,10 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
 ) : AutoCloseable {
     enum class FaultMode { BYTE, BEFORE_OUTPUT, DURING_OUTPUT, NONE }
     private val advancing = AtomicBoolean()
+    @Volatile var upstream:ReplayBufferWindow?=null
     @Volatile var queueReader:java.util.function.Supplier<LongArray?>?=null
+    @Volatile var queueSampleNs = -1L
+        private set
     @Volatile var faultQueue:LongArray?=null
         private set
     fun outputAdvanced() { advancing.set(true) }
@@ -160,6 +163,7 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                     stalledAtBytes.set(delivered)
                     gapAtNs = System.nanoTime()
                     faultQueue=runCatching { queueReader?.get() }.getOrNull()
+                    queueSampleNs=System.nanoTime()-gapAtNs
                     if (disconnectOnce) {
                         interruptionOffset.set(filePosition)
                         output.flush()

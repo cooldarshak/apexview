@@ -18,6 +18,10 @@ final class PlanA25RustStream implements AutoCloseable {
     private final ParcelFileDescriptor input;
 
     PlanA25RustStream(Context context, String url, long size) throws IOException {
+        this(context,url,size,null);
+    }
+
+    PlanA25RustStream(Context context, String url, long size, ReplayBufferWindow upstream) throws IOException {
         StorageManager storage = context.getSystemService(StorageManager.class);
         if (storage == null) throw new IOException("Seekable Android input unavailable");
         reader = nativeOpen(url, size);
@@ -31,6 +35,7 @@ final class PlanA25RustStream implements AutoCloseable {
                     @Override public int onRead(long offset, int count, byte[] output) throws ErrnoException {
                         int read = nativeRead(reader, offset, count, output);
                         if (read < 0) throw new ErrnoException("Rust HTTP range read", OsConstants.EIO);
+                        if (upstream != null) upstream.returned(offset, read);
                         return read;
                     }
                     @Override public void onRelease() { nativeClose(reader); }

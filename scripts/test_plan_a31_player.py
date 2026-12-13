@@ -116,6 +116,8 @@ class Player(unittest.TestCase):
             r.update(decoderInitializations=1, textureTargetsVerified=True,
                      textureClock="MEDIA3_RENDER_TIMESTAMP" if r["arm"]=="MEDIA3" else "NDK_BUFFER_PTS",
                      httpCodecClockUs=40_000, httpCodecQueuedUs=60_000,
+                     httpClientScope="CONTIGUOUS_CLIENT_SAMPLE_HIGH_WATER_MINUS_CODEC_INPUT",
+                     httpQueueSampleNs=5000,httpClientSamples=12,httpClientHighUs=220000,httpClientLastSampleEnd=9500,httpClientPrefixEnd=9712,
                      httpBufferScope="QUEUED_INPUT_HIGH_WATER_MINUS_DEQUEUED_OUTPUT",
                      httpPausePlacement="DURING_TEXTURE_OUTPUT", httpFaultMode="DURING_OUTPUT",
                      httpInterruptionAtBytes=10000,httpPacedBandwidthBps=32000,httpOriginErrors=0,
@@ -123,6 +125,15 @@ class Player(unittest.TestCase):
                                 for i in (100,50)])
         self.assertIsNone(evaluate(rows,MATCH,"seek"))
         self.assertIsNone(evaluate(rows,MATCH,"httpMoving"))
+        for field, value in (("httpQueueSampleNs", 5000001), ("decoderInitializations", 0), ("httpClientScope", None), ("httpClientSamples", True),
+                             ("httpClientPrefixEnd", 9499), ("httpClientHighUs", 98999)):
+            old = rows[1][field]
+            rows[1][field] = value
+            self.assertEqual("HTTP_CLIENT_WINDOW_MISSING", evaluate(rows,MATCH,"httpMoving"))
+            rows[1][field] = old
+        rows[1]["httpClientHighUs"]=280001
+        self.assertEqual("HTTP_CLIENT_BUFFER_UNMATCHED", evaluate(rows,MATCH,"httpMoving"))
+        rows[1]["httpClientHighUs"]=220000
         rows[1]["textureTargetsVerified"]=False
         self.assertEqual("SEEK_TEXTURE_UNVERIFIED",evaluate(rows,MATCH,"seek"))
         rows[1]["httpCodecQueuedUs"]=120_001

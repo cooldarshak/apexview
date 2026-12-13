@@ -75,6 +75,22 @@ def evaluate(rows, pair, phase):
                 return "HTTP_CODEC_CLOCK_UNMATCHED"
             if abs(a["httpCodecQueuedUs"] - b["httpCodecQueuedUs"]) > 60_000:
                 return "HTTP_CODEC_BUFFER_UNMATCHED"
+            ahead = []
+            for r in rows:
+                fields = ("httpQueueSampleNs", "decoderInitializations", "httpClientSamples", "httpClientHighUs", "httpClientLastSampleEnd", "httpClientPrefixEnd")
+                if (r.get("httpClientScope") != "CONTIGUOUS_CLIENT_SAMPLE_HIGH_WATER_MINUS_CODEC_INPUT" or
+                        any(type(r.get(k)) is not int for k in fields) or
+                        not 0 <= r["httpQueueSampleNs"] <= 5_000_000 or r["decoderInitializations"] != 1 or
+                        not 1 <= r["httpClientSamples"] <= 1200 or
+                        not 0 <= r["httpClientHighUs"] <= 10_000_000 or
+                        not 1 <= r["httpClientLastSampleEnd"] <= r["httpClientPrefixEnd"] <= 32_000_000):
+                    return "HTTP_CLIENT_WINDOW_MISSING"
+                us = r["httpClientHighUs"] - r["httpCodecClockUs"] - r["httpCodecQueuedUs"]
+                if us < -1000:
+                    return "HTTP_CLIENT_WINDOW_MISSING"
+                ahead.append(max(0, us))
+            if abs(ahead[0] - ahead[1]) > 60_000:
+                return "HTTP_CLIENT_BUFFER_UNMATCHED"
         elif (not number(a.get("httpFaultFileOffset")) or a["httpFaultFileOffset"] != b.get("httpFaultFileOffset")
               or (phase == "httpStartup" and a["httpPausePlacement"] != "BEFORE_FIRST_TEXTURE")):
             return "UNMATCHED_OFFSET"

@@ -67,6 +67,22 @@ final class PlanA25PlayerComparison {
         } catch(org.json.JSONException e){throw new IllegalStateException(e);}
     }
 
+    private static long upstreamUs(JSONObject row) {
+        long end=row.optLong("httpClientLastSampleEnd",-1),prefix=row.optLong("httpClientPrefixEnd",-1);
+        long samples=row.optLong("httpClientSamples",-1),high=row.optLong("httpClientHighUs",-1);
+        long clock=row.optLong("httpCodecClockUs",-1),queued=row.optLong("httpCodecQueuedUs",-1);
+        long delay=row.optLong("httpQueueSampleNs",-1);
+        if(delay<0 || delay>5_000_000L || row.optInt("decoderInitializations",-1)!=1 ||
+            !ReplayBufferWindow.SCOPE.equals(row.optString("httpClientScope")) ||
+            !"QUEUED_INPUT_HIGH_WATER_MINUS_DEQUEUED_OUTPUT".equals(row.optString("httpBufferScope")) ||
+            samples<1 || samples>1200 || end<1 || prefix<end || prefix>32_000_000L ||
+            high<0 || high>10_000_000L || clock<=0 || clock>10_000_000L ||
+            queued<0 || queued>10_000_000L-clock) return -1;
+        // Allow up to one millisecond of timestamp rounding across demuxers.
+        long span=high-clock-queued;
+        return span < -1_000 ? -1 : Math.max(0L,span);
+    }
+
     static String rejection(JSONObject media, JSONObject rust) {
         if (!"OBSERVED".equals(media.optString("result")) || !"OBSERVED".equals(rust.optString("result"))) {
             return "ARM_EVIDENCE_INCOMPLETE";
@@ -87,6 +103,9 @@ final class PlanA25PlayerComparison {
             if(ma<=0 || ra<=0 || mb<0 || rb<0) return "HTTP_CODEC_WINDOW_MISSING";
             if(Math.abs(ma-ra)>100_000L) return "HTTP_CODEC_CLOCK_UNMATCHED";
             if(Math.abs(mb-rb)>60_000L) return "HTTP_CODEC_BUFFER_UNMATCHED";
+            long ua=upstreamUs(media),ub=upstreamUs(rust);
+            if(ua<0 || ub<0) return "HTTP_CLIENT_WINDOW_MISSING";
+            if(Math.abs(ua-ub)>60_000L) return "HTTP_CLIENT_BUFFER_UNMATCHED";
             long rate=media.optLong("httpPacedBandwidthBps");
             if (media.optLong("httpInterruptionAtBytes",-1)<0 || rust.optLong("httpInterruptionAtBytes",-1)<0 ||
                 Math.abs(media.optLong("httpInterruptionAtBytes")-rust.optLong("httpInterruptionAtBytes")) > rate/32)

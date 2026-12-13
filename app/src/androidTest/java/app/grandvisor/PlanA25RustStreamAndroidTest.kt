@@ -27,7 +27,8 @@ class PlanA25RustStreamAndroidTest {
             try {
                 expected.setDataSource(fixture.path)
                 PlanA25LoopbackOrigin(fixture, disconnectOnce = true).use { origin ->
-                    PlanA25RustStream(context, origin.url, fixture.length()).use { source ->
+                    val window = ReplayBufferWindow(ReplayBufferWindow.inspect(fixture, 60))
+                    PlanA25RustStream(context, origin.url, fixture.length(), window).use { source ->
                         val actual = MediaExtractor()
                         try {
                             actual.setDataSource(source.descriptor(), 0, fixture.length())
@@ -48,6 +49,9 @@ class PlanA25RustStreamAndroidTest {
                                 assertArrayEquals(sample(expected), sample(actual))
                                 assertEquals(expected.advance(), actual.advance())
                             }
+                            window.freeze()
+                            val delivered = org.json.JSONObject().also { window.write(it) }
+                            assertEquals(60, delivered.getInt("httpClientSamples"))
                             assertTrue(origin.gapInjected)
                             assertTrue(origin.faultOffset >= 0)
                             assertEquals(origin.faultOffset, origin.firstResumeOffset)
