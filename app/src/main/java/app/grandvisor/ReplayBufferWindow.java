@@ -135,6 +135,19 @@ final class ReplayBufferWindow {
         ranges.put(offset, end);
     }
 
+    long payloadStart() { return index.start; }
+
+    // The custom AMediaDataSource reports the exclusive end of successful
+    // reads. A descriptor reader must have no custom range, and vice versa.
+    synchronized void freezeNative(long end) {
+        if (frozen) return;
+        if (end != -1) {
+            if (!ranges.isEmpty() || end <= index.start || end > index.size) invalid = true;
+            else returned(index.start, (int)(end-index.start));
+        }
+        freeze();
+    }
+
     synchronized void freeze() {
         if (frozen) return;
         frozen = true;

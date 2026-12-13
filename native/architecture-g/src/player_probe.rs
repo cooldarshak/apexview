@@ -50,9 +50,18 @@ mod android {
         if op == 0 { return queue.begin().unwrap_or(0); }
         if op < 0 { return op.checked_neg().is_some_and(|id| queue.end(id)) as i64; }
         let Some(values) = queue.snapshot(op) else { return 0 };
+        let Ok(length) = env.get_array_length(&out) else { return 0 };
+        if length == 3 {
+            drop(queue);
+            return env.set_long_array_region(&out, 0, &values).is_ok() as i64;
+        }
+        // Optional fourth word is the start of the normalized mdat payload
+        // on input and the contiguous end of completed custom reads on output.
+        let mut start = [-1];
+        if length != 4 || env.get_long_array_region(&out, 3, &mut start).is_err() { return 0; }
+        let end = queue.extent_end(op, start[0]).unwrap_or(-1);
         drop(queue);
-        if env.get_array_length(&out).ok() != Some(3) { return 0; }
-        env.set_long_array_region(&out, 0, &values).is_ok() as i64
+        env.set_long_array_region(&out, 0, &[values[0],values[1],values[2],end]).is_ok() as i64
     }
 
     type Handle = *mut c_void;
@@ -200,6 +209,7 @@ mod android {
     }
 
     struct HttpSource {
+        queue_owner: Option<i64>,
         reader: HttpReader,
         size: isize,
         closed: AtomicBool,
@@ -217,6 +227,7 @@ mod android {
             let raw = AMediaDataSource_new();
             if raw.is_null() { return Err(-2); }
             let mut state = Box::new(HttpSource {
+                queue_owner: decoder_queue().lock().ok().and_then(|queue| queue.owner()),
                 reader, size: size as isize,
                 closed: AtomicBool::new(false), failed: AtomicBool::new(false),
             });
@@ -248,6 +259,11 @@ mod android {
         let target = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), available) };
         if let Ok(mut reader) = state.reader.lock() {
             if let Ok(bytes) = reader.read_at(offset as usize, target, &state.closed) {
+                if let Some(id) = state.queue_owner {
+                    if let Ok(mut queue) = decoder_queue().lock() {
+                        queue.delivered(id, offset, bytes);
+                    }
+                }
                 return bytes as isize;
             }
         }

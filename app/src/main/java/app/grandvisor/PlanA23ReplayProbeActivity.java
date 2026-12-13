@@ -1238,12 +1238,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         String rustSource="RUST_CUSTOM_RANGE_SOURCE";
         boolean moving=origin!=null && origin.getFaultMode()==PlanA25LoopbackOrigin.FaultMode.DURING_OUTPUT;
         DecoderQueueWindow window=moving&&!rust?new DecoderQueueWindow():null;
-        long[] timestamps=new long[3];
-        long lease=moving&&rust?nativeQueueWindow(0,timestamps):0;
         ReplayBufferWindow upstream=moving?origin.getUpstream():null;
+        long[] timestamps=new long[]{-1,-1,-1,upstream==null?-1:upstream.payloadStart()};
+        long lease=moving&&rust?nativeQueueWindow(0,timestamps):0;
         if(moving)origin.setQueueReader(()->{
+            if(rust){
+                if(lease<=0 || nativeQueueWindow(lease,timestamps)!=1)return null;
+                if(upstream!=null)upstream.freezeNative(timestamps[3]);
+                return java.util.Arrays.copyOf(timestamps,3);
+            }
             if(upstream!=null)upstream.freeze();
-            return rust?(lease>0 && nativeQueueWindow(lease,timestamps)==1?timestamps:null):window.snapshot();
+            return window.snapshot();
         });
         try {
             if(rust){

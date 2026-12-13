@@ -50,6 +50,22 @@ class ReplayBufferWindowTest {
         assertEquals(200000, result.getInt("httpClientHighUs"))
     }
 
+    @Test fun customAndDescriptorReadsCannotBeCombinedOrAdvanceAfterTheFault() {
+        val index=ReplayBufferWindow.inspect(clip,40)
+        fun result(descriptorEnd: Int, customEnd: Long): JSONObject {
+            val reader=ReplayBufferWindow(index)
+            assertEquals(1323, reader.payloadStart())
+            if(descriptorEnd>0)reader.returned(0,descriptorEnd)
+            reader.freezeNative(customEnd)
+            reader.freezeNative(clip.length())
+            return JSONObject().also { reader.write(it) }
+        }
+        assertEquals(2,result(0,10022).getInt("httpClientSamples"))
+        assertEquals(1,result(10021,-1).getInt("httpClientSamples"))
+        for (end in listOf(-1L,0L,clip.length()+1L,Long.MAX_VALUE)) assertEquals(0,result(0,end).length())
+        assertEquals(0,result(10021,10022).length())
+    }
+
     @Test fun media3ReceivesActualPartialRangesFromThePrivateOrigin() {
         val reader = ReplayBufferWindow(ReplayBufferWindow.inspect(clip, 40))
         PlanA25LoopbackOrigin(clip, faultMode = PlanA25LoopbackOrigin.FaultMode.NONE).use { origin ->
