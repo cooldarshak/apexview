@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Reconcile A3.1 with its original sources. This tool never dispatches or promotes."""
+import argparse
 import json
+import subprocess
 from pathlib import Path
 import re
 
@@ -27,6 +29,30 @@ def read(path):
         require(len(pairs) == len(dict(pairs)), f"duplicate key in {path.name}")
         return dict(pairs)
     return json.loads(path.read_text(), object_pairs_hook=unique)
+
+
+def history(data, root=DOCS.parent):
+    """Match the ledger to committed history. This is attribution only."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+    base = data["baseline"]["commit"]
+    require(re.fullmatch("[0-9a-f]{40}", base), "invalid history baseline")
+    head = git("rev-parse", "HEAD")
+    require(git("merge-base", base, head) == base, "baseline is not an ancestor")
+    span = f"{base}..{head}"
+    all_changes = set(git("rev-list", span).splitlines())
+    code = set(git("rev-list", span, "--", ".", ":(exclude)docs/**").splitlines())
+    owners = {}
+    for key, row in data["checkpoints"].items():
+        for commit in row.get("commits", []):
+            require(re.fullmatch("[0-9a-f]{40}", commit), "invalid implementation commit")
+            owners.setdefault(commit, []).append(key)
+    return dict(head=head, baseline=base, committedChanges=len(all_changes),
+                outsideDocs=len(code), attributedOutsideDocs=len(code.intersection(owners)),
+                changesWithoutCheckpoint=sorted(code.difference(owners)),
+                referencesOutsideHistory=sorted(set(owners).difference(all_changes)),
+                scope="COMMITTED_HISTORY_ONLY")
 
 
 def reconcile(data, docs=DOCS):
@@ -85,6 +111,10 @@ def reconcile(data, docs=DOCS):
             require(row["packagedActivation"] == "PASSED" and all(
                 review.get(k) == proof["packagedActivation"][k] for k in ("source", "apkSha256")),
                 f"review of different package {key}")
+        if row["coding"] == "COMPLETE" and row["localVerification"] == "PASSED":
+            tests = proof["localVerification"]
+            require(tests.get("implementationSource", tests["source"]) == proof["coding"]["source"],
+                    f"verification of unrelated implementation {key}")
         if row["localVerification"] == row["packagedActivation"] == "PASSED":
             require(proof["localVerification"]["source"] == proof["packagedActivation"]["source"],
                     f"local verification of different source {key}")
@@ -116,4 +146,11 @@ def reconcile(data, docs=DOCS):
 
 
 if __name__ == "__main__":
-    print(json.dumps(reconcile(read(DOCS/"PLAN_A3_1_CODING_STATUS.json")), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--history", action="store_true", help="Check attribution using full local Git history")
+    args = parser.parse_args()
+    ledger = read(DOCS/"PLAN_A3_1_CODING_STATUS.json")
+    report = reconcile(ledger)
+    if args.history:
+        report["history"] = history(ledger)
+    print(json.dumps(report, indent=2))
