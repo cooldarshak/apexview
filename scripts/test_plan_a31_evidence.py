@@ -18,6 +18,13 @@ def fixture():
             "comparisons": [{"pair": "MAP_POSE_1", "status": "MATCHED_SCREENING_ONLY"}]}
 
 
+def canvas_fixture():
+    counts=[2,1,2,3,4,3,4,8,1,8]
+    rows=[dict(feeds=n,graphAndOutputsRetained=True,decodedSources=n,codedWidth=n*100,codedHeight=100,
+               exact1080And540Requested=i<3,activeSourceHeights=[1080]+[540]*(n-1)) for i,n in enumerate(counts)]
+    return dict(result="OBSERVED_INTERNAL_ONLY",actions=rows,plannedCounts=[1]+counts)
+
+
 def resume_fixture():
     source, apk = "a"*40, "b"*64
     scope = dict(sourceSha=source, apkSha256=apk, device="test-device", content="same replay",
@@ -299,7 +306,7 @@ class Audit(unittest.TestCase):
         # If the first 17 actions were done earlier the next round starts
         # from one again. It must not be interpreted as missing or shifted.
         prior, report = resume_fixture()
-        prior.update(actions=actions[:17], continuity=[dict(index=0, candidate=False,
+        prior.update(adaptiveCanvasSelection=canvas_fixture(),actions=actions[:17], continuity=[dict(index=0, candidate=False,
             result="OBSERVED_INTERNAL_ONLY", unsupportedCounts=[], adaptiveStartReady=True,
             rapidSupersession=dict(seekDispatchObserved=True), actionStart=0, actionEnd=17)])
         report.update(actions=actions[17:],previouslyObservedContinuity=[0])
@@ -355,11 +362,16 @@ class Audit(unittest.TestCase):
         rows[-1]=rows[0]
         self.assertFalse(screen.restored_canvases_complete(report))
 
+    def test_quality_requires_confirmed_restoration(self):
+        row=dict(sourceHeight=1080, requestedHeight=540, feedCount=4, result="READY", restored=True)
+        self.assertTrue(screen.quality_complete(dict(exactRenditionTransition=row)))
+        for key, value in (("restored",False),("feedCount",1),("result","INAPPLICABLE_NO_EXACT_1080_TO_540"),
+                           ("requestedHeight",720),("sourceHeight",1440)):
+            self.assertFalse(screen.quality_complete(dict(exactRenditionTransition=dict(row,**{key:value}))))
+
     def test_adaptive_canvas_requires_actual_heights_and_retirement(self):
-        counts=[2,1,2,3,4,3,4,8,1,8]
-        rows=[dict(feeds=n,graphAndOutputsRetained=True,decodedSources=n,codedWidth=n*100,codedHeight=100,
-                   exact1080And540Requested=i<3,activeSourceHeights=[1080]+[540]*(n-1)) for i,n in enumerate(counts)]
-        proof=dict(result="OBSERVED_INTERNAL_ONLY",actions=rows,plannedCounts=[1]+counts)
+        proof=canvas_fixture()
+        rows=proof["actions"]
         self.assertTrue(screen.adaptive_canvas_complete(proof))
         for i,k,v in [(0,"activeSourceHeights",[1080,1080]),(1,"decodedSources",2),(7,"codedWidth",-1),
                       (9,"graphAndOutputsRetained",False)]:

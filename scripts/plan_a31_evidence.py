@@ -700,7 +700,18 @@ def resume_review(report, prior, current, switch_summary):
                 pendingPairs=sorted(pending - verified.keys()), issues=issues)
 
 
+def quality_complete(report):
+    receipt = report.get("exactRenditionTransition") or {}
+    return (receipt.get("result") == "READY" and receipt.get("restored") is True and
+            receipt.get("sourceHeight") == 1080 and receipt.get("requestedHeight") == 540 and
+            receipt.get("feedCount") == 4)
+
+
 def valid_round(report, i):
+    if i == 0 and not adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}):
+        return False
+    if i == 1 and not quality_complete(report):
+        return False
     rows = [r for r in report.get("continuity", []) if type(r.get("index")) is int and r["index"] == i]
     if len(rows) != 1:
         return False
@@ -736,7 +747,7 @@ def audit(report, *, archive_sha256=None, prior=()):
         "geometry": geometry_complete(geometry),
         "restoredCanvases": restored_canvases_complete(geometry),
         "canvas": adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}),
-        "quality": (report.get("exactRenditionTransition") or {}).get("result") == "READY",
+        "quality": quality_complete(report),
         "advancingWindows": switch_summary["ordered"] and switch_summary["verified"] == switch_summary["planned"],
         "publication": bool(re.fullmatch("[0-9a-f]{64}", archive_sha256 or "")) and
             receipt.get("archiveSha256") == archive_sha256 and
