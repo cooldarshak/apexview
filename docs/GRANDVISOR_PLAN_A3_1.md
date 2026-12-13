@@ -19,7 +19,7 @@ See the [A3.1 implementation and verification record](GRANDVISOR_A3_1_IMPLEMENTA
 
 ### Build 1195 audit and revised acceptance criteria
 
-**A3.1 remains open.** This expansion supersedes conflicting earlier thermal and completion rules, including inherited tests. It retains all 156 mapped obligations. The historical 13 local passes describe the scope tested before phone results arrived. Nine checkpoints now require coding or stronger automated validation. Four retain their scoped local results (01, 05, 06, 13). Zero have all required evidence. Count a checkpoint once, regardless of how many earlier items map to it.
+**A3.1 remains open.** This expansion supersedes conflicting earlier thermal and completion rules, including inherited tests. It retains all 156 mapped obligations. The historical 13 local passes describe the scope tested before phone results arrived. Eleven checkpoints now require coding or stronger automated validation. The audit and release infrastructure (01 and 13) retain their scoped local results. The new ordinary-playback integration requirements reopen 05 and 06 alongside the nine reopened in the phone audit. Zero have all required evidence. Count a checkpoint once, regardless of how many earlier items map to it.
 
 The Samsung SM-S908E capture for signed source `114c466b` contains two app log segments and player comparison 391281659. Five full requests recorded STARTING without RUNNING or terminal acknowledgement. Both resume requests rejected the saved format. All five taps occurred at severe status. The guard precedes RUNNING and resume initialization. Missing termination records prevent attributing every exit to heat or identifying the saved schema. The capture does not establish the switch position. Opening diagnostics coincided with 3,681 ms of method verification and a 3,693 ms UI stall. Reproduce both problems independently.
 
@@ -55,7 +55,20 @@ Run 391281659 retired its surface after 430.308 seconds. Only two of 17 principa
 
 Repair stale seek textures and clocks, rapid cross-group seeks, fault injection at the intended HTTP phase, moving playback and recovery, two Rust local underrun arms and the recorded 638.4 ms streamed skew. Validate audio-only and combined seeks, camera replacement, continuous resize and adaptive streaming against the same workload. Report live provider ABR, synchronized rapid A/V seek, DRM and Cast individually. Keep Media3 as production owner pending comparable results, parity and separate approval.
 
-#### P2 · Rust scope audit and remaining migration
+#### P0 · Complete agreed Rust ownership alongside benchmark repairs
+
+Start the migration now. A completed 20-minute campaign, a successful resume and a player comparison are **not prerequisites for coding**. Continue the camera, audio, measurement, thermal policy and automation repairs in parallel. A missing device result leaves the relevant physical claim open. Record any actual software dependency by route and continue independent work.
+
+| Checkpoints | Required implementation in the candidate |
+| --- | --- |
+| 02, 07 | Route eligible camera selection, seek, session state, playback intent, timing and scheduling through a single versioned Rust owner. Android applies platform effects exactly once. Remove redundant Kotlin decisions and repeated history processing. |
+| 03, 04, 08 | Bind agreed preparation, admission, metadata, cache leases and composition to real replay callers. Carry the generation through cancellation and sample consumption while preserving the main programme, audio and one decoder. Keep provider-specific experimental transport conditional. |
+| 05, 06 | Complete ordinary map and tower integration for agreed native geometry, poses, rank, dirty state and retained rendering. Exercise each overlay alone and both together. Preserve Android text, input and accessibility responsibilities where assigned. |
+| 09 | Continue Rust NDK development, defect repairs and automated A/B coverage while Media3 handles ordinary playback. The comparison outcome controls replacement only. |
+
+**Coding exit for each agreed operation.** Exercise the normal application entry point with logging off, developer switches off and no benchmark running. Verify the real JNI result reaches the consumer. Count one accepted decision, one application of its effects and zero duplicate Kotlin computations. Test rejection, unsupported input, cancellation, stale results, restart and teardown. A fallback must have a recorded reason and run at most once. Keep reference comparisons in explicit test runs. Record the caller, owner, test, commit and fallback in the authority manifest. Keep any route requiring manual activation open. Report installed activation, measured benefit and release approval separately under 11–13.
+
+#### Rust scope audit and remaining migration
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) and Build 1195 source establish the following boundaries. A host result proves that the implementation can run. Require a normal installed route with diagnostics off to claim production ownership.
 
@@ -89,7 +102,7 @@ The [camera change repair](https://github.com/cooldarshak/apexview/commit/cbefe2
 
 ## Order of work and ownership
 
-Resolve the recurrent camera error first. Establish the ownership register and reliable measurements in parallel with that work. Remove duplicate computation before enabling any additional native owner. Measure map and tower independently before combining them. Consolidate session and media state before challenging the player. Run paired trials only after the same workload can be reproduced. For each checkpoint keep a named rollback to the last verified owner, a cancellation test and a receipt identifying the actual path used. Preserve all failed attempts. If a dependency is unavailable, continue unrelated checkpoints.
+Advance the agreed Rust migrations, camera repair, benchmark reliability and player development concurrently. Remove duplicate computation before enabling any additional native owner. Measure map and tower independently before combining them. Use the same versioned session and media inputs for matched player trials. Run paired trials only after the same workload can be reproduced. For each checkpoint keep a named rollback to the last verified owner, a cancellation test and a receipt identifying the actual path used. Preserve all failed attempts. If a dependency is unavailable, continue unrelated checkpoints.
 
 ### A3.1-01 – Production ownership audit
 
@@ -174,6 +187,8 @@ Use identical authorized clear bytes and the same actual hardware HEVC codec, on
 | Unequal HTTP fault phases | Keep an exact byte-offset trial and a separate phase-controlled trial. Gate the latter on first motion and equivalent buffered time. Control read-ahead and log ranges, pause timing, dropped connection and exact resumed bytes. | Matched pre-output and mid-play faults, paced throughput, recovery from a missing range, consistent rendition decisions and no silent fallback. An unmatched phase remains unverified. |
 
 Retain first-process results separately. Require repeated balanced matched trials across real samples, packet loss and recovery, long replay and supported live routes. Verify captions, commentary, radio, focus, headset/Bluetooth routes, MediaSession, PiP, Android TV, official protected surfaces, DRM and Cast integration. Keep unsupported capabilities explicitly unavailable. The source owner, codec and audible output must be independently observed. A clear local win can justify a scoped experiment only. Keep Media3 default until the challenger shows reproducible net benefit at equal quality without compatibility or stability loss, passes device gates, receives independent review and has an authorized rollback.
+
+**Replacement decision.** Use Media3 as A and Rust NDK as B. Predeclare the target routes and latency thresholds. Apply section 11’s balanced repetitions, noise controls, CPU or latency benefit and memory limits. Require comparable quality, stable feed switching, uninterrupted audio, correct seeks, streaming recovery and feature parity on each proposed route. Publish a decision for each route with the evidence and missing cases. Only a reproducible Rust win qualifies for replacement review under 13. A tie, loss, regression or inconclusive comparison keeps Media3 active. Continue Rust fixes and retest affected pairs. The comparison work can close with a supported decision to retain Media3.
 
 ### A3.1-10 – One-click automation and trustworthy resume
 
