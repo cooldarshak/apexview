@@ -22,7 +22,7 @@ class TowerRegionVisualKeysTest {
         fun frame(speed:Int,top:Int=0,who:String="44"):List<OverlaySpritePlacement> {
             val out=mutableListOf<OverlaySpritePlacement>()
             cache.beginFrame()
-            cache.append(out,361,30,top,driver,who,state,tyre,speed,4,"km/h",false,null)
+            cache.append(out,361,30,top,driver,who,state,tyre,speed,4,Settings.KMH,false,null)
             cache.endFrame()
             return out
         }
@@ -35,6 +35,8 @@ class TowerRegionVisualKeysTest {
         for (i in listOf(0,2,3,4)) assertSame(stable[i].asset,changed[i].asset)
         val moved=frame(241,88)
         assertTrue(moved.all { it.y==88f })
+        // Exercise >128 distinct *rendered* speeds. MPH conversion would
+        // coalesce these inputs and never reach this cache's capacity.
         for (speed in 300..450) frame(speed,22,"1")
         val afterEviction=frame(241,88)
         assertNotSame(moved[1].asset,afterEviction[1].asset)
