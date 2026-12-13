@@ -2,7 +2,7 @@
 
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
 
-**All 13 coding checkpoints passed local verification.** Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
+**A3.1 is open after the Build 1195 phone audit.** Nine checkpoints require further implementation or automated validation. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) distinguishes production owners from optional candidates. The ledger maps all 156 earlier items to 13 checkpoints. Each checkpoint records the exact changes, remaining implementation and device acceptance separately. A targeted host check can pass while other work in the same checkpoint remains open.
 
@@ -251,13 +251,13 @@ The candidate's code was verified at `1f24df1cb28efe1389e4b938a24b19d501fd1e8b`.
 | Native ownership | Host JNI confirmed map, tower order, session, metadata and lane behavior. With diagnostic logging off, it observed 4,200 accepted session operations, 4,201 FIFO operations and 4,200 metadata hits. The Android JVM regression interrupted a deliberately blocked first camera probe and verified that only the later usable group was retained. |
 | Verification tools | 771 Python tests and three receiver suites passed. The standalone Player Pilot passed verification, including 18 JVM tests. The updated player verifier read Build 1194 and rejected both streamed A/V pairs for the recorded Rust sink underruns. |
 
-This closes the implementation and local checks on the eligible paths. Use the installed campaign to verify actual display, audio and device costs. A failed device result can reopen the corresponding checkpoint. No default renderer, transport or player promotion has been granted.
+These local checks predate the Build 1195 device findings. Use the installed campaign to verify actual display, audio and device costs. A failed device result can reopen the corresponding checkpoint. No default renderer, transport or player promotion has been granted.
 
 ### Signed Build 1195
 
 All five jobs passed on the first dispatch for `114c466b071701353cf96c974430a0f2bf76ebc4`. The signed phone candidate recorded 721 focused JVM tests and 34 marked API 31 emulator tests. The downloaded APKs matched the published SHA-256 values and passed signature checks. The app APK passed 16 KiB ZIP alignment and retained the native libraries for all four ABIs. [Build 1195 run](https://github.com/cooldarshak/apexview/actions/runs/49128748453) · [Signed APK archive](https://github.com/cooldarshak/apexview/actions/runs/49128748453/artifacts/16683195092)
 
-Physical phone and TV acceptance and the independent promotion review are pending. Media3 remains the default player.
+Build 1195 failed phone acceptance. TV acceptance and independent review remain pending. Media3 remains the default player.
 
 ## Earlier local verification on 13 December 2026
 
