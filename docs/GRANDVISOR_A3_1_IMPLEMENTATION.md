@@ -176,6 +176,20 @@ Run `python3 scripts/plan_a31_status.py --history` in the full checkout to compa
 
 Run `python3 scripts/plan_a31_status.py` for counts across all 13 checkpoints. A partial checkpoint earns no closure credit. Test pass rates are independent of coding and device acceptance.
 
+## Final A3.1 local verification
+
+All 13 coding checkpoints passed local verification. The application source is `0d7d6a00`. The new Rust library source is `d18414ad`, and `df796a19` adds the HTTP retirement assertion to the test fixture.
+
+| Scope | Verified result |
+| --- | --- |
+| Android | 2,216 JVM tests passed with zero failures and zero skips. Lint reported zero errors, 233 warnings and 10 hints. Android instrumentation, app benchmark and macrobenchmark sources compiled. |
+| Rust and ABI | 210 tests passed normally and with address and leak checks. Strict Clippy passed. All 161 app JNI exports resolved on four Android ABIs before and after stripping. Missing the new registry export caused the verifier to fail. |
+| Playback | The host HEVC matrix decoded 1,300 pictures from 13 camera changes and matched 5,700 camera windows. All eight loopback retirement tests passed. JNI delivered exactly 4 MiB each over HTTP/1.1, HTTP/2 and HTTP/3 and passed all six preemption cases. |
+| Map and tower | The fused host JNI probe processed 1,200 frames with zero legacy pose packets. Mesa verified 16,384 pixel bytes exactly. The tower expiry test passed in the JVM suite. The Perfetto fixtures verified per-frame attribution. |
+| Diagnostics | 764 Python tests, three receiver suites and 18 standalone Pilot JVM tests passed. All 120 commits affecting code and tools through `3e78be16` map to the ledger. |
+
+A signed test candidate, physical display and audio, provider timing, CPU, RAM, battery and thermal measurements, and independent review have separate results. The Media3 replacement decision depends on the measured device comparison.
+
 ## Earlier local verification on 13 December 2026
 
 | Check | Local observation | Limit |
@@ -213,25 +227,15 @@ For long finite commands on Linux, prefix the command with `python3 scripts/run_
 
 The host session test reopens the same picture with the same epoch and attempts to spend an earlier quality receipt on the new handle. It then stops with a pending change. All 64 closes were confirmed. No Kotlin reference decision was made inside the native trial. The phone and emulator inventories also require `PlanA2SelectionShadowObserverAndroidTest.stoppingAndReopeningSameReplayRejectsPriorReceiptsAndSeekTargets` to exercise commentary and seek retirement. The Android test has to run against the installed app. Compilation alone gives no device credit.
 
-### Remaining work by dependency
+### Remaining physical acceptance
 
-Seven checkpoints have locally verified coding. Camera arming, map placement and pose, session policy, media preparation, the player comparison, the automatic campaign and the resource comparison each have separate device acceptance entries. The coding verdict describes their current implementation. It leaves provider behavior, measured performance, physical presentation and the player replacement decision open.
-
-Checkpoints 01, 02, 04, 06, 12 and 13 still have open implementation. They require the route and owner traces, visible and audible captures, profiling or package observations listed below. The checkout currently has no connected Android hardware for those measurements.
-
-| Checkpoints | Unresolved implementation or decision | Evidence needed to finish |
-| --- | --- | --- |
-| 01, 02 | Find any operation with two owners or no final receipt, including experimental draws and remote or protected callbacks. Remove duplicate work where measured. | Correlate active route, thread, frame and source identities on installed control and candidate. Collect Cast receiver traces separately. |
-| 03, 04 | Resolve any remaining failure at the live loader, codec consumption and surface handoff. Attribute late, missing or repeated frames. | Replay the failed 1191 changes on the provider. Check the retained cameras, captions and sound with an independent recording. |
-| 05, 06 | Decide which remaining label, text shaping and dirty region work justifies moving. Resolve the offscreen regression. | Match map, tower, combined and off windows under motion, scrolling, resizing and memory pressure. Test all 108 positions. |
-| 07, 08 | Validate the callback population left outside the current admission and retirement paths. Address remaining transport or scheduling overlap. | Exercise real authorization expiry, network transfer, cancellation and teardown under load, including device QUIC. |
-| 09 | Resolve any remaining Rust extractor, joint seek, adaptive, decoded sound or streaming mismatch. Retain Media3 until comparison and independent review support a change. | Run real matched pairs with the same authorized bytes and hardware. Record device playback and hear the selected programme. |
-| 10 | Localize any remaining time loss or missing stage. Check actual Android termination and recovery. | One fresh 1,200-second run including publication and separate interrupted runs. Compare stored and exported terminal results. |
-| 11, 12 | Investigate device-only residual costs and feature differences before choosing any conditional migration. | Matched CPU, memory, battery, throttling and duration trials on phone and TV. Record the 92 product cases separately, including foldable coverage. |
-| 13 | Verify packaged owners, signing, upgrades, retirement and rollback. Review each proposed change of default separately. | Exact candidate, installation and independent review. No automatic promotion. |
-
-### What still prevents closure
-
-* **Production ownership and duplication** remain open for untraced calls, per-frame reference work, map labels and geometry, tower dirty text and uploads, layout effects and recovery, and byte lifetimes across transport and cache boundaries.
-* **Playback and tests** require actual sample consumption, uninterrupted audio and captions, exact buffering at matched network faults, on-device confirmation of the implemented post-seek texture checks for combined audio and video, lifecycle and terminal fault coverage. The automatic campaign and the isolated player comparison have separate budgets. Passing the checker on a fixture does not show that a real 1,200-second run succeeded.
-* **Physical proof** requires the installed candidate, observed owners, externally synchronized picture and sound, balanced resource trials with calibrated observer cost, sustained energy and thermal traces, parity and rollback on the actual devices. Independent review and any production change remain separate decisions.
+| Checkpoints | Device evidence still needed |
+| --- | --- |
+| 01, 02 | Correlate route, source, frame and thread identities on the installed control and candidate. Collect receiver traces, observer calibration and retained-render work separately. |
+| 03, 04 | Replay the failed Build 1191 selections on the provider. Check that incumbent cameras, audio and captions continue while the added source appears. Measure appearance and interruption against the external recording. |
+| 05, 06 | Match map, tower, combined and off windows through motion, scrolling, resizing and memory pressure. Complete the 108 map placements and the tower renderer comparisons. |
+| 07, 08 | Exercise real authorization expiry, network changes, device QUIC, late callbacks, cancellation and teardown under load. |
+| 09 | Compare identical authorized bytes using the same hardware decoder. Confirm feed switches, audio, seek and streaming failures. Assess whether changing the production player is justified. |
+| 10 | Run a fresh campaign through publication within 1,200 seconds, then exercise interruption and resume. Compare the saved and exported terminal results. |
+| 11, 12 | Compare sustained CPU, memory, energy and thermal behavior on the Samsung and TCL. Record product observations separately, including foldable coverage. Evaluate conditional alternatives only after identifying a measured bottleneck. |
+| 13 | Verify the exact signed package, upgrades, retirement and renderer rollback. Review any proposed default change independently. |

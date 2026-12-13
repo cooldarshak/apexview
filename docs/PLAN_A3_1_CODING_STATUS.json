@@ -33,16 +33,16 @@
   "nativePlayer": "EXPERIMENTAL_ONLY",
   "promotion": "NONE",
   "physical": "PENDING",
-  "statusPolicy": "Coding and verification refer to the new revision. Older results remain in their source ledgers. OPEN includes inherited work that still requires changes or evidence. The repair does not qualify an entire checkpoint.",
+  "statusPolicy": "Coding and local verification refer to the current committed app code. Package activation, phone, TV, independent review and physical measures each require separate evidence. Historic results remain in the original ledgers.",
   "implementation": "GRANDVISOR_A3_1_IMPLEMENTATION.md",
   "localEvidence": {
     "dateUtc": "2026-12-13",
-    "scope": "LOCAL_SCOPED_CHECKS_ONLY",
-    "appSource": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
+    "scope": "EXACT_APP_LOCAL_REGRESSION_AND_NATIVE_TOOL_RECEIPTS",
+    "appSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
     "nativeSource": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
-    "verificationTools": "df796a192b95b164ce71113aced277053b60309f",
+    "verificationTools": "3e78be16833b2175ee4a319ce7ae0bb1da7f3123",
     "appJvm": {
-      "tests": 2213,
+      "tests": 2216,
       "failures": 0,
       "errors": 0,
       "skipped": 0
@@ -110,12 +110,12 @@
       }
     },
     "pilot": "VERIFY_ONLY_PASSED",
-    "candidateDispatch": "WITHHELD",
+    "candidateDispatch": "READY_AFTER_LOCAL_VERIFICATION",
     "physicalQualification": "PENDING",
-    "testSource": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
+    "testSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
     "addressLeakSanitizerPassed": 210,
     "nativeHttpLoopbackChecksPassed": 8,
-    "pilotSource": "bdc96ff31714774d564c48af22c9f5a775100377",
+    "pilotSource": "c7214b7e51b3b64e944e08be570e10648578e400",
     "pilotJvmPassed": 18,
     "transportDeliveryBytesEach": 4194304,
     "transportPreemptionChecksPassed": 6,
@@ -125,7 +125,7 @@
       "h3"
     ],
     "android12Audit": {
-      "filesScanned": 1193,
+      "filesScanned": 1195,
       "reviewedProductionGuards": 20
     },
     "hostSessionRetirement": {
@@ -141,13 +141,20 @@
     "hostScheduling": {
       "archiveDemandVectors": 4000,
       "foregroundWorkerVectors": 4000
+    },
+    "renderTrace": {
+      "scope": "HOST_SYNTHETIC",
+      "syntheticRenderFrames": 2,
+      "invalidCapturesRejected": 3,
+      "perfetto": "PASSED",
+      "physical": "PENDING"
     }
   },
   "checkpoints": {
     "A3.1-01": {
       "title": "Production ownership audit",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -168,11 +175,20 @@
         "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
         "c7214b7e51b3b64e944e08be570e10648578e400"
       ],
-      "delivered": "Updated the route manifest and reconciled per-arm thread, lease, fallback and shadow counters. Reconciled per-arm steady costs and source revision changes against explicit activation counters. Reconciled managed and native thread samples against observed scheduler slices. Separate shared scheduler service time from attributable app and worker time. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt. Cross-check fused and packet frame counts and tower rank packing against accepted JNI calls and recorded rejections. The auditor reconciles descriptor bytes, compact position bytes and direct versus converted texture calls against the JNI operation inventory. Reconcile action and cell samples once by ID. Track host, format, receiver load changes and differences between selected and coded counts. Build 1191 has 120 unique endpoints, 83 exact copies and ten failed actions. Five failed replacements retained the preceding format with four selected feeds. Check the heap and native metadata balance independently of cache eligibility. Export local Media3 owners with output path, role, protected-offer declaration, audio and video callback counts and lifecycle totals. The review reconciles each owner against total decoders and flags a selected or retired owner mismatch. Receiver decoding needs its own evidence. Diagnostics record exact local Media3 owner identities, source backend and actual callback counts. Route receipts distinguish live, PiP, external display, local sender transport and relay, and radio.",
-      "remainingCode": [
-        "Verify the committed Android source in the full JVM and instrumentation compilation suite."
-      ],
-      "acceptance": "Verify ordinary, experimental and benchmark paths against the exact installed APK."
+      "delivered": "Updated the route manifest and reconciled per-arm thread, lease, fallback and shadow counters. Reconciled per-arm steady costs and source revision changes against explicit activation counters. Reconciled managed and native thread samples against observed scheduler slices. Separate shared scheduler service time from attributable app and worker time. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt. Cross-check fused and packet frame counts and tower rank packing against accepted JNI calls and recorded rejections. The auditor reconciles descriptor bytes, compact position bytes and direct versus converted texture calls against the JNI operation inventory. Reconcile action and cell samples once by ID. Track host, format, receiver load changes and differences between selected and coded counts. Build 1191 has 120 unique endpoints, 83 exact copies and ten failed actions. Five failed replacements retained the preceding format with four selected feeds. Check the heap and native metadata balance independently of cache eligibility. Export local Media3 owners with output path, role, protected-offer declaration, audio and video callback counts and lifecycle totals. The review reconciles each owner against total decoders and flags a selected or retired owner mismatch. Receiver decoding needs its own evidence. Diagnostics record exact local Media3 owner identities, source backend and actual callback counts. Route receipts distinguish live, PiP, external display, local sender transport and relay, and radio. Route receipts now enumerate local player and platform owner identities and distinguish actual render attachment, source type, Cast sender/relay, radio and Android display routes. The verifier catches duplicate or conflicting owner receipts. The precise Android receiver and secure decoder scope remains separately qualified.",
+      "remainingCode": [],
+      "acceptance": "Trace the installed ordinary, developer and protected routes with the real provider, and correlate receiver logs independently.",
+      "evidence": {
+        "coding": {
+          "source": "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
+          "receipt": "Route receipts now enumerate local player and platform owner identities and distinguish actual render attachment, source type, Cast sender/relay, radio and Android display routes. The verifier catches duplicate or conflicting owner receipts. The precise Android receiver and secure decoder scope remains separately qualified."
+        },
+        "localVerification": {
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "implementationSource": "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
+          "receipt": "Route receipts now enumerate local player and platform owner identities and distinguish actual render attachment, source type, Cast sender/relay, radio and Android display routes. The verifier catches duplicate or conflicting owner receipts. The precise Android receiver and secure decoder scope remains separately qualified."
+        }
+      }
     },
     "A3.1-02": {
       "title": "Remove duplicate execution and close A3-40",
@@ -254,7 +270,7 @@
           "receipt": "The clear replay camera path validates bounds, exact format and lease ownership, preserves explicit quality pins, and uses a verified unread queue boundary. The full JVM run included the linked Media3 queue, expired boundary and pinned rendition regressions."
         },
         "localVerification": {
-          "source": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
           "implementationSource": "e6acd57311a5b60546aca6778e361fce728532c5",
           "receipt": "The clear replay camera path validates bounds, exact format and lease ownership, preserves explicit quality pins, and uses a verified unread queue boundary. The full JVM run included the linked Media3 queue, expired boundary and pinned rendition regressions."
         }
@@ -262,8 +278,8 @@
     },
     "A3.1-04": {
       "title": "Visible continuity and honest latency",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -288,11 +304,20 @@
         "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
         "c7214b7e51b3b64e944e08be570e10648578e400"
       ],
-      "delivered": "Classified interrupted reads and joined per-window advancing EGL timestamps to continuity, audio and wait-indicator evidence. Camera preparation reports exact lease use, duration and retry. Per-direction summaries retain missing observations. The independent verifier requires ordered motion, decoder, audio event and wait-indicator receipts for all 77 changes. Linked committed camera slots to descriptor revisions, requiring two fresh advancing submissions and measuring retained switch gaps. Rejected stale and wrong-slot fixture pixels. Verified exact luma and 25 fps decode order for 1,300 pictures and 5,700 visible camera frames using two alternating host sources. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Report individual evidence for every scheduled change, including last new-window second swap, visible waits and the largest observed gap. Keep absent steps explicit. The synchronized external recording checker verifies hashes, time bounds, drift, frame cadence, black intervals, freezes and silence. Four host runs recovered all inserted defects. A cancelled change invalidates its latched scene and candidate metadata. Replacing an acknowledged surface invalidates earlier presentation submissions. The handoff now refuses a group whose queue lead elapsed before the arm. The previous picture remains owned while a later group is evaluated. Selections record distinct incumbent video and programme owners around a single tap with video, audio codec, audio track and audio progress callback counters, display and surface revision.",
-      "remainingCode": [
-        "Verify the committed Android source in the full JVM and instrumentation compilation suite."
-      ],
-      "acceptance": "Verify independent motion and sound, investigate gaps above 100 ms video or 20 ms audio and measure prepared p95."
+      "delivered": "Classified interrupted reads and joined per-window advancing EGL timestamps to continuity, audio and wait-indicator evidence. Camera preparation reports exact lease use, duration and retry. Per-direction summaries retain missing observations. The independent verifier requires ordered motion, decoder, audio event and wait-indicator receipts for all 77 changes. Linked committed camera slots to descriptor revisions, requiring two fresh advancing submissions and measuring retained switch gaps. Rejected stale and wrong-slot fixture pixels. Verified exact luma and 25 fps decode order for 1,300 pictures and 5,700 visible camera frames using two alternating host sources. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Report individual evidence for every scheduled change, including last new-window second swap, visible waits and the largest observed gap. Keep absent steps explicit. The synchronized external recording checker verifies hashes, time bounds, drift, frame cadence, black intervals, freezes and silence. Four host runs recovered all inserted defects. A cancelled change invalidates its latched scene and candidate metadata. Replacing an acknowledged surface invalidates earlier presentation submissions. The handoff now refuses a group whose queue lead elapsed before the arm. The previous picture remains owned while a later group is evaluated. Selections record distinct incumbent video and programme owners around a single tap with video, audio codec, audio track and audio progress callback counters, display and surface revision. The selection trace uses one tap clock for separate video and programme owner endpoints. It records actual decoder, display, surface, audio-track and audio-position callbacks. The verifier rejects stale endpoints and separates owner changes from underruns or sink restarts. The HEVC matrix reproduced 13 camera changes, 1,300 pictures and 5,700 exact camera windows.",
+      "remainingCode": [],
+      "acceptance": "Measure real feed arrival, display and audio continuity and failed actions on the authorized provider. Obtain external camera and audio receipts around display changes and verify the stated p95 budgets.",
+      "evidence": {
+        "coding": {
+          "source": "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
+          "receipt": "The selection trace uses one tap clock for separate video and programme owner endpoints. It records actual decoder, display, surface, audio-track and audio-position callbacks. The verifier rejects stale endpoints and separates owner changes from underruns or sink restarts. The HEVC matrix reproduced 13 camera changes, 1,300 pictures and 5,700 exact camera windows."
+        },
+        "localVerification": {
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "implementationSource": "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
+          "receipt": "The selection trace uses one tap clock for separate video and programme owner endpoints. It records actual decoder, display, surface, audio-track and audio-position callbacks. The verifier rejects stale endpoints and separates owner changes from underruns or sink restarts. The HEVC matrix reproduced 13 camera changes, 1,300 pictures and 5,700 exact camera windows."
+        }
+      }
     },
     "A3.1-05": {
       "title": "Finish the map path first",
@@ -324,7 +349,7 @@
           "receipt": "Verified one active pose dispatcher, retained Rust placement and labels, and the exact 108-case map geometry, lock and save/restore checks on the host. The production JNI adapter rendered 1,200 fused poses with zero Kotlin pose packets and zero pixel error."
         },
         "localVerification": {
-          "source": "c670a4e35d5d7151455f4448289a3f74603ead5e",
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
           "implementationSource": "e4dc46126736acd37fc1188687646f14986abef0",
           "receipt": "Verified one active pose dispatcher, retained Rust placement and labels, and the exact 108-case map geometry, lock and save/restore checks on the host. The production JNI adapter rendered 1,200 fused poses with zero Kotlin pose packets and zero pixel error."
         }
@@ -332,8 +357,8 @@
     },
     "A3.1-06": {
       "title": "Finish tower and shared rendering",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -354,11 +379,20 @@
         "98e17dc071e55cc0c8138fdac55c71046f042214",
         "95a657eefc853a84a1f18ef5a35653928b72cb63"
       ],
-      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons. Reused unchanged row placements and measured glyph lookups, evictions and upload subsets. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Keep time lookup live after a rejected rank and avoid a second packet build when falling back to the batch sort. Report batch and retained submissions separately. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. Cache the baseline for an exact font style and horizontal scale. Count text draws and time width measurement, drawing and raster painting. Track active, resident and released tower raster bytes separately from uploads, including shared leases and pressure. Reuse visual keys when stable text, colours, tyre, pace and scale agree. Preserve field changes without repainting unrelated regions, and report construction and reuse. The tower reuses independently sampled gear and speed while the native timing interval and expiry permit it. Timing source changes and backward seeks invalidate reuse. The retained lap summary changes only with the native floor indices.",
-      "remainingCode": [
-        "Verify the committed Android source, expiry regression and instrumentation compilation."
-      ],
-      "acceptance": "Profile Unicode, scroll, seeks, context loss, pressure, 1.5x and row offscreen regression."
+      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons. Reused unchanged row placements and measured glyph lookups, evictions and upload subsets. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Keep time lookup live after a rejected rank and avoid a second packet build when falling back to the batch sort. Report batch and retained submissions separately. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. Cache the baseline for an exact font style and horizontal scale. Count text draws and time width measurement, drawing and raster painting. Track active, resident and released tower raster bytes separately from uploads, including shared leases and pressure. Reuse visual keys when stable text, colours, tyre, pace and scale agree. Preserve field changes without repainting unrelated regions, and report construction and reuse. The tower reuses independently sampled gear and speed while the native timing interval and expiry permit it. Timing source changes and backward seeks invalidate reuse. The retained lap summary changes only with the native floor indices. The retained native time floor and rank choose the current tower state. Speed, gear and race-lap reuse invalidate on expiry, interval or source replacement. The JVM tests passed exact expiry and independent track histories. The Android native sampler fixture covers source replacement and seeks. Mesa GLES verified exact output and retirement on trim.",
+      "remainingCode": [],
+      "acceptance": "Measure tower text, Unicode, accessibility, scroll, seeks, background and GL context loss on installed phone and TV. Compare the offscreen, atlas, instanced, map and combined profiles before changing any default.",
+      "evidence": {
+        "coding": {
+          "source": "95a657eefc853a84a1f18ef5a35653928b72cb63",
+          "receipt": "The retained native time floor and rank choose the current tower state. Speed, gear and race-lap reuse invalidate on expiry, interval or source replacement. The JVM tests passed exact expiry and independent track histories. The Android native sampler fixture covers source replacement and seeks. Mesa GLES verified exact output and retirement on trim."
+        },
+        "localVerification": {
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "implementationSource": "95a657eefc853a84a1f18ef5a35653928b72cb63",
+          "receipt": "The retained native time floor and rank choose the current tower state. Speed, gear and race-lap reuse invalidate on expiry, interval or source replacement. The JVM tests passed exact expiry and independent track histories. The Android native sampler fixture covers source replacement and seeks. Mesa GLES verified exact output and retirement on trim."
+        }
+      }
     },
     "A3.1-07": {
       "title": "Consolidate session intent, timing and scheduling",
@@ -388,7 +422,7 @@
           "receipt": "The eligible Rust control, seek, admission and worker paths pass the real JNI vectors and exact handle retirement checks. The host observed 64 confirmed closes and 8,000 matched scheduler decisions without duplicate reference decisions in accepted operations."
         },
         "localVerification": {
-          "source": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
           "implementationSource": "b0ff08e554b934a3c60ff44734adc9ee374e4640",
           "receipt": "The eligible Rust control, seek, admission and worker paths pass the real JNI vectors and exact handle retirement checks. The host observed 64 confirmed closes and 8,000 matched scheduler decisions without duplicate reference decisions in accepted operations."
         }
@@ -427,7 +461,7 @@
           "receipt": "The finite media pipeline retains source and cache identity through actual handoff, verifies exact decoder bytes and expires stale work. Real Rust JNI loopback delivered 4 MiB per HTTP protocol and passed six interruption cases. JVM regressions verified lease, prepared data and stale reader handling."
         },
         "localVerification": {
-          "source": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
           "implementationSource": "e6acd57311a5b60546aca6778e361fce728532c5",
           "receipt": "The finite media pipeline retains source and cache identity through actual handoff, verifies exact decoder bytes and expires stale work. Real Rust JNI loopback delivered 4 MiB per HTTP protocol and passed six interruption cases. JVM regressions verified lease, prepared data and stale reader handling."
         }
@@ -478,7 +512,7 @@
           "receipt": "The isolated comparison captures real offered replay fixtures and verifies actual decoder starts, balanced video and joint audio seeks, texture timing, camera and rendition phases and exact streaming faults. The Python suite rejects mismatched decoder and transport claims and separates repeated and first-process results."
         },
         "localVerification": {
-          "source": "b9cfb59257afc84a7d1cc4a8da3277b749b1627e",
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
           "implementationSource": "3484738a94af1dc4ddbff1c1027a20ff3f97d8fd",
           "receipt": "The isolated comparison captures real offered replay fixtures and verifies actual decoder starts, balanced video and joint audio seeks, texture timing, camera and rendition phases and exact streaming faults. The Python suite rejects mismatched decoder and transport claims and separates repeated and first-process results."
         }
@@ -530,7 +564,7 @@
           "receipt": "The one-click campaign includes the full test inventory, a tap-based budget, independently bound publication and cleanup, and durable recovery of whole results and last stage. The JVM and host checks exercise process interruption, delayed writes, deadline failures and mismatched resume/publication."
         },
         "localVerification": {
-          "source": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
           "implementationSource": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
           "receipt": "The one-click campaign includes the full test inventory, a tap-based budget, independently bound publication and cleanup, and durable recovery of whole results and last stage. The JVM and host checks exercise process interruption, delayed writes, deadline failures and mismatched resume/publication."
         }
@@ -572,8 +606,9 @@
           "receipt": "App sampling, capture and comparison tooling. See authority manifest and local verification."
         },
         "localVerification": {
-          "source": "9d04cae8346ab2b6517e627344cdca71553e7681",
-          "receipt": "21 confirmation, acquisition and scheduling tests passed with Trace Processor v59.1. Physical measurements are pending."
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "receipt": "21 confirmation, acquisition and scheduling tests passed with Trace Processor v59.1. Physical measurements are pending.",
+          "implementationSource": "9d04cae8346ab2b6517e627344cdca71553e7681"
         }
       }
     },
@@ -612,8 +647,8 @@
     },
     "A3.1-13": {
       "title": "Coding, verification, promotion and rollback",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -632,13 +667,23 @@
         "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
         "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
         "c7214b7e51b3b64e944e08be570e10648578e400",
-        "df796a192b95b164ce71113aced277053b60309f"
+        "df796a192b95b164ce71113aced277053b60309f",
+        "3e78be16833b2175ee4a319ce7ae0bb1da7f3123"
       ],
-      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates. Optional Git history reconciliation locates omitted or unresolved implementation commits. Require an explicit implementation link when local evidence was verified on a subsequent source revision. The retirement check accounts for actual native playback registries, HTTP body readers, Cronet ownership, audio tracks and local players. The new symbol resolved in all four Android ABI builds, including after stripping.",
-      "remainingCode": [
-        "Verify the final Android JVM and instrumentation compilation before a qualified candidate request."
-      ],
-      "acceptance": "Check signing, upgrades and packaged libraries, obtain independent review and explicit promotion authority."
+      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates. Optional Git history reconciliation locates omitted or unresolved implementation commits. Require an explicit implementation link when local evidence was verified on a subsequent source revision. The retirement check accounts for actual native playback registries, HTTP body readers, Cronet ownership, audio tracks and local players. The new symbol resolved in all four Android ABI builds, including after stripping. Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. The ledger regression now exercises synthetic missing, stale and mixed-package evidence independently of the real checkpoint state.",
+      "remainingCode": [],
+      "acceptance": "Verify signed package installation and upgrade, renderer reactivation and resource release from an installed matching candidate. Independent review and any production promotion require separate approval.",
+      "evidence": {
+        "coding": {
+          "source": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
+          "receipt": "Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed."
+        },
+        "localVerification": {
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "implementationSource": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
+          "receipt": "Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed."
+        }
+      }
     }
   },
   "inheritance": {
