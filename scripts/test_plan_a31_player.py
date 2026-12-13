@@ -12,6 +12,32 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_combined_seek_rechecks_epoch_timing_codec_lifetime_and_audio_drain(self):
+        arms=pair()+pair()[::-1]
+        for a in arms:
+            a.update(audioCodecActual="aac",avRebased=True,sampleRate=48000,channels=2,firstSinkProgressMs=100,
+                     nativeStatus=0,sinkXruns=0,sinkUnderruns=0,sinkFramesWritten=1600,sinkFramesPresented=1600,
+                     videoDecoderInitializations=1,audioDecoderInitializations=1,decodedFrames=100,clockedFrames=95,
+                     worstVideoToAudioSkewUs=40000,textureUpdates=98,ended=True,pcmSink=True,
+                     seekSteps=[dict(targetUs=t,obsoleteUs=1700000,firstAcceptedPcmPtsUs=t,
+                                     firstVideoPtsUs=t+10000,dispatchToVideoSubmissionMs=50,
+                                     dispatchToSinkProgressMs=40) for t in (1100000,400000)])
+        report=dict(seekScope="CLEAR_LOCAL_AV_SINK_AND_VIDEO_SUBMISSION",sha256="d"*64,seekWindowUs=2000000,
+                    requestedCodec="hevc",requestedAudioCodec="aac",frames=100,videoEndUs=2000000,audioEndsUs=2010000,
+                    seekMatched=True,seekPairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")],seekArms=arms)
+        self.assertTrue(audio_seek(report,True)["matched"])
+        self.assertFalse(audio_seek(report)["matched"])
+        for row,k,v in ((arms[1],"sinkUnderruns",1),(arms[3],"sinkFramesPresented",0),
+                        (arms[2]["seekSteps"][1],"firstVideoPtsUs",1700000),
+                        (arms[1]["seekSteps"][0],"dispatchToSinkProgressMs",1100),
+                        (arms[3],"videoDecoderInitializations",2),(arms[1],"audioCodecActual","other"),
+                        (arms[0],"worstVideoToAudioSkewUs",130000),(arms[3],"textureUpdates",0),
+                        (report,"audioEndsUs",1500000),(report,"seekWindowUs",3000000)):
+            old=row[k]
+            row[k]=v
+            self.assertFalse(audio_seek(report,True)["matched"],k)
+            row[k]=old
+
     def test_two_audio_only_pairs_require_the_correct_first_pcm_and_presented_frames(self):
         arms=pair()+pair()[::-1]
         for a in arms:

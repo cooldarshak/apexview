@@ -136,18 +136,25 @@ def faults(section):
     return result
 
 
-def audio_seek(section):
+def audio_seek(section, combined=False):
+    scope="CLEAR_LOCAL_AV_SINK_AND_VIDEO_SUBMISSION" if combined else "CLEAR_LOCAL_AUDIO_ONLY"
+    label="COMBINED_AV" if combined else "AUDIO_ONLY"
+    pictures={k:[[],[]] for k in ENGINES}
     arms=section.get("seekArms") or []
     pairs=section.get("seekPairs") or []
     failures=[]
     elapsed={k:[[],[]] for k in ENGINES}
-    duration=section.get("durationUs")
-    if (section.get("seekScope")!="CLEAR_LOCAL_AUDIO_ONLY" or not re.fullmatch(
+    duration=section.get("seekWindowUs" if combined else "durationUs")
+    if combined and (not number(section.get("videoEndUs")) or duration!=min(6_000_000,section["videoEndUs"])
+            or not number(section.get("audioEndsUs")) or section["audioEndsUs"]<section["videoEndUs"]
+            or type(section.get("frames")) is not int or section["frames"]<10):
+        return dict(scope=label, matched=False, reason="AV_TIMELINE_UNVERIFIED")
+    if (section.get("seekScope")!=scope or not re.fullmatch(
             r"[a-f0-9]{64}",section.get("sha256") or "") or type(duration) is not int or
-            not 1_000_000 <= duration <= 6_000_000):
-        return dict(scope="AUDIO_ONLY", matched=False, reason="MISSING_OR_UNSUPPORTED_CLIP")
+            not (2_000_000 if combined else 1_000_000) <= duration <= 6_000_000):
+        return dict(scope=label, matched=False, reason="MISSING_OR_UNSUPPORTED_CLIP")
     if len(arms)!=4 or len(pairs)!=2 or {p.get("firstEngine") for p in pairs}!=set(ENGINES):
-        return dict(scope="AUDIO_ONLY", matched=False, reason="UNBALANCED_AUDIO_CROSSOVER")
+        return dict(scope=label, matched=False, reason="UNBALANCED_AUDIO_CROSSOVER")
     ms=duration//1000
     for i,pair in enumerate(pairs):
         block=arms[2*i:2*i+2]
@@ -155,22 +162,39 @@ def audio_seek(section):
         if reason is None:
             for r in block:
                 if (r.get("codecActual")!=section.get("requestedCodec") or
-                    r.get("sinkRebased") is not True or len(r.get("seekSteps") or [])!=2 or
+                    r.get("avRebased" if combined else "sinkRebased") is not True or len(r.get("seekSteps") or [])!=2 or
                     any(type(r.get(k)) is not int or r[k]<=0 or r[k]!=block[0].get(k)
                         for k in ("sampleRate","channels")) or not number(r.get("firstSinkProgressMs"))):
                     reason="INCOMPLETE_SINK"
                     break
+                if combined:
+                    frames=section["frames"]
+                    if (not r.get("audioCodecActual") or r["audioCodecActual"]!=section.get("requestedAudioCodec")
+                            or r.get("videoDecoderInitializations")!=1 or r.get("audioDecoderInitializations")!=1
+                            or r.get("ended") is not True or r.get("pcmSink") is not True or r.get("sinkUnderruns")!=0
+                            or not number(r.get("worstVideoToAudioSkewUs")) or r["worstVideoToAudioSkewUs"]>120_000
+                            or any(not number(r.get(k)) or r[k]*10<frames*n for k,n in
+                                   (("decodedFrames",9),("clockedFrames",8),("textureUpdates",8)))):
+                        reason="AV_CLOCK_OR_DECODER_UNVERIFIED"
+                        break
                 if r["arm"]=="RUST_NDK":
                     if (r.get("nativeStatus")!=0 or r.get("sinkXruns")!=0 or
                         not number(r.get("sinkFramesWritten")) or not r["sinkFramesWritten"] or
                         r.get("sinkFramesPresented")!=r["sinkFramesWritten"]):
                         reason="NATIVE_SINK_UNVERIFIED"
                         break
-                elif r.get("sinkUnderruns")!=0 or not number(r.get("endedPositionMs")) or r["endedPositionMs"]*1000<duration-100_000:
+                elif not combined and (r.get("sinkUnderruns")!=0 or not number(r.get("endedPositionMs")) or
+                                       r["endedPositionMs"]*1000<duration-100_000):
                     reason="MEDIA3_SINK_UNVERIFIED"
                     break
                 for s,percent in zip(r["seekSteps"],(55,20)):
                     target=ms*percent//100*1000
+                    if combined and (not number(s.get("firstVideoPtsUs")) or
+                            not target<=s["firstVideoPtsUs"]<=target+120_000 or
+                            not number(s.get("dispatchToVideoSubmissionMs")) or
+                            s["dispatchToVideoSubmissionMs"]>r["elapsedMs"]):
+                        reason="STALE_VIDEO_OR_CLOCK"
+                        break
                     if (s.get("targetUs")!=target or s.get("obsoleteUs")!=ms*85//100*1000 or
                         not number(s.get("dispatchToSinkProgressMs")) or
                         s["dispatchToSinkProgressMs"]>r["elapsedMs"] or
@@ -183,10 +207,14 @@ def audio_seek(section):
         for r in block:
             for j,s in enumerate(r["seekSteps"]):
                 elapsed[r["arm"]][j].append(s["dispatchToSinkProgressMs"])
-    return dict(scope="AUDIO_ONLY", matched=not failures and section.get("seekMatched") is True,
+                if combined:
+                    pictures[r["arm"]][j].append(s["dispatchToVideoSubmissionMs"])
+    return dict(scope=label, matched=not failures and section.get("seekMatched") is True,
                 rejected=failures, sinkProgressMs={k:dict(forward=intervals(a),backward=intervals(b))
                                                 for k,(a,b) in elapsed.items()},
-                synchronizedVideo="UNVERIFIED")
+                videoSubmissionMs={k:dict(forward=intervals(a),backward=intervals(b))
+                                  for k,(a,b) in pictures.items()} if combined else None,
+                synchronizedVideo="CODEC_AND_SINK_ONLY" if combined and not failures else "UNVERIFIED")
 
 
 def audit(report):
@@ -201,6 +229,7 @@ def audit(report):
                 secondary={p:(report.get(p) or {}).get("result","MISSING") for p in SCOPES},
                 continuousResize=((report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}).get("result","MISSING"),
                 programmeSeek=audio_seek(report.get("programmeAudio") or {}),
+                combinedSeek=audio_seek(av,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 localAv=faults(av), streamedAv=faults(av.get("http") or {}),
                 missingCapabilities=report.get("playerCapabilityGaps"),
                 defaultPlayer="MEDIA3",promotion="NONE",physicalPresentation="UNVERIFIED")
