@@ -2,13 +2,13 @@
 
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
 
-**A3.1 is open after the Build 1195 phone audit.** Seven checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
+**A3.1 is open after the Build 1195 phone audit.** Six checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) distinguishes production owners from optional candidates. The ledger maps all 156 earlier items to 13 checkpoints. Each checkpoint records the exact changes, remaining implementation and device acceptance separately. A targeted host check can pass while other work in the same checkpoint remains open.
 
 ## Build 1195 follow-up on 13 December
 
-The current candidate through `963d2541` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The six locally verified checkpoints cover the ownership audit, session controls, campaign automation, measurement controls, product policy checks and tracking infrastructure. The remaining seven have open coding or regression work in the ledger.
+The current candidate through `7e24edbd` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The seven locally verified checkpoints cover the ownership audit, session controls, archive delivery, campaign automation, measurement controls, product policy checks and tracking infrastructure. The remaining six have open coding or regression work in the ledger.
 
 | Observed problem | Change and verification boundary |
 | --- | --- |
@@ -373,3 +373,9 @@ Commit `82f01d41` adds a private settings request to the main process after regi
 `963d2541` makes the production dispatcher responsible for invoking each authorized platform consumer. It rejects a reply after session replacement. The fallback callback fence is single-use even while the Rust owner is unavailable. A command that fails inside a platform effect cannot re-enter the reference path. Quality and commentary callbacks remain independent.
 
 The Kotlin host probe uses the production dispatcher, selection coordinator, seek batch and JNI library with diagnostics off. Sixteen cycles recorded 464 receipts, 176 platform-consumer invocations and 48 deliberately requested fallbacks across Cast transfer, eligibility loss and invalid input. Assertions check each command, including reentrant retirement, failure after dispatch, restoration, cancellation, retry and reopening. Existing probes exercise scheduler ordering, origin recovery, lane handoff and metadata. All 105 wiring tests and 2,239 app JVM tests passed. The host counts callback invocations. Real player effects, provider callbacks and starvation under device pressure require device traces.
+
+## Media reader delivery
+
+`7e24edbd` separates three events. A warmed input can be transferred to a compositor, published in a composed group, and fully read from the local Media3 source. Only a matching, current lease and generation can complete this last step. The report preserves the warmed input bytes separately from the composed output, reader ordinal and wait for the lease. Canceled or superseded actions receive no offline success credit. Partial reads, stale callbacks, relay ownership, eviction and duplicate completions cannot substitute for a full local read.
+
+The cache test uses a real single-flight wait, partial delivery, replacement and simultaneous reader completion. A Kotlin trace passed to the offline reader recorded a 12-byte input and a 32-byte retry on reader two. The app suite passed 2,241 tests and the Python suite passed 797. This covers the app reader boundary. Neither the data source nor a host fixture proves hardware codec consumption or provider performance.

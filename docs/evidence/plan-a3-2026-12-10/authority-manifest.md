@@ -142,3 +142,7 @@ No host probe certifies the installed renderer, audible sound, physical display 
 ### Ordinary session dispatch
 
 In `963d2541`, AppState uses PlaybackControlRouter for quality, commentary, playback speed, decoder choice, Cast preparation and layout. SelectionTransitionCoordinator sends eligible decisions to the sequence-bound Rust session. Android retains the single platform callback. Cast retires the native owner before the platform decision. A stale in-flight reply is discarded. An ineligible route or invalid command uses the reference policy once. Delayed quality and audio tickets are independent and expire with the owner. Run `scripts/plan_a2_session_shadow_host_probe.sh` and `test_pitwall_production_wiring.py` to check JNI, callback counts, restart and consumer wiring. The host supplies counting callbacks in place of the physical player.
+
+### Picker media read
+
+In `7e24edbd`, HevcArchiveVodSession stamps the published group with the action, production epoch, cache epoch and opaque picker receipt. The bounded cache ties this metadata to its exact storage identity. ResourceDataSource closes the lease after local delivery validation. PickerReadProof accepts one complete reader. The existing production owner still performs the media work, with Android observing the read. Missing or partial delivery remains unverified. See PickerReadProofTest, PlanVPickerComparisonTest and test_plan_a31_taps.py.
