@@ -86,6 +86,18 @@ class PlanA22ResumeTest {
         }
         val report=JSONObject().put("baselineWindows",windows)
         assertTrue(PlanA22Resume.completedHud(report,names))
+        val first = scope().put("baselineWindows",windows).put("networkRouteStable",true).put("artifactIdentityVerified",true)
+        fun next(saved:JSONObject,mode:PlanA22CampaignMode=PlanA22CampaignMode.COMPLETE)=scope().also {
+            PlanA22Resume.inheritPhases(saved,it,mode,false)
+        }
+        val second = next(first)
+        val third = next(JSONObject(second.toString()))
+        assertTrue(third.getBoolean("hudPreviouslyObserved"))
+        assertFalse(next(first,PlanA22CampaignMode.EXTENDED).getBoolean("hudPreviouslyObserved"))
+        assertFalse(next(scope().put("hudPreviouslyObserved",true)).getBoolean("hudPreviouslyObserved"))
+        third.getJSONObject("previousScenarioEvidence").getJSONArray("baselineWindows")
+            .getJSONObject(0).put("cpuObservationMs",100)
+        assertFalse(next(third).getBoolean("hudPreviouslyObserved"))
         val row=windows.getJSONObject(1)
         for ((key,value) in mapOf("durationMs" to 11999,"windowStartElapsedMs" to 200,
             "cpuObservationMs" to 0,"renderedBuffers" to 0,"feeds" to 1,"tower" to false,"name" to "AA_FIRST")) {
@@ -94,6 +106,20 @@ class PlanA22ResumeTest {
             assertFalse(key,PlanA22Resume.completedHud(report,names))
             row.put(key,original)
         }
+    }
+
+    @Test fun aReadyLabelCannotReplaceAnActualQualityRestore() {
+        val report=JSONObject()
+        val data=JSONObject().put("sourceHeight",1080).put("requestedHeight",540).put("feedCount",4)
+            .put("result","READY")
+        report.put("exactRenditionTransition",data)
+        assertFalse(PlanA22Resume.completedRendition(report))
+        data.put("restored",true)
+        assertTrue(PlanA22Resume.completedRendition(report))
+        data.put("requestedHeight",720)
+        assertFalse(PlanA22Resume.completedRendition(report))
+        data.put("requestedHeight",540).put("result","INAPPLICABLE_NO_EXACT_1080_TO_540")
+        assertFalse(PlanA22Resume.completedRendition(report))
     }
 
     private fun recordedCanvas():JSONObject {
@@ -131,7 +157,8 @@ class PlanA22ResumeTest {
     @Test fun followupRechecksChangedPlaybackAndKeepsSameBuildReceipts() {
         val prior=scope().put("networkRouteStable",true).put("artifactIdentityVerified",true)
             .put("adaptiveCanvasSelection",recordedCanvas())
-            .put("exactRenditionTransition",JSONObject().put("result","READY"))
+            .put("exactRenditionTransition",JSONObject().put("result","READY").put("restored",true)
+                .put("sourceHeight",1080).put("requestedHeight",540).put("feedCount",4))
             .put("continuity",JSONArray().put(JSONObject().put("index",0).put("result","OBSERVED_INTERNAL_ONLY"))
                 .put(JSONObject().put("index",1).put("result","OBSERVED_INTERNAL_ONLY"))
                 .put(JSONObject().put("index",2).put("result","NOT_RUN_BUDGET")))
@@ -163,6 +190,22 @@ class PlanA22ResumeTest {
         PlanA22Resume.inheritPhases(prior,sameBuild,PlanA22CampaignMode.COMPLETE,false)
         assertTrue(sameBuild.getBoolean("adaptiveCanvasPreviouslyObserved"))
         assertEquals("[0,1]",sameBuild.getJSONArray("previouslyObservedContinuity").toString())
+        val second=scope()
+        val handoff=JSONObject(sameBuild.toString())
+        PlanA22Resume.inheritPhases(handoff,second,PlanA22CampaignMode.COMPLETE,false)
+        assertEquals("[0,1]",second.getJSONArray("previouslyObservedContinuity").toString())
+        val proof=second.getJSONObject("previousScenarioEvidence")
+        assertFalse(proof.has("previousScenarioEvidence"))
+        assertEquals(29,proof.getJSONArray("actions").length())
+        proof.getJSONObject("exactRenditionTransition").put("restored",false)
+        val third=scope()
+        PlanA22Resume.inheritPhases(second,third,PlanA22CampaignMode.COMPLETE,false)
+        assertEquals("[0]",third.getJSONArray("previouslyObservedContinuity").toString())
+        assertFalse(third.getBoolean("renditionPreviouslyObserved"))
+        proof.getJSONArray("actions").getJSONObject(0).getJSONObject("motionEvidence").put("ownerChanges",1)
+        val broken=scope()
+        PlanA22Resume.inheritPhases(second,broken,PlanA22CampaignMode.COMPLETE,false)
+        assertEquals("[]",broken.getJSONArray("previouslyObservedContinuity").toString())
         prior.getJSONObject("adaptiveCanvasSelection").getJSONArray("actions").getJSONObject(0)
             .getJSONArray("activeSourceHeights").put(1,1080)
         assertFalse(PlanA22Resume.completedCanvas(prior))

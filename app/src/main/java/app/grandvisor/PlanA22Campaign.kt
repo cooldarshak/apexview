@@ -381,23 +381,67 @@ internal object PlanA22BaselineRunner {
         }
         if(mode==PlanA22CampaignMode.EXTENDED){
             val sampleRows=org.json.JSONArray()
-            val until=android.os.SystemClock.elapsedRealtime()+20*60_000L
-            report.put("endurance",org.json.JSONObject().put("scope","INTERNAL_CONTINUOUS_PLAYBACK_NOT_PHYSICAL")
-                .put("samples",sampleRows).put("result","IN_PROGRESS"))
-            // Rewind to a sufficiently long replay range when available.
-            if(app.durationMs-anchor<20*60_000L+15_000L){
-                report.getJSONObject("endurance").put("result","NOT_EXERCISED_REPLAY_TOO_SHORT")
+            val speed=app.playbackSpeed
+            val endurance=JSONObject().put("scope","INTERNAL_SAMPLED_PLAYBACK_ONLY")
+                .put("playbackSpeed",speed).put("samples",sampleRows).put("result","IN_PROGRESS")
+            report.put("endurance",endurance)
+            if(!PlanA22Endurance.fits(app.durationMs-anchor,speed)){
+                endurance.put("result","NOT_EXERCISED_REPLAY_TOO_SHORT")
             }else{
                 seek(anchor,"A22_ENDURANCE_ANCHOR")
-                while(android.os.SystemClock.elapsedRealtime()<until){
-                    guard()
-                    sampleRows.put(app.planRObservationFields())
-                    kotlinx.coroutines.delay(10_000L)
+                val start=android.os.SystemClock.elapsedRealtime()
+                val owner=app.benchmarkPlaybackOwner
+                try {
+                    while(true){
+                        guard()
+                        val elapsed=android.os.SystemClock.elapsedRealtime()-start
+                        val ready=app.benchmarkPlaybackOwner===owner && app.planRScenarioPlaybackReady(count) &&
+                            app.playbackSpeed==speed
+                        val sample=app.planRObservationFields(includeCacheEvidence=false)
+                            .put("elapsedMs",elapsed).put("playbackReady",ready)
+                        sampleRows.put(sample)
+                        if(!ready || elapsed-sampleRows.getJSONObject(0).getLong("elapsedMs")>=PlanA22Endurance.DURATION_MS)break
+                        kotlinx.coroutines.delay(10_000L)
+                    }
+                    endurance.put("result",if(PlanA22Endurance.observed(sampleRows,speed))
+                        "OBSERVED_INTERNAL_ONLY" else "PARTIAL_PROGRESS_UNVERIFIED")
+                } finally {
+                    if(endurance.optString("result")=="IN_PROGRESS")endurance.put("result","INTERRUPTED")
                 }
-                report.getJSONObject("endurance").put("result","OBSERVED_INTERNAL_ONLY")
             }
         }
         visuals(visual,"A22_BASELINE_RESTORE_HUD")
         return select(channels.take(1),"A22_BASELINE_RESTORE_ONE")
+    }
+}
+
+/** An elapsed timer cannot by itself prove even sampled playback progress. */
+internal object PlanA22Endurance {
+    const val DURATION_MS = 20*60_000L
+    fun fits(remainingMs:Long,speed:Float) = speed.isFinite() && speed>0f &&
+        remainingMs >= (DURATION_MS + 15_000L) * speed.toDouble()
+
+    fun observed(rows:JSONArray,speed:Float):Boolean {
+        if (rows.length()<2 || !speed.isFinite() || speed<=0f) return false
+        var elapsed = -1L
+        var position = -1L
+        var frames = -1L
+        var start = 0L
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: return false
+            val now = row.optLong("elapsedMs",-1)
+            val media = row.optLong("positionMs",-1)
+            val rendered = row.optLong("localRenderedBuffers",-1)
+            if (row.opt("playbackReady")!=true || now<=elapsed || media<=position || rendered<=frames) return false
+            if (i==0) start=now else {
+                val interval = now-elapsed
+                val expected = interval * speed.toDouble()
+                if (interval>11_000L || kotlin.math.abs(media-position-expected)>maxOf(500.0,expected/20)) return false
+            }
+            elapsed=now
+            position=media
+            frames=rendered
+        }
+        return elapsed-start>=DURATION_MS
     }
 }

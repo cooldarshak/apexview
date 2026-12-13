@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA22CampaignTest {
+    @Test fun enduranceNeedsRealMediaAndFrameProgressAtTheRequestedSpeed() {
+        assertFalse(PlanA22Endurance.fits(1_500_000,1.5f))
+        assertTrue(PlanA22Endurance.fits(1_900_000,1.5f))
+        val rows=org.json.JSONArray()
+        repeat(121) { i ->
+            rows.put(org.json.JSONObject().put("elapsedMs",100+i*10000).put("positionMs",300+i*15000)
+                .put("localRenderedBuffers",300+i*500).put("playbackReady",true))
+        }
+        assertTrue(PlanA22Endurance.observed(rows,1.5f))
+        assertFalse(PlanA22Endurance.observed(rows,1f))
+        val sample=rows.getJSONObject(50)
+        for (key in listOf("positionMs","localRenderedBuffers","playbackReady","elapsedMs")) {
+            val original=sample.get(key)
+            sample.put(key,if(key=="playbackReady")false else rows.getJSONObject(49).get(key))
+            assertFalse(PlanA22Endurance.observed(rows,1.5f))
+            sample.put(key,original)
+        }
+        rows.remove(120)
+        assertFalse(PlanA22Endurance.observed(rows,1.5f))
+    }
+
     @Test fun completeHasAllRequestedUniquePairs() {
         assertEquals(20*60_000L,PlanA22CampaignMode.COMPLETE.budgetMs)
         val pairs=PlanA22CampaignMode.COMPLETE.pairs(123)

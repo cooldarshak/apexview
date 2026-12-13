@@ -164,25 +164,98 @@ internal object PlanA22Resume {
         return ids(validReceipts(saved, pairs.filterNot { it.factor in changed }))
     }
 
-    fun inheritPhases(saved: JSONObject, current: JSONObject, mode: PlanA22CampaignMode, previousBuild: Boolean) {
-        val eligible = saved.optBoolean("networkRouteStable") && saved.optBoolean("artifactIdentityVerified")
-        val prior = saved.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
-        val observed = (0 until prior.length()).map { prior.optInt(it, -1) }.toSet() +
-            if (eligible) completedContinuity(saved,mode) else emptySet()
-        val canvasProof = !previousBuild && (saved.optBoolean("adaptiveCanvasPreviouslyObserved") ||
-            eligible && completedCanvas(saved))
-        val exactRendition = saved.optJSONObject("exactRenditionTransition").takeUnless { previousBuild }
-        current.put("previouslyObservedContinuity", JSONArray(mode.timelineOrder().indices.filter {
-            !previousBuild && it in observed && (it != 0 || canvasProof) && (it != 1 || saved.optBoolean("renditionPreviouslyObserved") ||
-                eligible && exactRendition?.optString("result") in setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540"))
-        })).put("adaptiveCanvasPreviouslyObserved", canvasProof)
-            .put("hudPreviouslyObserved", !previousBuild && (saved.optBoolean("hudPreviouslyObserved") ||
-                eligible && completedHud(saved, PlanA22CampaignMode.hudWindows.map { it.first })))
-            .put("geometryPreviouslyObserved", !previousBuild &&
-                (saved.optBoolean("geometryPreviouslyObserved") || eligible && completedGeometry(saved)))
-            .put("renditionPreviouslyObserved", !previousBuild && saved.optBoolean("renditionPreviouslyObserved") ||
-                eligible && exactRendition?.optString("result") in setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540"))
+    fun completedRendition(saved: JSONObject): Boolean {
+        val receipt = saved.optJSONObject("exactRenditionTransition") ?: return false
+        return receipt.optInt("sourceHeight") == 1080 && receipt.optInt("requestedHeight") == 540 &&
+            receipt.optInt("feedCount") == 4 && receipt.optString("result") == "READY" &&
+            receipt.opt("restored") == true
     }
+
+    private fun project(source: JSONObject, vararg fields: String): JSONObject =
+        JSONObject().also { to -> for (name in fields) if (source.has(name)) to.put(name,source.opt(name)) }
+
+    // Keep the evidence consumed by completedContinuity. Do not embed entire
+    // reports, frame samples or previous checkpoints into the next journal.
+    private fun copyRound(source: JSONObject, index: Int, rounds: JSONArray, actions: JSONArray) {
+        val rows = source.getJSONArray("continuity")
+        val row = (0 until rows.length()).mapNotNull(rows::optJSONObject).single { it.optInt("index",-1) == index }
+        val copy = project(row,"index","result","candidate","adaptiveStartReady","unsupportedCounts")
+            .put("rapidSupersession",project(row.getJSONObject("rapidSupersession"),"seekDispatchObserved"))
+            .put("actionStart",actions.length())
+        val originals = source.getJSONArray("actions")
+        for (slot in row.getInt("actionStart") until row.getInt("actionEnd")) {
+            val action = originals.optJSONObject(slot) ?: continue
+            if (!action.optString("action").startsWith("A22_CONTINUITY_") &&
+                !action.optString("action").startsWith("A22_REPLACE_") &&
+                !action.optString("action").startsWith("A22_RESTORE_AFTER_REPLACE_")) continue
+            val motion = action.getJSONObject("motionEvidence")
+            val egl = motion.getJSONObject("eglWindowEvidence")
+            actions.put(project(action,"action","result","uiVisibilityDurationMs")
+                .put("programmeAudioContinuity",project(action.getJSONObject("programmeAudioContinuity"),"result"))
+                .put("motionEvidence",project(motion,"peakActiveVideoDecoders","ownerChanges")
+                    .put("eglWindowEvidence",project(egl,"result","sourceRevision","expectedRevision","windows"))))
+        }
+        rounds.put(copy.put("actionEnd",actions.length()))
+    }
+
+    fun inheritPhases(saved: JSONObject, current: JSONObject, mode: PlanA22CampaignMode, previousBuild: Boolean) {
+        val names = PlanA22CampaignMode.hudWindows.map { it.first }
+        val evidence = JSONObject()
+        val rounds = JSONArray()
+        val actions = JSONArray()
+        val indices = JSONArray()
+        val same = !previousBuild && matches(saved,current)
+        val fresh = saved.takeIf { same && it.opt("networkRouteStable") == true && it.opt("artifactIdentityVerified") == true }
+        val earlier = saved.optJSONObject("previousScenarioEvidence")?.takeIf {
+            same && it.optInt("schema") == 1 && matches(it,current) && it.optString("mode") == mode.name
+        }
+        val recorded = saved.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
+        val prior = (0 until recorded.length()).map { recorded.optInt(it,-1) }.toSet()
+        val newRounds = fresh?.let { completedContinuity(it,mode) }.orEmpty()
+        val oldRounds = earlier?.let { completedContinuity(it,mode) }.orEmpty().intersect(prior)
+        fun owner(flag:String, check:(JSONObject)->Boolean):JSONObject? =
+            fresh?.takeIf(check) ?: earlier?.takeIf { saved.opt(flag)==true && check(it) }
+        val canvas = owner("adaptiveCanvasPreviouslyObserved",::completedCanvas)
+        val quality = owner("renditionPreviouslyObserved",::completedRendition)
+        val geometry = owner("geometryPreviouslyObserved",::completedGeometry)
+        // The extended runner includes a continuous endurance interval. It
+        // must not disappear on resume just because all HUD rows finished.
+        val hud = if (mode == PlanA22CampaignMode.COMPLETE)
+            owner("hudPreviouslyObserved") { completedHud(it,names) && it.getJSONArray("baselineWindows").getJSONObject(0).optInt("feeds") == 4 }
+        else null
+        canvas?.let { evidence.put("adaptiveCanvasSelection",it.getJSONObject("adaptiveCanvasSelection")) }
+        quality?.let { evidence.put("exactRenditionTransition",it.getJSONObject("exactRenditionTransition")) }
+        geometry?.let { evidence.put("mapGeometry",it.getJSONObject("mapGeometry")) }
+        hud?.let {
+            val original = it.getJSONArray("baselineWindows")
+            val windows = JSONArray()
+            for (i in 0 until original.length()) {
+                windows.put(project(original.getJSONObject(i),"name","result","feeds","map","tower","requestedWindowMs",
+                    "windowStartElapsedMs","windowEndElapsedMs","durationMs","cpuObservationMs","cpuMs","advancedMs","renderedBuffers"))
+            }
+            evidence.put("baselineWindows",windows)
+        }
+        for (index in mode.timelineOrder().indices) {
+            val source = when(index) {
+                in newRounds -> fresh
+                in oldRounds -> earlier
+                else -> null
+            } ?: continue
+            // The first two rounds exercise dependent actions. A prior
+            // success from another round cannot cover a failed retry.
+            if ((index == 0 && source !== canvas) || (index == 1 && source !== quality)) continue
+            copyRound(source,index,rounds,actions)
+            indices.put(index)
+        }
+        if (same) current.put("previousScenarioEvidence",evidence.put("schema",1).put("mode",mode.name)
+            .put("resumeScope",current.getJSONObject("resumeScope")).put("actions",actions).put("continuity",rounds))
+        current.put("previouslyObservedContinuity",indices)
+            .put("adaptiveCanvasPreviouslyObserved",canvas != null)
+            .put("hudPreviouslyObserved",hud != null)
+            .put("geometryPreviouslyObserved",geometry != null)
+            .put("renditionPreviouslyObserved",quality != null)
+    }
+
     fun validReceipts(saved:JSONObject,pairs:List<PlanA2AutomaticSchedule.Pairing>):JSONArray {
         val out=JSONArray()
         val receipts=saved.optJSONArray("sealedPairReceipts")?:return out

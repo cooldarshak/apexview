@@ -1632,7 +1632,9 @@ internal object PlanRProductionBenchmark {
                 }
                 if (!rendered) explicitActionFailure = "EXACT_RENDITION_NOT_RENDERED"
             }
-            exactReceipt?.put("result",explicitActionFailure ?: "READY")
+            // Keep the transition in progress until the viewer's actual
+            // quality is back. A failure must survive the restoration action.
+            explicitActionFailure?.let { exactReceipt?.put("result",it) }
             if (!admitted) return
             action("QUALITY_RESTORE_$count"){
                 val generation=app.planRHostGeneration
@@ -1646,7 +1648,10 @@ internal object PlanRProductionBenchmark {
                         (count==1||app.planRHostGeneration>generation)
                 }
             }
-            exactReceipt?.put("restored",true)
+            exactReceipt?.let {
+                it.put("restored",true)
+                if (it.optString("result") == "IN_PROGRESS") it.put("result","READY")
+            }
         }
         suspend fun configureA2(factor:PlanA2AutomaticSchedule.Factor?,candidate:Boolean){
             guard()
@@ -2099,17 +2104,19 @@ internal object PlanRProductionBenchmark {
                     val expectedWindows=if(a22==PlanA22CampaignMode.QUICK) emptyList()
                         else PlanA22CampaignMode.hudWindows.map { it.first }
                     val baselineComplete=report.optBoolean("hudPreviouslyObserved") ||
-                        PlanA22Resume.completedHud(report,expectedWindows)
+                        (PlanA22Resume.completedHud(report,expectedWindows) &&
+                            (a22!=PlanA22CampaignMode.COMPLETE || report.optJSONArray("baselineWindows")?.optJSONObject(0)?.optInt("feeds")==4))
                     result=when {
                         !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
                         !report.optBoolean("adaptiveCanvasPreviouslyObserved") &&
                             !PlanA22Resume.completedCanvas(report) ->
                             "PARTIAL: adaptive canvas continuity unavailable; "+pairResult
                         !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
+                        a22==PlanA22CampaignMode.EXTENDED && report.optJSONObject("endurance")?.optString("result")!="OBSERVED_INTERNAL_ONLY"->
+                            "PARTIAL: endurance interval unverified; "+pairResult
                         !report.optBoolean("geometryPreviouslyObserved") && !PlanA22Resume.completedGeometry(report)->
                             "PARTIAL: map geometry unavailable or failed; "+pairResult
-                        !report.optBoolean("renditionPreviouslyObserved") && report.optJSONObject("exactRenditionTransition")?.optString("result") !in
-                            setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540") ->
+                        !report.optBoolean("renditionPreviouslyObserved") && !PlanA22Resume.completedRendition(report) ->
                             "PARTIAL: exact rendition transition failed or unavailable; "+pairResult
                         report.optJSONArray("historicalPairIds") != null->"Follow-up: $pairResult (earlier APK results separate)"
                         else->pairResult
