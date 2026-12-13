@@ -79,6 +79,22 @@ class PlanA31PublicationTest {
         assertEquals("previous",recovered.getJSONArray("arms").getString(0))
     }
 
+    @Test fun checkpointWorkerPublishesBlockedReasonAndToastsOnMain() {
+        val reason="No saved benchmark " + java.util.UUID.randomUUID()
+        val attempt=PlanA22Launch.Attempt(app,PlanA22Launch.Action.REMAINING)
+        val caller=java.util.concurrent.FutureTask {
+            check(android.os.Looper.myLooper()==null)
+            PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,reason)
+            val deadline=System.nanoTime()+5_000_000_000L
+            while(PlanA22Zip.lastLaunchMessage(app)!=reason && System.nanoTime()<deadline) Thread.sleep(10)
+            PlanA22Zip.lastLaunchMessage(app)
+        }
+        Thread(caller,"checkpoint-completion").start()
+        org.junit.Assert.assertEquals(reason,caller.get(7,java.util.concurrent.TimeUnit.SECONDS))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        org.junit.Assert.assertEquals(reason,org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+    }
+
     @Test fun interruptedAdmissionCannotLookLikeAnActiveCampaignAfterRestart() {
         val event=JSONObject().put("reason","Starting the benchmark…")
         for (phase in listOf("CHECKING","STARTING","RUNNING")) {

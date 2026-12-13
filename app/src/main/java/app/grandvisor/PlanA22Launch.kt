@@ -53,12 +53,6 @@ internal object PlanA22Launch {
     fun record(attempt: Attempt, phase: Phase, reason: String, visible: Boolean = true) {
         if (!attempt.accept(phase)) return
         if (attempt.terminal) attempt.restoreLogging()
-        if (visible) {
-            message = reason
-            if (phase == Phase.BLOCKED) {
-                android.widget.Toast.makeText(attempt.context, reason, android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
         val row = JSONObject().put("processSession", processSession).put("request", attempt.id).put("action", attempt.action.name)
             .put("tapElapsedMs", attempt.tapMs).put("eventElapsedMs", SystemClock.elapsedRealtime())
             .put("phase", phase.name).put("reason", reason)
@@ -68,6 +62,24 @@ internal object PlanA22Launch {
                 Log.w("PitwallPlanR", "PLAN_A22_ADMISSION_SAVE_FAILED request=${attempt.id} type=${it.javaClass.simpleName}")
             }.isSuccess
             if (phase == Phase.STARTING) attempt.startingSaved.complete(saved)
+        }
+        // A checkpoint read can finish on a worker. Persist independently of
+        // the main looper and never let toast delivery cancel the admission.
+        if (!visible) return
+        message = reason
+        if (phase != Phase.BLOCKED) return
+        val show = Runnable {
+            if (message != reason) return@Runnable
+            try {
+                android.widget.Toast.makeText(attempt.context, reason, android.widget.Toast.LENGTH_LONG).show()
+            } catch (error: RuntimeException) {
+                Log.w("PitwallPlanR", "PLAN_A22_TOAST_FAILED request=${attempt.id}", error)
+            }
+        }
+        val main = android.os.Looper.getMainLooper()
+        if (android.os.Looper.myLooper() === main) show.run()
+        else if (!android.os.Handler(main).post(show)) {
+            Log.w("PitwallPlanR", "PLAN_A22_TOAST_UNDELIVERED request=${attempt.id}")
         }
     }
 }
