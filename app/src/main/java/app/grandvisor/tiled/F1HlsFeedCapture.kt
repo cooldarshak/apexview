@@ -1,6 +1,7 @@
 package app.grandvisor.tiled
 
 import android.net.Uri
+import app.grandvisor.PickerReadCancellation
 import app.grandvisor.ManifestProtocol
 import androidx.media3.common.C
 import androidx.media3.common.DrmInitData
@@ -137,12 +138,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         require(speculativeMetadata && finiteReuse != null && height > 0)
         fun admitted() = stillCurrent() && !Thread.currentThread().isInterrupted
         if (!admitted()) return@withContext false
-        val candidates = runInterruptible { authorizedOffers(feed) }
+        val candidates = PickerReadCancellation.read { authorizedOffers(feed) }
         coroutineContext.ensureActive()
         if (!admitted()) return@withContext false
         val offer = candidates.filter { it.format == null || it.format.height == height }
             .maxByOrNull { it.format?.bitrate ?: 0 } ?: return@withContext false
-        val playlist = runInterruptible { loadMedia(offer) }
+        val playlist = PickerReadCancellation.read { loadMedia(offer) }
         coroutineContext.ensureActive()
         if (!admitted() || !playlist.hasEndTag || playlist.segments.isEmpty() ||
             playlist.protectionSchemes != null ||
@@ -152,7 +153,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val map = segment.initializationSegment ?: return@withContext false
         if (segment.hasGapTag || segment.drmInitData != null || segment.fullSegmentEncryptionKeyUri != null ||
             map.drmInitData != null || map.fullSegmentEncryptionKeyUri != null) return@withContext false
-        val init = runInterruptible { loadInit(offer,playlist,segment) }
+        val init = PickerReadCancellation.read { loadInit(offer,playlist,segment) }
         coroutineContext.ensureActive()
         if (!admitted() || init.report.tracks.none { it.handler == "vide" && it.hevcConfiguration != null } ||
             init.report.tracks.any { it.encrypted }) return@withContext false
@@ -170,7 +171,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val network = metadataScope() ?: return@withContext stored
         try {
             kotlinx.coroutines.withTimeoutOrNull(800L) {
-                runInterruptible {
+                PickerReadCancellation.read {
                     if (admitted()) warmPickerFragment(playlist, next, init, network) {
                         admitted() && metadataScope() == network
                     }

@@ -347,8 +347,8 @@ internal object PlanRMediaTransport {
                 requestMarker.provider="OKHTTP"
                 requestMarker.sample?.let { it.provider="OKHTTP";it.actualProviderVersion=okhttp3.OkHttp.VERSION }
                 val pool=pools.http2
-                val calls=Call.Factory{request->pool.newCall(request.newBuilder()
-                    .tag(Marker::class.java,requestMarker).build())}
+                val calls=Call.Factory{request->PickerReadCancellation.attach(pool.newCall(request.newBuilder()
+                    .tag(Marker::class.java,requestMarker).build()))}
                 return OkHttpDataSource.Factory(calls).setUserAgent(userAgent)
                     .setDefaultRequestProperties(headers).createDataSource()
             }
@@ -360,7 +360,8 @@ internal object PlanRMediaTransport {
                         request?.let { it.provider="OKHTTP";it.actualProviderVersion=okhttp3.OkHttp.VERSION }
                         val selectedClient=if(profile==PlanRProductionProfile.HTTP1)pools.http1 else pools.http2
                         val requestMarker=marker
-                        val calls=Call.Factory{request->selectedClient.newCall(request.newBuilder().tag(Marker::class.java,requestMarker).build())}
+                        val calls=Call.Factory{request->PickerReadCancellation.attach(selectedClient.newCall(
+                            request.newBuilder().tag(Marker::class.java,requestMarker).build()))}
                         OkHttpDataSource.Factory(calls).setUserAgent(userAgent).setDefaultRequestProperties(headers).createDataSource()
                     }
                     PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->{

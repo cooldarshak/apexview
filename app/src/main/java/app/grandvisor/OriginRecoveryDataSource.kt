@@ -103,7 +103,11 @@ internal class OriginRecoveryDataSource(
                 }.getOrNull() } ?: 1000L
             gate.overloaded(owned,delay,observation())
         }
-        val classified=NetworkRetryBudget.classify(error)
+        // An aborted picker body may surface as a socket reset. Do not
+        // penalize the playing programme for our own cancelled warmup.
+        val classified=if (speculative && PickerReadCancellation.cancelled() &&
+            causes.none { it is HttpDataSource.InvalidResponseCodeException })
+            NetworkRetryBudget.Failure.CANCELLED else NetworkRetryBudget.classify(error)
         failure=classified
         val outcome = when {
             NetworkRetryBudget.isTransportFailure(classified) -> OriginRecoveryGate.Outcome.TRANSIENT_FAILURE
