@@ -8,7 +8,7 @@ from itertools import product
 import math
 import re
 import statistics
-from plan_a31_taps import motion_time, queue_times
+from plan_a31_taps import motion_time, queue_times, picker_publication
 import zipfile
 from pathlib import Path
 
@@ -252,7 +252,8 @@ def latency_groups(report):
         kind = "REPLACE" if replacement else "CHANGE"
         key = f"{kind}_{old}_TO_{new}_{cache}"
         entry = groups.setdefault(key,dict(attempts=0,ready=0,feedback=[],appearance=[],gaps=[],
-            pickerFragmentConsumers=0,over100ms=0,missingMotion=0,rearms=0,missedBoundaries=0,
+            pickerFragmentConsumers=0,pickerNativeInputBytes=0,pickerReferenceInputBytes=0,pickerStates=Counter(),
+            over100ms=0,missingMotion=0,rearms=0,missedBoundaries=0,
             startupMissedBoundaries=0,startupProbeMs=[],handoffPreparationMs=[],
             queueArmToClaimMs=[],queueClaimToOpenMs=[],queueOpenToSubmissionMs=[],invalidQueueReceipts=0,
             appearanceTargetMs=500 if cache == "EXACT_CACHE_HIT" else
@@ -265,7 +266,12 @@ def latency_groups(report):
         for name, phases in (("startupProbeMs", startup_probes), ("handoffPreparationMs", attempts)):
             if phases and all(number(a.get("elapsedUs")) for a in phases):
                 entry[name].append(sum(a["elapsedUs"] for a in phases) / 1000.0)
-        entry["pickerFragmentConsumers"] += (trace.get("warmedMetadataConsumption") or {}).get("fragments",0) > 0
+        publication = picker_publication(trace)
+        entry["pickerStates"][publication["state"]] += 1
+        if "inputBytes" in publication:
+            entry["pickerFragmentConsumers"] += 1
+            field = "pickerNativeInputBytes" if publication["state"]=="VERIFIED_NATIVE_GROUP" else "pickerReferenceInputBytes"
+            entry[field] += publication["inputBytes"]
         callback, gap = trace.get("nextUiFrameCallbackMs"), trace.get("longestObservedEglGapWithinInteractionMs")
         if number(callback):
             entry["feedback"].append(callback)

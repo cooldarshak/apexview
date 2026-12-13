@@ -13,6 +13,38 @@ def valid(value):
     return type(value) in (float,int) and math.isfinite(value) and value >= 0
 
 
+def picker_publication(trace):
+    """A cache publication proves composition input, never display or audio."""
+    receipt = trace.get("warmedMetadataConsumption")
+    output = trace.get("verifiedPickerOutput")
+    if receipt is None and output is None:
+        return dict(state="NOT_OBSERVED")
+    if not isinstance(receipt,dict) or receipt.get("scope")!="EXACT_PROMOTED_PICKER_RECEIPT":
+        return dict(state="UNKNOWN_RECEIPT")
+    if receipt.get("preparedFragment") is not True:
+        return dict(state="NOT_PREPARED")
+    if type(receipt.get("fragments")) is not int or receipt["fragments"]<=0:
+        return dict(state="NO_FRAGMENT_TRANSFER")
+    if output is None:
+        return dict(state="TRANSFER_WITHOUT_PUBLICATION")
+    sources = trace.get("requestedSources")
+    if (not isinstance(output,dict) or output.get("scope")!="VERIFIED_GROUP_CACHE_PUBLICATION" or
+            not all(type(receipt.get(k)) is int and receipt[k]>0 and type(output.get(k)) is int and
+                    output[k]==receipt[k] for k in ("cacheEpoch","receipt")) or
+            not all(type(output.get(k)) is int and output[k]>=minimum for k,minimum in
+                    (("atlasSession",1),("productionEpoch",0),("group",0),("bytes",1),("sourceIndex",0))) or
+            type(output.get("nativeOutput")) is not bool or not isinstance(sources,list) or
+            not output["sourceIndex"]<len(sources)<=8):
+        return dict(state="MISMATCHED_PICKER_OUTPUT")
+    prepared = trace.get("cameraPreparation") or []
+    if prepared and (not isinstance(prepared,list) or not isinstance(prepared[-1],dict) or
+                     prepared[-1].get("outcome")!="READY" or type(prepared[-1].get("group")) is not int or
+                     output["group"]!=prepared[-1]["group"]):
+        return dict(state="OTHER_OR_UNCONFIRMED_GROUP")
+    return dict(state="VERIFIED_NATIVE_GROUP" if output["nativeOutput"] else "VERIFIED_REFERENCE_GROUP",
+                inputBytes=output["bytes"],group=output["group"])
+
+
 def tap(row):
     action, stamp = row.get("id"), row.get("tapMonotonicNs")
     sources = row.get("requestedSources") or []
@@ -30,6 +62,7 @@ def tap(row):
         return dict(out,reason="MISSING_END_CLOCK")
     duration = (end-stamp)/1e6
     out["durationMs"] = duration
+    out["pickerPublication"] = picker_publication(row)
     for key,name in (("nextUiFrameCallbackMs","feedbackMs"),("longestObservedEglGapWithinInteractionMs","eglGapMs")):
         value = row.get(key)
         out[name] = value if valid(value) and value <= duration else None

@@ -1,8 +1,24 @@
 import unittest
-from plan_a31_taps import audit, tap, launches
+from plan_a31_taps import audit, tap, launches, picker_publication
 
 
 class ManualActions(unittest.TestCase):
+    def test_picker_transfer_needs_matching_owner_group_and_valid_byte_count(self):
+        receipt=dict(scope="EXACT_PROMOTED_PICKER_RECEIPT",cacheEpoch=1,receipt=3,fragments=1,preparedFragment=True)
+        output=dict(scope="VERIFIED_GROUP_CACHE_PUBLICATION",cacheEpoch=1,receipt=3,bytes=4096,
+                    group=4,productionEpoch=0,atlasSession=7,nativeOutput=True,sourceIndex=1)
+        trace=dict(warmedMetadataConsumption=receipt,requestedSources=["a","b"],
+                   cameraPreparation=[dict(group=4,outcome="READY")])
+        self.assertEqual("TRANSFER_WITHOUT_PUBLICATION",picker_publication(trace)["state"])
+        for key,value in (("cacheEpoch",True),("bytes",0),("sourceIndex",2),("receipt",4),
+                          ("group",3),("nativeOutput","true"),("productionEpoch",-1)):
+            row = picker_publication(dict(trace,verifiedPickerOutput=dict(output,**{key:value})))
+            self.assertNotIn("inputBytes",row)
+        trace["verifiedPickerOutput"]=output
+        self.assertEqual(4096,picker_publication(trace)["inputBytes"])
+        output["nativeOutput"]=False
+        self.assertEqual("VERIFIED_REFERENCE_GROUP",picker_publication(trace)["state"])
+
     def test_superseded_and_stale_never_disappear_or_imply_motion(self):
         row=dict(id=5,tapMonotonicNs=10,outcome="SUPERSEDED",requestedSources=["one","two"],
                  outputCallbacksAfter=dict(monoNs=20000000),
