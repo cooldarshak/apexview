@@ -218,6 +218,18 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         pending?.epoch?.let(::cancel)
     }
 
+    /** Playback boundary, including replacement with the same replay. Keep
+     * the installed picture until platform teardown publishes its removal.
+     * Never reset the epoch since a cancelled job can still call back. */
+    @Synchronized fun retireSession() {
+        try {
+            cancelPending()
+        } finally {
+            restorePermitted=false
+            disableNativeShadow()
+        }
+    }
+
     @Synchronized fun publishInstalled(actual: Installed?) {
         val active=candidateActive()
         val owner=if(active)shadow else null

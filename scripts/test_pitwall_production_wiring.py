@@ -590,7 +590,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("pendingSeek.offer(targetMs)", contents("app/src/main/java/app/grandvisor/PlaybackWorkCoordinator.kt"))
         self.assertIn("seekToNow(latest)", state)
         stop = state.split("private fun stopAllInternal(cancelOffer: Boolean) {", 1)[1].split("fun showChrome()", 1)[0]
-        self.assertIn("cancelControlSeek()", stop)
+        self.assertLess(stop.index("cancelControlSeek()"), stop.index("selectionTransitions.retireSession()"))
+        self.assertLess(stop.index("playbackWork.pendingSeek.setObserver(null)"), stop.index("selectionTransitions.retireSession()"))
+        self.assertLess(stop.index("selectionTransitions.retireSession()"), stop.index("cancelPickerWarmup()"))
         self.assertIn("playbackWork.cancelCastRestart()", state)
         self.assertIn("if (protectedRollingScene != null) return protectedActualRenditions[label]", state)
         player = contents(prefix + "FeedPlayer.kt")

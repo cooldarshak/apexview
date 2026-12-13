@@ -12044,6 +12044,16 @@ class AppState(
     fun stopAll() = stopAllInternal(cancelOffer = true)
 
     private fun stopAllInternal(cancelOffer: Boolean) {
+        // End the seek and selection on their original handle before platform
+        // effects can fail, cancel jobs or change the route under the reducer.
+        try {
+            cancelControlSeek()
+        } finally {
+            playbackWork.pendingSeek.setObserver(null)
+            selectionTransitions.retireSession()
+            rustSelectionShadowEnabled=false
+            rustSelectionCandidateEnabled=false
+        }
         rollingRouteHint.clear()
         finishSelectionTrace("PLAYBACK_STOPPED")
         lastCompositionFailure = null
@@ -12051,9 +12061,7 @@ class AppState(
         cancelPickerWarmup()
         finiteArchiveMetadataReuse.clear()
         if (cancelOffer) playbackWork.cancelOffer()
-        selectionTransitions.cancelPending()
         invalidatePlayOffers()
-        cancelControlSeek()
         stopExternalDisplay()
         clearExternalDisplayRequest()
         playbackWork.cancelRetry()

@@ -7,6 +7,46 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlanA2SelectionShadowObserverAndroidTest {
+    @Test fun stoppingAndReopeningSameReplayRejectsPriorReceiptsAndSeekTargets() {
+        val lines=java.util.Collections.synchronizedList(mutableListOf<String>())
+        val coordinator=SelectionTransitionCoordinator<Any,Any>()
+        val picture=Any()
+        coordinator.publishInstalled(picture)
+        val seek=ControlSeekBatch()
+        val kind=SelectionTransitionCoordinator.DelayedEffect.COMMENTARY
+        fun attach() {
+            assertTrue(coordinator.enableNativeCandidate{lines.add(it)})
+            seek.setAuthority(coordinator::reduceSeek,coordinator::disableNativeShadow)
+        }
+        fun stop() {
+            seek.clear()
+            seek.setObserver(null)
+            coordinator.retireSession()
+        }
+        try {
+            attach()
+            val old=checkNotNull(coordinator.reserveEffect(kind))
+            assertTrue(seek.offer(1000))
+            stop()
+            attach()
+            val fresh=checkNotNull(coordinator.reserveEffect(kind))
+            assertFalse(coordinator.claimEffect(old))
+            assertTrue(coordinator.claimEffect(fresh))
+            assertNull(seek.take())
+            assertEquals(0L,seek.referenceDecisions)
+            val token=coordinator.begin(picture,Any())
+            stop()
+            assertFalse(coordinator.claimRestore(token,picture))
+            assertNull(coordinator.pending)
+            assertSame(picture,coordinator.installed)
+        } finally { coordinator.retireSession() }
+        val deadline=android.os.SystemClock.elapsedRealtime()+2000
+        fun closes()=synchronized(lines){lines.count{"close=CONFIRMED" in it}}
+        while(closes()<2 && android.os.SystemClock.elapsedRealtime()<deadline) android.os.SystemClock.sleep(10)
+        assertEquals(2,closes())
+        synchronized(lines){assertFalse(lines.any{"UNQUALIFIED" in it||"UNAVAILABLE" in it})}
+    }
+
     @Test fun authoritativeCoordinatorObservesRealNativeEventsAndKeepsOldPresentation() {
         val lines=mutableListOf<String>()
         val coordinator=SelectionTransitionCoordinator<Any,Any>()

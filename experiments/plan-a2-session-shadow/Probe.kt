@@ -481,6 +481,31 @@ fun main(args:Array<String>) {
         candidateLines.mapIndexed { i,line -> if(i==receiptIndex)line.replace(Regex("flags=[0-9-]+"),"flags=0") else line }
     )) check(runCatching { replay(broken.asSequence()) }.isFailure)
     println("A31_SESSION_ACK_REPLAY_HOST_JNI_PASS dropped=REJECTED tail=REJECTED stale=REJECTED substituted=REJECTED")
+    // Reopen the identical picture at the same epoch. Only the new handle
+    // distinguishes the old delayed effect from an otherwise identical one.
+    val boundary=SelectionTransitionCoordinator<Any,String>()
+    val retirement=mutableListOf<String>()
+    boundary.publishInstalled(old)
+    val beforeRetire=boundary.referenceDecisions
+    repeat(32){
+        check(boundary.enableNativeCandidate{retirement+=it})
+        val obsoleteTicket=checkNotNull(boundary.reserveEffect(quality))
+        boundary.retireSession()
+        boundary.retireSession()
+        check(boundary.enableNativeCandidate{retirement+=it})
+        val currentTicket=checkNotNull(boundary.reserveEffect(quality))
+        check(!boundary.claimEffect(obsoleteTicket))
+        check(boundary.claimEffect(currentTicket))
+        val stopped=boundary.begin(old,"cancel")
+        boundary.retireSession()
+        check(boundary.pending==null && boundary.installed===old)
+        check(!boundary.claimRestore(stopped,old))
+    }
+    check(boundary.referenceDecisions==beforeRetire)
+    check(retirement.count{"close=CONFIRMED" in it}==64)
+    check(retirement.none{"UNQUALIFIED" in it})
+    check(replay(retirement.asSequence())>=64)
+    println("A31_SESSION_RETIRE_HOST_JNI_PASS closes=64 stale=REJECTED pending=0 reference=0")
     // Exhaust the bounded transcript while operating a candidate. Its exact
     // owner retires and ordinary selection intent still commits once.
     val limited=SelectionTransitionCoordinator<Any,String>()

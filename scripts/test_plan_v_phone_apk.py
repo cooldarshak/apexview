@@ -131,7 +131,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
 
     def test_named_instrumentation_manifest_requires_each_exact_status_once(self):
         selected=instrumentation.cases()
-        self.assertEqual(33,len(selected))
+        self.assertEqual(34,len(selected))
         self.assertIn("app.grandvisor.Media3TimelinePreflightAndroidTest#realAndroidSamePlayerTimelineLeaseTransfersWithoutRepreparing",selected)
         self.assertIn("app.grandvisor.tiled.NativePlanVTimingAndroidTest#retainedLiveTimingUsesActualNativeRecordsAndSharesSealedHistory",selected)
         self.assertIn("app.grandvisor.tiled.NativePlanVTimingAndroidTest#retainedLiveCoordinateWindowsUseActualPackedBlocksAndFallbackExactly",selected)
@@ -283,7 +283,7 @@ class PlanVPhoneApkTest(unittest.TestCase):
                     "tiled.ArchiveLaneCandidateTest", "tiled.CmafHttpReaderTest",
                     "tiled.MetadataIndexCandidateTest", "tiled.ProgressiveReuseGateTest"):
             self.assertIn("app.grandvisor." + cls, classes)
-        for cls, count in (("PlanA2NativeSessionShadowAndroidTest", 6), ("PlanA2SelectionShadowObserverAndroidTest", 2)):
+        for cls, count in (("PlanA2NativeSessionShadowAndroidTest", 6), ("PlanA2SelectionShadowObserverAndroidTest", 3)):
             self.assertEqual(count, sum(case.startswith("app.grandvisor." + cls + "#")
                                         for case in instrumentation.cases()))
 

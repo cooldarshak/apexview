@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SelectionTransitionCoordinatorTest {
+    @Test fun playbackRetirementFencesLateJobsEvenWhenTheIdenticalReplayReopens() {
+        val coordinator=SelectionTransitionCoordinator<Any,String>()
+        val same=Any()
+        val old=coordinator.begin(same,"first")
+        coordinator.retireSession()
+        coordinator.retireSession()
+        assertNull(coordinator.pending)
+        assertSame(same,coordinator.installed)
+        assertFalse(coordinator.claimRestore(old,same))
+        coordinator.publishInstalled(null)
+        val current=coordinator.begin(same,"again")
+        assertTrue(current>old)
+        assertFalse(coordinator.accept(old))
+        coordinator.cancel(old)
+        assertTrue(coordinator.accept(current))
+    }
+
     @Test fun deferredRestoreConsumesOnlyTheCurrentInstallationOnce() {
         val coordinator=SelectionTransitionCoordinator<Any,String>()
         val original=Any()
