@@ -70,6 +70,18 @@ internal class SceneAtlasFrameFence {
     }
 
     @Synchronized fun cancelAdaptive() {
+        // A render thread can already have latched the abandoned image. A
+        // delayed swap must never complete a later request on this surface.
+        staged?.let { change ->
+            for (slot in representations.indices) {
+                if (representations[slot] == change.target.codecFormatId) dimensionsMatch[slot] = false
+            }
+            if (candidateFrame || sampleScene === change.scene) {
+                eligibleLatch = 0L
+                candidateFrame = false
+                sampleScene = publishedScene
+            }
+        }
         staged = null
         compatibleSubmission = null
     }
@@ -154,6 +166,9 @@ internal class SceneAtlasFrameFence {
         lastSubmittedLatch = 0L
         next = 0L
         eligibleLatch = 0L
+        candidateFrame = false
+        sampleScene = publishedScene
+        staged?.submittedUs = -1L
         submitted = 0L
         pts.fill(Long.MIN_VALUE)
         representations.fill(null)
@@ -169,8 +184,9 @@ internal class SceneAtlasFrameFence {
         releases[slot] = releaseNs
         callbacks[slot] = callbackNs
         representations[slot] = id
-        dimensionsMatch[slot] = (width == atlas.displayWidth && height == atlas.displayHeight) ||
-            (width == atlas.codedWidth && height == atlas.codedHeight)
+        dimensionsMatch[slot] = id == atlas.codecFormatId &&
+            ((width == atlas.displayWidth && height == atlas.displayHeight) ||
+                (width == atlas.codedWidth && height == atlas.codedHeight))
     }
 
     /** Called while the sampled OES image is owned by the render context.
@@ -181,6 +197,9 @@ internal class SceneAtlasFrameFence {
         val atlas = installed ?: return false
         if (owner == null || surface !== owner || surfaceGeneration != generation ||
             atlas.generation != generation || !outputAcknowledged || timestampNs <= 0L || latchNs <= 0L) return false
+        // The texture has changed on this output. A rejected newer latch
+        // cannot leave the previous image eligible for a delayed swap.
+        eligibleLatch = 0L
         var match = -1
         for (offset in 0 until minOf(next, pts.size.toLong()).toInt()) {
             val slot = ((next - 1 - offset) % pts.size).toInt()
