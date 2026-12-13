@@ -165,6 +165,19 @@ class Audit(unittest.TestCase):
                        dict(fragmentLiveBytes=2),dict(videoDecoders=1),dict(result="STILL_LIVE")):
             self.assertFalse(screen.observed_retirement(dict(report,afterStop=dict(row,**change))))
 
+    def test_current_campaign_binds_stage_timing_to_the_tap_and_final_cleanup(self):
+        actions = [dict(actionId="1000:1",intentAtElapsedMs=1050,
+                        readinessObservedAtElapsedMs=1099,actionTotalMs=49)]
+        report = dict(run=1000,stageSession="scope",dispatchDelayMs=40,stageJournalMs=10,
+                      stageJournalFailures=0,cleanupStartedMs=100,actions=actions)
+        self.assertTrue(screen.campaign_clock(report))
+        for change in (dict(stageJournalFailures=1),dict(stageJournalMs=61),dict(dispatchDelayMs=51),
+                       dict(actions=actions+actions),dict(actions=[dict(actions[0],actionId="1001:1")]),
+                       dict(actions=[dict(actions[0],actionTotalMs=48)]),
+                       dict(actions=[dict(actions[0],readinessObservedAtElapsedMs=1101,actionTotalMs=51)])):
+            self.assertFalse(screen.campaign_clock(dict(report,**change)))
+        self.assertTrue(screen.campaign_clock({}))
+
     def test_publication_alone_cannot_acknowledge_cleanup_or_notification(self):
         report=dict(terminalProtocol=1,terminalAttempt="attempt",terminalViewerSelectionCleared=True,
                     cleanupStartedMs=10,cleanupFinishedMs=20,catalogueFrameMs=30)

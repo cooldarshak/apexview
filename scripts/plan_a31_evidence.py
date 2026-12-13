@@ -446,12 +446,39 @@ def rollback(report):
                 observedZeroAfterStop=observed_retirement(report),activation="UNVERIFIED")
 
 
+def campaign_clock(report):
+    """Bind action timestamps to the current tap and cleanup window."""
+    if "stageSession" not in report:
+        return True  # Older reports did not record start dispatch latency.
+    run = report.get("run")
+    delay, journal, cleanup = [report.get(k) for k in ("dispatchDelayMs","stageJournalMs","cleanupStartedMs")]
+    if (not all(type(t) is int and t >= 0 for t in (run,delay,journal,cleanup)) or delay+journal > cleanup
+            or type(report.get("stageJournalFailures")) is not int or report["stageJournalFailures"] != 0):
+        return False
+    events = [a for a in report.get("actions", []) if "actionId" in a]
+    if not events:
+        return False
+    finish = run+delay
+    ids = set()
+    for event in events:
+        ident = event.get("actionId")
+        start, end = event.get("intentAtElapsedMs"), event.get("readinessObservedAtElapsedMs")
+        if (not isinstance(ident,str) or not re.fullmatch(rf"{run}:[1-9][0-9]*",ident) or ident in ids
+                or any(type(t) is not int for t in (start,end))
+                or not finish <= start <= end <= run+cleanup or event.get("actionTotalMs") != end-start):
+            return False
+        ids.add(ident)
+        finish = end
+    return True
+
+
 def terminal_actions(report, receipt):
     """A published ZIP cannot contain proof of its own later notification."""
     stages = ("cleanupStartedMs","cleanupFinishedMs","catalogueFrameMs",
               "elapsedThroughZipPublicationMs","elapsedThroughReceiptAttemptMs","elapsedThroughNotificationMs")
     times = [receipt.get(k) for k in stages]
-    return (isinstance(report.get("terminalAttempt"),str) and bool(report["terminalAttempt"]) and
+    return (campaign_clock(report)
+            and isinstance(report.get("terminalAttempt"),str) and bool(report["terminalAttempt"]) and
             report["terminalAttempt"] == receipt.get("terminalAttempt") and
             report.get("terminalProtocol") == 1 and report.get("terminalViewerSelectionCleared") is True and
             all(report.get(k) == receipt.get(k) for k in stages[:3]) and
