@@ -441,6 +441,56 @@ def retained_proof(rows, expected):
                 for row in kept))
 
 
+def switch_screen(action, expected, count, kept):
+    """Diagnose one scheduled change without conflating an absent measurement with zero."""
+    probe=action.get("motionEvidence") or {}
+    evidence=probe.get("eglWindowEvidence") or {}
+    rows=evidence.get("windows") or []
+    ui=action.get("uiVisibilityDurationMs")
+    issues=[]
+    if action.get("action")!=expected:
+        issues.append("OUT_OF_ORDER_OR_MISSING")
+    if action.get("result")!="READY":
+        issues.append("SELECTION_NOT_READY")
+    if probe.get("peakActiveVideoDecoders")!=1 or probe.get("ownerChanges")!=0:
+        issues.append("OWNER_OR_DECODER_UNVERIFIED")
+    if (action.get("programmeAudioContinuity") or {}).get("result")!="NO_AUDIO_DISRUPTION_EVENT_OBSERVED":
+        issues.append("AUDIO_CHANGED_OR_UNVERIFIED")
+    if not isinstance(ui,dict) or not WAIT_ROLES.issubset(ui) or any(not number(v) for v in ui.values()):
+        issues.append("MISSING_WAIT_TIMINGS")
+    waits={k:ui[k] for k in WAIT_ROLES if isinstance(ui,dict) and number(ui.get(k)) and ui[k]>0}
+    if waits:
+        issues.append("VISIBLE_WAIT")
+    if not retained_proof(rows,kept):
+        issues.append("RETAINED_CAMERAS_UNVERIFIED")
+    matched=(evidence.get("result")=="ADVANCING_SUBMISSIONS" and
+             type(evidence.get("sourceRevision")) is int and evidence["sourceRevision"]>0 and
+             evidence["sourceRevision"]==evidence.get("expectedRevision") and len(rows)==count and
+             all(type(r.get("tile")) is int and type(r.get("source")) is int and
+                 r["source"]>=0 and r["source"]==r.get("expectedSource") and
+                 type(r.get("submittedFrames")) is int and r["submittedFrames"]>=2 and
+                 number(r.get("firstPtsUs")) and number(r.get("secondPtsUs")) and
+                 r["secondPtsUs"]>r["firstPtsUs"] and
+                 number(r.get("firstSwapUs")) and number(r.get("secondSwapUs")) and
+                 r["secondSwapUs"]>r["firstSwapUs"] and number(r.get("maxAdvancingGapUs")) and
+                 r["secondSwapUs"]-r["firstSwapUs"]<=r["maxAdvancingGapUs"]+1 for r in rows) and
+             len({r["tile"] for r in rows})==len({r["source"] for r in rows})==count)
+    if not matched:
+        issues.append("SOURCE_OR_MOTION_UNVERIFIED")
+    gaps=[r["maxAdvancingGapUs"] for r in rows if number(r.get("maxAdvancingGapUs"))]
+    if any(gap>100_000 for gap in gaps):
+        issues.append("VIDEO_GAP_OVER_100_MS")
+    new=[r for r in rows if r.get("retained") is False]
+    timely=(matched and action.get("action")==expected and action.get("result")=="READY" and
+            len(new)==count-kept)
+    motion=max((r["secondSwapUs"] for r in new),default=None) if timely else None
+    return dict(expected=expected,actual=action.get("action"),issues=issues,waitMs=waits,
+                expectedRetained=kept,expectedAdded=count-kept,
+                addedFirstSwapsUs=[r["firstSwapUs"] for r in new] if timely else [],
+                lastAddedSecondSwapMs=None if motion is None else motion/1000,
+                peakObservedGapMs=max(gaps)/1000 if gaps else None)
+
+
 def audit(report, *, archive_sha256=None):
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
@@ -449,39 +499,20 @@ def audit(report, *, archive_sha256=None):
     receipt = report.get("terminalArchiveReceipt") or {}
     successful = [r["pair"] for r in pairs if r["screen"] == "PAIRED_SCREEN_ONLY"]
     transitions = [r["pair"] for r in pairs if r["screen"] == "TRANSITION_ONLY"]
-    hooks = []
+    screens = []
     expected = [pair for index in range(6) for pair in changes(index)]
     actions = [a for a in report.get("actions", []) if (a.get("action") or "").startswith(
         ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
     ordered = [a["action"] for a in actions] == [name for name,_ in expected]
     previous = 1
-    for action, (name, count) in zip(actions, expected):
+    for index,(name,count) in enumerate(expected):
         kept = min(previous, count) if name.startswith("A22_CONTINUITY_") else 3
         previous = count
-        probe = action.get("motionEvidence") or {}
-        evidence = probe.get("eglWindowEvidence") or {}
-        rows = evidence.get("windows") or []
-        ui = action.get("uiVisibilityDurationMs")
-        if (action.get("action") != name or action.get("result") != "READY"
-                or probe.get("peakActiveVideoDecoders") != 1 or probe.get("ownerChanges") != 0
-                or (action.get("programmeAudioContinuity") or {}).get("result") != "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"
-                or not isinstance(ui, dict) or not WAIT_ROLES.issubset(ui) or any(not number(v) or v for v in ui.values())
-                or not retained_proof(rows, kept)
-                or evidence.get("result") != "ADVANCING_SUBMISSIONS"
-                or type(evidence.get("sourceRevision")) is not int or evidence["sourceRevision"] <= 0
-                or evidence["sourceRevision"] != evidence.get("expectedRevision")
-                or len(rows) != count or len({r.get("tile") for r in rows}) != count
-                or len({r.get("source") for r in rows}) != count
-                or not all(type(r.get("tile")) is int and number(r.get("submittedFrames"))
-                           and type(r.get("source")) is int and r["source"] >= 0 and r["source"] == r.get("expectedSource")
-                           and number(r.get("firstPtsUs")) and number(r.get("secondPtsUs")) and r["secondPtsUs"]>r["firstPtsUs"]
-                           and r["submittedFrames"] >= 2 and number(r.get("firstSwapUs"))
-                           and number(r.get("secondSwapUs")) and r["secondSwapUs"] > r["firstSwapUs"]
-                           and number(r.get("maxAdvancingGapUs")) and
-                           r["secondSwapUs"]-r["firstSwapUs"] <= r["maxAdvancingGapUs"]+1 <= 100_001
-                           for r in rows)):
-            evidence = {}
-        hooks.append(evidence)
+        action=actions[index] if index<len(actions) else {}
+        screens.append(switch_screen(action,name,count,kept))
+    switch_summary=dict(scope="SELECTION_DISPATCH_TO_MATCHED_EGL_ONLY",planned=len(expected),
+        observed=len(actions),verified=sum(not row["issues"] for row in screens),
+        unscheduled=max(0,len(actions)-len(expected)),rows=screens)
     gates = {
         "fullCurrentCampaign": report.get("campaignMode") == "COMPLETE" and not report.get("originalRun"),
         "allCurrentPairs": len(successful) + len(transitions) == 15 and len(report.get("cells", [])) == 30,
@@ -494,7 +525,7 @@ def audit(report, *, archive_sha256=None):
         "restoredCanvases": restored_canvases_complete(geometry),
         "canvas": adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}),
         "quality": (report.get("exactRenditionTransition") or {}).get("result") == "READY",
-        "advancingWindows": ordered and all(hooks),
+        "advancingWindows": ordered and switch_summary["verified"]==len(expected),
         "publication": bool(re.fullmatch("[0-9a-f]{64}", archive_sha256 or "")) and
             receipt.get("archiveSha256") == archive_sha256 and
             all(re.fullmatch("[0-9a-f]{%d}" % length, report.get(k) or "") and receipt.get(k) == report[k]
@@ -509,14 +540,13 @@ def audit(report, *, archive_sha256=None):
     gates["retirementSnapshot"] = restored["observedZeroAfterStop"]
     gates["rollbackRequests"] = all(restored[k] for k in ("flags","renderer","terminalStop"))
     gates["cleanupReturnAndNotification"] = gates["publication"] and terminal_actions(report,receipt)
-    return {"run": report.get("run"), "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
+    return {"run": report.get("run"), "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "transitionScreens": transitions,
             "openPairs": sorted(PAIRS - set(successful) - set(transitions)), "physical": "REQUIRES_INDEPENDENT_WITNESS",
             "promotion": "NONE", "addedWindowFirstSwapUs": intervals([
-                w["firstSwapUs"] for h in hooks for w in h.get("windows", [])
-                if w.get("retained") is False and number(w.get("firstSwapUs"))])}
+                stamp for row in screens if not row["issues"] for stamp in row["addedFirstSwapsUs"]])}
 
 
 if __name__ == "__main__":

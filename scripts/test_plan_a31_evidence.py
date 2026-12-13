@@ -193,6 +193,23 @@ class Audit(unittest.TestCase):
                     row.update(previousSource=j, previousTile=j, preCommandSwapUs=-1, previousSwapUs=26,
                                previousPtsUs=96, retainedPtsAdvanced=True, retainedSwitchGapUs=4)
         self.assertEqual(77,len(actions))
+        summary=screen.audit(dict(actions=actions))["switches"]
+        self.assertEqual(77,summary["verified"])
+        self.assertEqual(.034,summary["rows"][0]["lastAddedSecondSwapMs"])
+        self.assertIsNone(summary["rows"][1]["lastAddedSecondSwapMs"])
+        self.assertEqual(0,screen.audit({})["switches"]["verified"])
+        first=actions[0]
+        first["uiVisibilityDurationMs"]["BUFFERING_RING"]=30
+        window=first["motionEvidence"]["eglWindowEvidence"]["windows"][0]
+        window["maxAdvancingGapUs"]=180000
+        measured=screen.audit(dict(actions=actions))["switches"]
+        self.assertEqual(76,measured["verified"])
+        self.assertEqual(180,measured["rows"][0]["peakObservedGapMs"])
+        self.assertEqual({"BUFFERING_RING":30},measured["rows"][0]["waitMs"])
+        self.assertIn("VIDEO_GAP_OVER_100_MS",measured["rows"][0]["issues"])
+        self.assertIn("VISIBLE_WAIT",measured["rows"][0]["issues"])
+        window["maxAdvancingGapUs"]=4
+        first["uiVisibilityDurationMs"]["BUFFERING_RING"]=0
         def passed(rows):
             return screen.audit(dict(actions=rows))["gates"]["advancingWindows"]
         self.assertTrue(passed(actions))
