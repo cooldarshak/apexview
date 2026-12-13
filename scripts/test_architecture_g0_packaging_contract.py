@@ -1,5 +1,8 @@
 """Ensure the G.0 debug-only probe and existing regression gates stay wired."""
 import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 from architecture_g0_build_id import build_id, verify
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -66,6 +69,32 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nativeSamplePositionsPacked"):
             verify(java, "\n".join(symbol for symbol in symbols if not symbol.endswith("nativeSamplePositionsPacked")))
         self.assertIn("verify_native_hot_path_symbols.py", (ROOT/"scripts/verify_architecture_g0_apk.sh").read_text())
+
+    def test_programme_abi_gate_uses_current_declarations_for_both_elf_files(self):
+        from verify_native_hot_path_symbols import application_required
+        app = ROOT/"app/src/main/java/app/grandvisor"
+        symbols = application_required(app)
+        prefix = "Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgramme"
+        current = prefix + "AvV2"
+        self.assertIn(current, symbols)
+        self.assertIn(prefix + "Seek", symbols)
+        self.assertNotIn(prefix + "Av", symbols)
+        verifier = (ROOT/"scripts/verify_architecture_g0_apk.sh").read_text()
+        self.assertIn("verify_native_hot_path_symbols.py app/src/main/java/app/grandvisor", verifier)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            full, packed = (pathlib.Path(temporary)/name for name in ("full.nm", "packed.nm"))
+            def write(table, entries):
+                table.write_text("".join(f"000000 T {entry}\n" for entry in sorted(entries)))
+            command = [sys.executable, str(ROOT/"scripts/verify_native_hot_path_symbols.py"),
+                       str(app), str(full), str(packed)]
+            write(full, symbols)
+            write(packed, symbols)
+            subprocess.run(command, check=True, capture_output=True)
+            write(packed, (symbols - {current}) | {prefix + "Av"})
+            failure = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(failure.returncode, 0)
+            self.assertIn(f"{packed}: Missing JNI exports: {current}", failure.stderr)
 
     def test_missing_build_id_reproduces_build_844_failure(self):
         # Build 844 unstripped and packaged notes contained only Android ident.
@@ -257,7 +286,6 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("check_extractor(ex.0, opened, expected_tracks",rust)
         self.assertIn("AMediaExtractor_getTrackCount(extractor)",rust)
         self.assertIn("if tracks != expected_tracks",rust)
-        self.assertEqual(verifier.count("for mode in ProgrammeAudio ReplayCutover ProgrammeAv Adaptive RapidSeek; do"),1)
         self.assertIn("AMediaExtractor_getSampleFlags(ex.0) & 2 != 0",rust)
         self.assertIn("if observe_resize { Duration::from_secs(24) } else { Duration::from_secs(15) }",rust)
         self.assertIn("while started.elapsed() < timeout",rust)
@@ -267,7 +295,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("AMediaCodec_delete(codec.0)",rust)
         self.assertIn("SAMPLE_FLAG_ENCRYPTED",activity)
         self.assertIn("32_000_000",activity)
-        self.assertEqual(verifier.count("Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay"),2)
+        self.assertIn("verify_native_hot_path_symbols.py app/src/main/java/app/grandvisor", verifier)
 
     def test_retained_hud_jni_is_owner_thread_bounded_and_part_of_the_probe(self):
         rust=(ROOT/"native/architecture-g/src/hud_gl_jni.rs").read_text()

@@ -2279,10 +2279,12 @@ class ProductionWiringTests(unittest.TestCase):
         jni = contents("native/architecture-g/src/jni_bridge.rs")
         engine = contents("native/architecture-g/src/engine.rs")
         job = contents(base + "NativeClearArchiveJob.kt")
+        from verify_native_hot_path_symbols import application_required
+        checked = application_required(ROOT/"app/src/main/java/app/grandvisor")
         for name in ("nativeOpenAtlas", "nativeSubmitAtlasParts", "nativeSubmitAtlasOwnedParts", "nativeAdoptAtlasFragment", "nativeReadAtlasArray", "nativeFragmentAllocateBounded"):
             self.assertIn(name, java)
             self.assertIn(name, jni)
-            self.assertIn(name, contents("scripts/verify_architecture_g0_apk.sh"))
+            self.assertIn("Java_app_grandvisor_tiled_NativeStitchingEngine_" + name, checked)
         self.assertIn("reserved_atlas", engine)
         self.assertIn("Self::new_reserved(budget, budget.reserved_atlas()?, true)", engine)
         self.assertIn("if compact_atlas {None} else", engine)

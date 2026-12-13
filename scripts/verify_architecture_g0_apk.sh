@@ -60,43 +60,10 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
         "$report/$abi-unstripped-build-id.txt" "$report/$abi-packaged-build-id.txt" \
         | tee "$report/$abi-build-id.txt"
     "$ndk/llvm-nm" --defined-only --dynamic "$full" > "$report/$abi-symbols.txt"
-    for symbol in nativeAbi nativeOpen nativeBridge nativeSubmit nativeSubmitClearAtlas nativeAcquire nativeAwait nativeCopy nativeRelease nativeSeek nativeClose nativeProtectedHeader nativeProtectedPlan nativeFragmentAllocate nativeFragmentView nativeFragmentRelease nativeFragmentTrim nativeOpenAtlas nativeSubmitAtlasParts nativeSubmitAtlasOwnedParts nativeAdoptAtlasFragment nativeReadAtlasArray nativeFragmentAllocateBounded; do
-        grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeStitchingEngine_$symbol$" "$report/$abi-symbols.txt"
-    done
-    # Verify every declared NativeHotPath JNI method, not a stale hand-written list.
     "$ndk/llvm-nm" --defined-only --dynamic "$packed" > "$report/$abi-packaged-symbols.txt"
-    python3 scripts/verify_native_hot_path_symbols.py \
-        app/src/main/java/app/grandvisor/tiled/NativeHotPath.java \
+    # Java declarations define the application JNI contract for both ELF files.
+    python3 scripts/verify_native_hot_path_symbols.py app/src/main/java/app/grandvisor \
         "$report/$abi-symbols.txt" "$report/$abi-packaged-symbols.txt"
-    python3 scripts/verify_native_hot_path_symbols.py app/src/main/java/app/grandvisor "$report/$abi-symbols.txt" "$report/$abi-packaged-symbols.txt"
-    for symbol in nativeOpen nativeCommand nativeSessionControl nativeRecoveryAdmission nativeClose nativeLaneOpen nativeLaneEvent nativeLaneRetire nativeArchiveWarmLimit nativeMetadataIndexMutate nativeSchedulerOpenMetadata nativeSchedulerAdmitMetadata nativeSchedulerEvent; do
-        grep -Eq "[[:space:]]Java_app_grandvisor_NativeSessionShadow_$symbol$" "$report/$abi-symbols.txt"
-        grep -Eq "[[:space:]]Java_app_grandvisor_NativeSessionShadow_$symbol$" "$report/$abi-packaged-symbols.txt"
-    done
-    grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedTowerOrder$" "$report/$abi-symbols.txt"
-    grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedTowerOrder$" "$report/$abi-packaged-symbols.txt"
-    grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay$" "$report/$abi-symbols.txt"
-    grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativePlay$" "$report/$abi-packaged-symbols.txt"
-    grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeSeek$" "$report/$abi-symbols.txt"
-    grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeSeek$" "$report/$abi-packaged-symbols.txt"
-    grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeHttp$" "$report/$abi-symbols.txt"
-    grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeHttp$" "$report/$abi-packaged-symbols.txt"
-    for method in Open Read Close; do
-        grep -Eq "[[:space:]]Java_app_grandvisor_PlanA25RustStream_native${method}$" "$report/$abi-symbols.txt"
-        grep -Eq "[[:space:]]Java_app_grandvisor_PlanA25RustStream_native${method}$" "$report/$abi-packaged-symbols.txt"
-    done
-    for symbols in "$report/$abi-symbols.txt" "$report/$abi-packaged-symbols.txt"; do
-        grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDrawLanes$" "$symbols"
-    done
-    grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadBitmap$" "$report/$abi-symbols.txt"
-    grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadBitmap$" "$report/$abi-packaged-symbols.txt"
-    for source in symbols packaged-symbols; do
-        grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeQueueWindow$" "$report/$abi-$source.txt"
-    done
-    for mode in ProgrammeAudio ReplayCutover ProgrammeAv Adaptive RapidSeek; do
-        grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_native${mode}$" "$report/$abi-symbols.txt"
-        grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_native${mode}$" "$report/$abi-packaged-symbols.txt"
-    done
     address="$(awk '$3=="Java_app_grandvisor_tiled_ArchitectureG0Probe_nativeConvert"{print $1}' "$report/$abi-symbols.txt")"
     if [[ ! "$address" =~ ^[0-9a-fA-F]+$ ]]; then
         echo "G0 $abi: missing or ambiguous nativeConvert symbol" >&2
