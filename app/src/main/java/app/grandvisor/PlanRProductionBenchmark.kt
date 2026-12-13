@@ -159,6 +159,7 @@ internal object PlanRProductionBenchmark {
         PlanRBenchmarkRequest.overlayComparisonSpeed=overlaySpeed
         val reason=when{
             app.planA23ReplayProbePreparing->"Wait for the replay player comparison"
+            a22!=null&&PlanA22Zip.terminalWorkerBusy->"The previous benchmark is still saving"
             a22==null&&(!app.settings.diagnosticLogging||!DiagnosticLogs.recording)->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
             a22==null && (overlay?.observerFeeds!=null||overlay?.rendererPair!=null||a3) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustSelectionCandidateEnabled||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.rustArchiveLaneCandidateEnabled||app.settings.descriptorOnlyClearTrial||app.settings.archiveTimelinePreflightExperiment)->
@@ -1892,7 +1893,7 @@ internal object PlanRProductionBenchmark {
                         else originalA2Flags
                     report.put("finalTransientFlags",finalFlags.json())
                         .put("transientFlagsRestored",finalFlags==expectedFlags)
-                        .put("selectionAuthorityRetired",stopped && !finalFlags.selectionShadow && !finalFlags.selectionCandidate)
+                        .put("selectionAuthorityDetached",stopped && !finalFlags.selectionShadow && !finalFlags.selectionCandidate)
                     report.put("terminalDisposition",if(stopped)"OWNED_REPLAY_STOPPED" else "REPLAY_ALREADY_STOPPED_OR_OWNERSHIP_CHANGED")
                         .put("terminalViewerSelectionCleared",cleared)
                         .put("cleanupFinishedMs",SystemClock.elapsedRealtime()-run)
@@ -1903,18 +1904,35 @@ internal object PlanRProductionBenchmark {
                 } finally { PlanA31Terminal.end(ticket) }
             }
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
-            withContext(NonCancellable+Dispatchers.IO){
-                if (a22!=null && resumeAdmitted) runCatching { PlanA22Zip.checkpoint(context,report) }
-                val saved=runCatching{save(context,run,report,if(a22!=null)"-a22-summary" else if(a3)"-a3-summary" else if(a2)"-a2-summary" else "")}.isSuccess
+            fun saveSummary() {
+                val suffix = if(a22!=null) "-a22-summary" else if(a3) "-a3-summary" else if(a2) "-a2-summary" else ""
+                val saved = runCatching { save(context,run,report,suffix) }.isSuccess
                 android.util.Log.i("PitwallPlanR","PLAN_R_SCENARIO_REPORT run=$run saved=$saved")
-                runCatching{DiagnosticLogs.flushBenchmark(context)}
-                if(a22!=null&&resumeAdmitted){
-                    val terminal=PlanA22Zip.finish(context,run,budgetMs,report)
-                    terminalReceipt=terminal
-                    DiagnosticLogs.append(context,"PLAN_A25_ZIP run=$run "+terminal)
-                    result=terminal.getString("result")
-                }
+                runCatching { DiagnosticLogs.flushBenchmark(context) }
             }
+            fun timeRemainingMs() = budgetMs - (SystemClock.elapsedRealtime()-run)
+            if (a22!=null) {
+                val terminal = runCatching {
+                    // Preserve time for posting the toast and acknowledging it.
+                    PlanA22Zip.awaitTerminalIo(timeRemainingMs()-1_000L) {
+                        if (resumeAdmitted) runCatching { PlanA22Zip.checkpoint(context,report) }
+                        saveSummary()
+                        if (resumeAdmitted) PlanA22Zip.finish(context,run,budgetMs,report)
+                        else JSONObject().put("previousCheckpointPreserved",true)
+                    }
+                }
+                val saved = terminal.getOrNull()
+                when {
+                    saved == null -> result = if (terminal.isFailure)
+                        "PARTIAL: benchmark results could not be saved"
+                    else "PARTIAL: benchmark publication did not finish within budget"
+                    resumeAdmitted -> {
+                        terminalReceipt = saved
+                        DiagnosticLogs.append(context,"PLAN_A25_ZIP run=$run "+saved)
+                        result = saved.getString("result")
+                    }
+                }
+            } else withContext(NonCancellable+Dispatchers.IO) { saveSummary() }
             if(a22!=null)withContext(NonCancellable+Dispatchers.Main.immediate){
                 val sent=runCatching {
                     android.widget.Toast.makeText(context,"GrandVisor benchmark: "+result,android.widget.Toast.LENGTH_LONG).show()
@@ -1922,8 +1940,10 @@ internal object PlanRProductionBenchmark {
                 val elapsed=SystemClock.elapsedRealtime()-run
                 DiagnosticLogs.append(context,"PLAN_A25_TOAST run=$run dispatched=$sent elapsedMs=$elapsed")
                 terminalReceipt?.let { receipt ->
-                    val saved=withContext(Dispatchers.IO) { PlanA22Zip.complete(context,receipt,sent,elapsed) }
-                    result=if(saved) receipt.getString("result") else "PARTIAL: final acknowledgement unavailable"
+                    val saved = runCatching {
+                        PlanA22Zip.awaitTerminalIo(timeRemainingMs()) { PlanA22Zip.complete(context,receipt,sent,elapsed) }
+                    }.getOrNull()
+                    result=if(saved==true) receipt.getString("result") else "PARTIAL: final acknowledgement unavailable"
                 }
                 status="Plan A2.6 campaign "+result
                 running=false;stopRequested=false

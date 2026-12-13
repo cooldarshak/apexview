@@ -9,10 +9,36 @@ import android.net.Uri
 import android.util.AtomicFile
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Stream local, already redacted diagnostic segments without allocating the
  * whole log archive. Missing segments stay visible in the inventory. */
 internal object PlanA22Zip {
+    private val terminalWorker = AtomicBoolean()
+    val terminalWorkerBusy: Boolean get() = terminalWorker.get()
+
+    /** A stalled MediaStore call may finish late. Keep its one worker owned
+     * until it returns and never let the viewer wait beyond its budget. */
+    internal suspend fun <T : Any> awaitTerminalIo(limitMs: Long, work: () -> T): T? {
+        if (limitMs <= 0L || !terminalWorker.compareAndSet(false, true)) return null
+        val reply = CompletableDeferred<Result<T>>()
+        try {
+            Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable {
+                val result = runCatching(work)
+                terminalWorker.set(false)
+                reply.complete(result)
+            })
+        } catch (error: Exception) {
+            terminalWorker.set(false)
+            throw error
+        }
+        return withTimeoutOrNull(limitMs) { reply.await().getOrThrow() }
+    }
+
     internal fun verifyArchive(input:java.io.InputStream, expected:ByteArray):Boolean {
         val actual = java.security.MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
@@ -196,6 +222,7 @@ internal object PlanA22Zip {
     @Synchronized fun readLast(context:Context):JSONObject?=readEnvelope(context)?.optJSONObject("report")
         ?.let{withTerminalReceipt(context,it)}
     @Synchronized fun exportLast(context:Context):Boolean {
+        if (terminalWorkerBusy) return false
         val envelope=readEnvelope(context)?:return false
         val report=withTerminalReceipt(context,envelope.getJSONObject("report"))
         val segments=envelope.getJSONArray("segments")

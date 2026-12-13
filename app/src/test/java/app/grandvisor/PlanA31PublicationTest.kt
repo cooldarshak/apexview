@@ -151,6 +151,28 @@ class PlanA31PublicationTest {
         assertFalse(retired.acknowledge(owner,true,true,32L))
     }
 
+    @Test fun stalledTerminalStorageReturnsAndPreventsOverlappingPublication() = kotlinx.coroutines.runBlocking<Unit> {
+        val entered=java.util.concurrent.CountDownLatch(1)
+        val allowReturn=java.util.concurrent.CountDownLatch(1)
+        try {
+            val result=PlanA22Zip.awaitTerminalIo(500L) {
+                entered.countDown()
+                check(allowReturn.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                true
+            }
+            assertNull(result)
+            assertEquals(0L,entered.count)
+            assertTrue(PlanA22Zip.terminalWorkerBusy)
+            assertNull(PlanA22Zip.awaitTerminalIo(100L) { fail("Overlapping publication"); true })
+        } finally {
+            allowReturn.countDown()
+            kotlinx.coroutines.withTimeout(2_000L) {
+                while (PlanA22Zip.terminalWorkerBusy) kotlinx.coroutines.delay(10L)
+            }
+        }
+        assertEquals(true,PlanA22Zip.awaitTerminalIo(2_000L) { true })
+    }
+
     @Test fun interruptedCampaignRecoversLatestActionWithoutCreditingItsCompletion() {
         SystemClock.sleep(5)
         val run = SystemClock.elapsedRealtime()

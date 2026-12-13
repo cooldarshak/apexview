@@ -143,12 +143,12 @@ class Audit(unittest.TestCase):
         initial["selectionCandidate"] = True
         final = dict(initial, selectionCandidate=False)
         report = dict(originalTransientFlags=initial, finalTransientFlags=final,
-                      transientFlagsRestored=True, selectionAuthorityRetired=True,
+                      transientFlagsRestored=True, selectionAuthorityDetached=True,
                       rendererRequestRestored=True, rendererLeaseRetired=True,
                       terminalDisposition="OWNED_REPLAY_STOPPED", terminalViewerSelectionCleared=True)
-        self.assertTrue(screen.rollback(report)["selectionSessionRetired"])
+        self.assertTrue(screen.rollback(report)["selectionSessionDetached"])
         self.assertTrue(screen.audit(report)["gates"]["rollbackRequests"])
-        for changes in (dict(terminalDisposition="UNKNOWN"), dict(selectionAuthorityRetired=False),
+        for changes in (dict(terminalDisposition="UNKNOWN"), dict(selectionAuthorityDetached=False),
                         dict(finalTransientFlags=initial), dict(finalTransientFlags=dict(final, mapPose=True))):
             self.assertFalse(screen.audit(dict(report, **changes))["gates"]["rollbackRequests"])
 

@@ -430,8 +430,8 @@ def rollback(report):
         for f in (original,final))
     stopped = (report.get("terminalDisposition")=="OWNED_REPLAY_STOPPED" and
                report.get("terminalViewerSelectionCleared") is True)
-    retirement_reported = "selectionAuthorityRetired" in report
-    retired = (valid and stopped and report.get("selectionAuthorityRetired") is True
+    retirement_reported = "selectionAuthorityDetached" in report
+    retired = (valid and stopped and report.get("selectionAuthorityDetached") is True
                and not final["selectionCandidate"] and not final["selectionShadow"])
     expected = dict(original, selectionCandidate=False, selectionShadow=False) if retired else original
     # Terminal session handles are retired. Other temporary choices still
@@ -439,7 +439,7 @@ def rollback(report):
     return dict(flags=valid and expected==final and report.get("transientFlagsRestored") is True and
                     (not retirement_reported or retired),
                 changed=sorted(k for k in TRANSIENT_FLAGS if original[k]!=final[k]) if valid else None,
-                selectionSessionRetired=retired if retirement_reported else None,
+                selectionSessionDetached=retired if retirement_reported else None,
                 renderer=report.get("rendererRequestRestored") is True and
                     report.get("rendererLeaseRetired") is True,
                 terminalStop=stopped,
