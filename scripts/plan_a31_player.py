@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Review an isolated replay comparison without mixing engines, runs or fixtures."""
+import argparse
+from collections import Counter
+import json
+import re
+from statistics import median
+
+from plan_a31_evidence import read, number
+
+ENGINES = ("MEDIA3", "RUST_NDK")
+SCOPES = ("programmeAudio", "programmeAv", "cameraCutover", "renditionChange", "adaptiveRendition")
+
+
+def evaluate(rows, pair, phase):
+    if len(rows) != 2 or {r.get("arm") for r in rows} != set(ENGINES):
+        return "MISSING_OR_DUPLICATE_ENGINE"
+    if pair.get("firstEngine") != rows[0]["arm"]:
+        return "ENGINE_ORDER_MISMATCH"
+    if pair.get("status") != "MATCHED_SCREEN_ONLY":
+        return pair.get("reason") or "UNVERIFIED"
+    if not rows[0].get("codecActual") or rows[0]["codecActual"] != rows[1].get("codecActual"):
+        return "CODEC_MISMATCH"
+    if any(r.get("result") != "OBSERVED" or not number(r.get("elapsedMs")) or not r["elapsedMs"]
+           or not number(r.get("processCpuMs")) for r in rows):
+        return "INCOMPLETE_COUNTERS"
+    states = [r.get(k) for r in rows for k in ("thermalStart","thermalEnd")]
+    if (any(type(t) is not int or t not in (0,1,2) for t in states) or len(set(states)) != 1
+            or any(r.get("thermalChangedDuringArm") is not False for r in rows)):
+        return "THERMAL_MISMATCH_OR_UNKNOWN"
+    if phase == "seek":
+        if any(len(r.get("seekSteps",[])) != 2 for r in rows):
+            return "MISSING_SEEK"
+        for a,b in zip(*(r["seekSteps"] for r in rows)):
+            if (a.get("targetUs") != b.get("targetUs") or
+                    any(s.get("targetVerified") is not True or not number(s.get("targetUs"))
+                        or not number(s.get("dispatchToSubmissionMs")) or not number(s.get("firstSubmittedPtsUs"))
+                        or s["firstSubmittedPtsUs"] < s["targetUs"] for s in (a,b))):
+                return "SEEK_TARGET_MISMATCH"
+    if phase.startswith("http"):
+        a,b = rows
+        expected = {"httpStartup":"BEFORE_OUTPUT", "httpMoving":"DURING_OUTPUT"}.get(phase,"BYTE")
+        if (a.get("httpPausePlacement") != b.get("httpPausePlacement") or
+                any(r.get("httpFaultMode","BYTE") != expected or r.get("httpOriginErrors") != 0 or
+                    r.get("httpPausePlacement") not in ("BEFORE_FIRST_TEXTURE","DURING_TEXTURE_OUTPUT") for r in rows)):
+            return "FAULT_PHASE_MISMATCH"
+        if phase == "httpMoving":
+            rate = a.get("httpPacedBandwidthBps")
+            if (not number(rate) or not rate or rate != b.get("httpPacedBandwidthBps") or
+                    a["httpPausePlacement"] != "DURING_TEXTURE_OUTPUT" or
+                    any(not number(r.get("httpInterruptionAtBytes")) for r in rows) or
+                    abs(a["httpInterruptionAtBytes"]-b["httpInterruptionAtBytes"]) > rate/32):
+                return "UNMATCHED_READ_AHEAD"
+        elif (not number(a.get("httpFaultFileOffset")) or a["httpFaultFileOffset"] != b.get("httpFaultFileOffset")
+              or (phase == "httpStartup" and a["httpPausePlacement"] != "BEFORE_FIRST_TEXTURE")):
+            return "UNMATCHED_OFFSET"
+    return None
+
+
+def compare(report, phase):
+    arms = report.get(phase+"Arms" if phase else "arms") or []
+    pairs = report.get(phase+"Pairs" if phase else "pairs") or []
+    attempted = 5 if not phase else 2
+    matched = []
+    exclusions = Counter()
+    for i in range(max(attempted, len(pairs), (len(arms)+1)//2)):
+        rows = arms[2*i:2*i+2]
+        reason = evaluate(rows, pairs[i] if i < len(pairs) else {}, phase)
+        if i >= attempted:
+            reason = "EXCESS_PAIR"
+        if phase == "" and i == 0:
+            reason = reason or "INITIAL_PAIR"
+        if reason:
+            exclusions[reason] += 1
+            continue
+        measurements = {}
+        for r in rows:
+            measurements[r["arm"]] = dict(cpuPct=100*r["processCpuMs"]/r["elapsedMs"],
+                cpuMs=r["processCpuMs"],elapsedMs=r["elapsedMs"],
+                firstTextureMs=r.get("firstTextureUpdateMs"), maxTextureGapMs=r.get("maxTextureUpdateGapMs"),
+                seekSubmissionMs=[s["dispatchToSubmissionMs"] for s in r.get("seekSteps",[])])
+        matched.append(dict(index=i, first=rows[0]["arm"], engines=measurements,
+            cpuPoints=measurements["RUST_NDK"]["cpuPct"]-measurements["MEDIA3"]["cpuPct"]))
+    return dict(savedArms=len(arms), plannedArms=attempted*2, matched=matched, excluded=exclusions,
+                medianRustMinusMedia3Points=median(m["cpuPoints"] for m in matched) if matched else None)
+
+
+def faults(section):
+    result = {}
+    for name in ENGINES:
+        arms = [r for r in section.get("arms", []) if r.get("arm") == name]
+        gaps = [r.get("worstVideoToAudioSkewUs") for r in arms]
+        result[name] = dict(attempts=len(arms),
+            nativeFailures=[r["nativeStatus"] for r in arms if r.get("nativeStatus",0) != 0],
+            underrunArms=sum(1 for r in arms if number(r.get("sinkUnderruns")) and r["sinkUnderruns"] > 0),
+            unmeasuredUnderruns=sum(1 for r in arms if not number(r.get("sinkUnderruns"))),
+            maxSkewUs=max((g for g in gaps if number(g)),default=None))
+    return result
+
+
+def audit(report):
+    if report.get("scope") != "AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP":
+        raise ValueError("Expected the in-app clear replay comparison")
+    identified = all(re.fullmatch("[0-9a-f]{%d}"%n, report.get(k) or "") for k,n in
+                     (("sourceSha",40),("apkSha256",64),("sampleSha256",64)))
+    av = report.get("programmeAv") or {}
+    return dict(result=report.get("result","MISSING"), reason=report.get("reason"), stage=report.get("lastStage"),
+                identified=identified, comparisons={p or "primary":compare(report,p) for p in
+                    ("","seek","http","httpRecovery","httpStartup","httpMoving")} if identified else {},
+                secondary={p:(report.get(p) or {}).get("result","MISSING") for p in SCOPES},
+                continuousResize=((report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}).get("result","MISSING"),
+                localAv=faults(av), streamedAv=faults(av.get("http") or {}),
+                missingCapabilities=report.get("playerCapabilityGaps"),
+                defaultPlayer="MEDIA3",promotion="NONE",physicalPresentation="UNVERIFIED")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("comparison")
+    print(json.dumps(audit(read(parser.parse_args().comparison)),indent=2,allow_nan=False))
