@@ -177,9 +177,9 @@ internal object PlanRProductionBenchmark {
                 when {
                     mode == null -> PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED,
                         "Saved benchmark mode missing or unsupported. Start a complete benchmark.")
-                    checkpoint.report.optInt("resumeSchema") != 31 ->
+                    !PlanA22Resume.recognizedEnvelope(checkpoint.report) ->
                         PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED,
-                            "Saved benchmark schema ${checkpoint.report.optInt("resumeSchema", -1)} needs version 31. Start a complete benchmark.")
+                            "Saved benchmark has an unsupported schema or missing replay identity. Start a complete benchmark.")
                     app.tiles.toList() != selection || app.benchmarkSeekDispatch != seek ->
                         PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"Playback changed while checking the saved benchmark. Try again.")
                     else -> startScenarios(app,false,a3=true,a22=mode,a22Prior=checkpoint.report,launch=attempt)
@@ -336,13 +336,14 @@ internal object PlanRProductionBenchmark {
     private class StageTimeout(message:String):Exception(message)
     private data class DeviceSample(val elapsed:Long,val cpu:Long,val pss:Long,val energyNwh:Long,
                                     val currentUa:Int,val voltageMv:Int,val temperatureTenths:Int,val thermal:Int,
-                                    val evidence:JSONObject, val thermalAdaptation:Boolean = VideoThermalBudget.adaptationEnabled){
+                                    val evidence:JSONObject, val temperaturePolicy: VideoThermalBudget.Policy = VideoThermalBudget.policy){
         fun json()=JSONObject().put("elapsedMs",elapsed).put("processCpuMs",cpu).put("pssKiB",pss)
             .put("energyNwh",energyNwh.takeUnless{it==Long.MIN_VALUE}?:JSONObject.NULL)
             .put("currentUa",currentUa.takeUnless{it==Int.MIN_VALUE}?:JSONObject.NULL)
             .put("voltageMv",voltageMv.takeIf{it>0}?:JSONObject.NULL)
             .put("batteryTemperatureTenthsC",temperatureTenths.takeUnless{it==Int.MIN_VALUE}?:JSONObject.NULL)
-            .put("thermalStatus",thermal).put("thermalPlaybackAdaptation",thermalAdaptation)
+            .put("thermalStatus",thermal).put("thermalPlaybackAdaptation",temperaturePolicy.enabled)
+            .put("thermalPolicyGenerationNs",temperaturePolicy.generationNs)
             .put("signedBatteryPowerMw",if(currentUa!=Int.MIN_VALUE&&voltageMv>0)
                 currentUa.toDouble()*voltageMv/1_000_000.0 else JSONObject.NULL)
             .put("deviceEvidence",evidence)

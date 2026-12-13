@@ -5,9 +5,15 @@ import android.os.PowerManager
 /** Visible-tile quality policy applies ONLY to multiple-decoder playback.
  * Single-decoder atlas source quality is never modified by this budget. */
 internal object VideoThermalBudget {
-    @Volatile var adaptationEnabled = true
+    const val POLICY_CHANGED = "app.grandvisor.THERMAL_POLICY_CHANGED"
+    data class Policy(val enabled: Boolean, val generationNs: Long)
+    @Volatile var policy = Policy(true, 0L)
         private set
-    fun setAdaptation(enabled: Boolean) { adaptationEnabled = enabled }
+    val adaptationEnabled get() = policy.enabled
+    @Synchronized fun setAdaptation(enabled: Boolean) {
+        if (enabled != policy.enabled)
+            policy = Policy(enabled, maxOf(System.nanoTime(), policy.generationNs + 1))
+    }
     fun loadPreference(context: android.content.Context) {
         setAdaptation(context.applicationContext.getSharedPreferences("f1mv", android.content.Context.MODE_PRIVATE)
             .getBoolean("thermalPlaybackAdaptation", true))

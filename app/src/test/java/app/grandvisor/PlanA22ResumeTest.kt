@@ -17,6 +17,18 @@ class PlanA22ResumeTest {
 
     private fun scope()=JSONObject().put("resumeScope",JSONObject().put("sourceSha","a".repeat(40))
         .put("apkSha256","b".repeat(64)).put("networkKey","route").put("content",3).put("anchor",400L))
+    @Test fun legacyEnvelopeRequiresExactIdentityAndLeavesOriginalUntouched() {
+        val mode = PlanA22CampaignMode.COMPLETE
+        val legacy = scope().put("run",123).put("campaignMode",mode.name)
+        val current = scope()
+        val before = legacy.toString()
+        check(PlanA22Resume.admit(legacy,current,mode,mode.pairs(123)) is PlanA22Resume.Admission.Continue)
+        check(current.getInt("migratedResumeSchema") == 0 && legacy.toString() == before)
+        check(!PlanA22Resume.recognizedEnvelope(legacy.put("resumeSchema",32)))
+        legacy.put("resumeSchema",30).getJSONObject("resumeScope").remove("networkKey")
+        check(PlanA22Resume.admit(legacy,scope(),mode,mode.pairs(123)) is PlanA22Resume.Admission.Blocked)
+    }
+
     @Test fun exactScopeRequired() {
         assertTrue(PlanA22Resume.matches(scope(),scope()))
         for(key in listOf("sourceSha","apkSha256","networkKey","content","anchor")){

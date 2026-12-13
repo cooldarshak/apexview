@@ -214,6 +214,11 @@ class Settings(context: Context) {
         thermalPlaybackAdaptation = value
         prefs.edit().putBoolean("thermalPlaybackAdaptation", value).apply()
         VideoThermalBudget.setAdaptation(value)
+        val policy = VideoThermalBudget.policy
+        appContext.sendBroadcast(android.content.Intent(VideoThermalBudget.POLICY_CHANGED)
+            .setPackage(appContext.packageName)
+            .putExtra("thermalPlaybackAdaptation", policy.enabled)
+            .putExtra("thermalPolicyGenerationNs", policy.generationNs))
     }
 
     init { VideoThermalBudget.setAdaptation(thermalPlaybackAdaptation) }

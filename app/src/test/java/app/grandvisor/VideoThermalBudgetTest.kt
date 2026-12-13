@@ -5,6 +5,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VideoThermalBudgetTest {
+    @Test fun everyStatusTracksLivePolicyAndRepeatedWritesPreserveGeneration() {
+        val saved = VideoThermalBudget.adaptationEnabled
+        try {
+            for (enabled in listOf(true, false, true, false)) {
+                val prior = VideoThermalBudget.policy
+                VideoThermalBudget.setAdaptation(enabled)
+                val policy = VideoThermalBudget.policy
+                if (prior.enabled != enabled) check(policy.generationNs > prior.generationNs)
+                VideoThermalBudget.setAdaptation(enabled)
+                check(policy == VideoThermalBudget.policy)
+                for (raw in -1..6) {
+                    val effective = VideoThermalBudget.effectiveStatus(raw)
+                    check(effective == if (enabled) raw else 0)
+                    if (!enabled) {
+                        check(!VideoThermalBudget.mainVideoOnly(effective))
+                        check(VideoThermalBudget.multipleDecoderScale(effective) == 1f)
+                    }
+                }
+            }
+        } finally { VideoThermalBudget.setAdaptation(saved) }
+    }
+
     @Test fun manualOverrideIgnoresOnlyAppThermalPolicy() {
         val critical = PowerManager.THERMAL_STATUS_CRITICAL
         val effective = VideoThermalBudget.effectiveStatus(critical, false)

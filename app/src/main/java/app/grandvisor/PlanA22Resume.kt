@@ -13,10 +13,18 @@ internal object PlanA22Resume {
         data class Continue(val receipts: JSONArray) : Admission
     }
 
+    // Legacy reports can only be upgraded after matching all current scope
+    // fields. Never guess replay, boot, package or network from the new run.
+    fun recognizedEnvelope(saved: JSONObject): Boolean {
+        val version = saved.opt("resumeSchema")
+        return version == 31 || ((version == 30 || !saved.has("resumeSchema")) &&
+            saved.optJSONObject("resumeScope") != null && saved.optLong("run", -1) > 0)
+    }
+
     /** The caller owns [current] and performs this inspection before any media action. */
     fun admit(saved: JSONObject, current: JSONObject, mode: PlanA22CampaignMode,
         pairs: List<PlanA2AutomaticSchedule.Pairing>): Admission {
-        if (saved.optInt("resumeSchema") != 31 || !matches(saved,current)) {
+        if (!recognizedEnvelope(saved) || saved.optString("campaignMode") != mode.name || !matches(saved,current)) {
             val differences = mismatchKeys(saved,current)
             current.put("resumeMismatchKeys",JSONArray(differences))
             return Admission.Blocked(when {
@@ -25,6 +33,9 @@ internal object PlanA22Resume {
                 differences.isEmpty() -> "The saved benchmark identity could not be verified. Start a complete benchmark."
                 else -> "The saved benchmark does not match this playback setup (${differences.joinToString()}). Its results were kept."
             })
+        }
+        if (saved.optInt("resumeSchema") != 31) {
+            current.put("migratedResumeSchema",saved.optInt("resumeSchema",0))
         }
         val receipts = validReceipts(saved,pairs)
         inheritPhases(saved,current,mode,false)

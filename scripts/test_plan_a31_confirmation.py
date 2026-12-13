@@ -185,6 +185,18 @@ class Confirmation(unittest.TestCase):
             t["cpuLimits"]["usedCpus"][0].update(initialKhz=500000,minKhz=500000,maxKhz=500000)
         self.assertFalse(report()["allApp"]["calibratedMapCpuTargetObserved"])
 
+    def test_off_retains_raw_heat_including_unknown_and_keeps_clock_guards(self):
+        for value in (None,-1,0,1,2,3,4,5,6):
+            a,b = capture(60000),capture(48000)
+            for sample in a["samples"]+b["samples"]:
+                sample["thermalPlaybackAdaptation"]=False
+            b["samples"][1]["thermalStatus"]=value
+            result=paired_metrics(a,b)
+            self.assertEqual(value,result["candidate"]["thermal"][1])
+            self.assertEqual("MATCHED" if value==1 else "MIXED_OR_UNKNOWN",result["thermalContext"])
+            b["samples"][1]["processCpuMs"]=9999999
+            self.assertEqual("COUNTER_RESET",paired_metrics(a,b)["reason"])
+
     def test_drift_thermal_and_timing(self):
         a, b = capture(60000), capture(48000)
         for key, value, reason in [("thermalStatus", 2, "THERMAL_DRIFT"), ("thermalStatus", 3, "THERMAL_STRESS_OR_UNKNOWN"),
