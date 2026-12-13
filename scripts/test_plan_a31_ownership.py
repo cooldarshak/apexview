@@ -79,7 +79,7 @@ class Ownership(unittest.TestCase):
         active=row["nativeActivation"]
         events=[dict(v,threadId=i,linuxTid=20+i) for i,v in enumerate(active["boundaryThreads"],1)]
         events.append(dict(events[0],operation="HUD_GL_FULL_JNI",declaredInputBytes=104))
-        metrics=dict(active["boundaryMetrics"],HUD_DRAW_JNI_CALLS=2,HUD_PLACEMENT_PACKET_BYTES=104,
+        metrics=dict(active["boundaryMetrics"],HUD_DRAW_JNI_CALLS=6,HUD_PLACEMENT_PACKET_BYTES=232,
                      HUD_KOTLIN_PLACEMENT_RECORDS=2,HUD_UPLOAD_PIXEL_COPY_BYTES=0)
         active.update(scope="arm",startMonoNs=0,sampleMonoNs=4_000_000_000,boundaryThreads=events,
                       boundaryMetrics=metrics)
@@ -97,6 +97,38 @@ class Ownership(unittest.TestCase):
         for reason in ("steady_UNACCOUNTED_UPLOAD_COPY","steady_INCONSISTENT_KOTLIN_PLACEMENTS",
                        "steady_DUPLICATE_OR_REASSIGNED_THREAD","STEADY_CALLS_EXCEED_ARM","STEADY_OUTSIDE_ARM"):
             self.assertIn(reason,result["findings"])
+
+    def test_real_lease_and_retry_counts_require_each_texture_and_descriptor_once(self):
+        row=sample()
+        base=row["nativeActivation"]
+        stats=dict(base["boundaryMetrics"], HUD_DRAW_JNI_CALLS=4, HUD_PLACEMENT_PACKET_BYTES=128,
+                   HUD_KOTLIN_PLACEMENT_RECORDS=0, HUD_DESCRIPTOR_PACKS=0,
+                   HUD_UPLOAD_JNI_CALLS=3, HUD_DIRECT_TEXTURE_ACCEPTED=1,
+                   HUD_TEXTURE_CONVERSIONS=1, HUD_UPLOAD_PIXEL_COPY_BYTES=64)
+        calls=[dict(v,threadId=i,linuxTid=40+i) for i,v in enumerate(base["boundaryThreads"],1)]
+        calls.append(dict(calls[0],operation="HUD_GL_UPLOAD_JNI",calls=3,accepted=2,declaredInputBytes=64))
+        base.update(boundaryThreads=calls,scope="arm",startMonoNs=0,sampleMonoNs=1000,boundaryMetrics=stats)
+        checked=arm_work(row)
+        self.assertFalse(checked["findings"])
+        self.assertEqual(128,checked["boundaryReconciliation"]["arm"]["leasedPositionBytes"])
+        stats.update(HUD_DESCRIPTOR_PACKS=1,HUD_TEXTURE_CONVERSIONS=2,HUD_DRAW_JNI_CALLS=3)
+        issues=arm_work(row)["findings"]
+        for code in ("arm_DESCRIPTOR_PACK_WITHOUT_FULL_DRAW","arm_HUD_UPLOAD_PATH_UNRECONCILED",
+                     "arm_HUD_DRAW_ATTEMPTS_UNRECONCILED"):
+            self.assertIn(code,issues)
+
+    def test_raster_lifetimes_are_window_deltas_and_wall_clocks_are_separate(self):
+        from plan_a31_ownership import tower_costs
+        self.assertEqual("UNAVAILABLE", tower_costs({})["status"])
+        costs=tower_costs(dict(TOWER_TEXT_DRAW_CALLS=3, TOWER_TEXT_MEASURE_NS=100000,
+            TOWER_TEXT_DRAW_NS=2500000,TOWER_RASTER_PAINT_NS=2800000,
+            TOWER_RASTER_CREATED_BYTES=1024,TOWER_RASTER_RECYCLED_BYTES=600,
+            TOWER_RASTER_PIN_BYTES=0,TOWER_RASTER_UNPIN_BYTES=1024,
+            TOWER_BASELINE_MEASURE=1,TOWER_BASELINE_HIT=2))
+        self.assertEqual(-1024,costs["pinnedByteChange"])
+        self.assertEqual(424,costs["residentByteChange"])
+        self.assertEqual(2.5,costs["drawTextMs"])
+        self.assertEqual(2.8,costs["rasterPaintMs"])
 
     def test_bad_counter_and_busy_thread(self):
         row = sample()

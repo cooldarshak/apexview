@@ -38,8 +38,23 @@ def boundary_audit(scope, block, stats, totals, flags):
                               callsPerSecond=event["calls"]*1e9/(finished-started),
                               wallNs=event.get("wallNs")))
     raw=block.get("boundaryMetrics" if scope=="arm" else "metrics") or {}
-    for key,op in (("HUD_DRAW_JNI_CALLS","HUD_GL_FULL_JNI"),
-                   ("HUD_PRESENCE_JNI_CALLS","HUD_GL_PRESENCE_JNI"),
+    full = totals.get("HUD_GL_FULL_JNI", {})
+    pose = totals.get("HUD_GL_POSE_JNI", {})
+    upload = totals.get("HUD_GL_UPLOAD_JNI", {})
+    if "HUD_DRAW_JNI_CALLS" in raw and stats["HUD_DRAW_JNI_CALLS"] != full.get("calls",0) + pose.get("calls",0):
+        flags.append(scope+"_HUD_DRAW_ATTEMPTS_UNRECONCILED")
+    if "HUD_DESCRIPTOR_PACKS" in raw and stats["HUD_DESCRIPTOR_PACKS"] != full.get("calls",0):
+        flags.append(scope+"_DESCRIPTOR_PACK_WITHOUT_FULL_DRAW")
+    if "HUD_TEXTURE_CONVERSIONS" in raw:
+        # A conversion follows a rejected direct call, then makes one more JNI call.
+        direct = stats["HUD_DIRECT_TEXTURE_ACCEPTED"]
+        converted = stats["HUD_TEXTURE_CONVERSIONS"]
+        if (direct + 2*converted != upload.get("calls",0)
+                or not direct <= upload.get("accepted",0) <= direct + converted
+                or (converted > 0) != (stats["HUD_UPLOAD_PIXEL_COPY_BYTES"] > 0)
+                or stats["HUD_UPLOAD_PIXEL_COPY_BYTES"] != upload.get("declaredInputBytes",0)):
+            flags.append(scope+"_HUD_UPLOAD_PATH_UNRECONCILED")
+    for key,op in (("HUD_PRESENCE_JNI_CALLS","HUD_GL_PRESENCE_JNI"),
                    ("HUD_UPLOAD_JNI_CALLS","HUD_GL_UPLOAD_JNI")):
         if key in raw and stats[key]!=totals.get(op,{}).get("calls",0):
             flags.append(scope+"_"+op+"_ATTEMPTS_UNRECONCILED")
@@ -57,9 +72,13 @@ def boundary_audit(scope, block, stats, totals, flags):
     for key,op in (("MAP_POSE_FUSED_FRAME","MAP_FUSED_JNI"),("MAP_POSE_PACKET_FRAME","MAP_LEGACY_JNI")):
         if key in raw and stats[key]>totals.get(op,{}).get("accepted",0):
             flags.append(scope+"_"+key+"_WITHOUT_ACCEPTANCE")
-    input_bytes=totals.get("HUD_GL_FULL_JNI",{}).get("declaredInputBytes",0)
+    input_bytes = full.get("declaredInputBytes",0)
+    pose_bytes = pose.get("declaredInputBytes",0)
+    # A leased pose declares two floats per sprite. The descriptor path
+    # supplies 52 bytes. Both contribute to packet bytes, only one packs Kotlin records.
     if "HUD_KOTLIN_PLACEMENT_RECORDS" in raw and not (
-            placements*52==stats["HUD_PLACEMENT_PACKET_BYTES"]==input_bytes):
+            placements*52 == input_bytes and pose_bytes % 8 == 0 and
+            stats["HUD_PLACEMENT_PACKET_BYTES"] == input_bytes + pose_bytes):
         flags.append(scope+"_INCONSISTENT_KOTLIN_PLACEMENTS")
     if "HUD_LEASED_POSITION_FRAMES" in raw and stats["HUD_LEASED_POSITION_FRAMES"]!=(
             totals.get("HUD_GL_POSE_JNI",{}).get("accepted",0)):
@@ -70,8 +89,31 @@ def boundary_audit(scope, block, stats, totals, flags):
     # investigation, never automatic attribution to a duplicate invocation.
     return dict(coverage="ENDPOINT_COUNTS",threadCalls=rates,
                 fullPacketRecords=placements if "HUD_KOTLIN_PLACEMENT_RECORDS" in raw else None,
+                fullPacketBytes=input_bytes, leasedPositionBytes=pose_bytes,
                 leasedFrames=raw.get("HUD_LEASED_POSITION_FRAMES"),
+                descriptorPacks=raw.get("HUD_DESCRIPTOR_PACKS"),
+                directTextures=raw.get("HUD_DIRECT_TEXTURE_ACCEPTED"),
+                pixelConversions=raw.get("HUD_TEXTURE_CONVERSIONS"),
+                referenceAdmissions=raw.get("ORIGIN_RECOVERY_REFERENCE_DECISION"),
+                tower=tower_costs(raw),
                 kotlinPixelCopyBytes=raw.get("HUD_UPLOAD_PIXEL_COPY_BYTES"))
+
+
+def tower_costs(raw):
+    """Window deltas may be negative if a lease was held at the start.
+    Text drawing is nested in raster painting on the sprite route."""
+    keys = ("TOWER_TEXT_DRAW_CALLS", "TOWER_TEXT_MEASURE_NS", "TOWER_TEXT_DRAW_NS",
+            "TOWER_RASTER_PAINT_NS", "TOWER_RASTER_CREATED_BYTES", "TOWER_RASTER_RECYCLED_BYTES",
+            "TOWER_RASTER_PIN_BYTES", "TOWER_RASTER_UNPIN_BYTES",
+            "TOWER_BASELINE_MEASURE", "TOWER_BASELINE_HIT")
+    if not all(type(raw.get(k)) is int and raw[k] >= 0 for k in keys):
+        return dict(status="UNAVAILABLE")
+    return dict(status="WINDOW_ACTIVITY_ONLY", timeScope="NESTED_WALL_TIMES_DO_NOT_SUM",
+                drawTextCalls=raw["TOWER_TEXT_DRAW_CALLS"], measureMs=raw["TOWER_TEXT_MEASURE_NS"]/1e6,
+                drawTextMs=raw["TOWER_TEXT_DRAW_NS"]/1e6, rasterPaintMs=raw["TOWER_RASTER_PAINT_NS"]/1e6,
+                baselineQueries=raw["TOWER_BASELINE_MEASURE"], baselineReuses=raw["TOWER_BASELINE_HIT"],
+                residentByteChange=raw["TOWER_RASTER_CREATED_BYTES"] - raw["TOWER_RASTER_RECYCLED_BYTES"],
+                pinnedByteChange=raw["TOWER_RASTER_PIN_BYTES"] - raw["TOWER_RASTER_UNPIN_BYTES"])
 
 
 def arm_work(row):
