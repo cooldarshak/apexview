@@ -13,6 +13,29 @@ class PlanA25PlayerComparisonTest {
         .put("elapsedMs", 2000)
         .put("processCpuMs", 800)
 
+    @Test fun seekTexturesMustFollowTargetsAndAdvanceOnTheExactEngineClock() {
+        fun verify(ndk:Boolean,frames:List<Long>,wrongClock:Boolean=false):String? {
+            val trace=SeekTextureTrace()
+            frames.forEachIndexed { index, pts ->
+                val stamp=450_000_000_000L+index*20_000_000L
+                if (!ndk) trace.scheduled(stamp,pts)
+                trace.updated((if (ndk) pts*1000 else stamp)+if (wrongClock) 1 else 0)
+            }
+            return trace.verify(ndk,longArrayOf(1_000_000,9_000_000),
+                longArrayOf(8_000_000,2_000_000),LongArray(2))
+        }
+        for (ndk in listOf(false,true)) {
+            val frames=listOf(1_000_000L)+(8_000_000L..9_000_000L step 20_000L)+listOf(2_000_000L,2_020_000L)
+            assertNull(verify(ndk,frames))
+            assertNotNull(verify(ndk,frames,true))
+            assertNotNull(verify(ndk,frames.dropLast(1)))
+            assertNotNull(verify(ndk,frames.toMutableList().apply { add(1,5_000_000) }))
+            assertNotNull(verify(ndk,frames.toMutableList().apply { add(4,5_000_000) }))
+            assertNotNull(verify(ndk,frames+1_000_000L))
+            assertNotNull(verify(ndk,frames+5_000_000L))
+        }
+    }
+
     @Test fun rapidSeekSupersedesMiddleGroupInBothDirections() {
         val plan=PlanA25PlayerComparison.RapidSeek(5_760_000,11_300_000,17_300_000)
         assertArrayEquals(longArrayOf(1_440_000,14_300_000),plan.triggers())

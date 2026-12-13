@@ -72,10 +72,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         volatile long lastUpdateMs=-1, maxTextureUpdateGapMs;
         volatile int frames;
         PlanA25LoopbackOrigin origin;
+        SeekTextureTrace seekTrace;
         void update(long timestamp){
             if(timestamp<=0||timestamp==last)return;
             long now=SystemClock.elapsedRealtime();
             last=timestamp;
+            if(seekTrace!=null)seekTrace.updated(timestamp);
             lastTextureNs=System.nanoTime();
             if(first<0){first=now-start;firstTextureNs=lastTextureNs;}
             if(lastUpdateMs>=0)maxTextureUpdateGapMs=Math.max(maxTextureUpdateGapMs,now-lastUpdateMs);
@@ -1077,6 +1079,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         thermalChanged=false;
         Observation observation=new Observation();
         observation.origin=origin;
+        if (seek) observation.seekTrace=new SeekTextureTrace();
         long cpu=android.os.Process.getElapsedCpuTime();
         current=observation;
         long decoded;
@@ -1139,7 +1142,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     System.arraycopy(nativeResult,6,seekPts,0,2);
                 }
             }else{
-                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths,rapid,window);
+                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths,rapid,window,observation.seekTrace);
                 decoded=result.getLong("decoded");actual=result.optString("actual");
                 if(seek||cutoverUs>=0||resize!=null)rowDecoderInitializations=result.optInt("decoderInitializations",-1);
             }
@@ -1178,11 +1181,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             observed &= rowDecoderInitializations==1;
             if(rapid!=null)row.put("supersededTargetUs",rapid.obsolete());
             long[] targets=rapid!=null?rapid.targets():PlanA25PlayerComparison.seekTargets(sampleDurationUs);
+            long[] triggers=rapid!=null?rapid.triggers():PlanA25PlayerComparison.seekTriggers(sampleDurationUs);
+            long[] latched={-1,-1};
+            String issue=observation.seekTrace.verify(rust,triggers,targets,latched);
+            row.put("textureClock",rust?"NDK_BUFFER_PTS":"MEDIA3_RENDER_TIMESTAMP")
+                .put("textureTargetsVerified",issue==null);
+            if(issue!=null){observed=false;row.put("reason",issue);}
             for(int i=0;i<targets.length;i++){
                 boolean correct=seekTiming[i]>=0&&PlanA25PlayerComparison.targetFrame(targets[i],seekPts[i]);
                 observed&=correct;
                 steps.put(new JSONObject().put("targetUs",targets[i]).put("firstSubmittedPtsUs",seekPts[i])
-                    .put("dispatchToSubmissionMs",seekTiming[i]).put("targetVerified",correct));
+                    .put("firstTargetTexturePtsUs",latched[i]).put("dispatchToSubmissionMs",seekTiming[i]).put("targetVerified",correct));
             }
             row.put("seekSteps",steps);
         }else observed&=decoded>=count*9/10&&observation.frames>=count*9/10;
@@ -1306,7 +1315,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
     }
 
-    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths,PlanA25PlayerComparison.RapidSeek rapid,DecoderQueueWindow window)throws Exception{
+    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths,PlanA25PlayerComparison.RapidSeek rapid,DecoderQueueWindow window,SeekTextureTrace textureTrace)throws Exception{
         CountDownLatch ended=new CountDownLatch(1);String[] actual={""};PlaybackException[] error={null};
         int[] initializations={0};
         long startedAt=SystemClock.elapsedRealtime();
@@ -1332,7 +1341,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 }else if(seek){
                     Media3SeekScript script=new Media3SeekScript(seekTiming,seekPts,rapid);
                     p.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT);
-                    p.setVideoFrameMetadataListener((pts,release,format,mediaFormat)->script.frame(p,pts));
+                    p.setVideoFrameMetadataListener((pts,release,format,mediaFormat)->{
+                        textureTrace.scheduled(release,pts);
+                        script.frame(p,pts);
+                    });
                 }else if(cutoverUs>=0){
                     long[] lastRequest={-1};
                     p.setVideoFrameMetadataListener((pts,release,format,mediaFormat)->{
