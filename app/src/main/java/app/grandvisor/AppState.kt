@@ -12800,6 +12800,22 @@ class AppState(
         return true
     }
 
+    private fun localPlaybackOwnerSamples(): JSONArray {
+        val visible = tiles.mapTo(HashSet<FeedPlayer>()) { it.feed }
+        val owners = (playbackOwners + visible).distinct()
+        return JSONArray().also { out ->
+            for (feed in owners) if (!feed.terminalPlayerReleased) {
+                val roles = JSONArray()
+                if (feed in visible) roles.put("SELECTED")
+                if (feed === singleDecoderScenePlayer) roles.put("CLEAR_VIDEO")
+                if (feed === protectedCompositionHost?.feed && protectedRollingSceneActive) roles.put("ROLLING_VIDEO")
+                if (feed === protectedCompositionAudioMaster?.feed) roles.put("ROLLING_PROGRAMME")
+                if (feed === captionSourceFeed) roles.put("SELECTED_CAPTION_SOURCE")
+                out.put(feed.planA31OwnerSample().put("roles",roles))
+            }
+        }
+    }
+
     internal fun planRObservationFields(includeCacheEvidence: Boolean = true):JSONObject{
         val owner=benchmarkPlaybackOwner
         val counters=owner?.playerOrNull?.videoDecoderCounters
@@ -12816,6 +12832,7 @@ class AppState(
         } else null
         val fields = JSONObject().put("route",route).put("positionMs",castFramePositionMs)
         if (includeCacheEvidence) fields
+            .put("localPlaybackOwners",localPlaybackOwnerSamples())
             .put("latestFeedSelection",selectionTrace?.report("IN_PROGRESS") ?: lastSelectionReport ?: JSONObject.NULL)
             .put("lastPlaybackActionError",lastPlaybackActionError ?: JSONObject.NULL)
             .put("lastCompositionFailure",lastCompositionFailure ?: JSONObject.NULL)

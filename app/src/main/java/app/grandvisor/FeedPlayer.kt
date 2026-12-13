@@ -673,6 +673,16 @@ class FeedPlayer(
     private var lastSampleRendered = -1
     private var lastSampleDropped = -1
 
+    internal fun planA31OwnerSample(): org.json.JSONObject = org.json.JSONObject()
+        .put("id", diagnosticId.toLong() and 0xffffffffL)
+        .put("materialized", playerOrNull != null)
+        .put("protectedOffer", sourceStream.licenseUrl != null)
+        .put("videoDecoders", activeVideoDecoderCount)
+        .put("audioDecoders", observedAudioDecoderCount)
+        .put("videoEvents", videoDecoderLifecycleEvents)
+        .put("audioEvents", audioDecoderLifecycleEvents)
+        .put("output", planSOutputPath())
+
     private fun playbackEvent(event: String, detail: String) {
         if (DiagnosticLogs.recording) {
             val window=PlanJCaptureScope.id?.let{" planJCaptureId=$it"}.orEmpty()

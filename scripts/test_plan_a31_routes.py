@@ -64,6 +64,22 @@ class Routes(unittest.TestCase):
             self.assertIn("UNCONFIRMED_HANDOFF",snapshot(dict(f,receiverConfirmed=False))["findings"])
         self.assertIn("CONFLICTING_LOCAL_AND_REMOTE_ROLE", snapshot(frame(receiverHandedOff=True))["findings"])
 
+    def test_codec_inventory_requires_distinct_owner_rows_and_reconciles_counts(self):
+        row = dict(id=42, materialized=True, protectedOffer=False, videoDecoders=1, audioDecoders=1,
+                   videoEvents=2, audioEvents=4, roles=["SELECTED"],output="DIRECT_SURFACE_VIEW")
+        old = frame(localPlaybackOwners=[row])
+        self.assertEqual([row],snapshot(old)["localOwners"])
+        with_dupe = frame(localPlaybackOwners=[row,row])
+        self.assertIn("INVALID_DECODER_OWNER_INVENTORY",snapshot(with_dupe)["findings"])
+        self.assertIsNone(snapshot(with_dupe)["localOwners"])
+        extra = dict(row,id=43,roles=[])
+        changed = frame(localPlaybackOwners=[row,extra])
+        self.assertCountEqual(["DECODER_OWNER_COUNT_MISMATCH","UNSELECTED_VIDEO_OWNER"],snapshot(changed)["findings"])
+        self.assertIn("LOCAL_OWNER_SET_CHANGED", transitions(old,changed))
+        self.assertIn("LOCAL_OWNER_COUNTER_RESET", transitions(old,frame(localPlaybackOwners=[dict(row,videoEvents=0)])))
+        hidden = frame(localPlaybackOwners=[dict(row,materialized=False)])
+        self.assertIn("UNMATERIALIZED_PLAYER_OWNS_OUTPUT",snapshot(hidden)["findings"])
+
     def test_missing_identity_changed_format_and_accounting(self):
         self.assertEqual([], snapshot(frame())["findings"])
         invalid = snapshot(frame(submittedAtlasGeneration=1, localActiveVideoDecoders=2,

@@ -14,6 +14,41 @@ def present(x):
     return natural(x) and x > 0
 
 
+LOCAL_ROLES = {"SELECTED", "CLEAR_VIDEO", "ROLLING_VIDEO", "ROLLING_PROGRAMME", "SELECTED_CAPTION_SOURCE"}
+LOCAL_OUTPUTS = {"UNATTACHED", "DIRECT_SURFACE_VIEW", "DIRECT_TEXTURE_VIEW",
+                 "COMPOSED_SURFACE_VIEW", "COMPOSED_TEXTURE_VIEW"}
+
+
+def local_owners(frame, flags):
+    raw = frame.get("localPlaybackOwners")
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        flags.append("INVALID_DECODER_OWNER_INVENTORY")
+        return None
+    by_id = {}
+    counters = ("id", "videoDecoders", "audioDecoders", "videoEvents", "audioEvents")
+    booleans = ("materialized", "protectedOffer")
+    for row in raw:
+        if (not isinstance(row, dict) or not all(natural(row.get(k)) for k in counters)
+                or not all(type(row.get(k)) is bool for k in booleans)
+                or not isinstance(row.get("roles"), list) or not all(isinstance(role, str) for role in row["roles"])
+                or len(set(row["roles"])) != len(row["roles"]) or not set(row["roles"]) <= LOCAL_ROLES
+                or not isinstance(row.get("output"), str) or row["output"] not in LOCAL_OUTPUTS
+                or row["id"] in by_id):
+            flags.append("INVALID_DECODER_OWNER_INVENTORY")
+            return None
+        by_id[row["id"]] = {k: row[k] for k in (*counters,*booleans,"roles","output")}
+    if sum(r["videoDecoders"] for r in by_id.values()) != frame.get("localActiveVideoDecoders"):
+        flags.append("DECODER_OWNER_COUNT_MISMATCH")
+    for row in by_id.values():
+        if row["videoDecoders"] and not set(row["roles"]) & {"SELECTED","CLEAR_VIDEO","ROLLING_VIDEO"}:
+            flags.append("UNSELECTED_VIDEO_OWNER")
+        if not row["materialized"] and (row["videoDecoders"] or row["audioDecoders"] or row["output"]!="UNATTACHED"):
+            flags.append("UNMATERIALIZED_PLAYER_OWNS_OUTPUT")
+    return by_id
+
+
 def snapshot(frame):
     """Keep route, configured mode, active decoders and installed output separate."""
     flags = []
@@ -85,7 +120,9 @@ def snapshot(frame):
         flags.append("PREPARING_AT_SAMPLE")
     if frame.get("buffering") is True:
         flags.append("BUFFERING_AT_SAMPLE")
+    owners = local_owners(frame,flags)
     return dict(route=route, feeds=feeds, localDecoders=video, codedSlots=slots, generation=generation,
+                localOwners=list(owners.values()) if owners is not None else None,
                 metadataBytes=accounted, findings=flags)
 
 
@@ -96,6 +133,15 @@ def transitions(before, after):
               ("feedCount", "SELECTION_SIZE_CHANGED"), ("route", "ROUTE_CHANGED"),
               ("installedAtlasCodecFormatId", "INSTALLED_FORMAT_CHANGED"))
     result = [label for name, label in fields if name in before and name in after and before[name] != after[name]]
+    earlier, later = (local_owners(f,[]) for f in (before,after))
+    if earlier is not None and later is not None:
+        if earlier.keys() != later.keys():
+            result.append("LOCAL_OWNER_SET_CHANGED")
+        for key in earlier.keys() & later.keys():
+            for field in ("videoEvents","audioEvents"):
+                if later[key][field] < earlier[key][field]:
+                    result.append("LOCAL_OWNER_COUNTER_RESET")
+                    break
     host = before.get("hostGeneration")
     if natural(host) and host == after.get("hostGeneration") and before.get("route") == after.get("route"):
         for key in ("audioUnderruns", "audioSinkErrors", "videoEvents", "audioEvents"):
