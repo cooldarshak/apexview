@@ -11,6 +11,9 @@ import plan_a31_device_run as runner
 
 class Device:
     taps = 0
+    def process(self):
+        return 102
+
     def apk(self):
         return "a"*64
 
@@ -81,6 +84,22 @@ class DeviceRun(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.new_request([dict(request="a"),dict(request="b")],set(),"COMPLETE")
 
+    def test_process_replacement_cannot_complete_an_unfinished_request(self):
+        device=Device()
+        device.process=lambda: 200 if device.taps else 100
+        def journal(action):
+            if not device.taps:
+                return {}
+            return dict(events=[dict(request="first",action=action,tapElapsedMs=10,eventElapsedMs=10+i,phase=p)
+                                for i,p in enumerate(("CHECKING","STARTING","RUNNING"))])
+        device.journal=journal
+        device.recovery=lambda attempt,digest: dict(currentCheckpoint=True,savedPairCount=9)
+        result=runner.run(device,"REMAINING",None,[])
+        self.assertEqual(1,device.taps)
+        self.assertEqual("PROCESS_EXIT_OR_REPLACEMENT",result["reason"])
+        self.assertFalse(result["publicationAndExit"])
+        self.assertEqual(9,result["recovery"]["savedPairCount"])
+
     def test_real_button_path_retains_storage_failure_evidence(self):
         device=Device()
         def journal(action):
@@ -118,6 +137,53 @@ class DeviceRun(unittest.TestCase):
         saved["admissionRequest"]="previous"
         self.assertFalse(read()["currentCheckpoint"])
         self.assertNotIn("savedPairCount",read())
+
+    def test_one_tap_fresh_and_resumed_paths_to_final_receipt(self):
+        for action in ("COMPLETE","REMAINING"):
+            with self.subTest(action=action), TemporaryDirectory() as tmp:
+                directory=Path(tmp)
+                device=Device()
+                apk=device.apk()
+                report=dict(run=300,admissionRequest="first",sourceSha="a"*40,apkSha256=apk,
+                            resumeSchema=31,resumeScope=dict(apkSha256=apk,sourceSha="a"*40),
+                            campaignMode="COMPLETE",terminalProtocol=1,terminalAttempt="attempt",
+                            terminalViewerSelectionCleared=True,cleanupStartedMs=100,cleanupFinishedMs=200,
+                            catalogueFrameMs=250, result="PARTIAL")
+                phases=["STARTING","RUNNING","FINISHED"]
+                if action=="REMAINING":
+                    report["originalRun"]=100
+                    phases.insert(0,"CHECKING")
+                path=directory/"GrandVisor-A22-300.zip"
+                with zipfile.ZipFile(path,"w") as archive:
+                    archive.writestr("summary.json",json.dumps(report))
+                receipt=dict(**report,terminalPhase="FINISHED",budgetMs=1200000,archiveReadbackVerified=True,
+                             archiveSha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                             elapsedThroughZipPublicationMs=300,elapsedThroughReceiptAttemptMs=330,
+                             elapsedThroughNotificationMs=350,notificationDispatched=True,
+                             terminalWithinBudget=True,publicReceiptSaved=True,checkpointSaved=True,
+                             terminalReceiptSaved=True,zipPublished=True,withinBudget=True,measurementResult="PARTIAL")
+                (directory/"GrandVisor-A22-300-completion.json").write_text(json.dumps(receipt))
+                (directory/"GrandVisor-A22-300-receipt.json").write_text(
+                    json.dumps(dict(receipt,terminalPhase="ZIP_FINISHED")))
+                def shell(*args):
+                    text=Device.shell(device,*args)
+                    if args[0]=="uiautomator":
+                        return text.replace(runner.LABELS["REMAINING"],runner.LABELS[action])
+                    return text
+                device.shell=shell
+                device.journal=lambda _: dict(events=[dict(request="first",action=action,tapElapsedMs=300,
+                    eventElapsedMs=300+i,phase=phase) for i,phase in enumerate(phases)]) if device.taps else {}
+                device.files=lambda: {p.name for p in directory.iterdir()} if device.taps else set()
+                device.pull=lambda name,d: d/name
+                device.private_json=lambda name: (dict(report=report) if name=="plan-a22-last"
+                                                  else dict(receipt,publicCompletionSaved=True))
+                device.recovery=lambda attempt,digest: runner.Device.recovery(device,attempt,digest)
+                checked=runner.run(device,action,directory,[])
+                self.assertEqual(1,device.taps)
+                self.assertTrue(checked["publicationAndExit"])
+                self.assertTrue(checked["recovery"]["canInspectResume"])
+                self.assertEqual("PARTIAL",checked["recovery"]["terminalResult"])
+                self.assertFalse(checked["audit"]["gates"]["allCurrentPairs"])
 
     def test_zip_receipt_notification_and_request_must_all_match(self):
         with TemporaryDirectory() as tmp:

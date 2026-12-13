@@ -116,6 +116,10 @@ class Device:
         return subprocess.run(self.command+["shell",tty,*args],check=True,capture_output=True,
                               timeout=20,text=True).stdout.strip()
 
+    def process(self):
+        result = self.shell("pidof",PACKAGE,"||","true")
+        return int(result) if result.isdigit() and int(result)>0 else None
+
     def apk(self):
         path = self.shell("pm","path",PACKAGE)
         match = re.fullmatch(r"package:(/data/app/[a-zA-Z0-9_+=./~-]+/base[.]apk)",path)
@@ -169,6 +173,9 @@ def run(device, action, directory, prior):
     focus = device.shell("dumpsys","window","windows")
     if not re.search(r"mCurrentFocus=.*\sapp\.grandvisor/",focus):
         raise ValueError("GrandVisor lost foreground before tap")
+    process = device.process()
+    if process is None:
+        raise ValueError("No single foreground GrandVisor process")
     start = time.monotonic()
     device.shell("input","tap",*map(str,xy))
     old_ids = {e["request"] for e in old.get("events",[])}
@@ -196,6 +203,9 @@ def run(device, action, directory, prior):
                                     workerResult=record.get("result"),audit=result)
         else:
             attempt = new_request(record.get("events",[]),old_ids,action)
+            if (not attempt or attempt["state"]=="NO_TERMINAL_EVENT") and device.process()!=process:
+                return dict(launch=attempt,publicationAndExit=False,reason="PROCESS_EXIT_OR_REPLACEMENT",
+                            recovery=device.recovery(attempt,digest) if attempt else None)
             if attempt:
                 if attempt["state"]=="BLOCKED":
                     return dict(launch=attempt,publicationAndExit=False)
