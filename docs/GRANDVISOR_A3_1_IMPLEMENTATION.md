@@ -2,13 +2,13 @@
 
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
 
-**A3.1 is open after the Build 1195 phone audit.** Eleven checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
+**A3.1 is open after the Build 1195 phone audit.** Ten checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) distinguishes production owners from optional candidates. The ledger maps all 156 earlier items to 13 checkpoints. Each checkpoint records the exact changes, remaining implementation and device acceptance separately. A targeted host check can pass while other work in the same checkpoint remains open.
 
 ## Build 1195 follow-up on 13 December
 
-The current candidate through `3ed38625` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The two verified checkpoints are the ownership audit and tracking infrastructure. The remaining eleven have open coding or regression work in the ledger.
+The current candidate through `c6be247a` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The three locally verified checkpoints cover the ownership audit, campaign automation and tracking infrastructure. The remaining ten have open coding or regression work in the ledger.
 
 | Observed problem | Change and verification boundary |
 | --- | --- |
@@ -18,6 +18,12 @@ The current candidate through `3ed38625` changes ordinary finite clear replay, t
 | Ordinary native work depended on diagnostic switches | Eligible clear multiview binds selection and archive decisions, map pose and tower order. A compatible GLES renderer can use retained sprites. The benchmark takes an isolated snapshot. Direct, protected, live, PiP and remote routes have different eligibility. |
 | Temperature setting ignored by tests | Preserve raw readings while applying the effective preference to playback, comparison and scoring. A disabled app policy cannot control Android or hardware throttling. |
 | Player export confused saved and qualified tests | The original export had 17 saved principal pairs. One startup pair is separate and only two of the 16 scored pairs verified. Compare serialized rows with raw arms and independent verdicts. Test AAudio drain, seek timestamps, streaming and worker retirement separately. Media3 stays in production. |
+
+### Campaign automation after Build 1195
+
+A3.1-10 closes for coding and local checks at `c6be247a`. The signed campaign and phone and TV checks stay open. The prior audit found five starts without a terminal event and two refused resumes. The admission journal now identifies the process so a restart cannot display an earlier start as active. The results page separates the initial player pair and shows rapid seeks, missing arms and output retirement.
+
+The device runner checks a fresh or resumed tap against the prior journal, process, package digest, public ZIP, private checkpoint, catalogue return timestamp and final notification receipt. It reports missing storage, replacement processes and partial measurements separately. The eight runner tests simulate Android commands. The 13 publication tests use the application writer under Robolectric. The full local run passed 2,236 Android JVM tests without skips and 791 Python tests. Debug instrumentation and benchmark variants compiled. Lint passed. An actual 1,200-second device run, 250 ms visual feedback, complete behavioral coverage, physical sound and display timing remain unverified.
 
 ### Local verification of this follow-up
 
