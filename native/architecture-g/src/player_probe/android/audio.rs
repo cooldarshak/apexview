@@ -233,6 +233,37 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
         }
         Some(frames)
     };
+    let queue_input = |input_ended: &mut bool, output: Option<&Output>, written: i64| -> Result<(), i64> {
+        if *input_ended { return Ok(()); }
+        let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
+        if index == -1 { return Ok(()); }
+        if index < 0 { return Err(-8); }
+        let pts = AMediaExtractor_getSampleTime(extractor.0);
+        let (size, time, flags) = if pts < 0 {
+            *input_ended = true;
+            (0, 0, EOS)
+        } else {
+            let mut capacity = 0;
+            let buffer = AMediaCodec_getInputBuffer(codec.0, index as usize, &mut capacity);
+            if buffer.is_null() || pts > 10_000_000 || AMediaExtractor_getSampleFlags(extractor.0) & 2 != 0 {
+                return Err(-8);
+            }
+            let read_started = Instant::now();
+            let size = AMediaExtractor_readSampleData(extractor.0, buffer, capacity);
+            if size <= 0 || size as usize > capacity { return Err(-8); }
+            AMediaExtractor_advance(extractor.0);
+            let read_ms = read_started.elapsed().as_millis();
+            if streaming && read_ms >= 20 {
+                let presented = output.and_then(|sink| sink.timestamp()).map_or(-1, |p| p.0);
+                trace.record("AAC", &format!("SLOW_INPUT ptsUs={pts} readMs={read_ms} written={written} presented={presented}"));
+            }
+            (size as usize, pts as u64, 0)
+        };
+        if AMediaCodec_queueInputBuffer(codec.0, index as usize, 0, size, time, flags) != 0 {
+            return Err(-8);
+        }
+        Ok(())
+    };
     while !cancelled() && Instant::now() < deadline {
         if let (Some(probe),Some(sink)) = (seek.as_deref_mut(),output.as_ref()) {
             let played=sink.timestamp().map(|p|p.0.min(written)).unwrap_or(0);
@@ -272,41 +303,15 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                 trace.record("AAC",&format!("SEEK obsoleteUs={obsolete} targetUs={target}"));
             }
         }
-        if !input_ended {
-            let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
-            if index >= 0 {
-                let pts = AMediaExtractor_getSampleTime(extractor.0);
-                let (size, time, flags) = if pts < 0 {
-                    input_ended = true;
-                    (0, 0, EOS)
-                } else {
-                    let mut capacity = 0;
-                    let buffer = AMediaCodec_getInputBuffer(codec.0, index as usize, &mut capacity);
-                    if buffer.is_null() || pts > 10_000_000 || AMediaExtractor_getSampleFlags(extractor.0) & 2 != 0 {
-                        return Err(-8);
-                    }
-                    let read_started = Instant::now();
-                    let size = AMediaExtractor_readSampleData(extractor.0, buffer, capacity);
-                    if size <= 0 || size as usize > capacity {
-                        return Err(-8);
-                    }
-                    AMediaExtractor_advance(extractor.0);
-                    let read_ms = read_started.elapsed().as_millis();
-                    if streaming && read_ms >= 20 {
-                        let presented=output.as_ref().and_then(|sink| sink.timestamp()).map_or(-1,|p| p.0);
-                        trace.record("AAC",&format!("SLOW_INPUT ptsUs={pts} readMs={read_ms} written={written} presented={presented}"));
-                    }
-                    (size as usize, pts as u64, 0)
-                };
-                if AMediaCodec_queueInputBuffer(codec.0, index as usize, 0, size, time, flags) != 0 {
-                    return Err(-8);
-                }
-            } else if index != -1 {
-                return Err(-8);
-            }
-        }
         let mut info = Info::default();
-        let index = AMediaCodec_dequeueOutputBuffer(codec.0, &mut info, 2_000);
+        // Drain available PCM before an HTTP extractor calls into a blocking read.
+        let ready = if streaming { AMediaCodec_dequeueOutputBuffer(codec.0, &mut info, 0) } else { -1 };
+        let index = if ready != -1 {
+            ready
+        } else {
+            queue_input(&mut input_ended, output.as_ref(), written)?;
+            AMediaCodec_dequeueOutputBuffer(codec.0, &mut info, 2_000)
+        };
         if index == -2 {
             let raw_format = AMediaCodec_getOutputFormat(codec.0);
             if raw_format.is_null() {
