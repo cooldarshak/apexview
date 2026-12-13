@@ -18,6 +18,29 @@ class Confirmation(unittest.TestCase):
         a["samples"][1]["batteryPlugged"] = 1
         self.assertIsNone(paired_metrics(a, b)["powerDeltaMw"])
 
+    def test_device_energy_and_temperature_are_independent_of_cpu(self):
+        a, b = capture(60000), capture(48000)
+        for i, row in enumerate(a["samples"]):
+            row.update(renderedFrames=i*3000, batteryTemperatureDeciC=300+i*10)
+        result = paired_metrics(a, b)
+        self.assertEqual(.06, result["control"]["deviceMilliJoulesPerFrame"])
+        self.assertEqual(.18, result["control"]["deviceJoulesPerMinute"])
+        self.assertEqual(2, result["control"]["batteryRiseC"])
+        self.assertIsNone(result["candidate"]["deviceMilliJoulesPerFrame"])
+        self.assertIsNone(result["batteryRiseDeltaC"])
+
+    def test_increment_requires_overlay_off_and_matching_workload(self):
+        from plan_a31_confirmation import overlay_contrasts
+        cells = {k: dict(device="s22",network="wifi",feeds=4,speed=1,overlays=k) for k in ("MAP","OFF")}
+        valid = {k: [dict(workload="same",boot="one",pair=i, order="AB" if i%2 else "BA",
+                          **paired_metrics(capture(a),capture(b))) for i in range(6)]
+                 for k,a,b in (("MAP",78000,66000),("OFF",60000,54000))}
+        summary = overlay_contrasts(valid,cells)["MAP"]
+        self.assertTrue(summary["mapCpuTargetObserved"])
+        self.assertAlmostEqual(-100/3,summary["relativePct"]["median"])
+        valid["OFF"][0]["workload"] = "different"
+        self.assertFalse(overlay_contrasts(valid,cells)["MAP"]["mapCpuTargetObserved"])
+
     def test_drift_thermal_and_timing(self):
         a, b = capture(60000), capture(48000)
         for key, value, reason in [("thermalStatus", 2, "THERMAL_DRIFT"), ("thermalStatus", 3, "THERMAL_STRESS_OR_UNKNOWN"),

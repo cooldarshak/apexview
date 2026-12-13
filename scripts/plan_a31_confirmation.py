@@ -37,7 +37,16 @@ def paired_metrics(control, candidate):
         discharge = all(number(v) for v in joules) and all(r.get("batteryPlugged") == 0 for r in rows) and all(
             a >= b for a, b in zip(joules, joules[1:])) and joules[0] > joules[-1]
         cpu = rows[-1]["processCpuMs"] - rows[0]["processCpuMs"]
-        controls.append(dict(cpuMs=cpu, wallMs=times[-1], cpuPct=100*cpu/times[-1],
+        energy_mj = (joules[0] - joules[-1])*0.0036 if discharge else None
+        frames = [r.get("renderedFrames") for r in rows]
+        rendered = frames[-1] - frames[0] if all(type(f) is int and f >= 0 for f in frames) and all(
+            b >= a for a, b in zip(frames, frames[1:])) else None
+        temps = [r.get("batteryTemperatureDeciC") for r in rows]
+        rise = (temps[-1] - temps[0])/10 if all(number(t) for t in temps) else None
+        controls.append(dict(renderedFrames=rendered,
+                             deviceJoulesPerMinute=energy_mj * 60 / times[-1] if discharge else None,
+                             deviceMilliJoulesPerFrame=energy_mj/rendered if discharge and rendered else None,
+                             batteryRiseC=rise, cpuMs=cpu, wallMs=times[-1], cpuPct=100*cpu/times[-1],
                              medianPssMiB=median(r["pssKiB"] for r in rows)/1024,
                              peakPssMiB=max(r["pssKiB"] for r in rows)/1024,
                              meanDeviceMw=(joules[0]-joules[-1])*3.6/times[-1] if discharge else None,
@@ -53,6 +62,8 @@ def paired_metrics(control, candidate):
             "cpuPoints": b["cpuPct"] - a["cpuPct"],
             "cpuRelativePct": 100*(b["cpuPct"]/a["cpuPct"]-1),
             "peakPssRelativePct": 100*(b["peakPssMiB"]/a["peakPssMiB"]-1),
+            "batteryRiseDeltaC": None if None in (a["batteryRiseC"], b["batteryRiseC"])
+                                 else b["batteryRiseC"] - a["batteryRiseC"],
             "powerDeltaMw": None if None in (a["meanDeviceMw"], b["meanDeviceMw"])
                             else b["meanDeviceMw"]-a["meanDeviceMw"]}
 
@@ -70,6 +81,40 @@ def estimate(rows, key):
                    for _ in range(2000))
     return {"n": len(values), "median": centre,
             "mad": median(abs(x-centre) for x in values), "bootstrap95": [draws[49], draws[1949]]}
+
+
+def overlay_contrasts(valid, cells):
+    """Difference of overlay increments on the same workload, boot and thermal class."""
+    off = {}
+    def key(cell, trial):
+        return (cell["device"], cell["network"], cell["speed"], cell["feeds"],
+                trial["pair"], trial["workload"], trial["boot"], trial["control"]["thermal"][0])
+    for name, trials in valid.items():
+        if cells[name]["overlays"] == "OFF":
+            for trial in trials:
+                if trial["workload"]:
+                    off[key(cells[name], trial)] = trial
+    results = {}
+    for name, trials in valid.items():
+        if cells[name]["overlays"] == "OFF":
+            continue
+        contrasts = []
+        for trial in trials:
+            baseline = off.get(key(cells[name], trial))
+            if not baseline:
+                continue
+            a, b = [trial[k]["cpuPct"] - baseline[k]["cpuPct"] for k in ("control", "candidate")]
+            noise = max(r[k]["noise"] for r in (trial, baseline) for k in ("control", "candidate"))
+            contrasts.append(dict(pair=trial["pair"], order=trial["order"], controlPoints=a,
+                                  candidatePoints=b, deltaPoints=b-a, noisePoints=noise,
+                                  relativePct=100*(b/a-1) if a > noise and b >= 0 else None))
+        relative = estimate(contrasts, "relativePct")
+        absolute = estimate(contrasts, "deltaPoints")
+        results[name] = dict(trials=contrasts, relativePct=relative, deltaPoints=absolute,
+            mapCpuTargetObserved=cells[name]["overlays"] == "MAP" and
+                "bootstrap95" in relative and relative["bootstrap95"][1] <= -25 and
+                absolute["bootstrap95"][1] < -max(c["noisePoints"] for c in contrasts))
+    return results
 
 
 def analyze(seal, receipts, root):
@@ -107,21 +152,30 @@ def analyze(seal, receipts, root):
         if "reason" in pair_result:
             rejected[pair_result["reason"]] += 1
             continue
-        pair_result.update(pair=index, order="AB" if arms[0]["captureOrdinal"] < arms[1]["captureOrdinal"] else "BA")
+        workload = metrics[0].get("overlayBaseSha256")
+        if (not isinstance(workload, str) or len(workload) != 64 or
+                any(c not in "0123456789abcdef" for c in workload) or workload != metrics[1].get("overlayBaseSha256")):
+            workload = None
+        pair_result.update(workload=workload, boot=arms[0]["bootEpochTag"], pair=index, order="AB" if arms[0]["captureOrdinal"] < arms[1]["captureOrdinal"] else "BA")
         valid[cell].append(pair_result)
     rows = {}
     for cell, trials in valid.items():
         stats = {key: estimate(trials, key) for key in
-                 ("cpuPoints", "cpuRelativePct", "peakPssRelativePct", "powerDeltaMw")}
+                 ("cpuPoints", "cpuRelativePct", "peakPssRelativePct", "powerDeltaMw", "batteryRiseDeltaC")}
         noise = max(max(r["control"]["noise"], r["candidate"]["noise"]) for r in trials)
-        cpu_clear = all("bootstrap95" in stats[k] for k in stats) and (
+        cpu_clear = all("bootstrap95" in stats[k] for k in stats if k != "batteryRiseDeltaC") and (
             stats["cpuPoints"]["bootstrap95"][1] < -noise and
             stats["cpuRelativePct"]["bootstrap95"][1] <= -10 and
             stats["peakPssRelativePct"]["bootstrap95"][1] <= 5 and
             stats["powerDeltaMw"]["bootstrap95"][1] <= 0)
         rows[cell] = {"pairs": trials, "statistics": stats, "observerNoisePoints": noise,
                       "cpuResourceThresholds": cpu_clear}
-    return {"steadyCells": rows, "excludedPairs": dict(rejected), "physicalAcceptance": "PENDING",
+        if cells[cell]["overlays"] == "BOTH":
+            cpu, pss = {1: (110,400), 4: (130,475), 8: (130,575)}[cells[cell]["feeds"]]
+            rows[cell]["absoluteTargets"] = dict(cpuPct=cpu, pssMiB=pss,
+                medianCpuWithin=median(t["candidate"]["cpuPct"] for t in trials) <= cpu,
+                allPeaksWithin=all(t["candidate"]["peakPssMiB"] <= pss for t in trials))
+    return {"steadyCells": rows, "overlayIncrement": overlay_contrasts(valid, cells), "excludedPairs": dict(rejected), "physicalAcceptance": "PENDING",
             "promotion": "NONE", "scope": "STEADY_PAIRED_RESOURCES_ONLY"}
 
 
