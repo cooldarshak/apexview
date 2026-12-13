@@ -325,7 +325,10 @@ mod android {
         target_us: i64,
     }
 
+    // The two decoders share a request epoch, never a codec or an extractor.
+    type SeekCue = std::sync::Arc<std::sync::Mutex<Option<(usize,Instant)>>>;
     struct SeekScript {
+        cue: Option<SeekCue>,
         steps: [SeekStep; 2],
         applied: usize,
         pending: Option<Instant>,
@@ -340,6 +343,7 @@ mod android {
             }
             let forward = duration_us * 3 / 5;
             Ok(Self {
+                cue: None,
                 steps: [
                     SeekStep { superseded_us: None, trigger_us: duration_us / 5, target_us: forward },
                     SeekStep { superseded_us: None, trigger_us: forward + duration_us / 8, target_us: duration_us / 4 },
@@ -590,6 +594,9 @@ mod android {
                         if let Some(step) = script.steps.get(script.applied) {
                             if info.pts >= step.trigger_us {
                                 let dispatched = Instant::now();
+                                if let Some(cue)=&script.cue {
+                                    *cue.lock().map_err(|_|-45i64)?=Some((script.applied+1,dispatched));
+                                }
                                 // Flush queued output before repositioning to the preceding sync sample.
                                 // Suppress preroll until the requested PTS on the new decode epoch.
                                 if let Some(target) = step.superseded_us {
@@ -743,7 +750,7 @@ mod android {
                         trigger_us, superseded_us: Some(obsolete), target_us,
                     });
                     (Some(SeekScript {
-                        steps, applied: 0, pending: None, elapsed_ms: [-1; 2], first_pts_us: [-1; 2],
+                        cue: None, steps, applied: 0, pending: None, elapsed_ms: [-1; 2], first_pts_us: [-1; 2],
                     }), None)
                 }
                 ProbeMode::Seek(duration_us) => (Some(SeekScript::new(*duration_us)?), None),

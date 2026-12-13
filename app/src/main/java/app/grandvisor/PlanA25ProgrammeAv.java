@@ -133,7 +133,7 @@ final class PlanA25ProgrammeAv {
 
     static JSONObject media3(PlanA23ReplayProbeActivity activity, Surface surface, android.net.Uri input,
                              String videoCodec, String audioCodec, long startedAtMs, long cutoverUs,
-                             long[] cutReceipt) throws Exception {
+                             long[] cutReceipt, ProgrammeSeekTrace seek) throws Exception {
         CountDownLatch ended = new CountDownLatch(1);
         class Observation {
             volatile AudioSink sink;
@@ -157,6 +157,24 @@ final class PlanA25ProgrammeAv {
                         @Override public void setOutputStreamOffsetUs(long offsetUs) {
                             super.setOutputStreamOffsetUs(offsetUs);
                             evidence.streamOffsetUs = offsetUs;
+                        }
+                        @Override public void flush() {
+                            super.flush();
+                            if (seek!=null) seek.flush();
+                        }
+                        @Override public boolean handleBuffer(ByteBuffer data,long pts,int count)
+                                throws AudioSink.InitializationException,AudioSink.WriteException {
+                            int before=data.position();
+                            boolean accepted=super.handleBuffer(data,pts,count);
+                            if (seek!=null && data.position()>before)
+                                seek.accepted(PlanA25PlayerComparison.audioStreamUs(pts,evidence.streamOffsetUs));
+                            return accepted;
+                        }
+                        @Override public long getCurrentPositionUs(boolean ended) {
+                            long position=super.getCurrentPositionUs(ended);
+                            if (seek!=null) seek.position(PlanA25PlayerComparison.audioStreamUs(position,evidence.streamOffsetUs),
+                                SystemClock.elapsedRealtime());
+                            return position;
                         }
                     };
                 }
@@ -203,6 +221,7 @@ final class PlanA25ProgrammeAv {
                     }
                 });
                 playback.setVideoFrameMetadataListener((ptsUs, releaseNs, format, mediaFormat) -> {
+                    if (seek!=null) seek.video(ptsUs,SystemClock.elapsedRealtime());
                     if (cutoverUs >= 0 && ptsUs < cutoverUs) {
                         cutReceipt[0] = ptsUs;
                         evidence.lastOldReleaseNs = System.nanoTime();
@@ -240,7 +259,21 @@ final class PlanA25ProgrammeAv {
             }
         });
         try {
-            boolean terminal = ended.await(18, TimeUnit.SECONDS);
+            long stopAt=SystemClock.elapsedRealtime()+18_000;
+            while (seek!=null && !seek.complete() && SystemClock.elapsedRealtime()<stopAt &&
+                    !ended.await(10,TimeUnit.MILLISECONDS)) {
+                activity.onMain(()->{
+                    if (player.getPlaybackState()!=Player.STATE_ENDED) {
+                        long target=seek.dispatch(SystemClock.elapsedRealtime());
+                        if (target>=0) {
+                            player.seekTo(seek.obsolete()/1000);
+                            player.seekTo(target/1000);
+                        }
+                    }
+                    return null;
+                });
+            }
+            boolean terminal = ended.await(Math.max(0,stopAt-SystemClock.elapsedRealtime()), TimeUnit.MILLISECONDS);
             return activity.onMain(() -> {
                 var counters = player.getVideoDecoderCounters();
                 if (counters != null) counters.ensureUpdated();

@@ -62,16 +62,18 @@ fn monotonic_ns() -> Option<i64> {
 
 #[derive(Default)]
 struct ProgrammeClock {
-    sample: Mutex<Option<AudioClockSample>>,
-    video_ready: AtomicBool,
+    sample: Mutex<Option<(usize,AudioClockSample)>>,
+    cue: SeekCue,
+    ready_generation: std::sync::atomic::AtomicUsize,
     stopped: AtomicBool,
     failed: AtomicBool,
 }
 
 impl ProgrammeClock {
-    fn time_us(&self) -> Option<i64> {
-        let sampled = *self.sample.lock().ok()?;
-        sampled?.programme_time_us(monotonic_ns()?)
+    fn time_us(&self,epoch:usize) -> Option<i64> {
+        let (generation,sample) = (*self.sample.lock().ok()?)?;
+        if generation!=epoch { return None; }
+        sample.programme_time_us(monotonic_ns()?)
     }
 }
 
@@ -192,11 +194,12 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     let mut samples = SinkTrace::default();
     // Decode and prefill while the first picture is being prepared. Never
     // start the sink before video is ready, including short clips at EOS.
-    let start_sink = |sink: &Output, written: i64| -> Result<(),i64> {
+    let mut generation=0usize;
+    let start_sink = |sink: &Output, written: i64, epoch:usize| -> Result<(),i64> {
         if written == 0 { return Err(-16); }
         trace.record("AAC", &format!("PREFILLED written={written}"));
         if let Some(clock) = programme {
-            while !clock.video_ready.load(Ordering::Acquire) {
+            while clock.ready_generation.load(Ordering::Acquire)!=epoch+1 {
                 if cancelled() || Instant::now() >= deadline { return Err(-29); }
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -206,23 +209,35 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
         trace.record("AAC", "START_REQUESTED");
         Ok(())
     };
-    let publish = |sink: &Output, pts: i64, rate: i32, written: i64| unsafe {
+    let publish = |sink: &Output, pts: i64, rate: i32, written: i64, epoch:usize| unsafe {
         let (frames, timestamp) = sink.timestamp()?;
         if let Some(clock) = programme {
-            *clock.sample.lock().ok()? = Some(AudioClockSample {
+            *clock.sample.lock().ok()? = Some((epoch,AudioClockSample {
                 start_pts_us: pts,
                 rate: i64::from(rate),
                 presented_frames: frames.min(written),
                 written_frames: written,
                 timestamp_ns: timestamp,
-            });
+            }));
         }
         Some(frames)
     };
     while !cancelled() && Instant::now() < deadline {
         if let (Some(probe),Some(sink)) = (seek.as_deref_mut(),output.as_ref()) {
             let played=sink.timestamp().map(|p|p.0.min(written)).unwrap_or(0);
-            if let Some((obsolete,target))=probe.dispatch(played,rate,started.elapsed().as_millis() as i64) {
+            let command=if let Some(clock)=programme {
+                let cue=*clock.cue.lock().map_err(|_|-45i64)?;
+                match cue {
+                    Some((epoch,at)) => {
+                        let now=Instant::now();
+                        probe.on_video_cue(epoch,played,rate,now.duration_since(started).as_millis() as i64,
+                            now.duration_since(at).as_millis() as i64)?
+                    }
+                    None => None,
+                }
+            } else { probe.dispatch(played,rate,started.elapsed().as_millis() as i64) };
+            if let Some((obsolete,target))=command {
+                generation=probe.generation();
                 let runs=AAudioStream_getXRunCount(sink.0);
                 if runs<0 { return Err(-42); }
                 prior_xruns+=i64::from(runs);
@@ -359,10 +374,10 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                     trace.record("AAC", &format!("PCM ptsUs={} requested={} accepted={result} written={written} presented={presented} timestampNs={timestamp_ns} xruns={runs}",info.pts, frames-consumed+result));
                 }
                 if prefill && (result == 0 || written >= i64::from(lead_frames)) {
-                    start_sink(sink,written)?;
+                    start_sink(sink,written,generation)?;
                     sink_started = true;
                 }
-                if publish(sink, pts_origin, rate, written).is_some_and(|count| count > 0) {
+                if publish(sink, pts_origin, rate, written,generation).is_some_and(|count| count > 0) {
                     let now=started.elapsed().as_millis() as i64;
                     if first_progress < 0 { first_progress=now; }
                     if let Some(probe)=seek.as_deref_mut() { probe.progressed(pts_origin,now)?; }
@@ -378,7 +393,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
         }
         if info.flags & EOS != 0 {
             let sink = output.as_ref().ok_or(-17i64)?;
-            if !sink_started { start_sink(sink,written)?; }
+            if !sink_started { start_sink(sink,written,generation)?; }
             trace.record("AAC",&format!("EOS written={written} xruns={}",AAudioStream_getXRunCount(sink.0)));
             // Keep the hardware fed through its timestamp reporting burst.
             // Padding is outside the measured programme frame count.
@@ -396,7 +411,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             let drain_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
             let pts_origin = first_decoded_pts.ok_or(-17i64)?;
             while !cancelled() && Instant::now() < drain_deadline {
-                if let Some(frames) = publish(sink, pts_origin, rate, written) {
+                if let Some(frames) = publish(sink, pts_origin, rate, written,generation) {
                     played = played.max(frames).min(written);
                     if first_progress < 0 && played > 0 {
                         first_progress = started.elapsed().as_millis() as i64;
@@ -472,9 +487,9 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeAv(
+pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeAvV2(
     mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
-    video_codec: JString, audio_codec: JString, cutover_us: jlong, url: JString, log_path: JString,
+    video_codec: JString, audio_codec: JString, cutover_us: jlong, url: JString, log_path: JString, seek_duration: jlong,
 ) -> jlongArray {
     let trace = Timeline::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -497,10 +512,21 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         if window.is_null() { return Err(-20); }
         let window = Window(window);
         let programme = ProgrammeClock::default();
+        let mut seek=match seek_duration {
+            0 => None,
+            2_000_000..=6_000_000 if cutover.is_none() && loopback.is_none() => Some(AudioSeek::new(seek_duration)?),
+            _ => return Err(-40),
+        };
+        let script=seek.as_ref().map(|probe|SeekScript{
+            cue:Some(programme.cue.clone()),applied:0,pending:None,elapsed_ms:[-1;2],first_pts_us:[-1;2],
+            steps:probe.av_steps().map(|[trigger_us,obsolete,target_us]|SeekStep{
+                trigger_us,superseded_us:Some(obsolete),target_us,
+            }),
+        });
         let (video, audio, observed, worst_skew) = std::thread::scope(|scope| {
             let audio_input = loopback.clone();
             let audio_task = scope.spawn(|| {
-                let result = unsafe { decode(fd, length, &audio, Some(&programme), audio_input, &trace, None) };
+                let result = unsafe { decode(fd, length, &audio, Some(&programme), audio_input, &trace, seek.as_mut()) };
                 if result.is_err() { programme.failed.store(true, Ordering::Release); }
                 result
             });
@@ -509,10 +535,11 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
             let mut worst_skew = 0;
             let mut pace = |video_pts| {
                 // Wait until the codec has an actual picture before starting PCM.
-                if observed == 0 { programme.video_ready.store(true, Ordering::Release); }
-                let deadline = Instant::now() + Duration::from_secs(if observed == 0 { 4 } else { 1 });
+                let epoch=programme.cue.lock().map_err(|_|-45i64)?.map_or(0,|cue|cue.0);
+                let fresh=programme.ready_generation.swap(epoch+1,Ordering::AcqRel)!=epoch+1;
+                let deadline = Instant::now() + Duration::from_secs(if fresh { 4 } else { 1 });
                 while Instant::now() < deadline && !programme.failed.load(Ordering::Acquire) {
-                    if let Some(audio_pts) = programme.time_us() {
+                    if let Some(audio_pts) = programme.time_us(epoch) {
                         if audio_pts >= video_pts {
                             observed += 1;
                             let skew = audio_pts - video_pts;
@@ -528,7 +555,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
                 Err(-31)
             };
             let input = Input { fd, length, replay_sample: true, observe_resize: false, loopback };
-            let video_result = unsafe { run(input, &window, &video, &stage, None, cutover, Some(&mut pace)) };
+            let video_result = unsafe { run(input, &window, &video, &stage, script, cutover, Some(&mut pace)) };
             if video_result.is_err() { programme.stopped.store(true, Ordering::Release); }
             let audio_result = audio_task.join().unwrap_or(Err(-21));
             (video_result, audio_result, observed, worst_skew)
@@ -544,10 +571,11 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         }
         let video = video?;
         let audio = audio?;
+        let pcm=seek.map_or([-1;4],|probe|probe.receipt);
         Ok([0, video[1], video[2], observed, worst_skew, audio[1], audio[2], audio[3],
-            audio[4], audio[5], audio[6], audio[7], video[4], video[5], video[6], video[7]])
+            audio[4], audio[5], audio[6], audio[7], video[4], video[5], video[6], video[7],pcm[0],pcm[1],pcm[2],pcm[3]])
     })).unwrap_or(Err(-21));
-    let values = result.unwrap_or_else(|code| [code, -1, 0, 0, -1, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1]);
+    let values = result.unwrap_or_else(|code| [code, -1, 0, 0, -1, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]);
     if let Ok(path) = env.get_string(&log_path) { trace.flush(&String::from(path)); }
     match env.new_long_array(values.len() as jint) {
         Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),

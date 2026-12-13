@@ -4,6 +4,62 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public class ProgrammeSeekTraceTest {
+    @Test public void combinedRebaseRequiresTwoPicturesAndTwoFreshAudioEpochs() throws Exception {
+        ProgrammeSeekTrace t=new ProgrammeSeekTrace(2_000_000,true);
+        t.position(400_000,400);
+        assertEquals(-1,t.dispatch(402));
+        t.video(400_000,403);
+        assertEquals(1_100_000,t.dispatch(404));
+        t.video(450_000,405); // still belongs to the old drain
+        t.flush();
+        t.accepted(1_101_000);
+        t.position(1_103_000,470);
+        t.position(1_401_000,755);
+        assertEquals(-1,t.dispatch(756));
+        t.video(1_120_000,770);
+        t.video(1_400_000,800);
+        assertEquals(400_000,t.dispatch(811));
+        t.flush();
+        t.video(400_000,870);
+        assertFalse(t.complete());
+        t.accepted(400_000);
+        t.position(401_000,885);
+        assertTrue(t.complete());
+        assertEquals(59,t.report().getJSONObject(1).getLong("dispatchToVideoSubmissionMs"));
+        assertEquals(74,t.report().getJSONObject(1).getLong("dispatchToSinkProgressMs"));
+    }
+
+    @Test public void cannotHideStaleFirstPictureOrSubstituteAudioOnlyReceipt() {
+        ProgrammeSeekTrace t=new ProgrammeSeekTrace(2_000_000,true);
+        t.position(410_000,410);
+        t.video(405_000,415);
+        assertEquals(1_100_000,t.dispatch(420));
+        t.flush();
+        t.video(1_700_000,480);
+        t.video(1_100_000,485);
+        t.accepted(1_100_000);
+        t.position(1_130_000,490);
+        t.position(1_403_000,790);
+        t.video(1_410_000,810);
+        assertEquals(-1,t.dispatch(820));
+        assertFalse(t.complete());
+        ProgrammeSeekTrace n=new ProgrammeSeekTrace(2_000_000,true);
+        n.nativeReceipt(new long[12]);
+        assertFalse(n.complete());
+    }
+
+    @Test public void nativeAvReceiptHasDistinctPcmAndPictureFields() throws Exception {
+        long[] r={0,0,0,0,0,0,0,0,0,0,0,0,35,45,1_110_000,420_000,1_100_001,38,400_011,58};
+        ProgrammeSeekTrace n=new ProgrammeSeekTrace(2_000_000,true);
+        n.nativeReceipt(r);
+        assertTrue(n.complete());
+        assertEquals(1_110_000,n.report().getJSONObject(0).getLong("firstVideoPtsUs"));
+        assertEquals(38,n.report().getJSONObject(0).getLong("dispatchToSinkProgressMs"));
+        r[15]=1_700_000;
+        n.nativeReceipt(r);
+        assertFalse(n.complete());
+    }
+
     @Test public void needsFreshPcmAndAdvancingAudioAfterBothFlushes() throws Exception {
         ProgrammeSeekTrace a=new ProgrammeSeekTrace(2_000_000);
         assertEquals(-1,a.dispatch(10));

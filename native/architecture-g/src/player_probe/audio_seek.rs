@@ -36,6 +36,36 @@ impl AudioSeek {
         Some((self.at(85), self.target()))
     }
 
+    pub fn av_steps(&self) -> [[i64; 3]; 2] {
+        [
+            [self.at(20), self.at(85), self.at(55)],
+            [self.at(70), self.at(85), self.at(20)],
+        ]
+    }
+
+    pub fn generation(&self) -> usize {
+        self.step
+    }
+
+    // Timing starts when the picture side requested the change. Polling
+    // delay on the PCM worker is part of the measured rebase latency.
+    pub fn on_video_cue(
+        &mut self,
+        epoch: usize,
+        presented: i64,
+        rate: i32,
+        now_ms: i64,
+        age_ms: i64,
+    ) -> Result<Option<(i64, i64)>, i64> {
+        if epoch == self.step {
+            return Ok(None);
+        }
+        if epoch != self.step + 1 || age_ms < 0 || age_ms > now_ms {
+            return Err(-45);
+        }
+        Ok(self.dispatch(presented, rate, now_ms - age_ms))
+    }
+
     fn target(&self) -> i64 {
         self.at(match self.step {
             1 => 55,
@@ -81,6 +111,37 @@ impl AudioSeek {
 #[cfg(test)]
 mod tests {
     use super::AudioSeek;
+
+    #[test]
+    fn av_rebase_cannot_advance_without_video_or_use_stale_pcm() {
+        let mut s = AudioSeek::new(2_000_000).unwrap();
+        assert_eq!(
+            s.av_steps(),
+            [
+                [400_000, 1_700_000, 1_100_000],
+                [1_400_000, 1_700_000, 400_000]
+            ]
+        );
+        assert_eq!(s.on_video_cue(0, 9000, 48000, 200, 0), Ok(None));
+        assert_eq!(s.on_video_cue(2, 9000, 48000, 300, 0), Err(-45));
+        assert_eq!(s.on_video_cue(1, 1000, 48000, 405, 5), Ok(None));
+        assert_eq!(
+            s.on_video_cue(1, 9000, 48000, 430, 30),
+            Ok(Some((1_700_000, 1_100_000)))
+        );
+        assert_eq!(s.generation(), 1);
+        assert_eq!(s.on_video_cue(1, 9000, 48000, 455, 55), Ok(None));
+        assert!(s.progressed(415_000, 510).is_err());
+        s.progressed(1_100_001, 520).unwrap();
+        assert_eq!(s.receipt[1], 120);
+        assert_eq!(
+            s.on_video_cue(2, 9000, 48000, 900, 15),
+            Ok(Some((1_700_000, 400_000)))
+        );
+        s.progressed(400_000, 1000).unwrap();
+        assert_eq!(s.receipt[3], 115);
+        assert!(s.complete());
+    }
 
     #[test]
     fn audio_seek_requires_presented_progress_and_new_sink_for_each_rebase() {
