@@ -358,6 +358,23 @@ TRANSIENT_FLAGS = {"selectionShadow","selectionCandidate","schedulerShadow","met
                    "nativeLane","descriptorOnly","mapPose","sourceTimeline"}
 
 
+def observed_retirement(report):
+    snapshot=report.get("afterStop")
+    frame=report.get("catalogueFrameMs")
+    if not isinstance(snapshot,dict) or type(frame) is not int or frame<0:
+        return False
+    return (snapshot.get("scope")=="PROCESS_MEDIA_AND_HUD_AFTER_OWNED_STOP" and
+            snapshot.get("result")=="ZERO_OBSERVED" and
+            report.get("terminalDisposition")=="OWNED_REPLAY_STOPPED" and
+            report.get("terminalViewerSelectionCleared") is True and
+            type(snapshot.get("observedAtMs")) is int and snapshot["observedAtMs"]>=frame and
+            type(snapshot.get("attempts")) is int and snapshot["attempts"]>0 and
+            number(snapshot.get("fragmentIdleBytes")) and
+            all(snapshot.get(key) is False for key in ("engineActive","engineLiveExtents","hudLiveExtents")) and
+            all(type(snapshot.get(key)) is int and snapshot[key]==0 for key in
+                ("videoDecoders","fragmentLiveBytes","hudOwners","media3Allocators","media3InUseBytes")))
+
+
 def rollback(report):
     original = report.get("originalTransientFlags")
     final = report.get("finalTransientFlags")
@@ -372,7 +389,7 @@ def rollback(report):
                     report.get("rendererLeaseRetired") is True,
                 terminalStop=report.get("terminalDisposition")=="OWNED_REPLAY_STOPPED" and
                     report.get("terminalViewerSelectionCleared") is True,
-                activation="UNVERIFIED")
+                observedZeroAfterStop=observed_retirement(report),activation="UNVERIFIED")
 
 
 def terminal_actions(report, receipt):
@@ -489,6 +506,7 @@ def audit(report, *, archive_sha256=None):
         "stopped": report.get("terminalViewerSelectionCleared") is True,
     }
     restored=rollback(report)
+    gates["retirementSnapshot"] = restored["observedZeroAfterStop"]
     gates["rollbackRequests"] = all(restored[k] for k in ("flags","renderer","terminalStop"))
     gates["cleanupReturnAndNotification"] = gates["publication"] and terminal_actions(report,receipt)
     return {"run": report.get("run"), "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),

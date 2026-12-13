@@ -33,6 +33,19 @@ class Audit(unittest.TestCase):
                        dict(finalTransientFlags=dict(flags,mapPose=0))):
             self.assertFalse(screen.audit(dict(report,**change))["gates"]["rollbackRequests"])
 
+    def test_owning_an_empty_viewer_cannot_substitute_for_retired_resources(self):
+        row=dict(scope="PROCESS_MEDIA_AND_HUD_AFTER_OWNED_STOP",result="ZERO_OBSERVED",observedAtMs=50,
+                 attempts=2,fragmentIdleBytes=100,engineActive=False,engineLiveExtents=False,hudLiveExtents=False,
+                 videoDecoders=0,fragmentLiveBytes=0,hudOwners=0,media3Allocators=0,media3InUseBytes=0)
+        report=dict(terminalDisposition="OWNED_REPLAY_STOPPED",terminalViewerSelectionCleared=True,
+                    catalogueFrameMs=40,afterStop=row)
+        self.assertTrue(screen.audit(report)["gates"]["retirementSnapshot"])
+        for k in row:
+            self.assertFalse(screen.observed_retirement(dict(report,afterStop=dict(row,**{k:None}))),k)
+        for change in (dict(engineActive=True),dict(media3Allocators=1),dict(observedAtMs=39),
+                       dict(fragmentLiveBytes=2),dict(videoDecoders=1),dict(result="STILL_LIVE")):
+            self.assertFalse(screen.observed_retirement(dict(report,afterStop=dict(row,**change))))
+
     def test_publication_alone_cannot_acknowledge_cleanup_or_notification(self):
         report=dict(terminalProtocol=1,terminalAttempt="attempt",terminalViewerSelectionCleared=True,
                     cleanupStartedMs=10,cleanupFinishedMs=20,catalogueFrameMs=30)

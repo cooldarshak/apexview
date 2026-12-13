@@ -1859,6 +1859,8 @@ internal object PlanRProductionBenchmark {
                         .put("cleanupFinishedMs",SystemClock.elapsedRealtime()-run)
                     val frame=if (cleared) ticket.awaitMs() else null
                     report.put("catalogueFrameMs",frame ?: JSONObject.NULL)
+                    if (stopped && cleared && frame!=null)
+                        report.put("afterStop",PlanA31Retirement.afterStop(app,run,budgetMs))
                 } finally { PlanA31Terminal.end(ticket) }
             }
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
