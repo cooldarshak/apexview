@@ -11580,6 +11580,7 @@ class AppState(
         if(archiveAudioSelectionJob?.isActive==true&&pendingArchiveAudioIntent?.matches(owner,archive,tile,label,byUser,baked,relay,nativeCast)==true)return true
         archiveAudioSelectionJob?.cancel()
         val intent=PendingArchiveAudioIntent(owner,archive,tile,label,byUser,baked,relay,nativeCast)
+        val receipt=selectionTransitions.reserveEffect(SelectionTransitionCoordinator.DelayedEffect.COMMENTARY)
         val notice = "Preparing selected commentary…"
         message = notice
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
@@ -11588,7 +11589,8 @@ class AppState(
                 ensureActive()
                 if (archiveAudioSelectionJob===coroutineContext[Job]&&pendingArchiveAudioIntent===intent&&
                     tile in tiles && tile.feed.sourceStream.profileLabel==label && singleDecoderScenePlayer === owner && owner.archiveSceneSession === archive &&
-                    !castPlaybackHandedOff && bakedCastSession === baked && castRelay === relay && nativeComposedCast === nativeCast) {
+                    !castPlaybackHandedOff && bakedCastSession === baked && castRelay === relay && nativeComposedCast === nativeCast &&
+                    (receipt==null || selectionTransitions.claimEffect(receipt))) {
                     archiveAudioSelectionJob = null
                     pendingArchiveAudioIntent=null
                     if (message == notice) message = null
@@ -12426,12 +12428,14 @@ class AppState(
             return
         }
         val selection = tiles.map { it.id to it.feed }
+        val receipt=selectionTransitions.reserveEffect(SelectionTransitionCoordinator.DelayedEffect.QUALITY)
         qualityRestartPending = true
         playbackWork.coalesceQualityRestart(scope) {
             qualityRestartPending = false
             if (!castPlaybackHandedOff && settings.decoderMode == DecoderMode.SINGLE &&
                 tiles.size > 1 && tiles.all { it.contentId == contentId } &&
-                tiles.map { it.id to it.feed } == selection)
+                tiles.map { it.id to it.feed } == selection &&
+                (receipt==null || selectionTransitions.claimEffect(receipt)))
                 startArchiveSingleDecoderComposition(contentId)
         }
     }

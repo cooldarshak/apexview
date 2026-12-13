@@ -75,6 +75,38 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         return result
     }
 
+    enum class DelayedEffect(val wire:Int) { QUALITY(1), COMMENTARY(2) }
+    class Receipt internal constructor(internal val owner:NativeSelectionShadowObserver,internal val epoch:Long,
+        internal val kind:DelayedEffect,internal val serial:Long)
+
+    private fun delayedCommand(owner:NativeSelectionShadowObserver,op:Int,kind:DelayedEffect,ticket:Long):Int {
+        val start=PlanA2ActivationEvidence.boundaryStart()
+        val result=owner.control(epoch,op,kind.wire,(ticket ushr 32).toInt(),ticket.toInt())
+        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
+            start,result==1||result==3,44L,4L)
+        if(result!=1 && result!=3) mismatch(owner,"DELAYED_EFFECT_RECEIPT")
+        return result
+    }
+
+    // Ineligible routes use the existing platform owner fences. On a
+    // quiescent candidate the actual serial is issued on its selection handle.
+    @Synchronized fun reserveEffect(kind:DelayedEffect):Receipt? {
+        if(!candidateActive() || pending!=null) return null
+        val owner=shadow ?: return null
+        val serial=owner.nextControlSerial() ?: run { mismatch(owner,"CONTROL_SERIAL_EXHAUSTED"); return null }
+        val issuingEpoch=epoch
+        if(delayedCommand(owner,8,kind,0L)!=1) return null
+        return Receipt(owner,issuingEpoch,kind,serial)
+    }
+
+    // A receipt that was issued by Rust must never fall through to a
+    // different owner's platform callback, even if the UI looks identical.
+    @Synchronized fun claimEffect(receipt:Receipt):Boolean {
+        if(receipt.owner!==shadow || receipt.epoch!=epoch || !candidateActive()) return false
+        val result=delayedCommand(receipt.owner,9,receipt.kind,receipt.serial)
+        return result==1 && receipt.owner===shadow && receipt.epoch==epoch && candidateActive()
+    }
+
     @Synchronized fun reduceSeek(op:Int,arg:Long):NativeSeekResult? {
         if(!candidateActive())return null
         val owner=shadow?:return null

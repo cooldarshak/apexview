@@ -19,6 +19,9 @@ internal class NativeSelectionShadowObserver private constructor(
     private var ownerSerial=0L
     private var closed=false
     private var controlSequence = 0L
+    // Captured under the coordinator lock before invoking the reporter.
+    fun nextControlSerial():Long? = if(closed || controlSequence==Long.MAX_VALUE) null else controlSequence+1
+
     fun control(epoch:Long, op:Int, a:Int, b:Int, flags:Int):Int {
         if (!candidate || closed || epoch < baseEpoch || controlSequence == Long.MAX_VALUE) return 0
         val serial = ++controlSequence

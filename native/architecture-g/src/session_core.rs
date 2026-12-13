@@ -49,6 +49,9 @@ pub struct SessionCore {
     state: Snapshot,
     seek_target:Option<i64>,
     control_sequence: i64,
+    // At most one delayed quality and one delayed commentary effect.
+    // Tickets are the original control serials on this session handle.
+    delayed: [Option<i64>; 2],
     restore_available: bool,
 }
 
@@ -58,11 +61,32 @@ impl SessionCore {
     pub fn control(&mut self, epoch: i64, sequence: i64, input: [i32; 4]) -> Option<i32> {
         let [op, a, b, flags] = input;
         if epoch < 0 || self.state.epoch != epoch as u64
-            || self.control_sequence.checked_add(1)? != sequence || !matches!(op, 1..=4 | 6 | 7)
+            || self.control_sequence.checked_add(1)? != sequence || !matches!(op, 1..=4 | 6..=9)
         {
             return None;
         }
-        let decision = if op == 7 {
+        let decision = if op == 8 || op == 9 {
+            let slot = match a { 1 => 0, 2 => 1, _ => return None };
+            if op == 8 {
+                if b != 0 || flags != 0 { return None; }
+                if self.state.pending.is_some() {
+                    3
+                } else {
+                    self.delayed[slot]=Some(sequence);
+                    1
+                }
+            } else {
+                let ticket=(i64::from(b) << 32) | i64::from(flags as u32);
+                if ticket <= 0 || ticket >= sequence { return None; }
+                if self.delayed[slot]==Some(ticket) {
+                    self.delayed[slot]=None;
+                    1
+                } else {
+                    // A stale acknowledgement cannot consume a newer intent.
+                    3
+                }
+            }
+        } else if op == 7 {
             // Consume a single permission to tear down the incumbent. Invalid
             // commands never consume a sequence or the pending permission.
             if [a, b, flags] != [0; 3] { return None; }
@@ -112,6 +136,7 @@ impl SessionCore {
                     .checked_add(1)
                     .filter(|&epoch| epoch <= i64::MAX as u64)
                     .ok_or(Error::EpochExhausted)?;
+                self.delayed=[None; 2];
                 state.epoch = epoch;
                 state.installed = actual;
                 self.restore_available = true;
@@ -132,6 +157,7 @@ impl SessionCore {
             }
             Event::PublishInstalled { actual } => {
                 if state.installed != actual {
+                    self.delayed=[None; 2];
                     self.restore_available = false;
                 }
                 state.installed = actual;
@@ -188,6 +214,36 @@ mod tests {
     }
 
     #[test]
+    fn delayed_effects_supersede_per_kind_and_are_invalidated_by_scene_changes() {
+        let mut s=SessionCore::default();
+        assert_eq!(s.control(0,1,[8,1,0,0]),Some(1));
+        assert_eq!(s.control(0,2,[8,2,0,0]),Some(1));
+        assert_eq!(s.control(0,3,[8,1,0,0]),Some(1));
+        assert_eq!(s.control(0,4,[9,1,0,1]),Some(3));
+        assert_eq!(s.control(0,5,[9,1,0,2]),Some(3));
+        assert_eq!(s.control(0,6,[9,2,0,2]),Some(1));
+        assert_eq!(s.control(0,7,[9,2,0,2]),Some(3));
+        assert_eq!(s.control(0,8,[9,1,0,3]),Some(1));
+        assert_eq!(s.control(0,9,[8,2,0,0]),Some(1));
+        s.apply(Event::PublishInstalled{actual:7}).unwrap();
+        s.apply(Event::PublishInstalled{actual:0}).unwrap();
+        assert_eq!(s.control(0,10,[9,2,0,9]),Some(3));
+        assert_eq!(s.control(0,11,[8,1,0,0]),Some(1));
+        s.apply(Event::Begin{actual:0,request:42}).unwrap();
+        assert_eq!(s.control(0,12,[9,1,0,11]),None);
+        assert_eq!(s.control(1,12,[9,1,0,11]),Some(3));
+        assert_eq!(s.control(1,13,[8,1,0,0]),Some(3));
+    }
+
+    #[test]
+    fn delayed_ack_preserves_all_serial_bits_and_rejects_a_forged_future() {
+        let mut s=SessionCore { control_sequence:0x1_ffff_fffe, ..SessionCore::default() };
+        assert_eq!(s.control(0,0x1_ffff_ffff,[8,2,0,0]),Some(1));
+        assert_eq!(s.control(0,0x2_0000_0000,[9,2,2,1]),None);
+        assert_eq!(s.control(0,0x2_0000_0000,[9,2,1,-1]),Some(1));
+    }
+
+    #[test]
     fn generated_reordered_and_duplicate_completions_cannot_replace_scene() {
         let mut core = SessionCore::default();
         let mut seed = 41u64;
@@ -241,6 +297,7 @@ mod tests {
             },
             seek_target:None,
             control_sequence: 0,
+            delayed: [None; 2],
             restore_available: false,
         };
         let before = core.snapshot();
