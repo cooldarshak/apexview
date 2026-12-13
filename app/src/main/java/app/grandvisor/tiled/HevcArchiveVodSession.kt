@@ -2438,7 +2438,18 @@ internal class HevcArchiveVodSession(
         private var deliverySession: HevcArchiveVodSession? = null
         override fun addTransferListener(listener: TransferListener) {}
         override fun getUri(): Uri? = uri
-        override fun open(spec: DataSpec): Long = archiveLoaderIo { openResource(spec) }
+        private val route = (graph ?: session).localVideoSplice
+        override fun open(spec: DataSpec): Long = archiveLoaderIo {
+            route.checkReader(graph, session)
+            val size = openResource(spec)
+            try {
+                route.checkReader(graph, session, deliveryNumber)
+                size
+            } catch (obsolete: IOException) {
+                close()
+                throw obsolete
+            }
+        }
 
         private fun openResource(spec: DataSpec): Long {
             close(); uri = spec.uri
@@ -2448,7 +2459,8 @@ internal class HevcArchiveVodSession(
                 else -> {
                     val number = name?.let { Regex("s-(\\d+)\\.m4s").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
                         ?: throw IOException("Unknown archive resource")
-                    val source = if (graph != null) session else session.localVideoSplice.sourceFor(number) ?: session
+                    if (graph != null) route.checkReader(graph, session, number)
+                    val source = if (graph != null) session else route.sourceFor(number) ?: session
                     val epoch = source.captureLocalDeliveryEpoch()
                     val production = source.productionEpoch
                     val fault = source.activeDiagnosticTrial()?.let {
@@ -2499,7 +2511,14 @@ internal class HevcArchiveVodSession(
             return (end - cursor).toLong()
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-            archiveLoaderIo { readResource(buffer, offset, length) }
+            archiveLoaderIo {
+                // Keep IO outside the splice monitor. Never commit bytes if the
+                // owner changed while a read or an injected fault was blocked.
+                route.checkReader(graph, session)
+                val count = readResource(buffer, offset, length)
+                route.checkReader(graph, session)
+                count
+            }
 
         private fun readResource(buffer: ByteArray, offset: Int, length: Int): Int {
             if (offset < 0 || length < 0 || offset > buffer.size - length) {
@@ -2535,7 +2554,7 @@ internal class HevcArchiveVodSession(
             val source = deliverySession ?: session
             if (delivered > 0) source.media3DeliveredBytes.addAndGet(delivered)
             try {
-                if (body != null && number != null && epoch != null &&
+                if (body != null && number != null && epoch != null && route.acceptsReader(graph, session, number) &&
                     delivered == body.size.toLong() && cursor == end && end == body.size) {
                     source.completeLocalDelivery(number, body, epoch)
                 }

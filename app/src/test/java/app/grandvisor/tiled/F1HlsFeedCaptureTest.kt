@@ -841,7 +841,8 @@ seg.m4s
     // Exercise the actual Media3 extractor and sample queue, including the
     // case where a previous layout has already filled the whole replay.
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun verifyAdaptiveSampleStream(root: HevcArchiveVodSession, expanded: HevcArchiveVodSession) {
+    private fun verifyAdaptiveSampleStream(root: HevcArchiveVodSession, expanded: HevcArchiveVodSession,
+        interrupt: String? = null) {
         val manifest = requireNotNull(root.preparedStaticManifest())
         val format = manifest.getPeriod(0).adaptationSets.single().representations.single().format
         val selection = androidx.media3.exoplayer.trackselection.FixedTrackSelection(
@@ -892,8 +893,51 @@ seg.m4s
             val change = requireNotNull(root.nextSplice(expanded,1000,slots))
             assertTrue(root.localVideoSplice.arm(change))
             assertEquals(1,source.getPreferredQueueSize(1_000_000L,queue))
+            if (interrupt=="BEFORE_CLAIM") {
+                assertTrue(root.localVideoSplice.cancelBeforeRead(expanded))
+                assertEquals(queue.size,source.getPreferredQueueSize(1_000_000L,queue))
+                source.maybeThrowError()
+                assertEquals(2*retained,samples.writeIndex)
+                assertEquals(root.codecFormatId,samples.upstreamFormat?.id)
+                return
+            }
             samples.discardUpstreamSamples(retained)
             queue.removeAt(1)
+            if (interrupt!=null) {
+                val prior=root.videoChunkDataSource(root).createDataSource()
+                val next=expanded.videoChunkDataSource(root).createDataSource()
+                val segment=DataSpec(Uri.parse("grandvisor-archive:///s-1.m4s"))
+                val bytes=ByteArray(32)
+                try {
+                    prior.open(segment)
+                    assertEquals(bytes.size,prior.read(bytes,0,bytes.size))
+                    assertThrows(java.io.IOException::class.java) { next.open(segment) }
+                    val holder=androidx.media3.exoplayer.source.chunk.ChunkHolder()
+                    source.getNextChunk(info,queue.last().endTimeUs,queue,holder)
+                    val init=requireNotNull(holder.chunk)
+                    assertFalse(root.localVideoSplice.cancelBeforeRead(expanded))
+                    assertThrows(java.io.IOException::class.java) { prior.read(bytes,0,bytes.size) }
+                    assertThrows(java.io.IOException::class.java) { next.open(DataSpec(Uri.parse("grandvisor-archive:///s-0.m4s"))) }
+                    if(interrupt!="AFTER_CLAIM") {
+                        next.open(segment)
+                        assertEquals(bytes.size,next.read(bytes,0,bytes.size))
+                        if(interrupt=="AFTER_SUBMISSION")
+                            assertTrue(root.localVideoSplice.submitted(change.startUs,System.nanoTime()))
+                    }
+                    assertTrue(root.localVideoSplice.rejectClaim(expanded))
+                    if (init is androidx.media3.exoplayer.source.chunk.InitializationChunk) init.init(output)
+                    assertThrows(java.io.IOException::class.java) { init.load() }
+                    assertThrows(java.io.IOException::class.java) { next.read(bytes,0,bytes.size) }
+                    assertThrows(java.io.IOException::class.java) { next.open(segment) }
+                    assertThrows(java.io.IOException::class.java) { source.maybeThrowError() }
+                    source.getNextChunk(info,queue.last().endTimeUs,queue,holder)
+                    assertNull(holder.chunk)
+                    assertFalse(root.localVideoSplice.submitted(change.startUs,System.nanoTime()))
+                    assertNull(root.localVideoSplice.publish(expanded))
+                    assertEquals(retained,samples.writeIndex)
+                } finally { prior.close(); next.close() }
+                return
+            }
             loadVideo()
             assertEquals(2 * retained,samples.writeIndex)
             assertEquals(expanded.codecFormatId,samples.upstreamFormat?.id)
@@ -928,6 +972,24 @@ seg.m4s
                 "#EXTINF:2,\na0.aac\n#EXTINF:2,\na1.aac\n#EXT-X-ENDLIST\n").encodeToByteArray()
         }
         return files
+    }
+
+    @Test fun interruptedAdaptiveClaimRetiresQueuedAndOpenMedia3Readers() = runBlocking<Unit> {
+        val files=archiveSwitchInputs()
+        for(phase in listOf("BEFORE_CLAIM","AFTER_CLAIM","PARTIAL_READ","AFTER_SUBMISSION")) {
+            val network=Network(files)
+            val primary=F1HlsFeedCapture(network.factory)
+            val added=F1HlsFeedCapture(network.factory)
+            try {
+                primary.prepareVod(feeds(3),0,"channel-0",commentary="en").use { root ->
+                    added.prepareVod(feeds(4),0,"channel-0",commentary="en",
+                        startupClock={ ArchiveStartupClock(0,1f,true,upcomingCameraChange=true) }).use { target ->
+                        assertTrue(target.tryRetainCachedHandoffAt(2_000L))
+                        verifyAdaptiveSampleStream(root,target,phase)
+                    }
+                }
+            } finally { primary.reset(); added.reset() }
+        }
     }
 
     @Test fun committedCameraChangesReplaceQueuedSamplesAtActualArchiveSizes() = runBlocking<Unit> {

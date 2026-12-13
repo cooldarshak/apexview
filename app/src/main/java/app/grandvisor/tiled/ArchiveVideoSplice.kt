@@ -16,7 +16,23 @@ internal class ArchiveVideoSplice<T : Any> {
     private var firstSubmittedUs = -1L
     private var publishedSeekFloorUs = -1L
     @Volatile private var published: Spec<T>? = null
-    private var retired = false
+    @Volatile private var retired = false
+    // Adaptive DASH chunk sources bind their own DataSource.Factory. Media3 may
+    // retain the previous factory or a partial open past a boundary claim.
+    @Volatile private var adaptiveReader: Spec<T>? = null
+
+    fun allowsLoad() = !retired
+
+    fun acceptsReader(graph: T?, source: T, group: Int? = null): Boolean {
+        if (retired) return false
+        if (graph == null) return true
+        val reader = adaptiveReader ?: return graph === source
+        return reader.source === source && (group == null || group >= reader.group)
+    }
+
+    fun checkReader(graph: T?, source: T, group: Int? = null) {
+        if (!acceptsReader(graph, source, group)) throw IOException("Obsolete archive video reader")
+    }
 
     @Synchronized fun nextAfter(group: Int): Int? =
         if (retired || pending != null) null else maxOf(group, highestOpened) + 1
@@ -37,6 +53,7 @@ internal class ArchiveVideoSplice<T : Any> {
         val change = pending ?: return null
         if (retired || !change.adaptive || claimed || change.group != group) return null
         claimed = true
+        adaptiveReader = change
         return change.source
     }
 
@@ -49,6 +66,7 @@ internal class ArchiveVideoSplice<T : Any> {
         highestOpened = maxOf(highestOpened, group)
         val route = pending
         if (route != null && group >= route.group) {
+            if (route.adaptive && !claimed) throw IOException("Adaptive boundary requires Media3 queue claim")
             claimed = true
             return route.source
         }
@@ -107,6 +125,7 @@ internal class ArchiveVideoSplice<T : Any> {
         retired = true
         val removed = listOfNotNull(published?.source, pending?.source).filter { it !== retained }
         published = null
+        adaptiveReader = null
         resetPending()
         return removed
     }

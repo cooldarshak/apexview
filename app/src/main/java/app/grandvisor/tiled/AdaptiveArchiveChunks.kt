@@ -70,6 +70,10 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
             }
 
             override fun getNextChunk(info: LoadingInfo, loadUs: Long, queue: List<MediaChunk>, out: ChunkHolder) {
+                if (!graph.localVideoSplice.allowsLoad()) {
+                    out.clear()
+                    return
+                }
                 val index = queue.lastOrNull()?.nextChunkIndex ?: graph.segmentAt(loadUs).toLong()
                 if (index in 0L until graph.segmentCount.toLong()) {
                     val candidate = graph.localVideoSplice.claimBoundary(index.toInt())
@@ -80,11 +84,15 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
                     }
                 }
                 current.getNextChunk(info, loadUs, queue, out)
+                if (!graph.localVideoSplice.allowsLoad()) out.clear()
             }
 
             override fun onChunkLoadCompleted(chunk: Chunk) = current.onChunkLoadCompleted(chunk)
 
-            override fun maybeThrowError() = current.maybeThrowError()
+            override fun maybeThrowError() {
+                if (!graph.localVideoSplice.allowsLoad()) throw java.io.IOException("Archive video graph retired")
+                current.maybeThrowError()
+            }
             override fun onChunkLoadError(chunk: Chunk, cancelable: Boolean,
                 error: LoadErrorHandlingPolicy.LoadErrorInfo, policy: LoadErrorHandlingPolicy) =
                 current.onChunkLoadError(chunk, cancelable, error, policy)
