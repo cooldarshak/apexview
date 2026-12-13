@@ -61,6 +61,12 @@ python3 -B scripts/plan_a31_parity.py --receipts "$parity" --source "$source_sha
 * Use the same `overlayBaseSha256` in the metrics for matched overlay-off and overlay-on arms. Hash the same device, boot, replay, channels, anchor, cadence, resolution, network, display, brightness, power state and workload settings excluding the overlay factor and implementation. Mismatched data receives no incremental comparison. The script subtracts each implementation's own overlay-off CPU before comparing increments. A/A noise, balanced AB/BA and confidence intervals remain mandatory.
 * Running the parity tool alone lists 92 cases additional to the inherited physical campaign. Each subsequent JSON receipt in the ordered list contains case, appSourceSha, apkSha256, physicalDeviceTag, outcome, artifact and sha256. Store each distinct raw capture relative to the receipt file. Use OBSERVED, FAILED, UNAVAILABLE or CANCELLED and give a reason for each non-observation. A later failure reopens a case. No tool can grant independent physical acceptance or promote a route.
 
+### Reading sampled playback routes
+
+Use `plan_a31_ownership.py` on either the full campaign ZIP or a real-route observation JSON. For a manual observation use `sampledRoutes.windows`. The latter has no sealed campaign identity. In a campaign use `sampledRoutes.actions` for the before and after snapshots. Exact embedded copies count once. Conflicting IDs are listed separately. The report separates observed metadata balances from missing readings, Cast sender observations from receiver activity, and decoder counts from presentation evidence.
+
+For Build 1191 the tool found 120 unique actions and 83 exact copies in 26 cells. All 120 endpoints recorded one local decoder and reconciled the reported metadata bytes. There were 110 ready results and 10 recoverable composition failures. Three failed actions had fewer coded slots than selected feeds and two remained on direct playback. The other five failures were four-feed replacements or restorations that retained the same format. Successful replacement 105 changed the installed format with the same host generation. All 77 clear endpoints lacked the presented format. None of these snapshots qualifies seamless playback.
+
 ### Matching the device measurements
 
 * `observerCalibration` in a metrics file names `report`, `reportSha256` and six `witnesses`. Supply the A/A lean and detailed windows before the workload, matched by boot, phone or TV, thermal state, overlay choices and playback settings. Missing calibration prevents a calibrated result.
@@ -87,9 +93,37 @@ The standalone Pilot retains an in-progress record through surface release. A st
 
 An unclaimed request can be cancelled without releasing the incumbent. A decoder that already took new bytes changes the safe recovery options. On failed publication, the current capture must still own the graph and the candidate must match the claimed source. Retire that mapping, reject late timestamps and seek reuse, invalidate its atlas, and retain the leases until graph close. Restore through the existing authorized recovery path and report an interruption. A stale callback cannot retire a successor. Deferred descriptor restoration, obsolete capture cancellation and actual decoder recovery need device fault injection.
 
+The adaptive DASH source checks the representation before opening a resource, again after the open and on both sides of each read. A late reader cannot mark its resource complete after rejection. Cancellation invalidates the candidate latch and its format matches. A surface replacement requires another observed submission. Host tests exercise cancellation before claim, failure immediately after claim, interruption of a partially consumed resource and failure after a submitted frame. These checks use real Media3 sample queues and synthetic archives. Physical decoder input, programme continuity and displayed output still need matching device observations.
+
+### Auditing an interrupted campaign
+
+Run `python3 scripts/plan_a31_evidence.py latest.zip --prior earlier.zip` with another `--prior` for each earlier interruption. Check `resume.pendingPairs` for work that still lacks a matching original. `openPairs` lists pairs absent or unsuccessful in the latest session alone. A claimed previous pair must match the raw, sealed arms in the original file and each intermediate checkpoint. The comparison checks the actual video route, source heights, display, timeline and sampling. A device, build, boot-dependent network identity, channel order or workload change can prevent reuse. Scores, stop time and observed switch counts are never combined into a single 20-minute claim. Earlier round numbers are checked separately so omitting one does not shift every subsequent result.
+
+### Checking an external recording
+
+Run `python3 scripts/plan_a31_recording.py campaign.zip external.mkv sync.json` locally. Record the display and audible programme independently. In the synchronization file include `campaignSha256`, `recordingSha256`, `run`, `sourceSha`, `apkSha256`, an optional fixed picture rectangle `cropXYWH` and an `anchors` array. Each independent synchronization mark must supply `elapsedMs`, `recordingPtsUs` and `uncertaintyUs`. Supply at least two marks around the tested events with at least 125 ms on each side, at most 5 ms uncertainty and no more than 0.2% drift. Use original presentation timestamps and retain the recording locally.
+
+Inspect flagged black frames, repeated images, missing pictures and silence against the source programme. A deliberate broadcast cut or silent moment can produce a flag. The checker cannot establish camera identity or perceptual acceptance. A synchronized synthetic host recording with inserted black frames, a freeze and silence produced all three flags in four consecutive checks.
+
+### Recording a steady scheduling trace
+
+With the selected APK already running, choose the zero-based steady arm ordinal in the sealed A2 schedule. Run `python3 scripts/plan_a31_capture.py schedule.json private-arm record --serial "$ANDROID_SERIAL" --ordinal 0`. Each invocation creates a new private directory. The helper reads the installed package digest, boot identity and main process lifetime before and after recording. It streams a 150-second trace to the host. Keep the trace private. A failed or interrupted attempt cannot supply a successful receipt.
+
+For the measured 120-second BOOTTIME interval, run `python3 scripts/plan_a31_capture.py schedule.json private-arm inspect --arm arm.json --trace-processor "$trace_processor"`. Supply the measured interval and the matching arm identities, including the device and boot tags in `capture.json`. Inspection rejects mismatched metadata, short windows, missing process evidence or trace loss. A successful observation still needs performance and physical review. The tool does not start playback, install an APK or qualify a device.
+
 ## Local transport checks
 
 Run `bash scripts/plan_a3_media_http_host_probe.sh` with Node.js, OpenSSL and the project Rust toolchain. A short-lived TLS server binds only to loopback and reports an opaque connection identity for HTTP/1.1 and HTTP/2. The test checks a second byte range on the same socket, an ignored range, interrupting a wait for headers and a stalled body, a selected read during that stall, a rejected destination and repeated close. At idle, accepted application chunks must equal bytes delivered plus unread bytes discarded. The counter excludes transport buffers and stays inconclusive while requests are active. Provider traffic, QUIC and Cronet on Android need separate evidence.
+
+The isolated moving HTTP comparison indexes the normalized clip before timing either arm. The client accumulates actual Media3 transfer callbacks and completed reads through either the Rust seekable descriptor or the custom NDK data source. At injection, a one-byte hole stops credit at the previous complete sample. A retransmission cannot increase the score. Sample timestamps are in decode order. The difference between the highest received presentation timestamp and the decoder input high-water mark estimates upstream media availability. This is a delivery measurement, separate from memory residency. The checker requires one decoder per arm, an observation within 5 ms of the pause and a difference of at most 60 ms between upstream spans. A missing index, mixed readers, a stale queue lease or inconsistent timing leaves the upstream comparison unverified.
+
+### Comparing an interrupted player run
+
+Use `python3 scripts/plan_a31_player.py latest-player.zip --prior original-player.zip` with each original interrupted player ZIP. The player can reuse complete pairs measured after startup when the sample, codec, group, build and device match. The tool compares the original arms and reports them under `verifiedEarlierPairs`. The current CPU median uses fresh pairs alone. Check `currentOrders` before interpreting an apparent advantage. Startup, audio, moving-network and seek results each have separate evidence requirements.
+
+The app comparison records the number of successful MediaCodec starts for each native video and AAC decoder. The native arrays append that count to the existing measurements, with separate video and audio fields on combined arms. Media3 supplies the matching initialization events. Missing counts and restarts invalidate the comparison. The synthetic Pilot keeps its existing four-value result. The counts establish starts inside the measured arm. They cannot exclude another player elsewhere in the process.
+
+A timer independent of the journal protects each diagnostic process. Setup has a 20-second limit before the first timed stage. A stalled write has a three-second grace period for reporting an interruption. Final cleanup and export have a ten-second limit on the successful path. If a process exits between writes, the app reads the most recent complete stage event after the last committed checkpoint. It retains the previous observations, marks an interruption and makes no claim about an unknown OS exit. The host exercised 28 separate forced exits and the Pilot journal test held a real Android API write open in Robolectric.
 
 ### Retained cameras and wait indicators
 
@@ -103,11 +137,15 @@ The map measures its fused, packet and reference routes separately. An accepted 
 
 | Scope | Result | What remains |
 | --- | --- | --- |
-| App through `e9619296` | 2,185 JVM tests passed with zero skips. Lint reported zero errors, 233 warnings and 10 hints. Android test sources and app and macrobenchmark variants compiled. The suite exposed a cancellation race when interruption beat IO dispatch. The picker now retires that call and releases the reservation even in that order. | Installed app, provider, live decoder and surface lifecycle. |
-| Rust through `8380137e` | 207 tests passed normally and with address and leak checks. Strict Clippy passed. 160 required app JNI names resolved before and after stripping on all four ABIs. Build IDs and LOAD alignment passed. Removing the programme seek export caused verification to fail as expected. | Packaged candidate, upgrades and rollback. |
-| Tools through `e4dc4612` | 725 Python tests and three receiver suites passed. The standalone Pilot passed 17 JVM tests in verify-only mode. The HEVC matrix below produced 1,300 decoded pictures and 5,700 matching camera windows across 13 changes with exact 25 fps decode timestamps. | These host results cannot establish display continuity or a performance benefit on Android. |
+| App through `b0ff08e5` | 2,207 JVM tests passed with zero skips. Lint reported zero errors, 233 warnings and 10 hints. Android test sources and app and macrobenchmark variants compiled. The suite exposed a cancellation race when interruption beat IO dispatch. The picker now retires that call and releases the reservation even in that order. | Installed app, provider, live decoder and surface lifecycle. |
+| Rust through `bdc96ff3` | 209 tests passed normally and with address and leak checks. Strict Clippy passed. 160 required app JNI names resolved before and after stripping on all four ABIs. Build IDs and LOAD alignment passed. Removing the programme seek export caused verification to fail as expected. | Packaged candidate, upgrades and rollback. |
+| Tools through `8fd71111` | 752 Python tests and three receiver suites passed. The standalone Pilot passed 18 JVM tests in verify-only mode. The HEVC matrix below produced 1,300 decoded pictures and 5,700 matching camera windows across 13 changes with exact 25 fps decode timestamps. | These host results cannot establish display continuity or a performance benefit on Android. |
+
+One earlier local test run was stopped during slow Kotlin compilation. Both variants subsequently compiled under a timing probe. The reported tests and lint use the later standard run with the split profile loop and no probe. The Android 12 audit covered 1,193 files and matched all 20 reviewed production guards. No APK was dispatched or signed.
 
 Run `bash scripts/plan_a2_native_http_delivery_probe.sh` with Hypercorn 0.17.3 and HTTP/3 support. The local TLS endpoint uses a temporary certificate. JNI delivered 4 MiB per protocol and passed six header and body interruption cases across HTTP/1.1, HTTP/2 and HTTP/3. Run `bash scripts/plan_a2_map_pose_host_probe.sh` and `bash scripts/plan_a2_session_shadow_host_probe.sh` for the native dispatch and session checks. The map completed 1,200 fused frames with zero Kotlin pose packets. Rejected tower sorting reused its packet. The session probe compares 4,000 demand and 4,000 foreground worker decisions and checks stale callbacks.
+
+Run `python3 scripts/plan_a31_status.py --history` in the full checkout to compare the ledger with Git. At `8fd71111` all 102 commits affecting files outside `docs/` since the Build 1191 baseline had at least one checkpoint. All references resolved. The history check omits uncommitted edits. It counts changes for attribution only. For an earlier completed coding receipt, the local verification record on a later revision must name its `implementationSource`.
 
 Run `python3 scripts/plan_a31_status.py` for counts across all 13 checkpoints. A partial checkpoint earns no closure credit. Test pass rates are independent of coding and device acceptance.
 
@@ -143,6 +181,23 @@ for test in tools/test_*receiver.mjs; do node "$test" || exit 1; done
 The camera matrix needs `F1HlsFeedCaptureTest` with both tile fixtures and output directory configured. Each consecutive pair in 1 → 3 → 4 → 3 → 1 → 8 → 4 → 4 → 8 → 1 → 7 → 8 → 5 → 1 starts with a fresh queue. The 4 → 4 case replaces the fourth source without changing its slot. The host probe concatenates the output groups for one HEVC decode, checks the decode timestamps within each pair and compares each visible window with the independently decoded sources. Padded pixels exist only in the inspection buffer. The submitted bitstream must have the expected width on every picture.
 
 For long finite commands on Linux, prefix the command with `python3 scripts/run_scoped_test.py`. It reaps orphaned descendants throughout execution. Avoid using it for processes intended to run as persistent servers. For a scheduler integration check with Perfetto installed, run `python3 scripts/plan_a31_perfetto_probe.py "$trace_processor"`. With Perfetto Python 0.59.1 and Trace Processor v59.1 the fixture includes a main process, an app worker, an unrelated package and a shared service. These synthetic timings must never be reported as phone or TV results.
+
+### Reproducing stop and reentry
+
+The host session test reopens the same picture with the same epoch and attempts to spend an earlier quality receipt on the new handle. It then stops with a pending change. All 64 closes were confirmed. No Kotlin reference decision was made inside the native trial. The phone and emulator inventories also require `PlanA2SelectionShadowObserverAndroidTest.stoppingAndReopeningSameReplayRejectsPriorReceiptsAndSeekTargets` to exercise commentary and seek retirement. The Android test has to run against the installed app. Compilation alone gives no device credit.
+
+### Remaining work by dependency
+
+| Checkpoints | Unresolved implementation or decision | Evidence needed to finish |
+| --- | --- | --- |
+| 01, 02 | Find any operation with two owners or no final receipt, including experimental draws and remote or protected callbacks. Remove duplicate work where measured. | Correlate active route, thread, frame and source identities on installed control and candidate. Collect Cast receiver traces separately. |
+| 03, 04 | Resolve any remaining failure at the live loader, codec consumption and surface handoff. Attribute late, missing or repeated frames. | Replay the failed 1191 changes on the provider. Check the retained cameras, captions and sound with an independent recording. |
+| 05, 06 | Decide which remaining label, text shaping and dirty region work justifies moving. Resolve the offscreen regression. | Match map, tower, combined and off windows under motion, scrolling, resizing and memory pressure. Test all 108 positions. |
+| 07, 08 | Validate the callback population left outside the current admission and retirement paths. Address remaining transport or scheduling overlap. | Exercise real authorization expiry, network transfer, cancellation and teardown under load, including device QUIC. |
+| 09 | Resolve any remaining Rust extractor, joint seek, adaptive, decoded sound or streaming mismatch. Retain Media3 until comparison and independent review support a change. | Run real matched pairs with the same authorized bytes and hardware. Record device playback and hear the selected programme. |
+| 10 | Localize any remaining time loss or missing stage. Check actual Android termination and recovery. | One fresh 1,200-second run including publication and separate interrupted runs. Compare stored and exported terminal results. |
+| 11, 12 | Investigate device-only residual costs and feature differences before choosing any conditional migration. | Matched CPU, memory, battery, throttling and duration trials on phone and TV. Record the 92 product cases separately, including foldable coverage. |
+| 13 | Verify packaged owners, signing, upgrades, retirement and rollback. Review each proposed change of default separately. | Exact candidate, installation and independent review. No automatic promotion. |
 
 ### What still prevents closure
 
