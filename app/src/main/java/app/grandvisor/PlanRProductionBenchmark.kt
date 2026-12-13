@@ -1554,7 +1554,8 @@ internal object PlanRProductionBenchmark {
                         probe.apply { beginCommand(startedNs,baseline) }
                     else SelectionSwapEvidence(startedNs)
                 }
-                val previous = if (swaps == null) emptyMap() else app.tiles.associate { it.channel to it.id }
+                val previous = if (a22 == null) emptyMap() else app.tiles.associate { it.channel to it.id }
+                val viewportBefore = if (a22 != null) app.benchmarkViewport(previous) else null
                 correlation?.selectionEvidence = swaps
                 val motion=PlanA22MotionProbe(started)
                 motion.sample(started,priorOwner,priorFrames,priorOwner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
@@ -1607,6 +1608,8 @@ internal object PlanRProductionBenchmark {
                 } finally {
                     if (correlation?.selectionEvidence === swaps) correlation?.selectionEvidence = null
                     motionEvidence=motion.json(SystemClock.elapsedRealtime()).also { evidence ->
+                        if (a22 != null) evidence.put("viewportBefore",viewportBefore ?: JSONObject.NULL)
+                            .put("viewportAfter",app.benchmarkViewport(previous) ?: JSONObject.NULL)
                         if (swaps != null) evidence.put("eglWindowEvidence",
                             swaps.report(app.benchmarkSourceTarget(priorOwner,channels),
                                 app.tiles.associate { it.id to previous[it.channel] }))

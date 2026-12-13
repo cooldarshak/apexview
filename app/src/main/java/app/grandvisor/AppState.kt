@@ -358,6 +358,27 @@ class AppState(
             binding.tiles.source(it.id,it.sourceLabel)==window.source }
     }
 
+    internal fun benchmarkViewport(previous: Map<Channel,Int>): JSONObject? {
+        val owner = benchmarkPlaybackOwner ?: return null
+        if (!planRScenarioLayoutReady || tiles.any { it.layoutMotion?.isActive == true } ||
+            castingActive || inPip || externalDisplayActive) return null
+        val endpoint = owner.planA31Endpoint()
+        val prior = tiles.associate { it.id to previous[it.channel] }
+        val scene = if (endpoint.output.startsWith("COMPOSED_")) {
+            val atlas = owner.installedArchiveAtlas ?: return null
+            val current = submittedClearScene ?: return null
+            if (!isInstalledClearSceneOwner(owner,atlas) || current.atlasGeneration != atlas.generation ||
+                current != videoScene(canvasW,canvasH,atlas) || current.windows.size != tiles.size ||
+                !selectionMatchesInstalledAtlas(atlas)) return null
+            current
+        } else null
+        val windows = scene?.windows ?: tiles.singleOrNull()?.takeIf { it.feed === owner }?.let {
+            listOf(app.grandvisor.scene.VideoWindow(it.id,0,it.x,it.y,it.w,it.h,it.z))
+        } ?: return null
+        return PlanA31Viewport.capture(endpoint,canvasW,canvasH,windows,prior,scene?.sourceRevision,
+            android.os.SystemClock.elapsedRealtimeNanos())
+    }
+
     /** Resolve only against the committed selection. No names, tokens or URLs leave this method. */
     internal fun benchmarkSourceTarget(host: FeedPlayer?, requested: List<Channel>):
         app.grandvisor.scene.SelectionSwapEvidence.Target? {

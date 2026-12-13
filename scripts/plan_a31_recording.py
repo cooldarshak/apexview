@@ -14,6 +14,7 @@ import subprocess
 import threading
 
 from plan_a2_qualification import digest, require
+from plan_a31_windows import inspect_windows, timeline
 from plan_a31_evidence import read, changes
 
 VIDEO = re.compile(r"\bn:\s*(\d+) pts:\s*(-?\d+) .*?mean:\[(\d+)] stdev:\[([0-9.]+)]")
@@ -156,10 +157,27 @@ def correlate(report, sync, observation):
                 scanoutAndAcousticContinuity="UNVERIFIED")
 
 
-def audit(campaign, recording, sync):
+def audit(campaign, recording, sync, trace=None, processor=None):
     require(sync.get("campaignSha256")==digest(campaign) and sync.get("recordingSha256")==digest(recording),
             "Changed campaign or recording")
-    result=correlate(read(campaign),sync,decode(recording,sync.get("cropXYWH")))
+    from plan_a31_windows import raw_frames
+    report=read(campaign)
+    crop=sync.get("cropXYWH")
+    observation=decode(recording,crop)
+    result=correlate(report,sync,observation)
+    rows=result["actions"]
+    for row in rows:
+        row.update(windowEvidence="UNVERIFIED",compositor={"status":"UNVERIFIED"})
+    if crop:
+        frames=raw_frames(recording,crop,observation[0])
+        try:
+            inspect_windows(report,rows,frames)
+        finally:
+            frames.close()
+    if trace is not None:
+        timeline(report,rows,trace,processor,sync.get("timeline") or {})
+        result["traceSha256"]=sync["timeline"]["sha256"]
+    result["counts"]=Counter(r["status"] for r in rows)
     require(sync["recordingSha256"]==digest(recording) and sync["campaignSha256"]==digest(campaign),
             "Capture changed during review")
     return dict(result,recordingSha256=sync["recordingSha256"],campaignSha256=sync["campaignSha256"])
@@ -169,5 +187,7 @@ if __name__ == "__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     for arg in ("campaign","recording","sync"):
         parser.add_argument(arg,type=Path)
+    parser.add_argument("--trace",type=Path)
+    parser.add_argument("--processor",type=Path)
     args=parser.parse_args()
-    print(json.dumps(audit(args.campaign,args.recording,json.loads(args.sync.read_text())),indent=2))
+    print(json.dumps(audit(args.campaign,args.recording,json.loads(args.sync.read_text()),args.trace,args.processor),indent=2))
