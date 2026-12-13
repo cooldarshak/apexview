@@ -7,6 +7,17 @@ import org.json.JSONObject
 
 internal object PlanVPickerComparison {
     data class Input(val dwellMs:Long, val warm:Boolean, val invalidate:Boolean=false)
+    internal fun fragmentProof(input:Input,fresh:Boolean,receipt:JSONObject?,output:JSONObject?):String {
+        if(!input.warm || input.invalidate || !fresh || receipt==null) return "NO_CURRENT_PICKER_OWNER"
+        if (!receipt.optBoolean("preparedFragment")) return "NOT_PREPARED"
+        if (output==null) return if (receipt.optInt("fragments")>0) "TRANSFER_WITHOUT_PUBLICATION"
+            else "NO_VERIFIED_CONSUMPTION"
+        if (receipt.optLong("receipt")<=0 || receipt.optLong("receipt")!=output.optLong("receipt") ||
+            receipt.optLong("cacheEpoch")<=0 || receipt.optLong("cacheEpoch")!=output.optLong("cacheEpoch") ||
+            output.optString("scope")!="VERIFIED_GROUP_CACHE_PUBLICATION" || output.optInt("bytes")<=0)
+            return "MISMATCHED_PICKER_OUTPUT"
+        return if (output.optBoolean("nativeOutput")) "VERIFIED_NATIVE_GROUP" else "VERIFIED_REFERENCE_GROUP"
+    }
     internal fun warmUseProof(input:Input,fresh:Boolean,receipt:JSONObject?,used:Long,discarded:Long):String {
         val exact=receipt!=null&&receipt.optString("scope")=="EXACT_PROMOTED_PICKER_RECEIPT"&&
             receipt.optLong("cacheEpoch",0L)>0L&&
@@ -57,6 +68,8 @@ internal object PlanVPickerComparison {
                 .put("pickerExplicitInvalidation",input.invalidate).put("actualOutputRoute",after?.optString("route") ?: JSONObject.NULL)
                 .put("pickerWarmProof",warmUseProof(input,fresh,receipt,used,discarded))
                 .put("exactWarmReceipt",receipt?:JSONObject.NULL)
+                .put("fragmentProof",fragmentProof(input,fresh,receipt,trace?.optJSONObject("verifiedPickerOutput")))
+                .put("verifiedPickerOutput",trace?.optJSONObject("verifiedPickerOutput")?:JSONObject.NULL)
                 .put("warmedPlaylistUses",delta("WARMED_PLAYLIST_USED") ?: JSONObject.NULL)
                 .put("warmedInitUses",delta("WARMED_INIT_USED") ?: JSONObject.NULL)
                 .put("newSelectionTrace",fresh).put("watchToMovingRequestedAtlasMs",

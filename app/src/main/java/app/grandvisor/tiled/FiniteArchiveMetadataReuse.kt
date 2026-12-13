@@ -31,6 +31,8 @@ internal class FiniteArchiveMetadataReuse(
     data class PlaylistHit(val value:HlsPlaylist,val raw:ByteArray?,val expiresAtMs:Long,val rawScope:Any?)
     /** Opaque single-warm owner, independent of job completion. */
     class WarmReceipt internal constructor(internal val owner: FiniteArchiveMetadataReuse, internal val epoch: Long) {
+        companion object { private val ids=java.util.concurrent.atomic.AtomicLong() }
+        internal val id=ids.incrementAndGet()
         private val consumed = java.util.concurrent.atomic.AtomicInteger()
         private val consumedInit = java.util.concurrent.atomic.AtomicInteger()
         private val consumedMedia = java.util.concurrent.atomic.AtomicInteger()
@@ -45,6 +47,9 @@ internal class FiniteArchiveMetadataReuse(
         fun consumedFragments():Int = consumedMedia.get()
         fun isCurrent():Boolean=owner.generation==epoch
     }
+    // A cache transfer is not a verified composition. Only scalars travel
+    // with the result, never the authority, URL or payload in diagnostics.
+    data class FragmentHit(val bytes:ByteArray,val pickerId:Long?,val cacheEpoch:Long)
     data class DirectInitProof(val report:CmafBoxInspector.Report,val digest:String)
     private data class InitEntry(val bytes:MetadataPayload,val expires:Long,var unusedWarmup:Boolean=false,
                                  var directProof:DirectInitProof?=null,
@@ -357,6 +362,8 @@ internal class FiniteArchiveMetadataReuse(
             owner.rememberInit(epoch,key,bytes,ttl,false,proof)
         fun fragmentTicket():Long?=owner.fragmentTicket(epoch)
         fun fragment(key:FragmentKey,budget:Long=MAX_FRAGMENT_BYTES,networkScope:Any?=null):ByteArray?=
+            fragmentHit(key,budget,networkScope)?.bytes
+        fun fragmentHit(key:FragmentKey,budget:Long,networkScope:Any?):FragmentHit?=
             owner.fragment(epoch,key,budget,expectedReceipt,networkScope)
         fun rememberFragment(key:FragmentKey,bytes:ByteArray,ttl:Long,budget:Long,ticket:Long?=fragmentTicket())=
             owner.rememberFragment(epoch,key,bytes,ttl,budget,ticket)
@@ -491,7 +498,7 @@ internal class FiniteArchiveMetadataReuse(
     }
     @Synchronized private fun fragmentTicket(epoch:Long):Long?=
         mediaEpoch.takeIf{epoch==generation&&mediaAllowed}
-    @Synchronized private fun fragment(epoch:Long,key:FragmentKey,budget:Long,expected:WarmReceipt?,networkScope:Any?):ByteArray?{
+    @Synchronized private fun fragment(epoch:Long,key:FragmentKey,budget:Long,expected:WarmReceipt?,networkScope:Any?):FragmentHit?{
         if (epoch != generation) {
             count(Lookup.STALE_SCOPE)
             return null
@@ -517,9 +524,9 @@ internal class FiniteArchiveMetadataReuse(
             fragmentBytes-=entry.bytes.size
             accountFragments()
             entry.warmReceipt.consumedFragment()
-            return entry.bytes
+            return FragmentHit(entry.bytes,entry.warmReceipt.id,epoch)
         }
-        return entry?.bytes?.copyOf()
+        return entry?.let { FragmentHit(it.bytes.copyOf(),null,epoch) }
     }
     @Synchronized private fun trimFragments(epoch:Long){
         if(epoch==generation)clearFragmentsLocked()

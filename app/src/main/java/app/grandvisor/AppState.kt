@@ -6001,7 +6001,8 @@ class AppState(
                                     "fragmentConsumption=${warmConsumption.receipt.consumedFragments()}")
                             if(warmConsumption!=null)actionTrace?.recordWarmedMetadataConsumption(
                                 warmConsumption.receipt.epoch,warmConsumption.receipt.consumedPlaylists(),
-                                warmConsumption.receipt.consumedInitializations(),warmConsumption.receipt.consumedFragments())
+                                warmConsumption.receipt.consumedInitializations(),warmConsumption.receipt.consumedFragments(),
+                                warmConsumption.receipt.id,warmConsumption.receipt.hasPreparedFragment)
                             if (playbackWork.capture === capture)
                                 recordQualityOffers(selected, capture.offeredSourceDimensions)
                         }

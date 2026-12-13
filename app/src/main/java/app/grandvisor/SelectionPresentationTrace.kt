@@ -50,9 +50,21 @@ internal class SelectionPresentationTrace(
             .put("elapsedUs",(endNs-beginNs)/1000).put("budgetMs",budgetMs).put("outcome",outcome))
     }
     private var warmedMetadataConsumption:JSONObject?=null
-    @Synchronized fun recordWarmedMetadataConsumption(epoch:Long,playlists:Int,initializations:Int,fragments:Int){
+    private var pickerOutput:JSONObject?=null
+    @Synchronized fun recordPickerOutput(receipt:Long,epoch:Long,session:Long,production:Long,group:Int,
+                                         lane:Int,label:String,bytes:Int,native:Boolean) {
+        if (pickerOutput!=null || label !in requested || receipt<=0 || epoch<=0 || session<=0 ||
+            production<0 || group<0 || lane !in 0..7 || bytes<=0) return
+        pickerOutput=JSONObject().put("receipt",receipt).put("cacheEpoch",epoch)
+            .put("atlasSession",session).put("productionEpoch",production)
+            .put("group",group).put("sourceIndex",lane).put("bytes",bytes)
+            .put("nativeOutput",native).put("scope","VERIFIED_GROUP_CACHE_PUBLICATION")
+    }
+    @Synchronized fun recordWarmedMetadataConsumption(epoch:Long,playlists:Int,initializations:Int,fragments:Int,
+                                                     receipt:Long=0L,prepared:Boolean=false){
         if(epoch<=0||playlists<0||initializations<0||fragments<0)return
         warmedMetadataConsumption=JSONObject().put("scope","EXACT_PROMOTED_PICKER_RECEIPT")
+            .put("receipt",receipt).put("preparedFragment",prepared)
             .put("cacheEpoch",epoch).put("playlists",playlists).put("initializations",initializations).put("fragments",fragments)
     }
     @Synchronized fun directRendered(receipt:DirectSelectionFrameReceipt):Boolean {
@@ -198,6 +210,7 @@ internal class SelectionPresentationTrace(
             .put("qualifiedEglFrames", observed)
             .put("cameraPreparation",org.json.JSONArray((0 until cameraGroups.length()).map { cameraGroups.getJSONObject(it) }))
             .put("warmedMetadataConsumption",warmedMetadataConsumption?:JSONObject.NULL)
+            .put("verifiedPickerOutput",pickerOutput?:JSONObject.NULL)
             .put("actionStages",actionStages.receipt())
             .put("scope",if(directFrame!=null)"DIRECT_CODEC_CALLBACK_NOT_PHYSICAL" else "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")
     }

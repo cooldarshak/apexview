@@ -1938,6 +1938,15 @@ internal class HevcArchiveVodSession(
                     cache.size to cache.bytesRetained
                     }
                 }
+                // Publish the diagnostic outside cacheLock only after the
+                // validated group has actually entered the delivery cache.
+                if (actionTrace!=null) fetched.forEachIndexed { index, source ->
+                    val id=source.pickerId
+                    val generation=source.pickerCacheEpoch
+                    if (id!=null && generation!=null) actionTrace.recordPickerOutput(
+                        id,generation,atlasDiagnosticSession,epoch,number,index,
+                        sourceInputs[index].label,source.bytes.size,produced.nativeEpoch!=null)
+                }
                 if (groups[number].partIndex != null && produced.nativeEpoch != null)
                     android.util.Log.i("PitwallPlanS", "S37_PART_PLAYABLE_NATIVE atlasSession=$atlasDiagnosticSession " +
                         "unit=$number part=${groups[number].partIndex} durationUs=${groups[number].durationUs} " +
@@ -2037,7 +2046,8 @@ internal class HevcArchiveVodSession(
     }
 
     private data class FetchedFeed(val bytes:ByteArray,val inspected:HevcClearCmafGridComposer.InspectedMedia,
-                                   val inspectMs:Long,val prepared:HevcClearCmafGridComposer.PreparedFeed?=null)
+                                   val inspectMs:Long,val prepared:HevcClearCmafGridComposer.PreparedFeed?=null,
+                                   val pickerId:Long?=null,val pickerCacheEpoch:Long?=null)
     private fun fetch(number: Int, fetchStartedNs: Long, sourceOwner: Any,
                       prepareReference:Boolean=false,networkCapture:ProgressiveNetworkCapture?=null,
                       receipt:app.grandvisor.OptionalGroupReceipt?=null): List<FetchedFeed> {
@@ -2121,7 +2131,8 @@ internal class HevcArchiveVodSession(
                 FiniteArchiveMetadataReuse.FragmentKey(uri.toString(),segment.byteRangeOffset,segment.byteRangeLength,
                     sourceInitDigests[i],segment.relativeStartTimeUs,segment.durationUs,discontinuities[i])else null
             val readStarted = System.nanoTime()
-            val cachedSource=reuseKey?.let{finiteReuse?.fragment(it,fragmentBudget,fragmentNetworkScope())}
+            val hit=reuseKey?.let{finiteReuse?.fragmentHit(it,fragmentBudget,fragmentNetworkScope())}
+            val cachedSource=hit?.bytes
             val progressiveFeed=networkCapture?.feed(i)
             val response=if(cachedSource==null) traceSourceStage(app.grandvisor.PlanAActionTrace.Stage.BODY,
                 number, fetchEpoch, i) {
@@ -2187,7 +2198,7 @@ internal class HevcArchiveVodSession(
                         app.grandvisor.MediaMemoryAccounting.Kind.CLEAR_SOURCE,bytes.size.toLong())
                     published=true
                 }
-                FetchedFeed(bytes,inspected,inspectMs,proof)
+                FetchedFeed(bytes,inspected,inspectMs,proof,hit?.pickerId,hit?.cacheEpoch)
             } catch(error:Throwable) {
                 workerFailure=error
                 throw error

@@ -5,6 +5,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PlanVPickerComparisonTest {
+    @Test fun onlyExactPromotedGroupPublicationGetsNativeCredit() {
+        val trace=SelectionPresentationTrace(1,42,System.nanoTime(),setOf("selected"),null)
+        val input=PlanVPickerComparison.Input(250,true)
+        trace.recordWarmedMetadataConsumption(9,1,1,1,10,true)
+        fun proof():String {
+            val row=trace.report("screen")
+            return PlanVPickerComparison.fragmentProof(input,true,row.optJSONObject("warmedMetadataConsumption"),
+                row.optJSONObject("verifiedPickerOutput"))
+        }
+        trace.recordPickerOutput(10,9,11,0,3,1,"other",128,true)
+        assertEquals("TRANSFER_WITHOUT_PUBLICATION",proof())
+        trace.recordPickerOutput(10,9,11,0,3,1,"selected",128,true)
+        assertEquals("VERIFIED_NATIVE_GROUP",proof())
+        trace.recordWarmedMetadataConsumption(9,1,1,1,11,true)
+        assertEquals("MISMATCHED_PICKER_OUTPUT",proof())
+        trace.recordWarmedMetadataConsumption(12,1,1,1,10,true)
+        assertEquals("MISMATCHED_PICKER_OUTPUT",proof())
+    }
+
     @Test fun onlyExactPromotedReceiptProvesWarmSelectionConsumption(){
         val warm=PlanVPickerComparison.Input(0,true)
         val exact=JSONObject().put("scope","EXACT_PROMOTED_PICKER_RECEIPT")

@@ -1296,7 +1296,10 @@ seg.m4s
             val foreground = scope.expectingReceipt(receipt)
             assertNull(scope.fragment(key,networkScope=network))
             assertNull(foreground.fragment(key,networkScope=Any()))
-            assertArrayEquals(files.getValue(root+"s1.m4s"),foreground.fragment(key,networkScope=network))
+            val transfer=checkNotNull(foreground.fragmentHit(key,4L*1024*1024,network))
+            assertArrayEquals(files.getValue(root+"s1.m4s"),transfer.bytes)
+            assertEquals(receipt.id,transfer.pickerId)
+            assertEquals(receipt.epoch,transfer.cacheEpoch)
             assertEquals(1,receipt.consumedFragments())
             assertNull(foreground.fragment(key,networkScope=network))
         } finally { capture.reset(); cache.clear() }
