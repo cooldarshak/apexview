@@ -2,13 +2,13 @@
 
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
 
-**A3.1 is open after the Build 1195 phone audit.** Ten checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
+**A3.1 is open after the Build 1195 phone audit.** Nine checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) distinguishes production owners from optional candidates. The ledger maps all 156 earlier items to 13 checkpoints. Each checkpoint records the exact changes, remaining implementation and device acceptance separately. A targeted host check can pass while other work in the same checkpoint remains open.
 
 ## Build 1195 follow-up on 13 December
 
-The current candidate through `c6be247a` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The three locally verified checkpoints cover the ownership audit, campaign automation and tracking infrastructure. The remaining ten have open coding or regression work in the ledger.
+The current candidate through `e2aadd9e` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The four locally verified checkpoints cover the ownership audit, campaign automation, measurement controls and tracking infrastructure. The remaining nine have open coding or regression work in the ledger.
 
 | Observed problem | Change and verification boundary |
 | --- | --- |
@@ -355,3 +355,9 @@ The host session test reopens the same picture with the same epoch and attempts 
 | 10 | Run a fresh campaign through publication within 1,200 seconds, then exercise interruption and resume. Compare the saved and exported terminal results. |
 | 11, 12 | Compare sustained CPU, memory, energy and thermal behavior on the Samsung and TCL. Record product observations separately, including foldable coverage. Evaluate conditional alternatives only after identifying a measured bottleneck. |
 | 13 | Verify the exact signed package, upgrades, retirement and renderer rollback. Review any proposed default change independently. |
+
+## Measurement controls
+
+Commit `e2aadd9e` reconciles campaign samples with the physical comparison and endurance readers. The tests in `scripts/test_plan_a31_cross_metrics.py` pass the same samples to each reader, then change one field at a time. A change of owner, clock, boot, workload, self process or counter continuity invalidates the comparison. A contradictory battery status removes energy estimates. Memory component peaks stay separate from total PSS. The ten-second return observation requires a consistent process inventory. No value here establishes GPU residency or a device saving.
+
+The 795-test Python run passed with the trace processor enabled. The fixtures also cover missing sensors, severe and unknown temperatures under both switch states, missing scheduler intervals, PID reuse, shared service accounting, external meter calibration, independent recording faults and observer scope. Actual device traces and power measurements remain pending.

@@ -708,8 +708,8 @@
     },
     "A3.1-11": {
       "title": "CPU, memory, battery and thermal evidence",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -743,20 +743,21 @@
         "3ed38625654023847f20fc1f3cb999a53c600ede",
         "3b396e7ed98e0990f391663ce51f22e731330b9c",
         "e0c5f8e003a50c86e5851bf0c88ba5a52321d118",
-        "0cdc14fb14524bcd3e8ce7e84be8e8fc89cbd477"
+        "0cdc14fb14524bcd3e8ce7e84be8e8fc89cbd477",
+        "e2aadd9ed00f0c51e70c03c69ddb7e276eafd4d1"
       ],
-      "delivered": "Added matched campaign and device analysis, confidence intervals, incremental overlay and energy measurements. Separated the warmup from endpoint inventory and counted same-UID process lifetimes, CPU ticks and sampled PSS. Flat energy counters remain unavailable. Verified overlay deltas from raw CPU and wall time against six matched windows, separately from observer calibration. Bound A/A calibration to a witnessed workload, queried scheduled short-lived workers and summarized endurance frame, energy and severe-thermal observations. Added paired calibrated external energy measurements for TVs. Exercise scheduler tables and reject mismatched thread attribution in the host trace probe. Account for CPU policy ceiling drops and report shared process time separately. The synthetic trace uses real Perfetto SQL and a 150-second bounded configuration. Shared services cannot be billed to the app. Bound energy and signed power differences from actual device-clock brackets around an external meter. Reject resets, overlaps and mismatched time sources. No inferred energy when uncertain. Add a read-only ADB steady arm recorder with sealed APK, boot and process lifetime checks. Exercise the same artifact verification with a synthetic 120-second Perfetto arm. The four HUD conditions require matched CPU samples for the whole app, including its workers. Overlay increments use each observed workload. Compare actual sampling times within one diagnostic polling interval while preserving each arm's denominator. Record independent power bounds with the corresponding duration. Read supported battery telemetry and reject contradictory values. Temperature restrictions follow the preference across scoring paths. Raw readings remain context. Sink and callback verifiers reject incomplete and stale records. Added matched cache byte, shadow command and missing or duplicate raw player engine checks.",
-      "remainingCode": ["Complete cross-tool negative controls for every measurement, owner change, clock domain, process, sensor and workload."],
+      "delivered": "Added matched campaign and device analysis, confidence intervals, incremental overlay and energy measurements. Separated the warmup from endpoint inventory and counted same-UID process lifetimes, CPU ticks and sampled PSS. Flat energy counters remain unavailable. Verified overlay deltas from raw CPU and wall time against six matched windows, separately from observer calibration. Bound A/A calibration to a witnessed workload, queried scheduled short-lived workers and summarized endurance frame, energy and severe-thermal observations. Added paired calibrated external energy measurements for TVs. Exercise scheduler tables and reject mismatched thread attribution in the host trace probe. Account for CPU policy ceiling drops and report shared process time separately. The synthetic trace uses real Perfetto SQL and a 150-second bounded configuration. Shared services cannot be billed to the app. Bound energy and signed power differences from actual device-clock brackets around an external meter. Reject resets, overlaps and mismatched time sources. No inferred energy when uncertain. Add a read-only ADB steady arm recorder with sealed APK, boot and process lifetime checks. Exercise the same artifact verification with a synthetic 120-second Perfetto arm. The four HUD conditions require matched CPU samples for the whole app, including its workers. Overlay increments use each observed workload. Compare actual sampling times within one diagnostic polling interval while preserving each arm's denominator. Record independent power bounds with the corresponding duration. Read supported battery telemetry and reject contradictory values. Temperature restrictions follow the preference across scoring paths. Raw readings remain context. Sink and callback verifiers reject incomplete and stale records. Added matched cache byte, shadow command and missing or duplicate raw player engine checks. Reconcile raw device sensor evidence and reject changed clocks, processes, workloads, owners and counters across screens, confirmations and endurance. Separate managed, native and graphics component peaks and check post-retirement identity.",
+      "remainingCode": [],
       "acceptance": "Collect actual matched CPU, RAM, device power and thermal captures on Samsung and TCL. Verify shared Android service attribution and sustained throttling on both, with calibrated power and endurance evidence.",
       "evidence": {
         "coding": {
-          "source": "9d04cae8346ab2b6517e627344cdca71553e7681",
-          "receipt": "App sampling, capture and comparison tooling. See authority manifest and local verification."
+          "source": "e2aadd9ed00f0c51e70c03c69ddb7e276eafd4d1",
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#measurement-controls"
         },
         "localVerification": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
-          "implementationSource": "9d04cae8346ab2b6517e627344cdca71553e7681",
-          "receipt": "21 confirmation, acquisition and scheduling tests passed with Trace Processor v59.1. Physical measurements are pending. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "source": "e2aadd9ed00f0c51e70c03c69ddb7e276eafd4d1",
+          "implementationSource": "e2aadd9ed00f0c51e70c03c69ddb7e276eafd4d1",
+          "receipt": "795 Python tests passed including A3.1 cross-tool fault injection, app-shaped PSS, temperature, energy and process lifetime controls, and Perfetto SQL on host fixtures. No measured device improvement inferred."
         }
       }
     },
