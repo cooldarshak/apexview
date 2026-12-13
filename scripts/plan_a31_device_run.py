@@ -81,6 +81,30 @@ def inspect_campaign(directory, attempt, prior):
                 ("publication","cleanupReturnAndNotification","stopped")),audit=result)
 
 
+def recovery_state(checkpoint, terminal, attempt, digest):
+    report = checkpoint.get("report") or {}
+    same = (isinstance(report.get("sourceSha"),str) and
+            re.fullmatch("[a-f0-9]{40}",report["sourceSha"]) is not None and
+            type(report.get("run")) is int and report.get("admissionRequest")==attempt["request"] and
+            report.get("run")==attempt["run"] and report.get("apkSha256")==digest)
+    state = dict(currentCheckpoint=same, canInspectResume=False, publicationConfirmed=False)
+    if not same:
+        return state
+    scope = report.get("resumeScope") or {}
+    state.update(lastStage=report.get("lastStage"),checkpointResult=report.get("result"),
+                 savedPairCount=len(report.get("sealedPairReceipts") or []),
+                 canInspectResume=report.get("resumeSchema")==31 and scope.get("apkSha256")==digest and
+                 scope.get("sourceSha")==report.get("sourceSha") and bool(scope.get("sourceSha")))
+    if (report.get("terminalAttempt") and terminal.get("terminalAttempt")==report["terminalAttempt"] and
+            all(terminal.get(k)==report[k] for k in ("run","apkSha256","sourceSha")) and
+            terminal.get("terminalPhase")=="FINISHED"):
+        state.update(terminalResult=terminal.get("result"),
+                     publicationConfirmed=all(terminal.get(k) is True for k in
+                        ("checkpointSaved","zipPublished","archiveReadbackVerified","terminalReceiptSaved",
+                         "publicReceiptSaved","publicCompletionSaved")))
+    return state
+
+
 class Device:
     def __init__(self, serial):
         if not serial.strip():
@@ -104,10 +128,23 @@ class Device:
 
     def journal(self, action):
         name = "a23-last" if action=="PLAYER" else "plan-a22-admission"
+        return self.private_json(name)
+
+    def private_json(self,name):
+        if name not in ("a23-last","plan-a22-admission","plan-a22-terminal","plan-a22-last"):
+            raise ValueError("Unsupported diagnostic file")
         path = "files/"+name+".json"
         if self.shell("run-as",PACKAGE,"ls","files").splitlines().count(name+".json")==0:
             return {}
         return json.loads(self.shell("run-as",PACKAGE,"cat",path))
+
+    def recovery(self,attempt,digest):
+        try:
+            checkpoint = self.private_json("plan-a22-last")
+            terminal = self.private_json("plan-a22-terminal")
+            return recovery_state(checkpoint,terminal,attempt,digest)
+        except (ValueError,TypeError,AttributeError,subprocess.SubprocessError):
+            return dict(currentCheckpoint=False,publicationConfirmed=False,reason="UNREADABLE_JOURNAL")
 
     def files(self):
         # Missing directory on a new installation is normal.
@@ -164,18 +201,29 @@ def run(device, action, directory, prior):
                     return dict(launch=attempt,publicationAndExit=False)
                 if attempt["state"]=="FINISHED":
                     stem = "GrandVisor-A22-"+str(attempt["run"])
+                    recovery = device.recovery(attempt,digest)
                     files = device.files()-previous
                     for suffix in (".zip","-receipt.json","-completion.json"):
                         if stem+suffix not in files:
-                            return dict(launch=attempt,publicationAndExit=False,missing=stem+suffix)
-                        device.pull(stem+suffix,directory)
+                            return dict(launch=attempt,publicationAndExit=False,missing=stem+suffix,recovery=recovery)
+                        try:
+                            device.pull(stem+suffix,directory)
+                        except (ValueError,zipfile.BadZipFile,subprocess.SubprocessError):
+                            return dict(launch=attempt,publicationAndExit=False,unreadable=stem+suffix,recovery=recovery)
                     if campaign.read(directory/(stem+".zip")).get("apkSha256")!=digest:
                         raise ValueError("Campaign APK differs from installed package")
-                    return inspect_campaign(directory,attempt,prior)
+                    final = campaign.read(directory/(stem+"-completion.json"))
+                    result = inspect_campaign(directory,attempt,prior)
+                    result["recovery"] = recovery
+                    result["publicationAndExit"] &= (recovery["publicationConfirmed"] and
+                        recovery.get("terminalResult")==final.get("result") and
+                        device.private_json("plan-a22-terminal")==dict(final,publicCompletionSaved=True))
+                    return result
             elif time.monotonic()-start > 12:
                 return dict(publicationAndExit=False,reason="NO_SAVED_ADMISSION")
         time.sleep(2)
-    return dict(publicationAndExit=False,reason="WATCH_TIMEOUT",launch=attempt)
+    return dict(publicationAndExit=False,reason="WATCH_TIMEOUT",launch=attempt,
+                recovery=device.recovery(attempt,digest) if attempt else None)
 
 
 if __name__=="__main__":

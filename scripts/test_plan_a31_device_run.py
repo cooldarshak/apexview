@@ -81,6 +81,44 @@ class DeviceRun(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.new_request([dict(request="a"),dict(request="b")],set(),"COMPLETE")
 
+    def test_real_button_path_retains_storage_failure_evidence(self):
+        device=Device()
+        def journal(action):
+            if not device.taps:
+                return {}
+            return dict(events=[dict(request="first",action=action,tapElapsedMs=10,eventElapsedMs=10+i,phase=phase)
+                                for i,phase in enumerate(("CHECKING","STARTING","RUNNING","FINISHED"))])
+        device.journal=journal
+        device.recovery=lambda attempt,digest: dict(currentCheckpoint=True,savedPairCount=5,
+                                                    publicationConfirmed=False)
+        result=runner.run(device,"REMAINING",None,[])
+        self.assertEqual(1,device.taps)
+        self.assertEqual("GrandVisor-A22-10.zip",result["missing"])
+        self.assertFalse(result["publicationAndExit"])
+        self.assertEqual(5,result["recovery"]["savedPairCount"])
+
+    def test_missing_public_receipt_preserves_current_progress_and_ignores_older_result(self):
+        apk="b"*64
+        request=dict(request="fresh",run=20)
+        saved=dict(run=20,apkSha256=apk,sourceSha="a"*40,admissionRequest="fresh",
+                   sealedPairReceipts=[{},{}],resumeSchema=31,terminalAttempt="try1",
+                   lastStage="test",resumeScope=dict(apkSha256=apk,sourceSha="a"*40))
+        terminal=dict(run=20,apkSha256=apk,sourceSha="a"*40,terminalAttempt="try1",terminalPhase="FINISHED",
+                      result="PARTIAL",checkpointSaved=True,zipPublished=True,archiveReadbackVerified=True,
+                      terminalReceiptSaved=True,publicReceiptSaved=True,publicCompletionSaved=False)
+        def read():
+            return runner.recovery_state(dict(report=saved),terminal,request,apk)
+        self.assertTrue(read()["canInspectResume"])
+        self.assertEqual(2,read()["savedPairCount"])
+        self.assertFalse(read()["publicationConfirmed"])
+        terminal["publicCompletionSaved"]=True
+        self.assertTrue(read()["publicationConfirmed"])
+        terminal["terminalAttempt"]="older"
+        self.assertNotIn("terminalResult",read())
+        saved["admissionRequest"]="previous"
+        self.assertFalse(read()["currentCheckpoint"])
+        self.assertNotIn("savedPairCount",read())
+
     def test_zip_receipt_notification_and_request_must_all_match(self):
         with TemporaryDirectory() as tmp:
             directory=Path(tmp)
