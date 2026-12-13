@@ -203,6 +203,10 @@ The corrected instrumentation compiled. The real host JNI archive-lane test and 
 
 Build 1193 stopped before publication because the APK verifier still required the retired `nativeProgrammeAv` export. The verifier in `245eb2d5` now checks the current Java declarations against both symbol tables on all four ABIs. The old verifier rejected the signed local fixture at the same point. The corrected verifier accepted it and rejected a fixture missing `nativeProgrammeAvV2`. Physical acceptance remains pending.
 
+### Build 1194
+
+All five jobs passed from `0cb32215`. The phone job passed all 34 emulator tests and verified the signed package, alignment and native symbols for all four ABIs. The published archive contains the signed phone candidate and its test harness. Physical qualification remains separate. [Build 1194](https://github.com/cooldarshak/apexview/actions/runs/49104485746) · [Signed phone APK archive](https://github.com/cooldarshak/apexview/actions/runs/49104485746/artifacts/16672174307)
+
 ## Earlier local verification on 13 December 2026
 
 | Check | Local observation | Limit |

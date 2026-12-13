@@ -110,7 +110,7 @@
       }
     },
     "pilot": "VERIFY_ONLY_PASSED",
-    "candidateDispatch": "BUILD_1193_FAILED_STALE_PACKAGING_ASSERTION",
+    "candidateDispatch": "BUILD_1194_PASSED",
     "physicalQualification": "PENDING",
     "testSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
     "addressLeakSanitizerPassed": 210,
@@ -179,7 +179,8 @@
       "outcome": "FAILED",
       "publication": "WITHHELD",
       "failure": "PACKAGING_VERIFIER_EXPECTED_RETIRED_NATIVE_PROGRAMME_AV",
-      "correctionSource": "245eb2d5c6537f5fd8b7895017843c306a48fe70"
+      "correctionSource": "245eb2d5c6537f5fd8b7895017843c306a48fe70",
+      "recoveredByBuild": 1194
     },
     "packagingVerifierRegression": {
       "source": "245eb2d5c6537f5fd8b7895017843c306a48fe70",
@@ -188,6 +189,20 @@
       "signedFixture": "PASSED",
       "staleVerifierRejectedFixture": true,
       "missingCurrentExportRejected": true
+    },
+    "publishedCandidate": {
+      "build": 1194,
+      "id": 49104485746,
+      "source": "0cb32215d721f919bcfdbca8ff8c7bcfa969ed64",
+      "outcome": "PASSED",
+      "workflowJobsPassed": 5,
+      "emulatorCasesPassed": 34,
+      "emulatorCasesFailed": 0,
+      "verification": "PACKAGING_SIGNATURE_ALIGNMENT_AND_SYMBOLICATION_PASSED",
+      "artifactId": 16672174307,
+      "artifactName": "pitwall-plan-u-v-phone-candidate-NOT-RELEASE",
+      "archiveSha256": "be853f79ae17434270058fb6569dbb833026b00c7535c4a3fe02494925cd2643",
+      "physicalAcceptance": "PENDING"
     }
   },
   "checkpoints": {
