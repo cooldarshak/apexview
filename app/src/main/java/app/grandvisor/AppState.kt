@@ -4942,6 +4942,7 @@ class AppState(
                 total - selectionCacheBaseline.getOrDefault(key, 0L)
             }
             it.put("cacheLookupDeltas", JSONObject(differences))
+            it.put("outputCallbacksAfter",planA31SelectionEndpoints())
             it.put("programme", captionSourceFeed?.planSProgrammeEvidence(
                 tiles.firstOrNull { tile -> tile.audible }?.feed?.sourceStream?.profileLabel,
                 mutedAll,settings.subtitles) ?: JSONObject.NULL)
@@ -4959,7 +4960,7 @@ class AppState(
                 ?: channel.channelId?.let { "channel-$it" } ?: "default-channel"
         }.toSet()
         val trace = SelectionPresentationTrace(++selectionTraceSerial, contentId, System.nanoTime(), labels,
-            owner?.planSPresentation(),android.os.SystemClock.elapsedRealtime())
+            owner?.planSPresentation(),android.os.SystemClock.elapsedRealtime(),planA31SelectionEndpoints())
         selectionTrace = trace
         selectionCacheBaseline = finiteArchiveMetadataReuse.lookupTotals()
         observeSelectionOwner(owner,trace)
@@ -12809,6 +12810,59 @@ class AppState(
         return true
     }
 
+    internal fun planA31OwnerFence(): PlanA31Retirement.OwnerFence {
+        var players=0
+        var audioDecoders=0
+        var audioTracks=0
+        for (owner in (playbackOwners + tiles.map { it.feed }).distinct()) {
+            if (owner.terminalPlayerReleased) continue
+            players++
+            audioDecoders+=owner.observedAudioDecoderCount
+            audioTracks+=owner.activeAudioTracks
+        }
+        return PlanA31Retirement.OwnerFence(planRHostGeneration,observedActiveVideoDecoders,
+            audioDecoders,audioTracks,players,radioPlayer!=null,
+            castingActive || castBusy || castPlaybackHandedOff || directCast!=null ||
+                castRelay!=null || bakedCastSession!=null || nativeComposedCast!=null || preparingNativeCast!=null,
+            externalDisplayActive || externalDisplayRequested,
+            rustSelectionCandidateEnabled || rustSelectionShadowEnabled)
+    }
+
+    private fun planA31RouteOwners() = JSONObject()
+        .put("viewerOutput",when {
+            castPlaybackHandedOff -> "RECEIVER"
+            inPip -> "PIP"
+            externalDisplayActive -> "EXTERNAL_DISPLAY"
+            else -> "VIEWER"
+        })
+        .put("externalDisplayRequested",externalDisplayRequested)
+        .put("castSender",when {
+            !castBusy && !castingActive && !castPlaybackHandedOff -> "NONE"
+            localChosen -> "PITWALL_CAST"
+            else -> "GOOGLE_CAST"
+        })
+        .put("senderSources",JSONArray().apply {
+            if(directCast != null) put("DIRECT")
+            if(castRelay != null) put("ARCHIVE_RELAY")
+            if(bakedCastSession != null) put("BAKED_RELAY")
+            if(nativeComposedCast != null) put("NATIVE_COMPOSED")
+            if(preparingNativeCast != null) put("NATIVE_PREPARING")
+        })
+        .put("radioPlayer", radioPlayer != null)
+        .put("radioPlaying", radioPlayer?.isPlaying == true)
+        .put("selectionOwner",when {
+            rustSelectionCandidateEnabled -> "RUST_CANDIDATE"
+            rustSelectionShadowEnabled -> "KOTLIN_WITH_RUST_SHADOW"
+            else -> "KOTLIN"
+        })
+
+    private fun planA31SelectionEndpoints() = JSONObject()
+        .put("monoNs",System.nanoTime())
+        .put("activeVideoDecoders",observedActiveVideoDecoders)
+        .put("video",benchmarkPlaybackOwner?.planA31Endpoint()?.json() ?: JSONObject.NULL)
+        .put("programme",captionSourceFeed?.planA31Endpoint()?.json() ?: JSONObject.NULL)
+        .put("audible",!mutedAll && tiles.any { it.audible } && radioPlayer?.isPlaying != true)
+
     private fun localPlaybackOwnerSamples(): JSONArray {
         val visible = tiles.mapTo(HashSet<FeedPlayer>()) { it.feed }
         val owners = (playbackOwners + visible).distinct()
@@ -12841,6 +12895,7 @@ class AppState(
         } else null
         val fields = JSONObject().put("route",route).put("positionMs",castFramePositionMs)
         if (includeCacheEvidence) fields
+            .put("routeOwners",planA31RouteOwners())
             .put("localPlaybackOwners",localPlaybackOwnerSamples())
             .put("latestFeedSelection",selectionTrace?.report("IN_PROGRESS") ?: lastSelectionReport ?: JSONObject.NULL)
             .put("lastPlaybackActionError",lastPlaybackActionError ?: JSONObject.NULL)

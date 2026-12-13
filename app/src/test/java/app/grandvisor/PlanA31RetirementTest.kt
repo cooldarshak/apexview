@@ -22,6 +22,19 @@ class PlanA31RetirementTest {
             assertEquals("UNVERIFIED",row.getString("result"))
     }
 
+    @Test fun audioAndDetachedPlayerMustRetireOnTheSameHostGeneration() {
+        val empty=PlanA31Retirement.OwnerFence(5,0,0,0,0,false,false,false,false)
+        fun result(before:PlanA31Retirement.OwnerFence,after:PlanA31Retirement.OwnerFence) =
+            PlanA31Retirement.bindOwners(PlanA31Retirement.sample(engine,fragments,hud,0 to 0L,0),
+                before,after).getString("result")
+        assertEquals("ZERO_OBSERVED",result(empty,empty))
+        assertEquals("OWNERSHIP_CHANGED",result(empty,empty.copy(generation=6)))
+        assertEquals("OWNERSHIP_CHANGED",result(empty,empty.copy(audioTracks=1)))
+        assertEquals("STILL_LIVE",result(empty.copy(localPlayers=1),empty))
+        assertEquals("STILL_LIVE",result(empty.copy(audioDecoders=1),empty.copy(audioDecoders=1)))
+        assertEquals("STILL_LIVE",result(empty.copy(cast=true),empty.copy(cast=true)))
+    }
+
     @Test fun anyRemainingAllocationOrDecoderKeepsRetirementOpen() {
         for (array in listOf(engine,fragments,hud)) {
             val i=if(array===fragments) 1 else 0

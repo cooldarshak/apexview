@@ -14,6 +14,7 @@ internal class SelectionPresentationTrace(
     private val requested: Set<String>,
     outgoing: SceneCodecTimestampCorrelation.Presented?,
     val tapElapsedMs:Long?=null,
+    private val outputCallbacksBefore:JSONObject?=null,
 ) {
     private val actionStages=PlanAActionTrace(id,-1,-1,-1,startNs)
     private var boundOwner:Any?=null
@@ -180,6 +181,7 @@ internal class SelectionPresentationTrace(
             it<=frame.callbackNs&&prepareStart!=null&&it>=prepareStart}}
         return JSONObject().put("id", id).put("contentId", contentId).put("tapMonotonicNs", startNs)
             .put("requestedSources", org.json.JSONArray(requested.toList())).put("outcome", outcome)
+            .put("outputCallbacksBefore",outputCallbacksBefore ?: JSONObject.NULL)
             .put("nextUiFrameCallbackMs", fromTap(viewCallbackNs))
             .put("lastOutgoingEglRelativeToTapMs", fromTap(lastOutgoingNs))
             .put("firstMovingRequestedAtlasEglMs", fromTap(firstMovingNs))

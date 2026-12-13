@@ -17,6 +17,28 @@ internal object PlanA31Retirement {
     private val pending=AtomicBoolean()
     private const val SCOPE="PROCESS_MEDIA_AND_HUD_AFTER_OWNED_STOP"
 
+    internal data class OwnerFence(
+        val generation:Long, val videoDecoders:Int, val audioDecoders:Int, val audioTracks:Int,
+        val localPlayers:Int, val radio:Boolean, val cast:Boolean, val externalDisplay:Boolean,
+        val selection:Boolean,
+    ) {
+        val empty get()=videoDecoders==0 && audioDecoders==0 && audioTracks==0 && localPlayers==0 &&
+            !radio && !cast && !externalDisplay && !selection
+
+        fun json()=JSONObject().put("hostGeneration",generation).put("audioDecoders",audioDecoders)
+            .put("audioTracks",audioTracks).put("localPlayers",localPlayers).put("radio",radio)
+            .put("cast",cast).put("externalDisplay",externalDisplay).put("selection",selection)
+    }
+
+    internal fun bindOwners(result:JSONObject,before:OwnerFence,after:OwnerFence):JSONObject {
+        result.put("ownerFence",after.json())
+        if(before.generation!=after.generation || before.empty && !after.empty)
+            return result.put("result","OWNERSHIP_CHANGED")
+        if(result.optString("result")=="ZERO_OBSERVED" && (!before.empty || !after.empty))
+            result.put("result","STILL_LIVE")
+        return result
+    }
+
     internal fun sample(engine:LongArray?,fragments:LongArray?,hud:LongArray?,
                         allocators:Pair<Int,Long>?,decoders:Int):JSONObject {
         val out=JSONObject().put("scope",SCOPE).put("videoDecoders",decoders)
@@ -69,17 +91,18 @@ internal object PlanA31Retirement {
         var attempts=0
         if (limit>0) withTimeoutOrNull(limit) {
             while (app.tiles.isEmpty()) {
-                val before=app.observedActiveVideoDecoders
-                val observed=request(before)?.await() ?: break
+                val before=app.planA31OwnerFence()
+                val observed=request(before.videoDecoders)?.await() ?: break
                 if (app.tiles.isNotEmpty()) break
                 attempts++
-                last=observed.put("observedAtMs",SystemClock.elapsedRealtime()-run)
-                if (last.optString("result")=="ZERO_OBSERVED" && app.observedActiveVideoDecoders==0) break
+                last=bindOwners(observed,before,app.planA31OwnerFence()).put("observedAtMs",SystemClock.elapsedRealtime()-run)
+                val status=last.optString("result")
+                if(status=="ZERO_OBSERVED" || status=="OWNERSHIP_CHANGED") break
                 delay(75L)
             }
         }
         if (app.tiles.isNotEmpty() || (last.optString("result")=="ZERO_OBSERVED" &&
-            app.observedActiveVideoDecoders!=0)) last.put("result","OWNERSHIP_CHANGED")
+            !app.planA31OwnerFence().empty)) last.put("result","OWNERSHIP_CHANGED")
         return last.put("attempts",attempts).put("elapsedMs",SystemClock.elapsedRealtime()-started)
     }
 }

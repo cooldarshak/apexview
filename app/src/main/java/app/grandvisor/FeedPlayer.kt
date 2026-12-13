@@ -272,6 +272,7 @@ class FeedPlayer(
     // disposed after a TextureView/SurfaceView handoff cannot revoke a newer
     // scene's selection.
     private var outputDisplayOwner: Any? = null
+    private var composedOutputRevision = 0L
 
     /** Actual attached presentation owner, not the requested renderer flag.
      * A missing/detached owner is explicitly unqualified. No protected pixels. */
@@ -299,9 +300,13 @@ class FeedPlayer(
             if (outputDisplayOwner !== owner) return
             steadyFreeTrim.reset()
             outputDisplayOwner = null
+            composedOutputRevision++
             outputCadence.activeDisplayId = -1
         } else {
-            if (outputDisplayOwner !== owner || outputCadence.activeDisplayId != displayId) steadyFreeTrim.reset()
+            if (outputDisplayOwner !== owner || outputCadence.activeDisplayId != displayId) {
+                steadyFreeTrim.reset()
+                composedOutputRevision++
+            }
             outputDisplayOwner = owner
             outputCadence.activeDisplayId = displayId
         }
@@ -581,6 +586,7 @@ class FeedPlayer(
     val hasLoadedDrmKeys: Boolean get() = licensed
     private var firstFrameRendered by mutableStateOf(false)
     private val diagnosticId = System.identityHashCode(this)
+    private val planA31OwnerId = PlanA31PlaybackEndpoint.nextOwner.incrementAndGet()
     private val playbackAllocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
     private val sourceAllocations = Media3SourceAllocationLedger()
     private val archiveForwardBuffers = ArchiveForwardBufferPolicy(initialArchiveInFlightGuardTrial)
@@ -673,15 +679,28 @@ class FeedPlayer(
     private var lastSampleRendered = -1
     private var lastSampleDropped = -1
 
-    internal fun planA31OwnerSample(): org.json.JSONObject = org.json.JSONObject()
-        .put("id", diagnosticId.toLong() and 0xffffffffL)
+    internal fun planA31Endpoint(): PlanA31PlaybackEndpoint {
+        val path = planSOutputPath()
+        val revision = when (path) {
+            "DIRECT_SURFACE_VIEW" -> directLifecycle.generation
+            "COMPOSED_TEXTURE_VIEW", "COMPOSED_SURFACE_VIEW" -> composedOutputRevision
+            else -> null
+        }
+        return PlanA31PlaybackEndpoint(planA31OwnerId, path, revision, planSOutputDisplayId(),
+            activeVideoDecoderCount, videoDecoderLifecycleEvents, observedAudioDecoderCount,
+            audioDecoderLifecycleEvents, activeAudioTracks, audioTrackLifecycleEvents, audioPositionStarts,
+            observedAudioUnderruns, audioSinkErrors, playerOrNull?.isPlaying == true)
+    }
+
+    internal fun planA31OwnerSample(): org.json.JSONObject = planA31Endpoint().json()
         .put("materialized", playerOrNull != null)
         .put("protectedOffer", sourceStream.licenseUrl != null)
-        .put("videoDecoders", activeVideoDecoderCount)
-        .put("audioDecoders", observedAudioDecoderCount)
-        .put("videoEvents", videoDecoderLifecycleEvents)
-        .put("audioEvents", audioDecoderLifecycleEvents)
-        .put("output", planSOutputPath())
+        .put("sourceLive", playerOrNull?.takeUnless { it.currentTimeline.isEmpty }?.isCurrentMediaItemLive ?: org.json.JSONObject.NULL)
+        .put("sourceBackend", when {
+            archiveVodSession != null -> "CLEAR_ARCHIVE"
+            protectedLiveDashSource != null -> "ROLLING_DASH"
+            else -> "MEDIA3_SOURCE"
+        })
 
     private fun playbackEvent(event: String, detail: String) {
         if (DiagnosticLogs.recording) {
