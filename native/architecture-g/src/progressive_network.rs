@@ -67,11 +67,6 @@ impl NetworkProgressive {
         let stream=atlas.into_progressive(&lengths[..feeds],sequence,output_limit)?;
         Ok(Self{stream,output_limit,initialization,verified_initialization:!expected.is_empty(),delivery_proof:None})
     }
-    pub(crate) fn push(&mut self,feed:usize,bytes:&[u8])->Result<usize,Error>{
-        self.push_with(feed,bytes.len(),|destination|{
-            destination.copy_from_slice(bytes);true
-        })
-    }
     pub(crate) fn push_with(&mut self,feed:usize,count:usize,
                             fill:impl FnOnce(&mut [u8])->bool)->Result<usize,Error>{
         if count==0||count>64*1024{return Err(Error::Limit);}

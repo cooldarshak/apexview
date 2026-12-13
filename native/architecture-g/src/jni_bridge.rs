@@ -1491,7 +1491,7 @@ fn floor_indices(mut env:JNIEnv<'_>,times:JObjectArray<'_>,counts:JIntArray<'_>,
                     } else { env.get_long_array_region(&ts, start as i32, out).ok() }
                 }))?;
             if validity.is_some(){
-                let mut at=|index:usize|->Option<i64>{
+                let at=|index:usize|->Option<i64>{
                     if let Some(ref packet)=packed {packet.at(index)}
                     else {
                         let mut value=[0i64;1];
@@ -1534,7 +1534,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeRowOrder(
 
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeRetainedTowerOrder(
-    mut env:JNIEnv<'_>,_class:JClass<'_>,slots:JIntArray<'_>,positions:JIntArray<'_>,count:jint,state:JIntArray<'_>,order:JIntArray<'_>,
+    env:JNIEnv<'_>,_class:JClass<'_>,slots:JIntArray<'_>,positions:JIntArray<'_>,count:jint,state:JIntArray<'_>,order:JIntArray<'_>,
 )->jint{
     let result=catch_unwind(AssertUnwindSafe(||->Option<jint>{
         let n=usize::try_from(count).ok()?;

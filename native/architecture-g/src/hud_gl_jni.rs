@@ -870,7 +870,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUpload
 )->jint{
     upload_texture(env,id,asset,width,height,pixels,true)
 }
-fn upload_texture(mut env:JNIEnv<'_>,id:jlong,asset:jlong,width:jint,height:jint,pixels:JIntArray<'_>,premultiply:bool)->jint{
+fn upload_texture(env:JNIEnv<'_>,id:jlong,asset:jlong,width:jint,height:jint,pixels:JIntArray<'_>,premultiply:bool)->jint{
     let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::HudUpload);
     catch_unwind(AssertUnwindSafe(|| -> Option<bool> {
         let n = usize::try_from(env.get_array_length(&pixels).ok()?).ok()?;
@@ -952,7 +952,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlTrim(
 }
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlMetrics(
-    mut env: JNIEnv<'_>,
+    env: JNIEnv<'_>,
     _class: JClass<'_>,
     id: jlong,
     out: JLongArray<'_>,

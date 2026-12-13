@@ -59,7 +59,7 @@ pub(crate) fn retained_pose_frame(
 
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeCreateRetainedMapPose(
-    mut env: JNIEnv<'_>,
+    env: JNIEnv<'_>,
     _class: JClass<'_>,
     values: JFloatArray<'_>,
 ) -> jlong {
