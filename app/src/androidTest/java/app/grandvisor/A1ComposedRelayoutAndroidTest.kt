@@ -86,6 +86,7 @@ class A1ComposedRelayoutAndroidTest {
                 oldWidth=survivor.w
                 compose=ComposeView(activity).apply {
                     setContent { AppTheme { Box(Modifier.fillMaxSize()) {
+                        OrdinaryReplayOwners(state)
                         PlaybackVideoCanvas(state,width,height,viewerOutput=output)
                         ViewerLayers(state,width,height,Modifier,0f,0f,0f,0f,0,0,emptyList(),
                             false,false,null,false,viewerOutput=output)
@@ -113,6 +114,21 @@ class A1ComposedRelayoutAndroidTest {
                 owner.hasRenderedFirstFrame && owner.player.isPlaying &&
                     owner.player.currentPosition>250 && state.observedActiveVideoDecoders==1
             }
+            await("ordinary Rust authority with diagnostics off") {
+                state.ordinaryNativeReplay && state.rustSelectionCandidateEnabled &&
+                    !state.manualSelectionCandidate && !state.settings.diagnosticLogging
+            }
+            inst.runOnMainSync {
+                // Observe a normal idempotent control without enabling any
+                // experimental route, diagnostic profile or benchmark.
+                val audit = PlanA2ActivationEvidence.begin()
+                try {
+                    state.chooseSpeed(state.playbackSpeed)
+                    assertEquals(1L, audit.counts.get(PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH.ordinal))
+                    assertEquals(0L, audit.metrics.get(PlanA2ActivationEvidence.Metric.CONTROL_REFERENCE_DECISION.ordinal))
+                    assertEquals(0L, audit.counts.get(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK.ordinal))
+                } finally { PlanA2ActivationEvidence.end(audit) }
+            }
             var expectedWidth=0f
             var expectedLeft=0f
             var expectedTop=0f
@@ -138,6 +154,9 @@ class A1ComposedRelayoutAndroidTest {
                 state.tiles.singleOrNull()===survivor && !survivor.feed.isArchiveVodPlayback &&
                     survivor.feed.hasRenderedFirstFrame && survivor.feed.player.isPlaying &&
                     state.observedActiveVideoDecoders==1
+            }
+            await("ordinary authority retired on direct handoff") {
+                !state.rustSelectionCandidateEnabled && !state.ordinaryNativeReplay
             }
             inst.runOnMainSync {
                 assertFalse("Direct survivor must not be eligible for finite-atlas authority",

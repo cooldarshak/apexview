@@ -4,7 +4,11 @@ import java.io.IOException
 
 /** Routes unopened segments through a stable Media3 video graph. Publication
  * requires a submitted frame from the exact new boundary. */
-internal class ArchiveVideoSplice<T : Any> {
+internal class ArchiveVideoSplice<T : Any>(private val nowNs: () -> Long = System::nanoTime) {
+    data class Timing(val group:Int,val armed:Long,val claimed:Long,val opened:Long,val submitted:Long,val ptsUs:Long)
+    private var armNs = 0L
+    private var claimNs = 0L
+    private var submissionNs = 0L
     data class Spec<T>(val source: T, val group: Int, val startUs: Long, val endUs: Long,
                        val retainedSlots: Set<Int>, val adaptive: Boolean = false)
     data class Publication<T>(val retiredSource: T?)
@@ -40,6 +44,7 @@ internal class ArchiveVideoSplice<T : Any> {
     @Synchronized fun arm(spec: Spec<T>): Boolean {
         if (retired || pending != null || spec.source === published?.source || (!spec.adaptive && spec.group <= highestOpened) ||
             spec.startUs <= publishedSeekFloorUs || spec.startUs >= spec.endUs || spec.retainedSlots.isEmpty()) return false
+        armNs = nowNs()
         pending = spec
         return true
     }
@@ -52,6 +57,7 @@ internal class ArchiveVideoSplice<T : Any> {
     @Synchronized fun claimBoundary(group: Int): T? {
         val change = pending ?: return null
         if (retired || !change.adaptive || claimed || change.group != group) return null
+        claimNs = nowNs()
         claimed = true
         adaptiveReader = change
         return change.source
@@ -67,6 +73,7 @@ internal class ArchiveVideoSplice<T : Any> {
         val route = pending
         if (route != null && group >= route.group) {
             if (route.adaptive && !claimed) throw IOException("Adaptive boundary requires Media3 queue claim")
+            if (!claimed) claimNs = nowNs()
             claimed = true
             return route.source
         }
@@ -83,8 +90,15 @@ internal class ArchiveVideoSplice<T : Any> {
         val route = pending ?: return false
         if (retired || firstSubmittedUs >= 0 || openedAtNs <= 0 || codecCallbackNs < openedAtNs ||
             ptsUs < route.startUs || ptsUs >= route.endUs) return false
+        submissionNs = codecCallbackNs
         firstSubmittedUs = ptsUs
         return true
+    }
+
+    @Synchronized fun timing(source: T): Timing? {
+        val frame = firstSubmission(source) ?: return null
+        if (armNs <= 0L || claimNs < armNs || openedAtNs < claimNs || submissionNs < openedAtNs) return null
+        return Timing(requireNotNull(pending).group,armNs,claimNs,openedAtNs,submissionNs,frame)
     }
 
     @Synchronized fun firstSubmission(source: T): Long? =
@@ -133,6 +147,9 @@ internal class ArchiveVideoSplice<T : Any> {
     private fun resetPending() {
         pending = null
         claimed = false
+        armNs = 0L
+        claimNs = 0L
+        submissionNs = 0L
         openedAtNs = 0L
         firstSubmittedUs = -1L
     }

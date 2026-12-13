@@ -7,6 +7,21 @@ class ArchiveVideoSpliceTest {
     private val candidate = Any()
     private val spec = ArchiveVideoSplice.Spec(candidate, 8, 8_000_000L, 9_000_000L, setOf(0, 2))
 
+    @Test fun queueIntervalsRequireTheSameArmedGroupAndOrderedClocks() {
+        var clock = 100L
+        val route = ArchiveVideoSplice<Any> { clock }
+        assertTrue(route.arm(spec.copy(adaptive=true)))
+        clock = 150L
+        assertSame(candidate,route.claimBoundary(8))
+        route.opened(candidate,8,200)
+        assertNull(route.timing(candidate))
+        assertTrue(route.submitted(8_050_000,500))
+        assertNull(route.timing(Any()))
+        assertEquals(ArchiveVideoSplice.Timing(8,100,150,200,500,8_050_000),route.timing(candidate))
+        route.publish(candidate)
+        assertNull(route.timing(candidate))
+    }
+
     @Test fun failedClaimFencesLateFramesAndKeepsBothSourcesUntilRetirement() {
         val route = ArchiveVideoSplice<Any>()
         val installed = Any()

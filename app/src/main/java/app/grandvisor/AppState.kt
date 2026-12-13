@@ -195,7 +195,7 @@ class AppState(
 
     internal val ordinaryNativeReplay: Boolean
         get() = settings.nativeRustStitching && !PlanRBenchmarkRequest.running &&
-            !PlanJBenchmarkRequest.running && !planA23ReplayProbePreparing &&
+            !PlanJBenchmarkRequest.running && !planA23ReplayProbePreparing && !inPip && !replayClipRunning && !replayClipRequested &&
             nativeSelectionCandidateEligible()
 
     // Keep automatic routing separate from the explicit one-factor benchmark flags.
@@ -367,6 +367,7 @@ class AppState(
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2","A3_CONTROL op=$op verdict=UNQUALIFIED reason=NATIVE_RECEIPT")
             disableNativeSelection()
         }
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.CONTROL_REFERENCE_DECISION)
         val decision=fallback()
         if(rustSelectionShadowEnabled){
             val expected=decision.ordinal+1
@@ -6222,6 +6223,7 @@ class AppState(
                                                 true
                                             }
                                             if(ready==true){
+                                                actionTrace?.recordCameraQueue(previousVideoGraph.localVideoSplice.timing(session))
                                                 videoSpliceReady=true
                                                 return@release
                                             }

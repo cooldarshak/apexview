@@ -273,8 +273,7 @@ private fun clearOf(cutouts: List<android.graphics.Rect>, width: Float, top: Flo
 }
 
 @Composable
-fun ViewerScreen(app: AppState) {
-    val view = LocalView.current
+internal fun OrdinaryReplayOwners(app: AppState) {
     val ordinaryReplay = app.ordinaryNativeReplay
     androidx.compose.runtime.DisposableEffect(app, ordinaryReplay) {
         app.bindOrdinaryReplay(ordinaryReplay)
@@ -286,6 +285,12 @@ fun ViewerScreen(app: AppState) {
             app.bindOrdinaryReplay(true)
         }
     }
+}
+
+@Composable
+fun ViewerScreen(app: AppState) {
+    val view = LocalView.current
+    OrdinaryReplayOwners(app)
     LaunchedEffect(app,PlanRBenchmarkRequest.request){
         PlanRBenchmarkRequest.executeIfRequested(app,view)
     }

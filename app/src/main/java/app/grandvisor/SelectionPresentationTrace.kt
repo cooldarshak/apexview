@@ -56,6 +56,14 @@ internal class SelectionPresentationTrace(
             .put("unclaimedRearm",rearm).put("beginFromIntentUs",(beginNs-startNs)/1000)
             .put("elapsedUs",(endNs-beginNs)/1000).put("budgetMs",budgetMs).put("outcome",outcome))
     }
+    private var cameraQueue: JSONObject? = null
+    @Synchronized fun recordCameraQueue(timing: app.grandvisor.tiled.ArchiveVideoSplice.Timing?) {
+        if (timing == null || timing.armed < startNs || cameraQueue != null) return
+        cameraQueue = JSONObject().put("group",timing.group).put("submittedPtsUs",timing.ptsUs)
+            .put("armedFromTapNs",timing.armed-startNs).put("claimFromTapNs",timing.claimed-startNs)
+            .put("openedFromTapNs",timing.opened-startNs).put("submittedFromTapNs",timing.submitted-startNs)
+            .put("scope","MEDIA3_QUEUE_TO_CODEC_CALLBACK_NOT_DISPLAY")
+    }
     private var warmedMetadataConsumption:JSONObject?=null
     private var pickerOutput:JSONObject?=null
     @Synchronized fun recordPickerOutput(receipt:Long,epoch:Long,session:Long,production:Long,group:Int,
@@ -223,6 +231,7 @@ internal class SelectionPresentationTrace(
                 else -> "SECOND_ADVANCING_FRAME_MISSING"
             })
             .put("cameraStartupPreparation",org.json.JSONArray((0 until startupCameraGroups.length()).map { startupCameraGroups.getJSONObject(it) }))
+            .put("cameraQueue",cameraQueue ?: JSONObject.NULL)
             .put("cameraPreparation",org.json.JSONArray((0 until cameraGroups.length()).map { cameraGroups.getJSONObject(it) }))
             .put("warmedMetadataConsumption",warmedMetadataConsumption?:JSONObject.NULL)
             .put("verifiedPickerOutput",pickerOutput?:JSONObject.NULL)
