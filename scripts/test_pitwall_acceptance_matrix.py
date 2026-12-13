@@ -17,6 +17,15 @@ class EnduranceMatrixTest(unittest.TestCase):
         value.update(overrides)
         return Case.parse(value, Path("/tmp"))
 
+    def test_off_scores_mixed_and_unknown_readings_but_preserves_coverage(self):
+        rows = [self.source(speed=speed, overlay=overlay, label=f"{speed}-{overlay}",
+                            thermalPlaybackAdaptation=False, thermal_start=None, thermal_end=6)
+                for speed in (1.0,1.5) for overlay in ("OFF","MAP","TOWER","BOTH")]
+        self.assertEqual(1, len(validate_groups(rows)))
+        self.assertEqual(6, rows[0].thermal_end)
+        with self.assertRaises(ValueError):
+            validate_groups(rows[:-1])
+
     def test_requires_eight_matching_scenarios_per_real_device_and_profile(self):
         rows = [self.source(speed=speed, overlay=overlay,
                             label=f"{speed}-{overlay}")

@@ -65,7 +65,7 @@ def paired_resource_screen(rows, seed):
             "pairs":pairs,"medianImprovementPercent":median,
             "scope":"THREE_BALANCED_PAIRS_NOT_PHYSICAL_UI_OR_VIDEO_ACCEPTANCE"}
 
-def collect(adb,serial,receipt,seed):
+def collect(adb,serial,receipt,seed,thermal_adaptation=True):
     def run(*args,binary=False):
         return subprocess.check_output([adb,"-s",serial,*args],timeout=40,text=not binary)
     def shell(*args):return run("shell",*args)
@@ -98,13 +98,17 @@ def collect(adb,serial,receipt,seed):
                 "size":shell("wm","size").strip(),"density":shell("wm","density").strip(),
                 "fontScale":shell("settings","get","system","font_scale").strip()}
     base=environment()
+    def same_scope(sample):
+        return all(sample.get(k)==v for k,v in base.items() if thermal_adaptation or k!="thermalStatus")
     rows=[]
     for pair,arm in schedule(seed,3):
         package,activity=PACKAGES[arm]
         row={"pair":pair,"arm":arm,"package":package,"apkSha256":identity[arm]["sha256"],"result":"INCOMPLETE"}
         rows.append(row)
         try:
-            if environment()!=base:raise ValueError("display/device scope changed")
+            row["thermalPlaybackAdaptation"]=thermal_adaptation
+            row["start"]=environment()
+            if not same_scope(row["start"]):raise ValueError("display/device scope changed")
             for own,_ in PACKAGES.values():stop_confirmed(own)
             row["startup"]=startup_fields(shell("am","start","-W","-n",package+"/"+activity))
             pid=pid_of(package)
@@ -120,7 +124,8 @@ def collect(adb,serial,receipt,seed):
                 time.sleep(1)
             row["memory"]=samples
             row["medianPssKiB"]=statistics.median(s["pssKiB"] for s in samples)
-            row["result"]="OBSERVED_STARTUP_PSS_ONLY" if environment()==base and base["thermalStatus"] is not None else "SCOPE_UNVERIFIED"
+            row["end"]=environment()
+            row["result"]="OBSERVED_STARTUP_PSS_ONLY" if same_scope(row["end"]) and (not thermal_adaptation or base["thermalStatus"] is not None) else "SCOPE_UNVERIFIED"
         except (ValueError,subprocess.SubprocessError) as error:
             row["result"]="FAILED_OR_UNAVAILABLE";row["reason"]=type(error).__name__
         finally:
@@ -137,6 +142,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--adb",default="adb");p.add_argument("--serial",required=True)
     p.add_argument("--receipt",required=True,type=Path);p.add_argument("--seed",type=int,default=2151)
+    p.add_argument("--thermal-adaptation",choices=["on","off"],default="on")
     args=p.parse_args()
-    print(json.dumps(collect(args.adb,args.serial,json.loads(args.receipt.read_text()),args.seed),indent=2))
+    print(json.dumps(collect(args.adb,args.serial,json.loads(args.receipt.read_text()),args.seed,args.thermal_adaptation=="on"),indent=2))
 if __name__=="__main__":main()

@@ -41,6 +41,7 @@ class Case:
     app_log: Path
     timeline_csv: Path
     display_policy: str = "FIXED"  # FIXED benchmarks, ADAPTIVE compatibility
+    thermalPlaybackAdaptation: bool = True
 
     @staticmethod
     def parse(data, root):
@@ -55,8 +56,10 @@ class Case:
         fields["speed"] = float(fields["speed"])
         fields["display_hz"] = float(fields["display_hz"])
         fields["feed_count"] = int(fields["feed_count"])
-        fields["thermal_start"] = int(fields["thermal_start"])
-        fields["thermal_end"] = int(fields["thermal_end"])
+        if type(fields.get("thermalPlaybackAdaptation", True)) is not bool:
+            raise ValueError("Invalid temperature policy")
+        for key in ("thermal_start","thermal_end"):
+            fields[key] = -1 if fields[key] is None and fields.get("thermalPlaybackAdaptation") is False else int(fields[key])
         fields["overlay"] = str(fields["overlay"]).upper()
         case = Case(**fields)
         if (case.overlay not in OVERLAYS or case.speed not in SPEEDS or
@@ -67,7 +70,7 @@ class Case:
             case.decoder_mode not in {"SINGLE", "MULTIPLE"} or
             case.protection not in {"CLEAR_HEVC", "WIDEVINE_HEVC"} or
             case.delivery not in {"PHONE", "ANDROID_TV", "PITWALL_CAST", "GOOGLE_CAST"} or
-            case.thermal_start not in range(0, 7) or case.thermal_end not in range(0, 7)):
+            any(t not in range(0 if case.thermalPlaybackAdaptation else -1, 7) for t in (case.thermal_start,case.thermal_end))):
             raise ValueError("Invalid playback/decoder/DRM/Cast/thermal scenario metadata")
         return case
 
@@ -99,7 +102,7 @@ def validate_groups(cases):
             raise ValueError(f"Incomplete matching 1x/1.5x overlay matrix {comparable}: {missing}")
         # Recorded thermal status need not be equal, but large drift means
         # any computed A/B performance delta is confounded.
-        if max(c.thermal_end for c in group) - min(c.thermal_start for c in group) > 2:
+        if any(c.thermalPlaybackAdaptation for c in group) and max(c.thermal_end for c in group) - min(c.thermal_start for c in group) > 2:
             raise ValueError("Thermal excursion across A/B samples is too large to attribute overlay effects")
     return groups
 
@@ -142,7 +145,7 @@ def evaluate(case):
         reasons.append("app-window FrameTimeline NOT_MEASURED")
     if case.decoder_mode == "SINGLE" and (not app["active_decoders"] or any(str(v) != "1" for v in app["active_decoders"])):
         reasons.append("single-decoder invariant not independently established")
-    if max(case.thermal_start, case.thermal_end) >= 3:
+    if case.thermalPlaybackAdaptation and max(case.thermal_start, case.thermal_end) >= 3:
         reasons.append("severe thermal status during endurance run")
     # SurfaceView has a distinct video layer; TextureView does not. A layer's
     # existence alone STILL cannot establish source-PTS-to-scanout identity.

@@ -241,16 +241,20 @@ def matched_device_windows(baseline: dict, candidate: dict, axis: str) -> dict:
                 fixed[key] = values[0]
         temperatures = [o.get("batteryTemperatureTenthsC") for o in observations]
         thermals = [o.get("thermalStatus") for o in observations]
-        if not temperatures or not all(valid_number(t) for t in temperatures):
+        adjusts = not observations or any(o.get("thermalPlaybackAdaptation") is not False for o in observations)
+        if not adjusts:
+            temperatures = [t for t in temperatures if valid_number(t)]
+            thermals = [t for t in thermals if valid_number(t) and 0 <= t <= 6]
+        if adjusts and (not temperatures or not all(valid_number(t) for t in temperatures)):
             reject(f"{name} {count}: temperature unavailable")
             temperatures = []
-        if not thermals or not all(valid_number(t) and t < 4 for t in thermals):
+        if adjusts and (not thermals or not all(valid_number(t) and 0 <= t < 4 for t in thermals)):
             reject(f"{name} {count}: thermal unavailable or critical")
             thermals = []
         return {"path": next(iter(paths)) if len(paths) == 1 else None,
                 "displayId": next(iter(ids)) if len(ids) == 1 else None,
                 "sizes": dimensions[0] if dimensions else None, "hz": hz, "fixed": fixed,
-                "temperature": temperatures, "thermal": thermals}
+                "temperature": temperatures, "thermal": thermals, "adjusts": adjusts}
 
     for count in (1, 4, 8):
         a, b = cell(baseline, count, "baseline"), cell(candidate, count, "candidate")
@@ -258,9 +262,11 @@ def matched_device_windows(baseline: dict, candidate: dict, axis: str) -> dict:
             continue
         if a["sizes"] != b["sizes"] or a["fixed"] != b["fixed"] or a["displayId"] != b["displayId"]:
             reject(f"{count}: actual source quality/display/device settings differ")
-        if a["thermal"] and b["thermal"] and a["thermal"][0] != b["thermal"][0]:
+        if a["adjusts"] != b["adjusts"]:
+            reject(f"{count}: temperature policies differ")
+        if a["adjusts"] and a["thermal"] and b["thermal"] and a["thermal"][0] != b["thermal"][0]:
             reject(f"{count}: starting thermal status differs")
-        if a["temperature"] and b["temperature"] and abs(a["temperature"][0]-b["temperature"][0]) > 20:
+        if a["adjusts"] and a["temperature"] and b["temperature"] and abs(a["temperature"][0]-b["temperature"][0]) > 20:
             reject(f"{count}: starting battery temperature differs by over 2 C")
         if axis == "renderer" and count > 1:
             expect = ["COMPOSED_SURFACE_VIEW" if v else "COMPOSED_TEXTURE_VIEW" for v in requested]
