@@ -37,6 +37,52 @@ def check_slots(frames, width, height, slots, references, counts, replacements=(
     return checked
 
 
+def verify_motion(frames, width, height, slots, counts, replacements):
+    """Require motion in every visible fixture lane, including the first cut frame.
+
+    The generated 25 fps test sources have distinct adjacent frames. This check
+    is for these moving fixtures only, never a still broadcast or a paused user.
+    """
+    if not counts or len(frames) != width * height * slots * len(counts):
+        raise ValueError("Missing decoded motion samples")
+    previous = {}
+    streak = {}
+    changed = retained = added = removed = replaced = 0
+    stride = width * slots
+    for i, count in enumerate(counts):
+        if type(count) is not int or not 1 <= count <= slots:
+            raise ValueError("Invalid motion layout")
+        current = {}
+        for slot in range(count):
+            begin = i*height*stride + slot*width
+            plane = b"".join(frames[j:j+width] for j in range(begin,begin+height*stride,stride))
+            if slot in previous:
+                if previous[slot] == plane:
+                    raise ValueError(f"Frozen fixture at frame {i}, slot {slot}")
+                changed += 1
+                if slot == 3 and ((i in replacements) != (i-1 in replacements)):
+                    replaced += 1
+                    streak[slot] = 1
+                else:
+                    streak[slot] += 1
+                    if counts[i-1] != count or (i in replacements) != (i-1 in replacements):
+                        retained += 1
+            else:
+                if i:
+                    added += 1
+                streak[slot] = 1
+            current[slot] = plane
+        for slot in previous.keys() - current.keys():
+            if streak.pop(slot) < 2:
+                raise ValueError("Removed before motion confirmation")
+            removed += 1
+        previous = current
+    if any(n < 2 for n in streak.values()):
+        raise ValueError("Insufficient motion at end of stream")
+    return dict(advancingPairs=changed, retainedAtCuts=retained, added=added,
+                removed=removed, replaced=replaced, frozen=0)
+
+
 def gray(data, filters):
     return command(["ffmpeg", "-v", "error", "-xerror", "-threads", "1", "-filter_threads", "1",
                     "-f", "hevc", "-i", "pipe:0", "-vf", filters + ",format=gray",
@@ -88,8 +134,11 @@ def changing_cameras(directory, refs, width, height):
             raise ValueError(result.stderr.decode(errors="replace"))
         with mmap.mmap(output.fileno(),0,access=mmap.ACCESS_READ) as raw:
             checked=check_slots(raw,width,height,8,refs,counts,replacements)
+            motion=verify_motion(raw,width,height,8,counts,replacements)
+            if motion["replaced"] != 2 or not all(motion[k] for k in ("retainedAtCuts","added","removed")):
+                raise ValueError("Incomplete adaptive motion matrix")
     return dict(path=MATRIX,independentChanges=len(groups)//2,decodedPictures=len(frames),
-                cameraFrames=checked,replacementPictures=len(replacements),dts="EXACT_25_FPS",luma="EXACT")
+                cameraFrames=checked,motion=motion,replacementPictures=len(replacements),dts="EXACT_25_FPS",luma="EXACT")
 
 
 def decode(directory, sources=None, matrix=False):

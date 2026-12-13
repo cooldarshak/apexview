@@ -59,7 +59,20 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
                 current.getAdjustedSeekPositionUs(positionUs, seekParameters)
 
             override fun shouldCancelLoad(playbackPositionUs: Long, loadingChunk: Chunk,
-                queue: List<MediaChunk>) = current.shouldCancelLoad(playbackPositionUs, loadingChunk, queue)
+                queue: List<MediaChunk>): Boolean {
+                // ChunkSampleStream checks that no renderer has read the loading
+                // chunk before asking us. Stop only the exact obsolete tail.
+                // The preceding chunk stays queued, so getNextChunk can claim
+                // the prepared IDR without waiting for an unused download.
+                val boundary = graph.localVideoSplice.discardFrom()
+                if (boundary != null && loadingChunk is MediaChunk &&
+                    queue.size >= 2 && queue.last() === loadingChunk &&
+                    loadingChunk.chunkIndex == boundary.toLong() &&
+                    queue[queue.lastIndex-1].nextChunkIndex == loadingChunk.chunkIndex &&
+                    loadingChunk.startTimeUs > playbackPositionUs && !loadingChunk.isLoadCompleted)
+                    return true
+                return current.shouldCancelLoad(playbackPositionUs, loadingChunk, queue)
+            }
 
             override fun getPreferredQueueSize(positionUs: Long, queue: List<MediaChunk>): Int {
                 val number = graph.localVideoSplice.discardFrom() ?: return queue.size

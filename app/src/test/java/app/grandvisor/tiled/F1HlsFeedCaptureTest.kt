@@ -909,12 +909,39 @@ seg.m4s
             val retained = samples.writeIndex
             assertTrue(retained > 0)
             assertEquals(root.codecFormatId,samples.upstreamFormat?.id)
-            loadVideo()
-            assertEquals(2 * retained,samples.writeIndex)
             val slots=root.sourceLabels.indices.filterTo(mutableSetOf()) { slot ->
                 root.sourceLabels[slot] == expanded.sourceLabels.getOrNull(slot)
             }
             val change = requireNotNull(root.nextSplice(expanded,1000,slots))
+            // Compare admissible boundaries on the actual two-second fixture.
+            // The former minimum of 350 ms of media skipped the next IDR at 0.5x.
+            if (continued.isNotEmpty()) {
+                assertTrue(root.segmentCount >= 3)
+                assertEquals(2_000_000L,change.startUs)
+                val oldGroup = root.segmentAt(1_800_000L+350_000L)+1
+                val now = requireNotNull(root.nextSplice(expanded,1800,slots,0.5f))
+                val later = requireNotNull(root.nextSplice(expanded,1800,slots,1f))
+                assertEquals(oldGroup,later.group)
+                assertEquals(400_000L,(now.startUs-1_800_000L)*2L)
+                assertEquals(4_000_000L,(later.startUs-now.startUs)*2L)
+            }
+            // A pending Media3 tail load must yield to an armed replacement
+            // without cancelling the predecessor, or a claimed new reader.
+            val waiting = androidx.media3.exoplayer.source.chunk.ChunkHolder()
+            source.getNextChunk(info,queue.last().endTimeUs,queue,waiting)
+            val tail = waiting.chunk as androidx.media3.exoplayer.source.chunk.MediaChunk
+            val pending = queue + tail
+            assertFalse(source.shouldCancelLoad(1_000_000L,tail,pending))
+            assertTrue(root.localVideoSplice.arm(change))
+            assertTrue(source.shouldCancelLoad(1_000_000L,tail,pending))
+            assertFalse(source.shouldCancelLoad(tail.startTimeUs,tail,pending))
+            assertFalse(source.shouldCancelLoad(1_000_000L,tail,listOf(tail)))
+            assertFalse(source.shouldCancelLoad(1_000_000L,queue.first(),pending))
+            assertTrue(root.localVideoSplice.cancelBeforeRead(expanded))
+            assertFalse(source.shouldCancelLoad(1_000_000L,tail,pending))
+            assertEquals(retained,samples.writeIndex)
+            loadVideo()
+            assertEquals(2 * retained,samples.writeIndex)
             assertTrue(root.localVideoSplice.arm(change))
             assertEquals(1,source.getPreferredQueueSize(1_000_000L,queue))
             if (interrupt=="BEFORE_CLAIM") {

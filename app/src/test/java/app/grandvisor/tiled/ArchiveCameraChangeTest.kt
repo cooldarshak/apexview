@@ -104,6 +104,18 @@ class ArchiveCameraChangeTest {
         assertEquals(18_000L,ArchiveCameraChange.outputBudgetMs(15_760_000L,0L,0.25f))
     }
 
+    @Test fun slowerPlaybackCanUseAnEarlierIdrWithoutLosingAnyWallClockLead() {
+        val spec = ArchiveVideoSplice.Spec(Any(),1,2_000_000L,4_000_000L,setOf(0),true)
+        for ((speed,lead) in listOf(0.25f to 87_500L, 0.5f to 175_000L, 1f to 350_000L, 2f to 700_000L)) {
+            assertEquals(lead,ArchiveCameraChange.queueLeadUs(speed))
+            val last = (spec.startUs-lead-1)/1000
+            assertTrue(ArchiveCameraChange.canArmAt(spec,last,speed))
+            assertFalse(ArchiveCameraChange.canArmAt(spec,last+1,speed))
+        }
+        assertTrue(ArchiveCameraChange.canArmAt(spec,1800L,0.5f))
+        assertFalse(ArchiveCameraChange.canArmAt(spec,1800L,1f))
+    }
+
     @Test fun leadAndBudgetsRespectSpeedAndBounds() {
         assertEquals(525_000L, ArchiveCameraChange.queueLeadUs(1.5f))
         assertEquals(3840L, ArchiveCameraChange.preparationMs(5_760_000L, 1.5f))

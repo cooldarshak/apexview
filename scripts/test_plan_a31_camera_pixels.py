@@ -1,8 +1,28 @@
 import unittest
-from plan_a26_adaptive_hevc_probe import check_slots
+from plan_a26_adaptive_hevc_probe import check_slots, verify_motion
 
 
 class CameraIdentity(unittest.TestCase):
+    def test_every_retained_tile_advances_at_add_shrink_and_rapid_replacement(self):
+        counts = [3,3,4,4,4,4,4,4,3,3]
+        layout = {4,5}
+        frames = bytes(i+10*j for i in range(10) for j in range(4))
+        def check(raw):
+            return verify_motion(raw,1,1,4,counts,layout)
+        result = check(frames)
+        self.assertEqual(2,result["replaced"])
+        self.assertEqual(12,result["retainedAtCuts"])
+        self.assertEqual(1,result["added"])
+        self.assertEqual(1,result["removed"])
+        for i in range(1,len(counts)):
+            for slot in range(min(counts[i-1],counts[i])):
+                stuck = bytearray(frames)
+                stuck[i*4+slot] = stuck[(i-1)*4+slot]
+                with self.assertRaisesRegex(ValueError,"Frozen fixture"):
+                    check(stuck)
+        with self.assertRaises(ValueError):
+            check(frames[:-1])
+
     def test_same_slot_cannot_keep_the_previous_camera(self):
         refs=(bytes(range(50)),bytes(range(50,100)))
         old=bytes([0,50,0,50])

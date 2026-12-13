@@ -63,7 +63,9 @@ internal object ArchiveCameraChange {
 
     fun queueLeadUs(speed: Float): Long {
         require(speed.isFinite() && speed > 0)
-        return (QUEUE_LEAD_MS * 1000.0 * speed.coerceAtLeast(1f)).toLong()
+        // Lead is wall time. A fixed 350 ms of media at quarter speed
+        // would skip a usable IDR up to 1.4 seconds before it plays.
+        return kotlin.math.ceil(QUEUE_LEAD_MS * 1000.0 * speed).toLong()
     }
 
     /** Recheck at arming, after the suspending fragment preparation has returned.
