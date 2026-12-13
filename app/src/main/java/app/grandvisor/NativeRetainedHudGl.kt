@@ -37,6 +37,12 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
         check(retained.frame === frame)
         lastUploads = 0
         val topology=OverlaySpriteTopology.translationOnly(frame.sprites)
+        return HudFramePath.draw(tryRetained(frame,topology)) {
+            packAndDraw(frame,retained,topology)
+        }
+    }
+
+    private fun tryRetained(frame: OverlaySpriteFrame, topology: OverlaySpriteTopology?): Int {
         if(topology!=null&&topology===retainedTopology&&frame.width==retainedWidth&&frame.height==retainedHeight){
             val slot = requireNotNull(OverlaySpriteTopology.leasedSlot(frame.sprites))
             val poses = slot.lanes
@@ -58,6 +64,11 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             retainedTopology=null
             PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.HUD_RETAINED_POSE_REJECTED)
         }
+        return -1
+    }
+
+    private fun packAndDraw(frame: OverlaySpriteFrame, retained: OverlayRasterFrame, topology: OverlaySpriteTopology?): Int {
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_DESCRIPTOR_PACKS)
         placementPacketBytes += frame.sprites.size.toLong() * SPRITE_BYTES
         packet.clear()
         textureIds.clear()
@@ -85,7 +96,7 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
                 val start=PlanA2ActivationEvidence.boundaryStart()
                 val directUpload=NativeHotPath.hudGlUploadBitmap(owner,id,bitmap)
                 PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_UPLOAD_JNI,start,directUpload,0,0)
-                val uploaded = directUpload || run {
+                val uploaded = HudFramePath.upload(directUpload) {
                     val pixels = IntArray(asset.width * asset.height)
                     val bytes = pixels.size.toLong() * Int.SIZE_BYTES
                     PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_UPLOAD_PIXEL_COPY_BYTES, bytes)
@@ -192,5 +203,21 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             fun channel(shift:Int)=(((color ushr shift) and 255)*alpha+127)/255
             return (alpha shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
         }
+    }
+}
+
+/** Only a rejected unswapped operation can enter the expensive branch.
+ * A zero-draw success (empty roster) still owns the frame. */
+internal object HudFramePath {
+    inline fun draw(retainedDraws: Int, pack: () -> Int): Int =
+        if (retainedDraws >= 0) retainedDraws else pack()
+
+    inline fun upload(direct: Boolean, convert: () -> Boolean): Boolean {
+        if (direct) {
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_DIRECT_TEXTURE_ACCEPTED)
+            return true
+        }
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_TEXTURE_CONVERSIONS)
+        return convert()
     }
 }

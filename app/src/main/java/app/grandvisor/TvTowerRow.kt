@@ -335,9 +335,15 @@ private fun drawTowerRegion(canvas: android.graphics.Canvas, paint: Paint, width
             paint.measureText(text)
         }
         if (measured > width) paint.textScaleX = width / measured
-        canvas.drawText(
-            text, x, y - (paint.ascent() + paint.descent()) / 2f, paint
-        )
+        val baseline = widthCache.baseline(paint.textSize, bold, paint.textScaleX) {
+            (paint.ascent() + paint.descent()) / 2f
+        }
+        val start = PlanA2ActivationEvidence.boundaryStart()
+        canvas.drawText(text, x, y - baseline, paint)
+        if (start != 0L) {
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_TEXT_DRAW_NS, System.nanoTime()-start)
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_TEXT_DRAW_CALLS)
+        }
     }
     fun ring(x: Float, y: Float, r: Float, color: Color) {
         paint.color = color.toArgb()

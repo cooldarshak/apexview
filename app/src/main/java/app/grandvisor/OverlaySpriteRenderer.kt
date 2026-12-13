@@ -62,6 +62,7 @@ internal class OverlaySpriteAsset private constructor(
         private set
     fun markFineTowerRegion() {fineTowerRegion=true}
     private var towerRegion:Int?=null
+    val isTowerAsset get()=towerRegion!=null
     fun markTowerRegion(region:Int) {
         require(region in 0..2 && towerRegion==null)
         towerRegion=region

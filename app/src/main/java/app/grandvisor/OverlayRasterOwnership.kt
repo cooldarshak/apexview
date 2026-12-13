@@ -11,7 +11,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object OverlayRasterOwnership {
     private const val MAX_BYTES=16L*1024*1024
     private const val MAX_ENTRIES=512
-    private class Entry(val bitmap:Bitmap,val bytes:Long,var readers:Int=0)
+    private class Entry(val bitmap:Bitmap,val bytes:Long,val tower:Boolean,var readers:Int=0) {
+        fun record(metric: PlanA2ActivationEvidence.Metric) {
+            if (tower) PlanA2ActivationEvidence.record(metric,bytes)
+        }
+        fun recycle() {
+            bitmap.recycle()
+            record(PlanA2ActivationEvidence.Metric.TOWER_RASTER_RECYCLED_BYTES)
+        }
+    }
     private val entries=LinkedHashMap<Long,Entry>(128,.75f,true)
     private var bytes=0L
     private var peak=0L
@@ -33,24 +41,38 @@ internal object OverlayRasterOwnership {
                     ?: error("HUD raster budget pinned")
                 entries.remove(candidate.key)
                 bytes-=candidate.value.bytes
-                candidate.value.bitmap.recycle()
+                candidate.value.recycle()
             }
             // Raster painters are executed on the publishing UI owner.
             // The GL worker sees only the retained immutable bitmap.
             val bitmap=Bitmap.createBitmap(asset.width,asset.height,Bitmap.Config.ARGB_8888)
             try{
+                val start = if(asset.isTowerAsset) PlanA2ActivationEvidence.boundaryStart() else 0L
                 asset.paintRaster(Canvas(bitmap))
+                if(start!=0L) PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_RASTER_PAINT_NS,System.nanoTime()-start)
                 val actual=bitmap.allocationByteCount.toLong()
                 check(actual<=MAX_BYTES-bytes)
-                Entry(bitmap,actual).also{entries[key]=it;bytes+=actual;peak=maxOf(peak,bytes)}
+                Entry(bitmap,actual,asset.isTowerAsset).also {
+                    entries[key]=it
+                    bytes+=actual
+                    peak=maxOf(peak,bytes)
+                    it.record(PlanA2ActivationEvidence.Metric.TOWER_RASTER_CREATED_BYTES)
+                }
             }catch(failure:Throwable){bitmap.recycle();throw failure}
         }
-        if(entry.readers++==0){pinned+=entry.bytes;peakPinned=maxOf(peakPinned,pinned)}
+        if(entry.readers++==0){
+            pinned+=entry.bytes
+            peakPinned=maxOf(peakPinned,pinned)
+            entry.record(PlanA2ActivationEvidence.Metric.TOWER_RASTER_PIN_BYTES)
+        }
         return entry
     }
     private fun unpin(entry:Entry){
         check(entry.readers>0)
-        if(--entry.readers==0)pinned-=entry.bytes
+        if(--entry.readers==0) {
+            pinned-=entry.bytes
+            entry.record(PlanA2ActivationEvidence.Metric.TOWER_RASTER_UNPIN_BYTES)
+        }
     }
     @Synchronized fun acquire(asset:OverlaySpriteAsset):Lease {
         val entry=pin(asset)
@@ -87,7 +109,7 @@ internal object OverlayRasterOwnership {
         val iterator=entries.entries.iterator()
         while(iterator.hasNext()){
             val entry=iterator.next().value
-            if(entry.readers==0){iterator.remove();bytes-=entry.bytes;entry.bitmap.recycle()}
+            if(entry.readers==0){iterator.remove();bytes-=entry.bytes;entry.recycle()}
         }
     }
     @Synchronized fun fields()=" hudRasterBytes=$bytes hudRasterPinnedBytes=$pinned hudRasterPeakBytes=$peak hudRasterPeakPinnedBytes=$peakPinned hudRasterEntries=${entries.size} hudRasterCapBytes=$MAX_BYTES hudRasterCapEntries=$MAX_ENTRIES"

@@ -17,6 +17,15 @@ class TowerTextWidthCacheTest {
         assertEquals(4, calls)
     }
 
+    @Test fun baselineCachesOnlyExactStylesAndReusesAcrossTextChanges() {
+        val cache = TowerTextWidthCache()
+        for (size in listOf(12f, 12.5f)) for (bold in listOf(false,true)) for (scale in listOf(1f,.5f)) {
+            val offset = -size * scale + if (bold) 1f else 0f
+            assertEquals(offset,cache.baseline(size,bold,scale) { offset })
+            repeat(60) { assertEquals(offset,cache.baseline(size,bold,scale) { error("duplicate font query") }) }
+        }
+    }
+
     @Test fun evictsOldWidthsAndNeverRetainsUnboundedStrings() {
         val cache = TowerTextWidthCache(2)
         cache.width("first", 8f, false) { 1f }
