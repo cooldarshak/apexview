@@ -38,7 +38,7 @@ internal object PlanA2ActivationEvidence {
         TOWER_BASELINE_HIT, TOWER_BASELINE_MEASURE, TOWER_TEXT_DRAW_CALLS,
         TOWER_TEXT_DRAW_NS, TOWER_TEXT_MEASURE_NS, TOWER_RASTER_PAINT_NS,
         TOWER_RASTER_CREATED_BYTES, TOWER_RASTER_PIN_BYTES, TOWER_RASTER_UNPIN_BYTES,
-        TOWER_RASTER_RECYCLED_BYTES, TOWER_VISUAL_KEYS_REUSED, TOWER_VISUAL_KEYS_BUILT
+        TOWER_RASTER_RECYCLED_BYTES, TOWER_VISUAL_KEYS_REUSED, TOWER_VISUAL_KEYS_BUILT, TOWER_SPEED_INTERVAL_REUSE
     }
     /** Bounded diagnostic-only boundary clocks; payload bytes are declared
      * lengths, not allocator or total copy counts. JNI wall time includes
@@ -110,7 +110,11 @@ internal object PlanA2ActivationEvidence {
         if(amount<0L)return
         active.get()?.metrics?.addAndGet(metric.ordinal,amount)
     }
-    fun boundaryStart():Long=if(active.get()==null)0L else System.nanoTime()
+    fun boundaryStart():Long {
+        val session=active.get()?:return 0L
+        val started=System.nanoTime()
+        return if(active.get()===session)started else 0L
+    }
     fun boundaryFinish(op:BoundaryOp,startNs:Long,accepted:Boolean,inputBytes:Long,outputBytes:Long){
         if(startNs==0L||inputBytes<0||outputBytes<0)return
         val session=active.get()?:return
@@ -149,5 +153,16 @@ internal object PlanA2ActivationEvidence {
         if(active.get()!==window.session||metrics.any{it<0}||counts.any{it<0}||dropped<0||deltas.any{it.calls<=0||it.accepted !in 0..it.calls||it.inputBytes<0||it.outputBytes<0||it.wallNs<0})return null
         return WindowResult(window.startMonoNs,end,counts,metrics,deltas,busy.size,dropped)
     }
+    /** Perfetto slices are nested on the executing thread, so an offline
+     * reader can match reference work to the specific render invocation. */
+    internal inline fun <T> renderStage(name:String,work:()->T):T {
+        if(!renderTracing())return work()
+        android.os.Trace.beginSection(name)
+        try { return work() } finally { android.os.Trace.endSection() }
+    }
+
+    internal fun renderTracing():Boolean = active.get()!=null &&
+        android.os.Build.VERSION.SDK_INT>=29 && android.os.Trace.isEnabled()
+
     fun end(session:Session) { active.compareAndSet(session,null) }
 }

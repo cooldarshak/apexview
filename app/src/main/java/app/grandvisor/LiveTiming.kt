@@ -475,6 +475,16 @@ class SpeedLog internal constructor(
         return if (index < 0 || gearValues[index] < 0) null else gearValues[index]
     }
 
+    internal fun nativeSpeedAndGearValidThrough(speedIndex:Int, gearIndex:Int, now:Long):Long {
+        fun expiry(index:Int,timeline:TimingTimestamps,count:Int):Long {
+            if(index !in 0 until count) return Long.MAX_VALUE
+            val timestamp=timeline[index]
+            val end=if(timestamp>Long.MAX_VALUE-STALE_MS)Long.MAX_VALUE else timestamp+STALE_MS
+            return if(end>=now)end else Long.MAX_VALUE
+        }
+        return minOf(expiry(speedIndex,speedTimeline,n),expiry(gearIndex,gearTimeline,validGearCount))
+    }
+
     private companion object {
         const val STALE_MS = 5_000L
     }

@@ -204,6 +204,17 @@ class OverlayTowerSamplerTest {
         assertEquals(initial.normalizedSectors, restored.normalizedSectors)
     }
 
+    @Test fun independentGearAndSpeedExpiryEndsReuseAtTheExactBoundary() {
+        val readings=SpeedLog(longArrayOf(1000),shortArrayOf(260),1,shortArrayOf(6),longArrayOf(1300))
+        assertEquals(6000L,readings.nativeSpeedAndGearValidThrough(0,0,1500))
+        assertEquals(260,readings.kmhAtSnapshot(0,6000))
+        assertEquals(null,readings.kmhAtSnapshot(0,6001))
+        assertEquals(6300L,readings.nativeSpeedAndGearValidThrough(0,0,6001))
+        assertEquals(6,readings.gearAtSnapshot(0,6300))
+        assertEquals(null,readings.gearAtSnapshot(0,6301))
+        assertEquals(Long.MAX_VALUE,readings.nativeSpeedAndGearValidThrough(0,0,6301))
+    }
+
     @Test fun backwardSeekRestoresOldLapAndOldTyres() {
         val sampler = OverlayTowerSampler(timing())
         sampler.sample(3_100L)

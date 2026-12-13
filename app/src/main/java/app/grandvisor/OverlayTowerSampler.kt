@@ -37,6 +37,8 @@ internal class OverlayTowerSampler(
     private var retainedRankAccepted=false
     internal var retainedRowIntervalHits=0L
         private set
+    internal var retainedSpeedIntervalHits=0L
+        private set
     // Reusable position/row index: the previous O(n²) instrumentation scan
     // allocated closures and repeatedly searched the entire tower on each
     // changed polling epoch. This map never escapes the single owner worker.
@@ -44,6 +46,7 @@ internal class OverlayTowerSampler(
     private var last: TowerSample? = null
     private var lastMs = Long.MIN_VALUE
     private var lastSpeedSource: Map<String, SpeedLog>? = null
+    private var nativeSpeedsValidThrough=Long.MIN_VALUE
 
     override fun close() { nativeLookup?.close() }
 
@@ -58,7 +61,10 @@ internal class OverlayTowerSampler(
         return true
     }
 
-    fun sample(now: Long, speedSource: Map<String, SpeedLog> = timing.speeds): TowerSample {
+    fun sample(now: Long, speedSource: Map<String, SpeedLog> = timing.speeds): TowerSample =
+        PlanA2ActivationEvidence.renderStage("GV.A31.TowerSample") { sampleFrame(now,speedSource) }
+
+    private fun sampleFrame(now: Long, speedSource: Map<String, SpeedLog>): TowerSample {
         // Speeds can finish loading while video is paused at the SAME time.
         // A clock-only cache would freeze newly available gear/speed values.
         if (last != null && now == lastMs && lastSpeedSource === speedSource)
@@ -102,6 +108,7 @@ internal class OverlayTowerSampler(
             if (nativeTowerOrderCandidate) {
                 if (nativeOrder) {
                     PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.TOWER_ORDER_APPLIED)
+                    PlanA2ActivationEvidence.renderStage("GV.A31.TowerOrderAccepted") { }
                     // Any later fallback must rebuild its own reference cache.
                     priorNativeOrder = true
                     priorCount = -1
@@ -118,7 +125,9 @@ internal class OverlayTowerSampler(
                     priorNativeOrder = nativeIndices && nativeLookup!!.order(scratchRows)
                     val fallback = if (priorNativeOrder) null else {
                         nativeLookup?.beforeReference()
-                        scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
+                        PlanA2ActivationEvidence.renderStage("GV.A31.TowerReferenceSort") {
+                            scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
+                        }
                     }
                     for (i in scratchRows.indices) {
                         priorNumbers[i] = scratchRows[i].first
@@ -144,20 +153,33 @@ internal class OverlayTowerSampler(
                 old.compound == tyre.compound && old.laps == tyre.laps) old else tyre
         }
         val speeds = scratchSpeeds
+        val reuseSpeeds = nativeIndices && nativeLookup!!.reusedInterval && lastSpeedSource===speedSource &&
+            now>=lastMs && now<=nativeSpeedsValidThrough
         // Immutable source replacements can remove drivers. Keep matching scratch nodes.
         if (lastSpeedSource !== speedSource) speeds.keys.retainAll(speedSource.keys)
-        if (nativeIndices) {
+        if (reuseSpeeds) {
+            retainedSpeedIntervalHits++
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_SPEED_INTERVAL_REUSE)
+        } else if (nativeIndices) {
+            nativeSpeedsValidThrough=Long.MAX_VALUE
             nativeLookup!!.speedEntries.forEachIndexed { slot, (number, log) ->
-                val speed = log.kmhAtSnapshot(nativeLookup.speedIndex(slot), now)
-                val gear = log.gearAtSnapshot(nativeLookup.gearIndex(slot), now)
+                val speedIndex=nativeLookup.speedIndex(slot)
+                val gearIndex=nativeLookup.gearIndex(slot)
+                val speed = log.kmhAtSnapshot(speedIndex, now)
+                val gear = log.gearAtSnapshot(gearIndex, now)
+                nativeSpeedsValidThrough=minOf(nativeSpeedsValidThrough,
+                    log.nativeSpeedAndGearValidThrough(speedIndex,gearIndex,now))
                 val old = last?.speeds?.get(number)
                 speeds[number] = if (old != null && old.first == speed && old.second == gear) old else (speed to gear)
             }
-        } else speedSource.forEach { (number, log) ->
-            val speed = log.kmhAt(now)
-            val gear = log.gearAt(now)
-            val old = last?.speeds?.get(number)
-            speeds[number] = if (old != null && old.first == speed && old.second == gear) old else (speed to gear)
+        } else {
+            nativeSpeedsValidThrough=Long.MIN_VALUE
+            speedSource.forEach { (number, log) ->
+                val speed = log.kmhAt(now)
+                val gear = log.gearAt(now)
+                val old = last?.speeds?.get(number)
+                speeds[number] = if (old != null && old.first == speed && old.second == gear) old else (speed to gear)
+            }
         }
         val header = towerSessionHeader(timing, now, nativeLookup != null,
             if (nativeIndices) nativeLookup!!.currentLap() else null,
@@ -179,7 +201,7 @@ internal class OverlayTowerSampler(
                 old.containsKey(number) && prior?.compound == tyre?.compound && prior?.laps == tyre?.laps
             }
         } ?: HashMap(tyres)
-        val publishedSpeeds = previousSample?.speeds?.takeIf { it == speeds } ?: HashMap(speeds)
+        val publishedSpeeds = if(reuseSpeeds)requireNotNull(previousSample).speeds else previousSample?.speeds?.takeIf { it == speeds } ?: HashMap(speeds)
         val publishedSectors = if(reuseRows)requireNotNull(previousSample).normalizedSectors else previousSample?.normalizedSectors?.takeIf { it == scratchSectors } ?: HashMap(scratchSectors)
         // All components are the previous immutable values: no candidate
         // allocation or second deep comparison on an unchanged poll.
@@ -250,14 +272,8 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     internal var intervalHits = 0L
         private set
 
-    fun currentLap(): Int? {
-        var lap: Int? = null
-        for (i in laps.indices) {
-            val value = laps[i].lapCounts.getOrNull(indices[headerOffset + i])?.plus(1) ?: continue
-            lap = maxOf(lap ?: value, value)
-        }
-        return lap
-    }
+    private var headerLap: Int? = null
+    fun currentLap(): Int? = headerLap
     fun weather(): WeatherReading? = weatherLog.atSnapshot(indices[speedOffset - 1])
 
     fun sample(now: Long, source: Map<String, SpeedLog>): Boolean {
@@ -306,6 +322,14 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
         if (!found) {
             failed = true
             return false
+        }
+        if(!inInterval) {
+            var lap:Int?=null
+            for(i in laps.indices){
+                val value=laps[i].lapCounts.getOrNull(indices[headerOffset+i])?.plus(1) ?: continue
+                lap=maxOf(lap ?: value,value)
+            }
+            headerLap=lap
         }
         return true
     }

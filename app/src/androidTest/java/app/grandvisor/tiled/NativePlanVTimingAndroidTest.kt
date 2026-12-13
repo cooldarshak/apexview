@@ -216,6 +216,7 @@ class NativePlanVTimingAndroidTest {
                 for(now in listOf(1100L,1200L,2100L,2200L,6000L,6001L,1000L,1100L))
                     assertEquals(reference.sample(now),candidate.sample(now))
                 assertTrue(candidate.retainedRowIntervalHits>=3)
+                assertTrue(candidate.retainedSpeedIntervalHits>=3)
             }
         }
     }

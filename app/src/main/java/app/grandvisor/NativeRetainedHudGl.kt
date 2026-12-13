@@ -32,13 +32,16 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
 
     init { check(owner > 0L) { "Native GLES owner unavailable" } }
 
-    fun draw(frame: OverlaySpriteFrame, retained: OverlayRasterFrame): Int {
+    fun draw(frame: OverlaySpriteFrame, retained: OverlayRasterFrame): Int =
+        PlanA2ActivationEvidence.renderStage("GV.A31.HudFrame") {
         check(!closed && frame.ready && frame.sprites.size <= MAX_PLACEMENTS)
         check(retained.frame === frame)
         lastUploads = 0
         val topology=OverlaySpriteTopology.translationOnly(frame.sprites)
-        return HudFramePath.draw(tryRetained(frame,topology)) {
-            packAndDraw(frame,retained,topology)
+        val draws=PlanA2ActivationEvidence.renderStage("GV.A31.HudPoseAttempt") { tryRetained(frame,topology) }
+        if(draws>=0)PlanA2ActivationEvidence.renderStage("GV.A31.HudPoseAccepted") { }
+        HudFramePath.draw(draws) {
+            PlanA2ActivationEvidence.renderStage("GV.A31.HudFullDraw") { packAndDraw(frame,retained,topology) }
         }
     }
 
