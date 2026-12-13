@@ -16,6 +16,7 @@ import org.json.JSONObject
 
 /** Admission stays observable even when the campaign logger is off. */
 internal object PlanA22Launch {
+    val processSession: String = UUID.randomUUID().toString()
     enum class Phase { CHECKING, STARTING, RUNNING, BLOCKED, FINISHED }
     enum class Action { COMPLETE, REMAINING, QUICK, EXTENDED }
 
@@ -58,7 +59,7 @@ internal object PlanA22Launch {
                 android.widget.Toast.makeText(attempt.context, reason, android.widget.Toast.LENGTH_LONG).show()
             }
         }
-        val row = JSONObject().put("request", attempt.id).put("action", attempt.action.name)
+        val row = JSONObject().put("processSession", processSession).put("request", attempt.id).put("action", attempt.action.name)
             .put("tapElapsedMs", attempt.tapMs).put("eventElapsedMs", SystemClock.elapsedRealtime())
             .put("phase", phase.name).put("reason", reason)
         Log.i("PitwallPlanR", "PLAN_A22_ADMISSION $row")

@@ -76,6 +76,9 @@ internal object PlanA22Zip {
     fun lastLaunchMessage(context: Context): String? = synchronized(launchLock) {
         val events = launchEvents(launchFile(context))
         val last = events.optJSONObject(events.length() - 1) ?: return@synchronized null
+        if (last.optString("phase") in setOf("CHECKING","STARTING","RUNNING") &&
+            last.optString("processSession") != PlanA22Launch.processSession)
+            return@synchronized "Previous benchmark interrupted during ${last.optString("phase").lowercase()}. Check saved progress before resuming."
         last.optString("reason").takeIf { it.isNotBlank() }
     }
 

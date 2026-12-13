@@ -79,6 +79,19 @@ class PlanA31PublicationTest {
         assertEquals("previous",recovered.getJSONArray("arms").getString(0))
     }
 
+    @Test fun interruptedAdmissionCannotLookLikeAnActiveCampaignAfterRestart() {
+        val event=JSONObject().put("reason","Starting the benchmark…")
+        for (phase in listOf("CHECKING","STARTING","RUNNING")) {
+            PlanA22Zip.recordLaunch(app,event.put("phase",phase).put("processSession","previous"))
+            assertTrue(PlanA22Zip.lastLaunchMessage(app)!!.contains("interrupted"))
+        }
+        PlanA22Zip.recordLaunch(app,event.put("processSession",PlanA22Launch.processSession))
+        assertEquals("Starting the benchmark…",PlanA22Zip.lastLaunchMessage(app))
+        PlanA22Zip.recordLaunch(app,event.put("phase","BLOCKED").put("reason","Storage full")
+            .put("processSession","previous"))
+        assertEquals("Storage full",PlanA22Zip.lastLaunchMessage(app))
+    }
+
     private enum class Fault { NONE, PERMISSION, FULL, CORRUPT, UPDATE, RECEIPT }
     private class Downloads(val app:Context):ContentProvider() {
         var fault=Fault.NONE
