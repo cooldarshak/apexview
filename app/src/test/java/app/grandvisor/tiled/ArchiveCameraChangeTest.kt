@@ -1,12 +1,30 @@
 package app.grandvisor.tiled
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class ArchiveCameraChangeTest {
+    @Test fun armedSpliceMustPublishBeforeTheNextSelectionCanMutateTheGraph() = runBlocking<Unit> {
+        val fence = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var current = true
+        val old = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            ArchiveCameraChange.awaitPublication(fence, { current })
+        }
+        val latest = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            ArchiveCameraChange.awaitPublication(fence, { true })
+        }
+        check(!old.isCompleted && !latest.isCompleted)
+        current = false
+        fence.complete(Unit)
+        check(!old.await() && latest.await())
+        check(!ArchiveCameraChange.awaitPublication(kotlinx.coroutines.CompletableDeferred(), { true }, 1L))
+        check(ArchiveCameraChange.awaitPublication(null, { true }))
+    }
+
     private fun group(i: Int) = ArchiveVideoSplice.Spec("candidate", i, i * 5_760_000L,
         (i + 1) * 5_760_000L, setOf(0), true)
 

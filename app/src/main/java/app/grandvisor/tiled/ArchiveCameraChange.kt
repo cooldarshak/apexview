@@ -35,6 +35,22 @@ internal object ArchiveCameraChange {
         return (mediaMs / speed.toDouble() + 2_000).toLong().coerceIn(8_000,18_000)
     }
 
+    // The previous camera operation may have already transferred ownership
+    // to Media3. A later picker operation may prepare offers concurrently but
+    // must never cancel that graph between arming and scene publication.
+    suspend fun awaitPublication(
+        publication: kotlinx.coroutines.Deferred<Unit>?,
+        stillCurrent: () -> Boolean,
+        timeoutMs: Long = 19_000L,
+    ): Boolean {
+        if (!stillCurrent()) return false
+        if (publication == null) return true
+        return withTimeoutOrNull(timeoutMs) {
+            publication.await()
+            stillCurrent()
+        } == true
+    }
+
     const val QUEUE_LEAD_MS = 350L
     const val MAX_PREPARATIONS = 2
 

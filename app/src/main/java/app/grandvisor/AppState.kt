@@ -545,6 +545,7 @@ class AppState(
     // Exact decoder-release epoch: layout, thermal and caption refreshes must
     // not re-enable the old decoder while release acknowledgement is pending.
     private var compositionReleaseGateOwner: Any? = null
+    private var cameraPublication: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     private var reservedArchiveStartupOwner: Any? = null
     /** True during genuine multi-feed archive preflight, never inferred from a timer.
      * The viewer must not show one playable camera as a partially ready four-window scene. */
@@ -5329,6 +5330,22 @@ class AppState(
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!currentSelection()) return@taskWithJob
+            if (single && !fromStart && allowClearProjection) {
+                val graph = singleDecoderScenePlayer?.archiveVideoGraph
+                val fence = cameraPublication
+                if (graph != null && fence != null) {
+                    val ready = app.grandvisor.tiled.ArchiveCameraChange.awaitPublication(fence, {
+                        currentSelection() && singleDecoderScenePlayer?.archiveVideoGraph === graph
+                    })
+                    if (!ready || cameraPublication != null) {
+                        if (currentSelection()) {
+                            recordPlaybackActionError("CAMERA_PUBLICATION", "Prior camera change did not settle")
+                            message = "Camera change could not be confirmed. The previous selection was kept."
+                        }
+                        return@taskWithJob
+                    }
+                }
+            }
             val clock = leaderTile()?.feed?.player
             val start = if (castPlaybackHandedOff) {
                 if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)
@@ -5848,6 +5865,13 @@ class AppState(
         val reservedHeight = previousVideoGraph?.selectedHeight.takeIf { reservedReplacement }
         var videoSplice:app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>?=null
         var videoSpliceReady=false
+        var publication: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        fun finishCameraPublication() {
+            val fence = publication ?: return
+            publication = null
+            if (cameraPublication === fence) cameraPublication = null
+            fence.complete(Unit)
+        }
         var cameraBlock = CameraBlock.ROUTE
         fun compatibleHostHandoff(session: app.grandvisor.tiled.HevcArchiveVodSession, splice: Boolean = false): Boolean =
             replacingActiveScene && previousScene != null &&
@@ -6129,6 +6153,7 @@ class AppState(
                         val spec=videoSplice
                         if(spec!=null && previousVideoGraph!=null && previousBinding!=null &&
                             compatibleHostHandoff(session, true) && host.feed.player.isPlaying){
+                            publication = kotlinx.coroutines.CompletableDeferred<Unit>().also { cameraPublication = it }
                             val preview=VideoSplicePreview(previousBinding.atlas,spec.retainedSlots)
                             if (!spec.adaptive) videoSplicePreview = preview
                             try {
@@ -6562,6 +6587,7 @@ class AppState(
                 )
                 optionalPause?.close()
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
+                finishCameraPublication()
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
                 var previousLog = ""
                 var lastEvidenceAt = 0L
@@ -6728,6 +6754,7 @@ class AppState(
                 optionalPause?.close()
                 if (reservedArchiveStartupOwner === capture) reservedArchiveStartupOwner = null
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
+                finishCameraPublication()
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
                 if (compactTrialPreparationOwner === capture) compactTrialPreparationOwner = null
                 if (playbackWork.capture === capture) {
