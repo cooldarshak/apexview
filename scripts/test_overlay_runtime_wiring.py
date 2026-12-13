@@ -12,7 +12,14 @@ def source(relative):
 class LiveOverlayWiringTest(unittest.TestCase):
     def test_retained_map_pose_uses_one_fused_compact_sample_route(self):
         track=source("TrackMap.kt")
-        frame=track.split("val fusedMoving=",1)[1].split("if (moving != null)",1)[0]
+        frame=track.split("val moving=dispatchMapPose<List<OverlayMotionCar>>(",1)[1].split("if (moving != null)",1)[0]
+        self.assertEqual(1,frame.count("motion?.drawNativePose"))
+        self.assertEqual(1,frame.count("motion?.carsAt(mediaTime)"))
+        self.assertEqual(1,frame.count("rustPose.draw("))
+        self.assertIn("reference={ cars ->",frame)
+        dispatcher=source("MapPoseDispatch.kt")
+        self.assertLess(dispatcher.index("return submitted"),dispatcher.index("val cars=sample()"))
+        self.assertLess(dispatcher.index("if (packet(cars))"),dispatcher.index("reference(cars)"))
         self.assertLess(frame.index("motion?.drawNativePose"),frame.index("motion?.carsAt(mediaTime)"))
         self.assertIn("drawSampler.drawForNativePose(at,candidate,epoch,lag,present)",track)
         sampler=source("OverlayPositionSampler.kt")
