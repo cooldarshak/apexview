@@ -13,10 +13,10 @@ from tempfile import TemporaryDirectory
 from plan_a31_scheduling import capture
 
 
-def fixture(lost):
+def fixture(lost, scale=1):
     from perfetto.protos.perfetto.trace.perfetto_trace_pb2 import Trace
     trace = Trace()
-    tree = trace.packet.add(timestamp=1_000_000).process_tree
+    tree = trace.packet.add(timestamp=1_000_000*scale).process_tree
     for pid, name in [(123, "app.grandvisor"), (234, "app.grandvisor:worker"),
                       (345, "audioserver"), (456, "app.grandvisor.test")]:
         p = tree.processes.add(pid=pid, ppid=1)
@@ -26,7 +26,7 @@ def fixture(lost):
     bundle.cpu = 0
     bundle.lost_events = lost
     for ts,limit in [(1_500_000,2_000_000),(3_000_000,1_400_000),(5_000_000,2_000_000)]:
-        event=bundle.event.add(timestamp=ts,pid=0).cpu_frequency_limits
+        event=bundle.event.add(timestamp=ts*scale,pid=0).cpu_frequency_limits
         event.cpu_id=0
         event.min_freq=400_000
         event.max_freq=limit
@@ -34,7 +34,7 @@ def fixture(lost):
     # package and audio service must not appear in the app CPU numerator.
     order = (0, 123, 234, 345, 456, 123, 0, 1)
     for i, (old, new) in enumerate(zip(order, order[1:])):
-        switch = bundle.event.add(timestamp=(i+2)*1_000_000, pid=old).sched_switch
+        switch = bundle.event.add(timestamp=(i+2)*1_000_000*scale, pid=old).sched_switch
         switch.prev_pid, switch.next_pid = old, new
         switch.prev_comm, switch.next_comm = "thread", "worker"
         switch.prev_state, switch.prev_prio, switch.next_prio = 1, 120, 120
