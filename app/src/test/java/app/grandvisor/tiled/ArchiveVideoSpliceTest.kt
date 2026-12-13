@@ -7,6 +7,53 @@ class ArchiveVideoSpliceTest {
     private val candidate = Any()
     private val spec = ArchiveVideoSplice.Spec(candidate, 8, 8_000_000L, 9_000_000L, setOf(0, 2))
 
+    @Test fun failedClaimFencesLateFramesAndKeepsBothSourcesUntilRetirement() {
+        val route = ArchiveVideoSplice<Any>()
+        val installed = Any()
+        assertTrue(route.arm(spec.copy(source=installed,group=5,startUs=5_000_000,endUs=6_000_000)))
+        assertSame(installed,route.sourceFor(5))
+        route.opened(installed,5,1)
+        assertTrue(route.submitted(5_000_000,2))
+        assertNotNull(route.publish(installed))
+        assertTrue(route.arm(spec.copy(adaptive=true)))
+        assertFalse(route.rejectClaim(candidate))
+        assertSame(candidate,route.claimBoundary(8))
+        assertFalse(route.rejectClaim(installed))
+        route.opened(candidate,8,3)
+        assertTrue(route.submitted(8_000_000,4))
+        assertTrue(route.rejectClaim(candidate))
+        assertNull(route.firstSubmission(candidate))
+        assertNull(route.publish(candidate))
+        assertFalse(route.submitted(8_001_000,5))
+        assertNull(route.sourceForSeekReset(0))
+        assertThrows(java.io.IOException::class.java) { route.sourceFor(9) }
+        assertEquals(listOf(installed,candidate),route.closeExcept(null))
+        assertTrue(route.closeExcept(null).isEmpty())
+    }
+
+    @Test fun decoderClaimFailureTriggersRecoveryEvenWithoutDecoderRelease() = kotlinx.coroutines.runBlocking<Unit> {
+        for (afterClaim in listOf(false,true)) {
+            val route = ArchiveVideoSplice<Any>()
+            val boundary = ClearHandoffBoundary()
+            var recovery = 0
+            try {
+                ArchiveCompositionStartup().start(preflight={ candidate },releaseSources={
+                    assertTrue(route.arm(spec))
+                    if(afterClaim) route.sourceFor(8)
+                    if(!route.cancelBeforeRead(candidate)) assertTrue(afterClaim)
+                    throw java.io.IOException("injected output timeout")
+                },replaceHost={ fail("late publication") },restoreSources={
+                    if(route.rejectClaim(candidate)) boundary.rejectClaim()
+                    if(boundary.requiresRecovery) recovery++
+                },dispose={})
+                fail("did not throw")
+            } catch (e:java.io.IOException) { assertEquals("injected output timeout",e.message) }
+            assertEquals(if(afterClaim) 1 else 0,recovery)
+            assertFalse(boundary.decoderReleaseStarted)
+            if(!afterClaim) assertNull(route.sourceFor(9))
+        }
+    }
+
     @Test fun openedSegmentsCannotBeReassigned() {
         val route = ArchiveVideoSplice<Any>()
         assertNull(route.sourceFor(7))

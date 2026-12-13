@@ -57,20 +57,20 @@ internal class ArchiveVideoSplice<T : Any> {
 
     @Synchronized fun opened(source: T, group: Int, atNs: Long) {
         val route = pending ?: return
-        if (route.source === source && group == route.group && claimed && openedAtNs == 0L)
+        if (!retired && route.source === source && group == route.group && claimed && openedAtNs == 0L)
             openedAtNs = atNs
     }
 
     @Synchronized fun submitted(ptsUs: Long, codecCallbackNs: Long): Boolean {
         val route = pending ?: return false
-        if (firstSubmittedUs >= 0 || openedAtNs <= 0 || codecCallbackNs < openedAtNs ||
+        if (retired || firstSubmittedUs >= 0 || openedAtNs <= 0 || codecCallbackNs < openedAtNs ||
             ptsUs < route.startUs || ptsUs >= route.endUs) return false
         firstSubmittedUs = ptsUs
         return true
     }
 
     @Synchronized fun firstSubmission(source: T): Long? =
-        firstSubmittedUs.takeIf { it >= 0 && pending?.source === source }
+        firstSubmittedUs.takeIf { !retired && it >= 0 && pending?.source === source }
 
     @Synchronized fun publish(source: T): Publication<T>? {
         val first = firstSubmission(source) ?: return null
@@ -86,11 +86,20 @@ internal class ArchiveVideoSplice<T : Any> {
     fun active(): T? = published?.source
 
     @Synchronized fun sourceForSeekReset(targetUs: Long): T? =
-        pending?.takeIf { claimed }?.source ?: published?.source?.takeIf { targetUs <= publishedSeekFloorUs }
+        if (retired) null else pending?.takeIf { claimed }?.source ?: published?.source?.takeIf { targetUs <= publishedSeekFloorUs }
 
     @Synchronized fun cancelBeforeRead(source: T): Boolean {
         if (pending?.source !== source || claimed) return false
         resetPending()
+        return true
+    }
+
+    // After the loader has claimed a boundary, restoring the old mapping on
+    // this graph would allow new compressed bytes under old coordinates.
+    // Keep both leases for closeExcept, and reject all subsequent work.
+    @Synchronized fun rejectClaim(source: T): Boolean {
+        if (retired || !claimed || pending?.source !== source) return false
+        retired = true
         return true
     }
 

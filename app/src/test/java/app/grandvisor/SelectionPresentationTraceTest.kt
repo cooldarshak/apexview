@@ -39,6 +39,21 @@ class SelectionPresentationTraceTest {
         assertEquals("UNKNOWN",receipt.getString("physicalPictureVerdict"))
     }
 
+    @Test fun cameraLeasesAndPickerHitsStaySeparateAcrossRetries() {
+        val trace=SelectionPresentationTrace(1,42,100_000,setOf("main"),null)
+        trace.recordCameraGroup(1,false,false,90_000,110_000,3000,"READY")
+        trace.recordCameraGroup(2,true,false,110_000,115_000,3500,"BOUNDARY_MOVED")
+        val first=trace.report("IN_PROGRESS")
+        trace.recordCameraGroup(3,false,true,120_000,142_000,3000,"READY")
+        assertEquals(1,first.getJSONArray("cameraPreparation").length())
+        val report=trace.report("IN_PROGRESS")
+        val rows=report.getJSONArray("cameraPreparation")
+        assertTrue(rows.getJSONObject(0).getBoolean("retainedCacheHit"))
+        assertEquals(22L,rows.getJSONObject(1).getLong("elapsedUs"))
+        assertTrue(rows.getJSONObject(1).getBoolean("unclaimedRearm"))
+        assertTrue(report.isNull("warmedMetadataConsumption"))
+    }
+
     @Test fun directCodecReceiptNeverClaimsMovingOrPhysicalPicture() {
         val trace=SelectionPresentationTrace(1,42,100_000_000,setOf("main"),null,100)
         val good=DirectSelectionFrameReceipt("main",1,2,3,4,110,112_000_000)

@@ -5515,6 +5515,7 @@ class AppState(
         previous: InstalledSceneBinding,
         programme: String,
         current: () -> Unit,
+        trace: SelectionPresentationTrace?,
         discardedGroup: Int? = null,
         block: (CameraBlock) -> Unit,
     ): app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>? {
@@ -5548,6 +5549,7 @@ class AppState(
         block(if (discardedGroup == null) CameraBlock.BOUNDARY else CameraBlock.DEADLINE)
         var readFailed = false
         var cached = false
+        var startedNs = 0L
         val speed = host.player.playbackParameters.speed
         return app.grandvisor.tiled.ArchiveCameraChange.prepare(
             discardedGroup = discardedGroup,
@@ -5559,6 +5561,7 @@ class AppState(
                     throw kotlinx.coroutines.CancellationException("Camera preparation superseded")
             },
             load = { spec ->
+                startedNs = System.nanoTime()
                 val exactPosition = (spec.startUs + 999L) / 1_000L
                 try {
                     cached = false
@@ -5577,6 +5580,8 @@ class AppState(
                 }
             },
             report = { result, group, budget ->
+                if (startedNs > 0L) trace?.recordCameraGroup(group,cached,discardedGroup != null,
+                    startedNs,System.nanoTime(),budget,result)
                 block(when (result) {
                     "TIMEOUT", "BOUNDARY_MOVED" -> CameraBlock.DEADLINE
                     "LEASE_MISSING" -> if (readFailed) CameraBlock.PROVIDER else CameraBlock.LEASE
@@ -5836,7 +5841,7 @@ class AppState(
             clearRestored=true
             if (reservedArchiveStartupOwner === capture) reservedArchiveStartupOwner = null
             if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
-            if(!clearHandoff.decoderReleaseStarted){
+            if(!clearHandoff.requiresRecovery){
                 // Final frozen-target proof may fail before any decoder role
                 // changes. Resume the still-owned picture, never rebuild it.
                 if(replacingActiveScene&&singleDecoderSceneActive&&
@@ -6111,7 +6116,7 @@ class AppState(
                                     val retry = kotlinx.coroutines.withTimeoutOrNull(remaining) {
                                         prepareArchiveVideoSplice(host.feed, previousVideoGraph, previousScene,
                                             session, previousBinding, requireNotNull(preparedProgramme), ::validateSelection,
-                                            boundary.group) { cameraBlock = it }
+                                            actionTrace,boundary.group) { cameraBlock = it }
                                     } ?: break
                                     if (retry.group <= boundary.group ||
                                         android.os.SystemClock.elapsedRealtime() >= deadline) break
@@ -6388,7 +6393,17 @@ class AppState(
                     restoreSources = {
                         // Startup rolls back before propagating a synchronous
                         // handoff failure. Keep its fresh recovery generation.
-                        if(clearHandoff.decoderReleaseStarted)
+                        val attempted = prepared
+                        if (transferred && videoSplice != null && attempted != null &&
+                            previousVideoGraph != null && playbackWork.capture === capture &&
+                            compositionDiagnosticOwner.isOwner(diagnosticGeneration) &&
+                            host.feed.rejectClaimedArchiveSplice(previousVideoGraph,attempted)) {
+                            clearHandoff.rejectClaim()
+                            retryableFailure = false
+                            android.util.Log.w("GrandVisorSingleDecoder",
+                                "CAMERA_HANDOFF result=CLAIMED_OUTPUT_FAILED recovery=AUTHORIZED_FALLBACK")
+                        }
+                        if(clearHandoff.requiresRecovery)
                             startupRollbackGeneration = recoverAfterRollback()
                         else restore()
                     },
@@ -6429,7 +6444,7 @@ class AppState(
                             (layoutMode in listOf(LayoutMode.GRID, LayoutMode.FEATURED) || (reservedReplacement || previousVideoGraph.adaptiveVideoEligible) && layoutMode==LayoutMode.TV) &&
                             compatibleHostHandoff(session, true)) {
                             videoSplice=prepareArchiveVideoSplice(host.feed,previousVideoGraph,previousScene,session,
-                                previousBinding,programme,::validateSelection) { cameraBlock = it }
+                                previousBinding,programme,::validateSelection,actionTrace) { cameraBlock = it }
                         } else if (previousVideoGraph?.adaptiveVideoEligible == true &&
                             !host.feed.adaptiveDecoderFits(session)) {
                             cameraBlock = CameraBlock.CAPACITY
@@ -6557,7 +6572,7 @@ class AppState(
                     is app.grandvisor.tiled.ArchiveVodMediaException -> error.retryable
                     else -> app.grandvisor.tiled.CaptureFailure.from(error).retryable
                 }
-                if (reservedReplacement || preserveProgramme) retryableFailure = false
+                if (reservedReplacement || preserveProgramme || clearHandoff.claimFailed) retryableFailure = false
                 // Strict HTTP/3 cannot silently switch transport. A failed
                 // experiment on a retained scene restores STANDARD promptly
                 // rather than retrying the same unavailable QUIC path for 60s.
@@ -6595,20 +6610,22 @@ class AppState(
                     }
                     return@launchCapture
                 }
-                if(clearHandoff.decoderReleaseStarted&&!clearRestored)
+                if(clearHandoff.requiresRecovery&&!clearRestored)
                     startupRollbackGeneration=recoverAfterRollback()
                 else if(startup.sourceDecodersTouched&&!clearRestored)restore()
-                if (!clearHandoff.decoderReleaseStarted&&retainingPreviousScene) {
+                if (!clearHandoff.requiresRecovery&&retainingPreviousScene) {
                     // A failed quality preflight must not tear down an already working
                     // one-decoder scene. Its existing atlas and media session remain live.
                     android.util.Log.i("GrandVisorSingleDecoder", "QUALITY_PREFLIGHT_FAILED_PREVIOUS_SCENE_RETAINED")
-                } else if(!clearHandoff.decoderReleaseStarted){
+                } else if(!clearHandoff.requiresRecovery){
                     if (settings.decoderMode == DecoderMode.SINGLE) resumeNativeFallback()
                     else { selected.forEach { it.feed.playerOrNull?.playWhenReady = false }; applyVideoBudget() }
                 }
                 diagnostic()
-                message = if (preserveProgramme && runningOwner?.playerOrNull?.isPlaying == true &&
-                    !clearHandoff.decoderReleaseStarted && singleDecoderSceneActive)
+                message = if (clearHandoff.claimFailed)
+                    "Playback was interrupted during the camera change. Retry when playback resumes."
+                else if (preserveProgramme && runningOwner?.playerOrNull?.isPlaying == true &&
+                    !clearHandoff.requiresRecovery && singleDecoderSceneActive)
                     "Camera change could not finish. $failure. Current feeds are playing. Use Retry."
                 else "Single decoder could not start: $failure. " +
                     (if (singleDecoderFallbackTileId != null && !singleDecoderSceneActive)

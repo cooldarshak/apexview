@@ -41,6 +41,14 @@ internal class SelectionPresentationTrace(
     private var firstMovingPtsUs: Long? = null
     private var firstMovingAtlasGeneration: Long? = null
     private var directFrame:DirectSelectionFrameReceipt?=null
+    private val cameraGroups = org.json.JSONArray()
+    @Synchronized fun recordCameraGroup(group:Int,cached:Boolean,rearm:Boolean,beginNs:Long,endNs:Long,
+                                         budgetMs:Long,outcome:String) {
+        if (group < 0 || beginNs < startNs || endNs < beginNs || budgetMs <= 0 || cameraGroups.length() >= 3) return
+        cameraGroups.put(JSONObject().put("group",group).put("retainedCacheHit",cached)
+            .put("unclaimedRearm",rearm).put("beginFromIntentUs",(beginNs-startNs)/1000)
+            .put("elapsedUs",(endNs-beginNs)/1000).put("budgetMs",budgetMs).put("outcome",outcome))
+    }
     private var warmedMetadataConsumption:JSONObject?=null
     @Synchronized fun recordWarmedMetadataConsumption(epoch:Long,playlists:Int,initializations:Int,fragments:Int){
         if(epoch<=0||playlists<0||initializations<0||fragments<0)return
@@ -188,6 +196,7 @@ internal class SelectionPresentationTrace(
             .put("hasTapEglEdge", hasTapEdge)
             .put("hasMovingRequestedEglEdge", firstMovingNs != null)
             .put("qualifiedEglFrames", observed)
+            .put("cameraPreparation",org.json.JSONArray((0 until cameraGroups.length()).map { cameraGroups.getJSONObject(it) }))
             .put("warmedMetadataConsumption",warmedMetadataConsumption?:JSONObject.NULL)
             .put("actionStages",actionStages.receipt())
             .put("scope",if(directFrame!=null)"DIRECT_CODEC_CALLBACK_NOT_PHYSICAL" else "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")

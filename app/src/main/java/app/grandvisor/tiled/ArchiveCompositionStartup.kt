@@ -99,6 +99,10 @@ internal class ClearHandoffBoundary {
         private set
     var decoderReleaseStarted=false
         private set
+    var claimFailed=false
+        private set
+    val requiresRecovery get() = decoderReleaseStarted || claimFailed
+    fun rejectClaim(){claimFailed=true}
     fun freezeClock(){clockFrozen=true}
     fun beginDecoderRelease(){decoderReleaseStarted=true}
 }

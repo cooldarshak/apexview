@@ -434,6 +434,14 @@ class FeedPlayer(
         return true
     }
 
+    internal fun rejectClaimedArchiveSplice(graph: HevcArchiveVodSession, candidate: HevcArchiveVodSession): Boolean {
+        if (archiveVodSession !== graph || !graph.localVideoSplice.rejectClaim(candidate)) return false
+        // No further callback from the failed graph may publish a scene.
+        sceneCodecCorrelation.atlasFence.install(null)
+        restoredArchiveOwner = null
+        return true
+    }
+
     internal fun publishArchiveVideoSplice(incumbent: HevcArchiveVodSession, candidate: HevcArchiveVodSession): Boolean {
         val previous = installedArchiveAtlas ?: return false
         if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable()) return false

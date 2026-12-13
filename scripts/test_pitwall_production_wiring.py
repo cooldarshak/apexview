@@ -1333,7 +1333,11 @@ class ProductionWiringTests(unittest.TestCase):
         state=contents("app/src/main/java/app/grandvisor/AppState.kt")
         finite=state.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]
         restore=finite.split("fun restore() {",1)[1].split("fun recoverAfterRollback()",1)[0]
-        self.assertIn("if(!clearHandoff.decoderReleaseStarted)",restore)
+        self.assertIn("if(!clearHandoff.requiresRecovery)",restore)
+        self.assertIn("requiresRecovery get() = decoderReleaseStarted || claimFailed",
+                      contents("app/src/main/java/app/grandvisor/tiled/ArchiveCompositionStartup.kt"))
+        self.assertIn("host.feed.rejectClaimedArchiveSplice(previousVideoGraph,attempted)",finite)
+        self.assertIn("clearHandoff.rejectClaim()",finite)
         self.assertIn("host.feed.archiveSceneSession===previousScene",restore)
         self.assertIn("host.feed.playerOrNull?.playWhenReady=playing",restore)
         # S-25: the old owner keeps playing during catch-up. A pinned,
