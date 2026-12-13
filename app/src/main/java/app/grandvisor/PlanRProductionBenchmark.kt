@@ -56,6 +56,7 @@ internal object PlanRProductionBenchmark {
     private var a3TargetCount=4
     private var a22Suite:PlanA22CampaignMode?=null
     private var a22Resume:JSONObject?=null
+    private var campaignRequestedAtMs:Long?=null
     internal val automaticProfileComparison get()=running&&!observeOnly&&!scenariosOnly
 
     fun selectManual(app:AppState,value:PlanRProductionProfile){
@@ -153,6 +154,7 @@ internal object PlanRProductionBenchmark {
                                overlay:PlanVOverlayConfig?=null,picker:Boolean=false,a2:Boolean=false,a3:Boolean=false,
                                a3Pair:PlanA2AutomaticSchedule.Factor?=null,a3Count:Int=4,a22:PlanA22CampaignMode?=null,a22Prior:JSONObject?=null){
         if(running)return
+        val requestedAtMs = SystemClock.elapsedRealtime()
         val overlaySpeed=app.playbackSpeed.takeIf { overlay!=null && it in listOf(1f,1.5f) }
         PlanRBenchmarkRequest.overlayComparisonSpeed=overlaySpeed
         val reason=when{
@@ -177,6 +179,7 @@ internal object PlanRProductionBenchmark {
         disable();stopRequested=false;running=true
         observeOnly=false;observeWithTrace=false;scenariosOnly=true;progressiveScenarios=progressive;deviceWindowsOnly=deviceWindows
         overlaySuite=overlay;pickerSuite=picker;a2Suite=a2;a3Suite=a3;a3Target=a3Pair;a3TargetCount=a3Count;a22Suite=a22;a22Resume=a22Prior
+        campaignRequestedAtMs = requestedAtMs.takeIf { a22 != null }
         if(progressive)profile=PlanRProductionProfile.PROGRESSIVE_NATIVE
         status=when{a22!=null->"Preparing Plan A2.2 "+a22.label;a3->"Preparing focused Plan A3 Rust candidate screen";a2->"Preparing automatic Plan A2 Rust screening";progressive->"Preparing automatic progressive Rust playback test"
             deviceWindows->"Preparing matched device windows"
@@ -1073,7 +1076,10 @@ internal object PlanRProductionBenchmark {
 
     private suspend fun executeScenarios(app:AppState,view:View){
         val context=view.context.applicationContext
-        val run=SystemClock.elapsedRealtime()
+        val dispatchMs = SystemClock.elapsedRealtime()
+        val requestedAtMs = campaignRequestedAtMs
+        campaignRequestedAtMs = null
+        val run = requestedAtMs ?: dispatchMs
         val origin=if(a22Suite!=null)app.tiles.singleOrNull{it.audible}else app.tiles.singleOrNull()
         val originalChannels=app.tiles.map{it.channel}
         val contentId=origin?.contentId
@@ -1148,6 +1154,11 @@ internal object PlanRProductionBenchmark {
             .put("campaignScope",if(a22!=null)"UNIFIED_"+a22.name else if(a3Pair==null)"FULL_FOCUSED_SCREEN" else "TWO_ARM_TARGETED_SCREEN_NOT_FULL_CAMPAIGN")
             .put("scheduledPairs",JSONArray(a2Pairs.map{it.id}))
         if(a3)recordA3Scope(report)
+        val stageSession = a22?.let { java.util.UUID.randomUUID().toString() }
+        if (stageSession != null) report.put("stageSession",stageSession)
+            .put("dispatchDelayMs",dispatchMs-run)
+        var stageJournalMs = 0L
+        var stageJournalFailures = 0
         var observerApkSha:String?=null
         val trial=PlanRProduction.select(if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD)
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
@@ -1243,7 +1254,20 @@ internal object PlanRProductionBenchmark {
             scenarioResumeDispatchNs = null
             scenarioSeekTargetMs = null
             status=name
-            if (a22 != null) report.put("lastStage",name)
+            if (stageSession != null) {
+                report.put("lastStage",name)
+                val index = actions.length()
+                val startedWriting = SystemClock.elapsedRealtime()
+                val saved = runCatching {
+                    withContext(Dispatchers.IO) { PlanA22Zip.recordStage(context, run, stageSession, name, index) }
+                }.getOrElse {
+                    if (it is CancellationException) throw it
+                    false
+                }
+                stageJournalMs += SystemClock.elapsedRealtime() - startedWriting
+                if (!saved) stageJournalFailures++
+                guard()
+            }
             val start=SystemClock.elapsedRealtime()
             val intentNs=System.nanoTime()
             val uiBefore=PlanA22UiVisibility.snapshot(start)
@@ -1687,6 +1711,7 @@ internal object PlanRProductionBenchmark {
         suspend fun finishScenario(){
             var terminalReceipt:JSONObject?=null
             if (a22!=null) report.put("terminalProtocol",1).put("cleanupStartedMs",SystemClock.elapsedRealtime()-run)
+                .put("stageJournalMs",stageJournalMs).put("stageJournalFailures",stageJournalFailures)
             transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}
             // A stopped/user-changed scenario must not initiate more media
             // actions. Resume only the exact still-owned pause.
@@ -1862,6 +1887,12 @@ internal object PlanRProductionBenchmark {
                 try {
                     val stopped=owned&&runCatching{app.stopAll();app.tiles.isEmpty()}.getOrDefault(false)
                     val cleared=app.tiles.isEmpty()
+                    val finalFlags = PlanA2AutomaticRunner.Flags.read(app)
+                    val expectedFlags = if (stopped) originalA2Flags.copy(selectionShadow=false,selectionCandidate=false)
+                        else originalA2Flags
+                    report.put("finalTransientFlags",finalFlags.json())
+                        .put("transientFlagsRestored",finalFlags==expectedFlags)
+                        .put("selectionAuthorityRetired",stopped && !finalFlags.selectionShadow && !finalFlags.selectionCandidate)
                     report.put("terminalDisposition",if(stopped)"OWNED_REPLAY_STOPPED" else "REPLAY_ALREADY_STOPPED_OR_OWNERSHIP_CHANGED")
                         .put("terminalViewerSelectionCleared",cleared)
                         .put("cleanupFinishedMs",SystemClock.elapsedRealtime()-run)

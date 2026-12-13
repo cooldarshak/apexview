@@ -151,6 +151,34 @@ class PlanA31PublicationTest {
         assertFalse(retired.acknowledge(owner,true,true,32L))
     }
 
+    @Test fun interruptedCampaignRecoversLatestActionWithoutCreditingItsCompletion() {
+        SystemClock.sleep(5)
+        val run = SystemClock.elapsedRealtime()
+        val campaign = summary(run).put("result","IN_PROGRESS").put("stageSession","current")
+            .put("lastStage","CHECKPOINT").put("actions",org.json.JSONArray().put(JSONObject().put("result","READY")))
+        PlanA22Zip.checkpoint(app,campaign)
+        fun last() = checkNotNull(PlanA22Zip.readLast(app))
+
+        assertTrue(PlanA22Zip.recordStage(app,run,"earlier","WRONG_SESSION",1))
+        assertEquals("CHECKPOINT",last().getString("lastStage"))
+        assertTrue(PlanA22Zip.recordStage(app,run,"current","OLDER_ACTION",0))
+        assertFalse(last().has("interruptedStage"))
+
+        SystemClock.sleep(5)
+        assertTrue(PlanA22Zip.recordStage(app,run,"current","ADD_CAMERAS",1))
+        val interrupted = last()
+        assertEquals("ADD_CAMERAS",interrupted.getString("lastStage"))
+        assertEquals("START_RECORDED_COMPLETION_UNKNOWN",interrupted.getJSONObject("interruptedStage").getString("scope"))
+        assertEquals("IN_PROGRESS",interrupted.getString("result"))
+        assertEquals(1,interrupted.getJSONArray("actions").length())
+
+        SystemClock.sleep(5)
+        PlanA22Zip.checkpoint(app,campaign.put("lastStage","NEW_CHECKPOINT"))
+        assertFalse(last().has("interruptedStage"))
+        assertEquals("NEW_CHECKPOINT",last().getString("lastStage"))
+        assertFalse(PlanA22Zip.recordStage(app,run,"current","x".repeat(201),2))
+    }
+
     @Test fun missingOrStaleTerminalActionsCannotCompleteAnExportedCampaign() {
         val files=downloads()
         fun finish(frame:Boolean):JSONObject {

@@ -138,6 +138,20 @@ class Audit(unittest.TestCase):
                        dict(finalTransientFlags=dict(flags,mapPose=0))):
             self.assertFalse(screen.audit(dict(report,**change))["gates"]["rollbackRequests"])
 
+    def test_benchmark_must_report_actual_flags_after_retiring_the_replay(self):
+        initial = dict.fromkeys(screen.TRANSIENT_FLAGS, False)
+        initial["selectionCandidate"] = True
+        final = dict(initial, selectionCandidate=False)
+        report = dict(originalTransientFlags=initial, finalTransientFlags=final,
+                      transientFlagsRestored=True, selectionAuthorityRetired=True,
+                      rendererRequestRestored=True, rendererLeaseRetired=True,
+                      terminalDisposition="OWNED_REPLAY_STOPPED", terminalViewerSelectionCleared=True)
+        self.assertTrue(screen.rollback(report)["selectionSessionRetired"])
+        self.assertTrue(screen.audit(report)["gates"]["rollbackRequests"])
+        for changes in (dict(terminalDisposition="UNKNOWN"), dict(selectionAuthorityRetired=False),
+                        dict(finalTransientFlags=initial), dict(finalTransientFlags=dict(final, mapPose=True))):
+            self.assertFalse(screen.audit(dict(report, **changes))["gates"]["rollbackRequests"])
+
     def test_owning_an_empty_viewer_cannot_substitute_for_retired_resources(self):
         row=dict(scope="PROCESS_MEDIA_AND_HUD_AFTER_OWNED_STOP",result="ZERO_OBSERVED",observedAtMs=50,
                  attempts=2,fragmentIdleBytes=100,engineActive=False,engineLiveExtents=False,hudLiveExtents=False,

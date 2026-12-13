@@ -27,6 +27,40 @@ internal object PlanA22Zip {
     private fun journal(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-last.json"))
     private fun terminalFile(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-terminal.json"))
 
+    private fun stageFile(context: Context) = AtomicFile(File(context.filesDir,"plan-a22-stage.json"))
+
+    /** A small durable marker independent of the large whole-arm checkpoint. */
+    @Synchronized fun recordStage(context: Context, run: Long, session: String, action: String, index: Int): Boolean {
+        val elapsed = SystemClock.elapsedRealtime() - run
+        if (elapsed < 0L || action.isBlank() || action.length > 200 || index < 0) return false
+        return runCatching {
+            write(stageFile(context),JSONObject().put("run",run).put("session",session)
+                .put("action",action).put("actionIndex",index).put("elapsedMs",elapsed))
+        }.isSuccess
+    }
+
+    private fun recoverStage(context: Context, report: JSONObject) {
+        if (report.optString("result") != "IN_PROGRESS") return
+        val session = report.optString("stageSession").takeIf { it.isNotBlank() } ?: return
+        val event = runCatching {
+            stageFile(context).openRead().use { stream ->
+                check(stream.channel.size() in 1L..2_048L)
+                JSONObject(stream.bufferedReader().readText())
+            }
+        }.getOrNull() ?: return
+        val action = event.optString("action").takeIf { it.isNotBlank() && it.length <= 200 } ?: return
+        val elapsed = event.optLong("elapsedMs",-1)
+        val checkpointMs = report.optLong("checkpointElapsedMs",-1)
+        if (event.optString("session") != session ||
+            event.optLong("run",-1) != report.optLong("run",-2) ||
+            event.optInt("actionIndex",-1) < (report.optJSONArray("actions")?.length() ?: 0) ||
+            checkpointMs < 0 || elapsed < checkpointMs) return
+        report.put("lastStage",action)
+            .put("interruptedStage",JSONObject().put("action",action)
+                .put("actionIndex",event.getInt("actionIndex")).put("elapsedMs",elapsed)
+                .put("scope","START_RECORDED_COMPLETION_UNKNOWN"))
+    }
+
     private fun write(file:AtomicFile, value:JSONObject) {
         val output=file.startWrite()
         try{output.write(value.toString().toByteArray(Charsets.UTF_8));file.finishWrite(output)}
@@ -131,6 +165,7 @@ internal object PlanA22Zip {
     }
 
     private fun withTerminalReceipt(context:Context,report:JSONObject):JSONObject {
+        recoverStage(context,report)
         val receipt=runCatching { terminalFile(context).openRead().bufferedReader().use { JSONObject(it.readText()) } }.getOrNull()
         if (report.optInt("terminalProtocol")==1) report.remove("terminalArchiveReceipt")
         if(receipt!=null && (report.optInt("terminalProtocol")!=1 ||
