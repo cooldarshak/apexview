@@ -1,3 +1,4 @@
+import copy
 import json
 import tempfile
 import unittest
@@ -17,7 +18,104 @@ def fixture():
             "comparisons": [{"pair": "MAP_POSE_1", "status": "MATCHED_SCREENING_ONLY"}]}
 
 
+def resume_fixture():
+    source, apk = "a"*40, "b"*64
+    scope = dict(sourceSha=source, apkSha256=apk, device="test-device", content="same replay",
+                 configuration="config", mode="COMPLETE", anchor=1000, networkKey="test",
+                 channels=list(range(8)), layout="AUTO", speed=1, qualityOverrides=[])
+    original = dict(fixture(), sourceSha=source, apkSha256=apk, campaignMode="COMPLETE", run=100,
+                    resumeSchema=31, resumeScope=scope)
+    for row in original["cells"]:
+        endpoint = dict(sourceRenditions={"main":"1080p"},route="clear",presentationPath="GL",outputDisplayId=0)
+        row.update(feeds=1,geometryVerdict="PASS",durationMs=12000,advancedMs=12000,targetMeasurementStartMs=1000,
+                   windowStartMediaMs=1000,samples=[],start=endpoint,end=dict(endpoint))
+        for sample in row["systemSamples"]:
+            sample["deviceEvidence"].update(displayId=0,displayModeId=1,displayRefreshHz=60,
+                                           displayEvidenceScope="ATTACHED_VIDEO_OUTPUT")
+        row["cell"] = row["pair"] + ("_CANDIDATE" if row["candidate"] else "_CONTROL")
+    name = "MAP_POSE_1"
+    original["sealedPairReceipts"] = [dict(pair=name, run=100, arms=original["cells"],
+        comparison=original["comparisons"][0], networkStable=True, artifactVerified=True)]
+    next_run = copy.deepcopy(dict(original, run=200, originalRun=100, cells=[], comparisons=[],
+        resumedPairIds=[name], resumedPairCount=1, currentRequestedPairs=sorted(screen.PAIRS-{name})))
+    return original, next_run
+
+
 class Audit(unittest.TestCase):
+    def test_resume_needs_original_sealed_pair_and_keeps_independent_durations(self):
+        prior, report = resume_fixture()
+        report["resumeScope"]["speed"] = 1.0
+        checked = screen.audit(report, prior=[prior])
+        self.assertFalse(checked["gates"]["fullCurrentCampaign"])
+        self.assertFalse(checked["gates"]["allCurrentPairs"])
+        self.assertEqual(0, checked["pairedScreens"])
+        self.assertEqual(15, len(checked["openPairs"]))
+        info = checked["resume"]
+        self.assertEqual([],info["issues"])
+        self.assertEqual({"MAP_POSE_1":100},info["priorPairsByRun"])
+        self.assertEqual(14, len(info["pendingPairs"]))
+        for history in ([], [prior,prior], [dict(prior, sealedPairReceipts=[])],
+                        [dict(prior, artifactIdentityVerified=False)]):
+            self.assertIn("MAP_POSE_1",screen.audit(report,prior=history)["resume"]["pendingPairs"])
+
+    def test_repeated_resume_must_chain_to_the_actual_source_and_excludes_older_builds(self):
+        prior, second = resume_fixture()
+        third = copy.deepcopy(dict(second, run=300, originalRun=200, historicalPairIds=["ATLAS_4"]))
+        verified = screen.audit(third,prior=[prior,second])["resume"]
+        self.assertEqual({"MAP_POSE_1":100},verified["priorPairsByRun"])
+        self.assertIn("ATLAS_4",verified["pendingPairs"])
+        self.assertEqual({},screen.audit(third,prior=[prior])["resume"]["priorPairsByRun"])
+        for key, value in (("apkSha256","c"*64),("networkKey","new"),("speed",True),
+                           ("channels",list(reversed(range(8)))),("anchor",1001)):
+            wrong = copy.deepcopy(prior)
+            wrong["resumeScope"][key]=value
+            if key=="apkSha256":
+                wrong[key]=value
+            self.assertEqual({},screen.audit(third,prior=[wrong,second])["resume"]["priorPairsByRun"])
+
+    def test_prior_comparison_is_not_a_substitute_for_matched_source_and_display(self):
+        for edit in ("height","display","missing","timing","route","chain"):
+            prior, second = resume_fixture()
+            third = copy.deepcopy(dict(second,run=300,originalRun=200))
+            for r in (prior,second,third):
+                arm=r["sealedPairReceipts"][0]["arms"][0]
+                if edit=="height":
+                    arm["end"]["sourceRenditions"]={"main":"540p"}
+                if edit=="display":
+                    arm["systemSamples"][1]["deviceEvidence"]["displayModeId"]=2
+                if edit=="missing":
+                    del arm["samples"]
+                if edit=="timing":
+                    arm["advancedMs"]=100
+                if edit=="route":
+                    arm["samples"]=[dict(arm["start"],route="different")]
+            if edit=="chain":
+                second["sealedPairReceipts"].clear()
+            info=screen.audit(third,prior=[prior,second])["resume"]
+            self.assertIn("MAP_POSE_1",info["pendingPairs"],edit)
+            self.assertTrue(info["issues"],edit)
+
+    def test_stale_summary_swapped_or_replayed_arms_and_short_windows_remain_open(self):
+        prior, report = resume_fixture()
+        for edit in ("double","cpu","candidate","short","repeat","inventory"):
+            r, p = copy.deepcopy(report), copy.deepcopy(prior)
+            receipt = r["sealedPairReceipts"][0]
+            if edit=="double":
+                r["sealedPairReceipts"].append(receipt)
+            if edit=="cpu":
+                receipt["arms"][0]["cpuMs"] += 1
+            if edit=="candidate":
+                receipt["arms"][0]["candidate"]=1
+            if edit=="short":
+                receipt["arms"][1]["cpuObservationMs"]=p["cells"][1]["cpuObservationMs"]=11999
+            if edit=="repeat":
+                r["cells"]=p["cells"][:1]
+            if edit=="inventory":
+                r["currentRequestedPairs"].pop()
+            result = screen.audit(r,prior=[p])["resume"]
+            self.assertIn("MAP_POSE_1",result["pendingPairs"],edit)
+            self.assertTrue(result["issues"])
+
     def test_rollback_checks_every_flag_and_an_owned_stop_not_just_empty_tiles(self):
         flags=dict.fromkeys(screen.TRANSIENT_FLAGS,False)
         report=dict(originalTransientFlags=flags,finalTransientFlags=flags,transientFlagsRestored=True,
@@ -198,6 +296,20 @@ class Audit(unittest.TestCase):
         self.assertEqual(.034,summary["rows"][0]["lastAddedSecondSwapMs"])
         self.assertIsNone(summary["rows"][1]["lastAddedSecondSwapMs"])
         self.assertEqual(0,screen.audit({})["switches"]["verified"])
+        # If the first 17 actions were done earlier the next round starts
+        # from one again. It must not be interpreted as missing or shifted.
+        prior, report = resume_fixture()
+        prior.update(actions=actions[:17], continuity=[dict(index=0, candidate=False,
+            result="OBSERVED_INTERNAL_ONLY", unsupportedCounts=[], adaptiveStartReady=True,
+            rapidSupersession=dict(seekDispatchObserved=True), actionStart=0, actionEnd=17)])
+        report.update(actions=actions[17:],previouslyObservedContinuity=[0])
+        result=screen.audit(report, prior=[prior])
+        self.assertEqual(60,result["switches"]["verified"])
+        self.assertEqual({0:100},result["resume"]["priorRoundsByRun"])
+        self.assertFalse(result["gates"]["advancingWindows"])
+        self.assertFalse(result["gates"]["allRounds"])
+        prior["continuity"][0]["actionEnd"]=16
+        self.assertFalse(screen.audit(report,prior=[prior])["resume"]["priorRoundsByRun"])
         first=actions[0]
         first["uiVisibilityDurationMs"]["BUFFERING_RING"]=30
         window=first["motionEvidence"]["eglWindowEvidence"]["windows"][0]

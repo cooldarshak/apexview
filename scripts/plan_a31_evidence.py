@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read private campaign exports without extracting logs or publishing identifiers."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 from itertools import product
@@ -125,6 +126,50 @@ def arm(row):
     }
 
 
+def same_pair_workload(rows, name):
+    """Rebuild the tested rendition, playback clock and active display from both arms."""
+    count = int(name.rsplit("_", 1)[1])
+    reference = display = None
+    target = None
+    for row in rows:
+        if (row.get("feeds") != count or row.get("geometryVerdict") != "PASS" or
+                row.get("cell") != name + ("_CANDIDATE" if row["candidate"] else "_CONTROL")):
+            return False
+        start, actual = row.get("targetMeasurementStartMs"), row.get("windowStartMediaMs")
+        duration, advanced = row.get("durationMs"), row.get("advancedMs")
+        if (not all(number(t) for t in (start, actual, duration, advanced)) or
+                duration < 11750 or abs(advanced-duration) > max(500, duration/20) or
+                abs(start-actual) > 500 or (target is not None and target != start)):
+            return False
+        target = start
+        if not isinstance(row.get("samples"), list):
+            return False
+        frames = [row.get("start"), row.get("end")] + [f for f in row["samples"] if "sourceRenditions" in f]
+        for frame in frames:
+            if not isinstance(frame, dict):
+                return False
+            sizes = frame.get("sourceRenditions")
+            if (not isinstance(sizes, dict) or len(sizes) != count or any(x is None for x in sizes.values())
+                    or not frame.get("presentationPath") or frame["presentationPath"] == "UNATTACHED"
+                    or not number(frame.get("outputDisplayId"))):
+                return False
+            route = [frame.get(k) for k in ("route", "presentationPath", "outputDisplayId", "map", "tower", "sourceRenditions")]
+            if reference is not None and not identical(reference, route):
+                return False
+            reference = route
+        if len(row.get("systemSamples") or []) < 2:
+            return False
+        for sample in row["systemSamples"]:
+            device = sample.get("deviceEvidence") or {}
+            observed = [device.get(k) for k in ("displayId", "displayModeId", "displayRefreshHz")]
+            if (device.get("displayEvidenceScope") != "ATTACHED_VIDEO_OUTPUT" or
+                    not all(number(x) for x in observed) or observed[2] <= 0 or observed[0] != reference[2] or
+                    (display is not None and observed != display)):
+                return False
+            display = observed
+    return True
+
+
 def pair_report(report, name):
     rows = [r for r in report.get("cells", []) if r.get("pair") == name]
     comparisons = [c for c in report.get("comparisons", []) if c.get("pair") == name]
@@ -143,6 +188,8 @@ def pair_report(report, name):
     elif any(v["result"] != "OBSERVED" or v["cpuPct"] is None or v["wallMs"] < 12000
              for v in (control, candidate)):
         result["reason"] = "WINDOW_INCOMPLETE"
+    elif report.get("resumeSchema") == 31 and not same_pair_workload(rows, name):
+        result["reason"] = "RAW_WORKLOAD_OR_DISPLAY_MISMATCH"
     elif any(v["fallback"] for v in (control, candidate)):
         result["reason"] = "FALLBACK_OBSERVED"
     elif (any(len(v["thermal"]) < 2 for v in (control, candidate)) or
@@ -491,7 +538,186 @@ def switch_screen(action, expected, count, kept):
                 peakObservedGapMs=max(gaps)/1000 if gaps else None)
 
 
-def audit(report, *, archive_sha256=None):
+def switch_audit(report):
+    """Keep missing actions in their own round. Only an exact global order can pass."""
+    actions = [a for a in report.get("actions", []) if (a.get("action") or "").startswith(
+        ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
+    schedule = [list(changes(i)) for i in range(6)]
+    expected = [name for group in schedule for name, _ in group]
+    names = [a["action"] for a in actions]
+    screens, rounds = [], []
+    for index, group in enumerate(schedule):
+        lookup = {name for name, _ in group}
+        observed = [a for a in actions if a["action"] in lookup]
+        previous = 1
+        rows = []
+        for slot, (name, count) in enumerate(group):
+            kept = min(previous, count) if name.startswith("A22_CONTINUITY_") else 3
+            previous = count
+            action = observed[slot] if slot < len(observed) else {}
+            rows.append(switch_screen(action, name, count, kept))
+        screens.extend(rows)
+        rounds.append(dict(index=index, planned=len(group), observed=len(observed),
+                           verified=sum(not r["issues"] for r in rows),
+                           ordered=[r["action"] for r in observed] == [name for name, _ in group]))
+    return dict(scope="SELECTION_DISPATCH_TO_MATCHED_EGL_ONLY", planned=len(expected),
+                observed=len(names), verified=sum(r["verified"] for r in rounds),
+                ordered=names == expected, rounds=rounds, rows=screens,
+                unscheduled=sum((Counter(names) - Counter(expected)).values()))
+
+
+def identical(a, b):
+    """Persisted whole numbers may lose a decimal. True is never the number one."""
+    if type(a) in (int, float) and type(b) in (int, float):
+        return a == b
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(identical(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(identical(v, b[k]) for k, v in a.items())
+    return a == b
+
+
+def valid_scope(report):
+    scope = report.get("resumeScope") or {}
+    fields = ("sourceSha", "apkSha256", "device", "content", "configuration", "mode", "anchor",
+              "networkKey", "channels", "layout", "speed", "qualityOverrides")
+    return (report.get("resumeSchema") == 31 and report.get("campaignMode") == "COMPLETE" and
+            type(report.get("run")) is int and report["run"] > 0 and
+            all(scope.get(k) is not None for k in fields) and scope["mode"] == "COMPLETE" and
+            isinstance(scope["networkKey"], str) and scope["networkKey"].strip() != "" and
+            isinstance(scope["channels"], list) and len(scope["channels"]) >= 8 and
+            all(isinstance(scope[k], str) and re.fullmatch("[a-f0-9]{%d}" % n, scope[k]) and
+                scope[k] == report.get(k) for k, n in (("sourceSha", 40), ("apkSha256", 64))) and
+            report.get("artifactIdentityVerified") is True and report.get("networkRouteStable") is True)
+
+
+def resume_review(report, prior, current, switch_summary):
+    """Credit only exact same-build sealed pairs with their source evidence.
+    Never combine wall time, CPU or acceptance across separate runs."""
+    pending = PAIRS - current
+    reused = report.get("resumedPairIds") or []
+    receipts = report.get("sealedPairReceipts") or []
+    requested = report.get("currentRequestedPairs") or []
+    skipped = report.get("previouslyObservedContinuity") or []
+    earlier = report.get("historicalPairIds") or []
+    issues, verified = [], {}
+    if not report.get("originalRun") and not (reused or skipped or earlier):
+        return dict(mode="FRESH", pendingPairs=sorted(pending))
+    complete = (valid_scope(report) and type(report.get("originalRun")) is int and
+                report["originalRun"] > 0 and report["originalRun"] != report["run"])
+    if not complete:
+        issues.append("INCOMPLETE_RESUME_IDENTITY")
+    def known_ids(ids):
+        return isinstance(ids, list) and all(isinstance(x, str) and x in PAIRS for x in ids)
+    inventory = (known_ids(reused) and known_ids(requested) and len(reused + requested) == len(PAIRS)
+                 and set(reused + requested) == PAIRS and type(report.get("resumedPairCount")) is int
+                 and report["resumedPairCount"] == len(reused))
+    if not inventory:
+        issues.append("RESUME_INVENTORY_INVALID")
+    if not known_ids(earlier):
+        issues.append("UNKNOWN_HISTORICAL_PAIR")
+    # A chain may span more than one interruption. A matching score from
+    # another independent run cannot substitute for a missing predecessor.
+    chain = {}
+    child = report
+    seen = {report.get("run")}
+    while complete and child.get("originalRun"):
+        parent_id = child["originalRun"]
+        found = [p for p in prior if type(parent_id) is int and p.get("run") == parent_id]
+        if len(found) != 1 or parent_id in seen:
+            issues.append("PRIOR_REPORT_MISSING_AMBIGUOUS_OR_CYCLIC")
+            break
+        parent = found[0]
+        if not valid_scope(parent) or not identical(report["resumeScope"], parent["resumeScope"]):
+            issues.append("PRIOR_WORKLOAD_OR_BUILD_CHANGED")
+            break
+        chain[parent_id] = parent
+        seen.add(parent_id)
+        child = parent
+    if inventory:
+        for name in reused:
+            claimed = [r for r in receipts if r.get("pair") == name]
+            if len(claimed) != 1 or any(r.get("pair") == name for r in report.get("cells", [])):
+                issues.append(name + ":REPEATED_OR_MISSING_RECEIPT")
+                continue
+            receipt = claimed[0]
+            source_id = receipt.get("run")
+            original = chain.get(source_id) if type(source_id) is int else None
+            if not original:
+                issues.append(name + ":PRIOR_RUN_REQUIRED")
+                continue
+            # Every link from this run back to the original must still carry the exact seal.
+            broken = False
+            for run, link in chain.items():
+                if run == source_id:
+                    break
+                held = [r for r in link.get("sealedPairReceipts", []) if r.get("pair") == name]
+                if not identical(held, [receipt]) or name not in (link.get("resumedPairIds") or []):
+                    broken = True
+                    break
+            if broken:
+                issues.append(name + ":INTERMEDIATE_RECEIPT_CHANGED")
+                continue
+            sealed = [r for r in original.get("sealedPairReceipts", []) if r.get("pair") == name]
+            arms = [r for r in original.get("cells", []) if r.get("pair") == name]
+            cells = {name + "_CONTROL", name + "_CANDIDATE"}
+            if (receipt.get("networkStable") is not True or receipt.get("artifactVerified") is not True or
+                    not identical(sealed, [receipt]) or not identical(arms, receipt.get("arms")) or
+                    {r.get("cell") for r in arms} != cells or any(
+                        r.get("cell") != name + ("_CANDIDATE" if r.get("candidate") else "_CONTROL") for r in arms)):
+                issues.append(name + ":CHANGED_OR_UNSEALED_ARMS")
+                continue
+            result = pair_report(dict(original, comparisons=[receipt.get("comparison") or {}]), name)
+            if result["screen"] not in ("PAIRED_SCREEN_ONLY", "TRANSITION_ONLY"):
+                issues.append(name + ":PRIOR_PAIR_UNVERIFIED")
+                continue
+            verified[name] = source_id
+    # A previous-round marker alone cannot prove that any frame moved.
+    earlier_rounds = {}
+    if (not isinstance(skipped, list) or any(type(i) is not int or not 0 <= i < 6 for i in skipped)
+            or len(set(skipped)) != len(skipped)):
+        issues.append("INVALID_EARLIER_ROUNDS")
+        skipped = []
+    checks = {run: switch_audit(r) for run, r in chain.items()} if skipped else {}
+    for i in skipped:
+        if switch_summary["rounds"][i]["observed"]:
+            issues.append(f"ROUND_{i}_REPEATED")
+            continue
+        for run, original in chain.items():
+            if i in (original.get("previouslyObservedContinuity") or []):
+                continue
+            stats = checks[run]["rounds"][i]
+            if stats["ordered"] and stats["verified"] == stats["planned"] and valid_round(original, i):
+                earlier_rounds[i] = run
+            break
+        if i not in earlier_rounds:
+            issues.append(f"ROUND_{i}_ORIGINAL_EVIDENCE_REQUIRED")
+    return dict(mode="RESUMED", scope="SEPARATE_RUNS_NO_COMBINED_DURATION_OR_RESOURCE_SCORE",
+                currentPairs=sorted(current), priorPairsByRun=verified, priorRoundsByRun=earlier_rounds,
+                earlierBuildPairsExcluded=sorted(earlier) if known_ids(earlier) else [],
+                pendingPairs=sorted(pending - verified.keys()), issues=issues)
+
+
+def valid_round(report, i):
+    rows = [r for r in report.get("continuity", []) if type(r.get("index")) is int and r["index"] == i]
+    if len(rows) != 1:
+        return False
+    row = rows[0]
+    start, end = row.get("actionStart"), row.get("actionEnd")
+    actions = report.get("actions", [])
+    if not (type(start) is int and type(end) is int and 0 <= start < end <= len(actions)):
+        return False
+    labels = [a["action"] for a in actions[start:end] if (a.get("action") or "").startswith(
+        ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
+    return (row.get("candidate") is (False,True,True,False,False,True)[i]
+            and row.get("result") == "OBSERVED_INTERNAL_ONLY" and row.get("unsupportedCounts") == []
+            and row.get("adaptiveStartReady") is True and (row.get("rapidSupersession") or {}).get("seekDispatchObserved") is True
+            and labels == [name for name, _ in changes(i)])
+
+
+def audit(report, *, archive_sha256=None, prior=()):
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
     hud = hud_costs(report)
@@ -499,33 +725,19 @@ def audit(report, *, archive_sha256=None):
     receipt = report.get("terminalArchiveReceipt") or {}
     successful = [r["pair"] for r in pairs if r["screen"] == "PAIRED_SCREEN_ONLY"]
     transitions = [r["pair"] for r in pairs if r["screen"] == "TRANSITION_ONLY"]
-    screens = []
-    expected = [pair for index in range(6) for pair in changes(index)]
-    actions = [a for a in report.get("actions", []) if (a.get("action") or "").startswith(
-        ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
-    ordered = [a["action"] for a in actions] == [name for name,_ in expected]
-    previous = 1
-    for index,(name,count) in enumerate(expected):
-        kept = min(previous, count) if name.startswith("A22_CONTINUITY_") else 3
-        previous = count
-        action=actions[index] if index<len(actions) else {}
-        screens.append(switch_screen(action,name,count,kept))
-    switch_summary=dict(scope="SELECTION_DISPATCH_TO_MATCHED_EGL_ONLY",planned=len(expected),
-        observed=len(actions),verified=sum(not row["issues"] for row in screens),
-        unscheduled=max(0,len(actions)-len(expected)),rows=screens)
+    switch_summary = switch_audit(report)
+    screens = switch_summary["rows"]
+    resume = resume_review(report, prior, set(successful + transitions), switch_summary)
     gates = {
-        "fullCurrentCampaign": report.get("campaignMode") == "COMPLETE" and not report.get("originalRun"),
+        "fullCurrentCampaign": report.get("campaignMode") == "COMPLETE" and resume["mode"] == "FRESH",
         "allCurrentPairs": len(successful) + len(transitions) == 15 and len(report.get("cells", [])) == 30,
-        "allRounds": len(continuity) == 6 and all(
-            r.get("index") == i and r.get("candidate") is enabled and r.get("result") == "OBSERVED_INTERNAL_ONLY"
-            and r.get("adaptiveStartReady") is True and (r.get("rapidSupersession") or {}).get("seekDispatchObserved") is True
-            for i,(r,enabled) in enumerate(zip(continuity,(False,True,True,False,False,True)))),
+        "allRounds": len(continuity) == 6 and all(valid_round(report, i) for i in range(6)),
         "hud": hud["qualified"] and hud.get("feeds") == 4,
         "geometry": geometry_complete(geometry),
         "restoredCanvases": restored_canvases_complete(geometry),
         "canvas": adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}),
         "quality": (report.get("exactRenditionTransition") or {}).get("result") == "READY",
-        "advancingWindows": ordered and switch_summary["verified"]==len(expected),
+        "advancingWindows": switch_summary["ordered"] and switch_summary["verified"] == switch_summary["planned"],
         "publication": bool(re.fullmatch("[0-9a-f]{64}", archive_sha256 or "")) and
             receipt.get("archiveSha256") == archive_sha256 and
             all(re.fullmatch("[0-9a-f]{%d}" % length, report.get(k) or "") and receipt.get(k) == report[k]
@@ -540,7 +752,7 @@ def audit(report, *, archive_sha256=None):
     gates["retirementSnapshot"] = restored["observedZeroAfterStop"]
     gates["rollbackRequests"] = all(restored[k] for k in ("flags","renderer","terminalStop"))
     gates["cleanupReturnAndNotification"] = gates["publication"] and terminal_actions(report,receipt)
-    return {"run": report.get("run"), "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
+    return {"run": report.get("run"), "resume":resume, "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "transitionScreens": transitions,
@@ -554,6 +766,7 @@ if __name__ == "__main__":
     parser.add_argument("campaign", help="GrandVisor campaign ZIP or summary JSON")
     parser.add_argument("--receipt", help="Independent publication receipt for the same run")
     parser.add_argument("--completion", help="Final receipt or later re-export of the same run")
+    parser.add_argument("--prior", action="append", default=[], help="Earlier ZIP or summary for an interrupted campaign. Repeat for each ancestor.")
     args = parser.parse_args()
     source = read(args.campaign)
     digest = None
@@ -564,4 +777,4 @@ if __name__ == "__main__":
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
     if args.completion:
         bind_completion(source,read(args.completion))
-    print(json.dumps(audit(source, archive_sha256=digest), indent=2, allow_nan=False))
+    print(json.dumps(audit(source, archive_sha256=digest, prior=[read(path) for path in args.prior]), indent=2, allow_nan=False))
