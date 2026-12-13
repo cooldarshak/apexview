@@ -112,6 +112,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private synchronized void checkpoint(JSONObject report) throws Exception{
         requireActivePhase();
         if(workerLease==null)throw new IOException("Replay journal retired");
+        report.put("principalVideoCoverage",PlanA25PlayerComparison.coverage(report));
         report.put("thermalPolicyGenerationNs",policyGenerationNs)
             .put("thermalPlaybackAdaptation",thermalAdaptation);
         report.put("workerJournalLease",true).put("lastStage",phases.stage())
@@ -406,7 +407,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             for(JSONArray transportPairs:new JSONArray[]{httpPairs,recoveryPairs,startupPairs,movingPairs})
                 for(int i=0;i<transportPairs.length();i++)
                     qualified&=transportPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
-            report.put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
+            JSONObject coverage=PlanA25PlayerComparison.coverage(report);
+            qualified &= coverage.getInt("savedPairs")==17 && coverage.getInt("matchedScoredPairs")==16 &&
+                coverage.getInt("unexpectedPairs")==0;
+            report.put("principalVideoCoverage",coverage)
+                .put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
             phase("Retiring output",10000);
             surface.release();
             report.put("surfaceReleased",true);

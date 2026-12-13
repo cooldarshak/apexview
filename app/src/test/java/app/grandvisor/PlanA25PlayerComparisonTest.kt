@@ -25,6 +25,18 @@ class PlanA25PlayerComparisonTest {
         }
     }
 
+    @Test fun emptyOrExtraPairsCannotQualifyTheComparison() {
+        val report = org.json.JSONObject()
+        check(PlanA25PlayerComparison.coverage(report).getInt("missingPairs")==17)
+        val rows = org.json.JSONArray()
+        repeat(6) { rows.put(org.json.JSONObject().put("status","MATCHED_SCREEN_ONLY")) }
+        report.put("pairs",rows)
+        val summary = PlanA25PlayerComparison.coverage(report)
+        check(summary.getInt("matchedScoredPairs")==4)
+        check(summary.getInt("missingPairs")==12)
+        check(summary.getInt("unexpectedPairs")==1)
+    }
+
     @Test fun media3ImmediateSurfaceReleaseMustUseActualStamp() {
         fun verify(stale:Boolean):String? {
             val trace=SeekTextureTrace()

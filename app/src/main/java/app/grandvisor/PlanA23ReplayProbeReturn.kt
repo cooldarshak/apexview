@@ -140,7 +140,9 @@ internal object PlanA23ReplayProbeReturn {
         val result=report?.takeIf{it.optString("token")==token}?.optString("result")
         return when(result){
             "COMPLETE_SCREEN_ONLY"->"Replay player A/B test complete"
-            "COMPLETE_WITH_UNVERIFIED_PAIRS"->"Replay player A/B complete; some pairs unverified"
+            "COMPLETE_WITH_UNVERIFIED_PAIRS"->report?.optJSONObject("principalVideoCoverage")?.let {
+                "Replay A/B finished. ${it.optInt("matchedScoredPairs")}/16 video pairs matched. See ZIP for unverified tests."
+            } ?: "Replay player A/B complete; some pairs unverified"
             else->when(report?.takeIf { it.optString("token")==token }?.optString("reason")) {
                 "USER_STOP" -> "Replay player A/B test stopped"
                 "WORKER_LOW_MEMORY" -> "Android stopped the replay test because memory was low"

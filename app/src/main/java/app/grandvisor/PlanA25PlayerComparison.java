@@ -68,6 +68,32 @@ final class PlanA25PlayerComparison {
         return rejection(rustFirst?second:first,rustFirst?first:second)==null;
     }
 
+    // Five primary pairs (one startup pair reported separately) and six
+    // two-pair phases. Empty or truncated arrays never constitute success.
+    static JSONObject coverage(JSONObject report) throws org.json.JSONException {
+        int saved=0, matched=0, failed=0, unavailable=0, extra=0;
+        for (String key:new String[]{"pairs","seekPairs","rapidSeekPairs","httpPairs",
+                "httpRecoveryPairs","httpStartupPairs","httpMovingPairs"}) {
+            org.json.JSONArray pairs=report.optJSONArray(key);
+            int planned=key.equals("pairs")?5:2;
+            if (pairs==null) continue;
+            extra+=Math.max(0,pairs.length()-planned);
+            for(int index=0;index<Math.min(planned,pairs.length());index++) {
+                JSONObject pair=pairs.optJSONObject(index);
+                if(pair==null) continue;
+                saved++;
+                if(key.equals("pairs") && index==0) continue;
+                if("MATCHED_SCREEN_ONLY".equals(pair.optString("status"))) matched++;
+                else if(pair.optString("reason").contains("UNAVAILABLE")) unavailable++;
+                else failed++;
+            }
+        }
+        return new JSONObject().put("plannedPairs",17).put("savedPairs",saved)
+            .put("plannedScoredPairs",16).put("initialPairSeparate",true)
+            .put("matchedScoredPairs",matched).put("failedOrUnverified",failed)
+            .put("unavailable",unavailable).put("missingPairs",17-saved).put("unexpectedPairs",extra);
+    }
+
     static void observeWidth(long[] widths, int width) {
         int count = (int)widths[3];
         if (width <= 0 || count > 3 || (count > 0 && widths[count - 1] == width)) return;
