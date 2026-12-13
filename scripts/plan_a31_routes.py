@@ -49,6 +49,22 @@ def local_owners(frame, flags):
     return by_id
 
 
+def sink_progress(old, new):
+    if not all(isinstance(s, dict) and present(s.get("owner")) for s in (old, new)):
+        return "UNVERIFIED"
+    if old["owner"] != new["owner"]:
+        return "OWNER_CHANGED"
+    counters = ("pauses", "flushes", "discontinuities", "regressions")
+    for key in counters + ("acceptedBytes", "sampledNs", "positionUs"):
+        if not all(natural(s.get(key)) for s in (old, new)) or new[key] < old[key]:
+            return "UNVERIFIED"
+        if key in counters and new[key] > old[key]:
+            return "DISRUPTION"
+        if key not in counters and new[key] == old[key]:
+            return "NO_PROGRESS"
+    return "ADVANCING"
+
+
 def output_callbacks(trace):
     """Correlate sampled callbacks with this tap. Hardware playout and scanout remain separate."""
     before, after = (trace.get(k) for k in ("outputCallbacksBefore", "outputCallbacksAfter"))
@@ -62,6 +78,8 @@ def output_callbacks(trace):
     for role, fields in (("video",("videoEvents",)), ("programme",(
             "audioEvents","audioTrackEvents","audioPositionStarts","audioUnderruns","audioSinkErrors"))):
         old,new=(f.get(role) for f in (before,after))
+        if role == "programme" and all(isinstance(r, dict) for r in (old, new)) and any("sink" in r for r in (old, new)):
+            result["sinkProgress"] = sink_progress(old.get("sink"), new.get("sink"))
         if not all(isinstance(r,dict) and present(r.get("id")) and all(natural(r.get(k)) for k in fields)
                    for r in (old,new)):
             result[role]="OWNER_UNOBSERVED"
@@ -72,6 +90,8 @@ def output_callbacks(trace):
         elif any(new[k]!=old[k] for k in fields):
             result[role]="CALLBACK_CHANGE"
             result[role+"Deltas"]={k:new[k]-old[k] for k in fields}
+        elif role=="programme" and "sinkProgress" in result and result["sinkProgress"] != "ADVANCING":
+            result[role]="SINK_" + result["sinkProgress"]
         elif role=="programme" and not all(f.get("audible") is True and r.get("playing") is True and
                     present(r.get("audioTracks")) and present(r.get("audioPositionStarts"))
                     for f,r in ((before,old),(after,new))):

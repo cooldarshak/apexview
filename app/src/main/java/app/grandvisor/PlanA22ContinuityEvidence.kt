@@ -82,9 +82,11 @@ internal fun planA25AudioContinuity(before:JSONObject?,after:JSONObject?,sameOwn
         val b=after.optLong(key,-1L)
         if(a>=0&&b>=a)b-a else -1L
     }
-    result.put("deltas",JSONObject(deltas))
+    val sink = ProgrammeSinkTrace.verdict(before.optJSONObject("sink"),after.optJSONObject("sink"))
+    result.put("deltas",JSONObject(deltas)).put("sinkProgress",sink)
     return result.put("result",when {
-        deltas.values.any { it>0 } -> "AUDIO_DISRUPTION_EVENT_OBSERVED"
+        deltas.values.any { it>0 } || sink in setOf("OWNER_CHANGED","DISRUPTION") -> "AUDIO_DISRUPTION_EVENT_OBSERVED"
+        (before.has("sink") || after.has("sink")) && sink != "ADVANCING" -> "UNVERIFIED"
         deltas.values.any { it<0 } || before.optInt("activeAudioTracks",-1)!=1 ||
             after.optInt("activeAudioTracks",-1)!=1 || before.optLong("audioPositionStarts",0)<1 -> "UNVERIFIED"
         else -> "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"

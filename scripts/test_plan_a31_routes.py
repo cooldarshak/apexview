@@ -2,7 +2,22 @@ import json
 import unittest
 
 from plan_a31_ownership import audit
-from plan_a31_routes import output_callbacks, route_audit, series, snapshot, transitions
+from plan_a31_routes import sink_progress, output_callbacks, route_audit, series, snapshot, transitions
+
+
+class SinkReceipts(unittest.TestCase):
+    def test_clock_progress_and_disruptions(self):
+        a = dict(owner=2, pauses=0, flushes=0, discontinuities=0, regressions=0,
+                 acceptedBytes=100, sampledNs=25, positionUs=200)
+        b = dict(a, acceptedBytes=150, sampledNs=50, positionUs=300)
+        self.assertEqual("ADVANCING", sink_progress(a, b))
+        for key in ("pauses","flushes","discontinuities","regressions"):
+            self.assertEqual("DISRUPTION", sink_progress(a, dict(b, **{key:1})))
+        for key in ("acceptedBytes","sampledNs","positionUs"):
+            self.assertEqual("NO_PROGRESS", sink_progress(a, dict(b, **{key:a[key]})))
+        self.assertEqual("UNVERIFIED", sink_progress(a, dict(b, sampledNs=5)))
+        self.assertEqual("UNVERIFIED", sink_progress(a, None))
+        self.assertEqual("OWNER_CHANGED", sink_progress(a, dict(b, owner=4)))
 
 
 def frame(**extra):

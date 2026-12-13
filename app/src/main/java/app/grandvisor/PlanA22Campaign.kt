@@ -234,6 +234,7 @@ internal object PlanA22ContinuityRunner {
                         (!mixed || PlanA26CanvasEvidence.exactMainAndCamera(after,n)) &&
                         before.optString("hostGeneration") == after.optString("hostGeneration") &&
                         lifecycleBefore != null && lifecycleAfter != null &&
+                        ProgrammeSinkTrace.verdict(lifecycleBefore.optJSONObject("sink"), lifecycleAfter.optJSONObject("sink")) == "ADVANCING" &&
                         lifecycleBefore.optLong("videoEvents") == lifecycleAfter.optLong("videoEvents") &&
                         lifecycleBefore.optLong("audioEvents") == lifecycleAfter.optLong("audioEvents") &&
                         lifecycleBefore.optLong("audioTrackEvents") == lifecycleAfter.optLong("audioTrackEvents") &&

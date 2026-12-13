@@ -3134,19 +3134,27 @@ class AppState(
         private set
     val playbackThermalStatus: Int get() = VideoThermalBudget.effectiveStatus(thermal, settings.thermalPlaybackAdaptation)
 
+    private val archiveTemperatureLane = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1)
+    private fun refreshArchiveTemperature() {
+        // Serialize eviction and release. An older hot event must not win a
+        // race with a newer OFF event. Read the policy when the work runs.
+        scope.launch(archiveTemperatureLane) {
+            finiteArchiveMetadataReuse.constrainMedia(
+                playbackThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE)
+        }
+    }
+
     fun setThermalPlaybackAdaptation(enabled: Boolean) {
         settings.updateThermalPlaybackAdaptation(enabled)
-        val constrained=playbackThermalStatus>=android.os.PowerManager.THERMAL_STATUS_SEVERE
-        scope.launch(kotlinx.coroutines.Dispatchers.IO){finiteArchiveMetadataReuse.constrainMedia(constrained)}
-        android.util.Log.i("PitwallThermal", "THERMAL_PLAYBACK_ADAPTATION enabled=$enabled actualStatus=$thermal effectiveStatus=$playbackThermalStatus")
+        refreshArchiveTemperature()
+        android.util.Log.i("PitwallThermal", "THERMAL_PLAYBACK_ADAPTATION generationNs=${VideoThermalBudget.policy.generationNs} enabled=$enabled actualStatus=$thermal effectiveStatus=$playbackThermalStatus")
         applyVideoBudget()
     }
 
     private val thermalListener = android.os.PowerManager.OnThermalStatusChangedListener { status ->
         val before = thermal
         thermal = status
-        val constrained=playbackThermalStatus>=android.os.PowerManager.THERMAL_STATUS_SEVERE
-        scope.launch(kotlinx.coroutines.Dispatchers.IO){finiteArchiveMetadataReuse.constrainMedia(constrained)}
+        refreshArchiveTemperature()
         if (settings.thermalPlaybackAdaptation) VideoThermalBudget.transitionNotice(status, before)?.let { message = it }
         android.util.Log.i("PitwallThermal", "THERMAL_STATUS_CHANGE from=$before to=$status " +
             "multipleDecoderScale=${VideoThermalBudget.multipleDecoderScale(playbackThermalStatus)} " +
@@ -13009,6 +13017,7 @@ class AppState(
                     .put("audioTrackEvents",it.audioTrackLifecycleEvents)
                     .put("activeAudioTracks",it.activeAudioTracks)
                     .put("audioPositionStarts",it.audioPositionStarts)
+                    .put("sink",it.programmeTrace.snapshot())
                     .put("audioSinkErrors",it.audioSinkErrors)
             }?:JSONObject.NULL)
             .put("exactClearCertificateLifetimeTotals", JSONObject(app.grandvisor.tiled.ClearCompositionCertificates.process.lookupTotals()))
@@ -13389,6 +13398,7 @@ class AppState(
                 context.startActivity(android.content.Intent(context,PlanA23ReplayProbeActivity::class.java)
                     .putExtra("token",token).putExtra("codec",exactCodec)
                     .putExtra("thermalPlaybackAdaptation", settings.thermalPlaybackAdaptation)
+                    .putExtra("thermalPolicyGenerationNs", VideoThermalBudget.policy.generationNs)
                     .putExtra("audioDisposition",audioDisposition)
                     .putExtra("audioCodec",audioCodec.takeIf{audioDisposition=="AVAILABLE"})
                     .putExtra("programmeOffsetUs",programmeOffsetUs?:Long.MIN_VALUE)

@@ -3,6 +3,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA22ContinuityEvidenceTest {
+    @Test fun sinkRequiresCurrentOwnerBytesClockAndNoInterruption() {
+        val trace = ProgrammeSinkTrace()
+        val owner = trace.attach()
+        trace.position(owner,100,10)
+        val before = trace.snapshot()
+        check(ProgrammeSinkTrace.verdict(before,trace.snapshot()) == "NO_PROGRESS")
+        trace.write(owner,4,110)
+        trace.position(owner,120,20)
+        check(ProgrammeSinkTrace.verdict(before,trace.snapshot()) == "ADVANCING")
+        trace.pause(owner)
+        check(ProgrammeSinkTrace.verdict(before,trace.snapshot()) == "DISRUPTION")
+        trace.attach()
+        trace.position(owner,150,30)
+        check(trace.snapshot().getLong("positionUs") == -1L)
+        check(ProgrammeSinkTrace.verdict(before,trace.snapshot()) == "OWNER_CHANGED")
+        check(ProgrammeSinkTrace.verdict(null,trace.snapshot()) == "UNVERIFIED")
+    }
+
     @Test fun counterResetAcrossOwnersDoesNotFakeMovement() {
         val a=Any();val b=Any()
         val probe=PlanA22MotionProbe(0)

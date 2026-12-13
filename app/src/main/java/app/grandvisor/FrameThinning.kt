@@ -252,7 +252,14 @@ private class ThinningVideoRenderer(
 internal class ThinningRenderersFactory(
     context: Context,
     private val outputCadence: AdaptivePlaybackCadenceObserver = AdaptivePlaybackCadenceObserver(context),
+    private val programmeTrace: ProgrammeSinkTrace? = null,
 ) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParameters: Boolean): androidx.media3.exoplayer.audio.AudioSink? {
+        val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParameters) ?: return null
+        return programmeTrace?.let { ObservedProgrammeSink(sink, it) } ?: sink
+    }
+
     override fun buildVideoRenderers(
         context: Context,
         extensionRendererMode: Int,

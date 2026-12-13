@@ -628,6 +628,7 @@ class FeedPlayer(
         private set
     internal var audioSinkErrors=0L
         private set
+    internal val programmeTrace = ProgrammeSinkTrace()
     internal var audioPositionStarts=0L
         private set
     private val memoryLoads = Media3LoadLedger()
@@ -689,7 +690,7 @@ class FeedPlayer(
         return PlanA31PlaybackEndpoint(planA31OwnerId, path, revision, planSOutputDisplayId(),
             activeVideoDecoderCount, videoDecoderLifecycleEvents, observedAudioDecoderCount,
             audioDecoderLifecycleEvents, activeAudioTracks, audioTrackLifecycleEvents, audioPositionStarts,
-            observedAudioUnderruns, audioSinkErrors, playerOrNull?.isPlaying == true)
+            observedAudioUnderruns, audioSinkErrors, playerOrNull?.isPlaying == true, programmeTrace.snapshot())
     }
 
     internal fun planA31OwnerSample(): org.json.JSONObject = planA31Endpoint().json()
@@ -1046,7 +1047,7 @@ class FeedPlayer(
         // Starts once a second of picture is in rather than the default 2.5 (2 rather than 5 after
         // a stall): F1's chunks are almost 6 s each, so a feed starting mid-chunk otherwise waits
         // for the next one too.
-        val renderers = ThinningRenderersFactory(context, outputCadence)
+        val renderers = ThinningRenderersFactory(context, outputCadence, programmeTrace)
         val bandwidth = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context)
         ownedPlayer = if (directPreloadOnly) {
             // Only one source-prepared candidate, no separate active player.
