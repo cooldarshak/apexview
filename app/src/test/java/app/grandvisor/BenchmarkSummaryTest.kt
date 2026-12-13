@@ -43,17 +43,29 @@ class BenchmarkSummaryTest {
             .put("eglWindowEvidence",JSONObject().put("result","ADVANCING_SUBMISSIONS")
             .put("sourceRevision",2).put("expectedRevision",2)
             .put("windows",JSONArray().put(JSONObject().put("tile",7).put("firstSwapUs",20)
+                .put("retained",true).put("retainedPtsAdvanced",true).put("previousTile",1)
+                .put("preCommandSwapUs",-10).put("previousSwapUs",-10).put("previousPtsUs",80)
+                .put("previousSource",0).put("retainedSwitchGapUs",30)
                 .put("source",0).put("expectedSource",0).put("firstPtsUs",100).put("secondPtsUs",130)
                 .put("secondSwapUs",50).put("submittedFrames",2).put("maxAdvancingGapUs",30)))))
         .put("programmeAudioContinuity",JSONObject().put("result","NO_AUDIO_DISRUPTION_EVENT_OBSERVED"))
-        .put("uiVisibilityDurationMs",JSONObject())
+        .put("uiVisibilityDurationMs",JSONObject(PlanA22UiVisibility.waitRoles.associateWith { 0 }))
 
     @Test fun readinessAloneDoesNotProveAContinuityRound() {
         val arm = JSONObject().put("index",2).put("actionStart",0)
         fun verdict(row: JSONObject, counts: List<Int> = listOf(1), replacement: Boolean = false) =
             PlanA31Continuity.review(arm,JSONArray().put(row),counts,replacement).getString("result")
         assertEquals("OBSERVED_INTERNAL_ONLY",verdict(action()))
-        for (row in listOf(action().put("result","FAILED"), action().put("motionEvidence",JSONObject.NULL),
+        for (key in listOf("retained","previousTile","preCommandSwapUs","previousSwapUs","previousPtsUs",
+            "retainedPtsAdvanced","retainedSwitchGapUs","previousSource")) {
+            val bad=action()
+            bad.getJSONObject("motionEvidence").getJSONObject("eglWindowEvidence")
+                .getJSONArray("windows").getJSONObject(0).remove(key)
+            assertEquals(key,"PARTIAL_CONTINUITY_EVIDENCE",verdict(bad))
+        }
+        for (row in listOf(action().put("uiVisibilityDurationMs",JSONObject()),
+            action().also { it.getJSONObject("uiVisibilityDurationMs").put("LOCAL_VIDEO_WAIT_BADGE",-1) },
+            action().put("result","FAILED"), action().put("motionEvidence",JSONObject.NULL),
             action().put("uiVisibilityDurationMs",JSONObject().put("BUFFERING_RING",1)),
             action().put("programmeAudioContinuity",JSONObject().put("result","UNVERIFIED")),
             action().also { it.getJSONObject("motionEvidence").put("peakActiveVideoDecoders",2) },

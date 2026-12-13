@@ -163,18 +163,28 @@ class Audit(unittest.TestCase):
         self.assertFalse(screen.audit(data)["gates"]["allCurrentPairs"])
 
     def test_missing_motion_cannot_be_hidden_by_another_round(self):
-        actions = [dict(result="READY", action=name,uiVisibilityDurationMs={},
+        actions = [dict(result="READY", action=name,uiVisibilityDurationMs=dict.fromkeys(screen.WAIT_ROLES, 0),
                         programmeAudioContinuity=dict(result="NO_AUDIO_DISRUPTION_EVENT_OBSERVED"),
                         motionEvidence=dict(peakActiveVideoDecoders=1,ownerChanges=0,
                             eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS",sourceRevision=1,expectedRevision=1,windows=[
                                 dict(tile=j,source=j,expectedSource=j,firstPtsUs=100,secondPtsUs=104,firstSwapUs=30,secondSwapUs=34,maxAdvancingGapUs=4,submittedFrames=2)
                                 for j in range(n)]))) for i in range(6) for name,n in screen.changes(i)]
+        previous = 1
+        for action in actions:
+            rows = action["motionEvidence"]["eglWindowEvidence"]["windows"]
+            keep = min(previous, len(rows)) if "CONTINUITY" in action["action"] else 3
+            previous = len(rows)
+            for j, row in enumerate(rows):
+                row["retained"] = j < keep
+                if j < keep:
+                    row.update(previousSource=j, previousTile=j, preCommandSwapUs=-1, previousSwapUs=26,
+                               previousPtsUs=96, retainedPtsAdvanced=True, retainedSwitchGapUs=4)
         self.assertEqual(77,len(actions))
         def passed(rows):
             return screen.audit(dict(actions=rows))["gates"]["advancingWindows"]
         self.assertTrue(passed(actions))
         window=actions[1]["motionEvidence"]["eglWindowEvidence"]["windows"][0]
-        for k,v in (("expectedSource",99),("secondPtsUs",100),("retainedSwitchGapUs",5)):
+        for k,v in (("expectedSource",99),("secondPtsUs",100),("retainedSwitchGapUs",5),("preCommandSwapUs",1),("retained",False),("previousPtsUs",100)):
             saved=window.copy()
             window[k]=v
             self.assertFalse(passed(actions))
@@ -185,6 +195,9 @@ class Audit(unittest.TestCase):
         actions[0]["uiVisibilityDurationMs"]["BUFFERING_RING"]=1
         self.assertFalse(passed(actions))
         actions[0]["uiVisibilityDurationMs"].clear()
+        self.assertFalse(passed(actions))
+        actions[0]["uiVisibilityDurationMs"] = dict.fromkeys(screen.WAIT_ROLES, 0)
+        self.assertTrue(passed(actions))
         actions[1]["motionEvidence"]["eglWindowEvidence"]["windows"][0]["maxAdvancingGapUs"]=100001
         self.assertFalse(passed(actions))
 

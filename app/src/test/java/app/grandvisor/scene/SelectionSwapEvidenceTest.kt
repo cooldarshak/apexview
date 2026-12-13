@@ -37,6 +37,46 @@ class SelectionSwapEvidenceTest {
         assertFalse(probe.advanced(projected))
     }
 
+    @Test fun everyRetainedWindowBridgesDispatchEvenOnImmediateSwitchOrProjection() {
+        for (revision in listOf(1L,2L)) {
+            val probe=SelectionSwapEvidence(1)
+            val old=SelectionSwapEvidence.Target(1,mapOf(7 to 0,8 to 1))
+            fun submit(scene:VideoScene,ms:Long) {
+                val t=ms*1_000_000
+                probe.observe(scene,1,t+100,SceneCodecTimestampCorrelation.FrameIdentity(1,t,ms*1000,t-10))
+            }
+            submit(scene,10)
+            assertTrue(probe.hasBaseline(old))
+            probe.beginCommand(20_000_100,old)
+            val next=scene.copy(sourceRevision=revision,windows=scene.windows.take(1))
+            submit(next,30)
+            submit(next,50)
+            val target=SelectionSwapEvidence.Target(revision,mapOf(7 to 0))
+            val row=probe.report(target,mapOf(7 to 7)).getJSONArray("windows").getJSONObject(0)
+            assertEquals(-10_000,row.getLong("preCommandSwapUs"))
+            assertEquals(20_000,row.getLong("retainedSwitchGapUs"))
+            assertTrue(row.getBoolean("retainedPtsAdvanced"))
+        }
+    }
+
+    @Test fun incumbentFreezeBeforeFastSwitchStillCounts() {
+        val probe=SelectionSwapEvidence(1)
+        fun submit(revision:Long,ms:Long) {
+            val t=ms*1_000_000
+            probe.observe(scene.copy(sourceRevision=revision),1,t+100,
+                SceneCodecTimestampCorrelation.FrameIdentity(1,t,ms*1000,t-10))
+        }
+        val old=SelectionSwapEvidence.Target(1,mapOf(7 to 0,8 to 1))
+        submit(1,10)
+        probe.beginCommand(20_000_100,old)
+        submit(1,160)
+        submit(2,180)
+        submit(2,200)
+        val row=probe.report(old.copy(revision=2),mapOf(7 to 7)).getJSONArray("windows").getJSONObject(0)
+        assertEquals(20_000,row.getLong("retainedSwitchGapUs"))
+        assertEquals(150_000,row.getLong("maxAdvancingGapUs"))
+    }
+
     @Test fun staleRepeatedAndForeignFramesCannotProveVideo() {
         val probe = SelectionSwapEvidence(1000)
         val ids = SelectionSwapEvidence.Target(1,mapOf(7 to 0,8 to 1))

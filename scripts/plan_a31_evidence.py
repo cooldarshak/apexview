@@ -402,6 +402,28 @@ def bind_completion(source, completion):
     source["terminalArchiveReceipt"] = final
 
 
+WAIT_ROLES = {"BUFFERING_RING", "PREPARING_COMPOSED_VIDEO", "PREPARING_SINGLE_DECODER_SCENE",
+              "UPDATING_SELECTED_FEEDS_CENTER", "LOCAL_VIDEO_WAIT_BADGE"}
+
+
+def retained_proof(rows, expected):
+    if any(type(row.get("retained")) is not bool or
+           (not row["retained"] and "retainedSwitchGapUs" in row) for row in rows):
+        return False
+    kept = [row for row in rows if row["retained"]]
+    keys = ("previousTile", "previousSource", "preCommandSwapUs", "previousSwapUs", "previousPtsUs",
+            "firstPtsUs", "firstSwapUs", "retainedSwitchGapUs", "maxAdvancingGapUs")
+    if len(kept) != expected or not all(type(row.get(key)) is int for row in kept for key in keys):
+        return False
+    return (len({row["previousTile"] for row in kept}) == expected and
+            len({row["previousSource"] for row in kept}) == expected and all(
+                row["previousSource"] >= 0 and row["preCommandSwapUs"] <= min(0, row["previousSwapUs"]) and
+                row.get("retainedPtsAdvanced") is True and 0 <= row["previousPtsUs"] < row["firstPtsUs"] and
+                0 < row["retainedSwitchGapUs"] <= row["maxAdvancingGapUs"] <= 100_000 and
+                abs(row["firstSwapUs"] - row["previousSwapUs"] - row["retainedSwitchGapUs"]) <= 1
+                for row in kept))
+
+
 def audit(report, *, archive_sha256=None):
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
@@ -415,7 +437,10 @@ def audit(report, *, archive_sha256=None):
     actions = [a for a in report.get("actions", []) if (a.get("action") or "").startswith(
         ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
     ordered = [a["action"] for a in actions] == [name for name,_ in expected]
+    previous = 1
     for action, (name, count) in zip(actions, expected):
+        kept = min(previous, count) if name.startswith("A22_CONTINUITY_") else 3
+        previous = count
         probe = action.get("motionEvidence") or {}
         evidence = probe.get("eglWindowEvidence") or {}
         rows = evidence.get("windows") or []
@@ -423,7 +448,8 @@ def audit(report, *, archive_sha256=None):
         if (action.get("action") != name or action.get("result") != "READY"
                 or probe.get("peakActiveVideoDecoders") != 1 or probe.get("ownerChanges") != 0
                 or (action.get("programmeAudioContinuity") or {}).get("result") != "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"
-                or not isinstance(ui, dict) or any(not number(v) or v for v in ui.values())
+                or not isinstance(ui, dict) or not WAIT_ROLES.issubset(ui) or any(not number(v) or v for v in ui.values())
+                or not retained_proof(rows, kept)
                 or evidence.get("result") != "ADVANCING_SUBMISSIONS"
                 or type(evidence.get("sourceRevision")) is not int or evidence["sourceRevision"] <= 0
                 or evidence["sourceRevision"] != evidence.get("expectedRevision")
@@ -432,8 +458,6 @@ def audit(report, *, archive_sha256=None):
                 or not all(type(r.get("tile")) is int and number(r.get("submittedFrames"))
                            and type(r.get("source")) is int and r["source"] >= 0 and r["source"] == r.get("expectedSource")
                            and number(r.get("firstPtsUs")) and number(r.get("secondPtsUs")) and r["secondPtsUs"]>r["firstPtsUs"]
-                           and ("retainedSwitchGapUs" not in r or (r.get("retainedPtsAdvanced") is True and
-                                number(r["retainedSwitchGapUs"]) and 0 < r["retainedSwitchGapUs"] <= 100_000))
                            and r["submittedFrames"] >= 2 and number(r.get("firstSwapUs"))
                            and number(r.get("secondSwapUs")) and r["secondSwapUs"] > r["firstSwapUs"]
                            and number(r.get("maxAdvancingGapUs")) and

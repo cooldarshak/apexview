@@ -40,7 +40,9 @@ internal class PlanA22MotionProbe(private val started:Long) {
  * when two tiles expose a buffering ring at the same time. */
 internal object PlanA22UiVisibility {
     private data class Role(var count:Int=0,var start:Long=0,var total:Long=0)
-    private val roles=mutableMapOf<String,Role>()
+    val waitRoles = setOf("BUFFERING_RING","PREPARING_COMPOSED_VIDEO","PREPARING_SINGLE_DECODER_SCENE",
+        "UPDATING_SELECTED_FEEDS_CENTER","LOCAL_VIDEO_WAIT_BADGE")
+    private val roles=waitRoles.associateWith { Role() }.toMutableMap()
     private fun key(role:String)=if(role.startsWith("BUFFERING_RING:"))"BUFFERING_RING" else role
     @Synchronized fun enter(role:String,now:Long){
         val r=roles.getOrPut(key(role)){Role()}

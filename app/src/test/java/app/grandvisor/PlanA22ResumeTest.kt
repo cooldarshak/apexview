@@ -109,15 +109,19 @@ class PlanA22ResumeTest {
             .put("plannedCounts",JSONArray(listOf(1)+counts))
     }
 
-    private fun action(name:String,count:Int):JSONObject {
+    private fun action(name:String,count:Int,kept:Int):JSONObject {
         val windows=JSONArray()
         repeat(count) { index ->
             windows.put(JSONObject().put("source",index).put("expectedSource",index).put("tile",index)
-                .put("firstPtsUs",100).put("secondPtsUs",200).put("firstSwapUs",100)
+                .put("retained",index<kept).apply {
+                    if (index<kept) put("previousSource",index).put("previousTile",index)
+                        .put("preCommandSwapUs",-5).put("previousSwapUs",10).put("previousPtsUs",90)
+                        .put("retainedPtsAdvanced",true).put("retainedSwitchGapUs",90)
+                }.put("firstPtsUs",100).put("secondPtsUs",200).put("firstSwapUs",100)
                 .put("secondSwapUs",200).put("maxAdvancingGapUs",100).put("submittedFrames",2))
         }
         return JSONObject().put("result","READY").put("action",name)
-            .put("uiVisibilityDurationMs",JSONObject().put("spinner",0))
+            .put("uiVisibilityDurationMs",JSONObject(PlanA22UiVisibility.waitRoles.associateWith { 0 }))
             .put("programmeAudioContinuity",JSONObject().put("result","NO_AUDIO_DISRUPTION_EVENT_OBSERVED"))
             .put("motionEvidence",JSONObject().put("peakActiveVideoDecoders",1).put("ownerChanges",0)
                 .put("eglWindowEvidence",JSONObject().put("sourceRevision",1).put("expectedRevision",1)
@@ -139,10 +143,12 @@ class PlanA22ResumeTest {
                 .put("candidate",index==1).put("unsupportedCounts",JSONArray())
                 .put("rapidSupersession",JSONObject().put("seekDispatchObserved",true))
             val canvas=if(index==0) PlanA22CampaignMode.adaptiveProofCounts(8) else emptyList()
+            var previous=1
             PlanA22CampaignMode.continuityCounts(canvas).forEachIndexed { ordinal,n ->
-                actions.put(action("A22_CONTINUITY_${index}_TO_$n",n))
+                actions.put(action("A22_CONTINUITY_${index}_TO_$n",n,minOf(n,previous)))
+                previous=n
                 if (ordinal==canvas.size) {
-                    actions.put(action("A22_REPLACE_$index",4)).put(action("A22_RESTORE_AFTER_REPLACE_$index",4))
+                    actions.put(action("A22_REPLACE_$index",4,3)).put(action("A22_RESTORE_AFTER_REPLACE_$index",4,3))
                 }
             }
             arm.put("actionEnd",actions.length())

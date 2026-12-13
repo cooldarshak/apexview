@@ -7,6 +7,18 @@ import org.json.JSONObject
 internal object PlanA31Continuity {
     private val change = Regex("""A22_CONTINUITY_(\d+)_TO_(\d+)""")
 
+    private fun retainedProof(w:JSONObject):Boolean {
+        val gap=w.optLong("retainedSwitchGapUs",-1)
+        val last=w.optLong("previousSwapUs",Long.MIN_VALUE)
+        val anchor=w.optLong("preCommandSwapUs",Long.MAX_VALUE)
+        val previous=w.optLong("previousPtsUs",-1)
+        return w.optInt("previousSource",-1)>=0 && w.opt("previousTile") is Number &&
+            anchor<=0 && anchor<=last && previous>=0 && previous<w.optLong("firstPtsUs",-1) &&
+            w.opt("retainedPtsAdvanced")==true && gap in 1L..100_000L &&
+            gap<=w.optLong("maxAdvancingGapUs",-1) &&
+            w.optLong("firstSwapUs",-1)-last in (gap-1)..(gap+1)
+    }
+
     fun review(arm: JSONObject, actions: JSONArray, planned: List<Int>, replacement: Boolean): JSONObject {
         val index = arm.getInt("index")
         val issues = JSONArray()
@@ -14,6 +26,7 @@ internal object PlanA31Continuity {
         var replaced = false
         var restored = false
         var checked = 0
+        var priorCount = 1
         fun issue(action: String, reason: String) {
             issues.put(JSONObject().put("action",action).put("reason",reason))
         }
@@ -28,6 +41,8 @@ internal object PlanA31Continuity {
                 name == "A22_RESTORE_AFTER_REPLACE_$index" -> { restored = true; 4 }
                 else -> continue
             }
+            val kept = if (match == null) 3 else minOf(priorCount,count)
+            priorCount = count
             checked++
             if (row.optString("result") != "READY") {
                 issue(name,"SELECTION_NOT_READY")
@@ -39,6 +54,13 @@ internal object PlanA31Continuity {
             val egl = probe?.optJSONObject("eglWindowEvidence")
             val tiles = egl?.optJSONArray("windows")
             val windows = (0 until (tiles?.length() ?: 0)).mapNotNull { tiles?.optJSONObject(it) }
+            val retained = windows.filter { it.opt("retained")==true }
+            if (retained.size!=kept || retained.any { !retainedProof(it) } ||
+                retained.map { it.optInt("previousTile") }.toSet().size!=kept ||
+                retained.map { it.optInt("previousSource") }.toSet().size!=kept ||
+                windows.any { it.opt("retained") !is Boolean ||
+                    (it.opt("retained")==false && it.has("retainedSwitchGapUs")) })
+                issue(name,"RETAINED_WINDOW_CONTINUITY_UNVERIFIED")
             if (egl?.optString("result") != "ADVANCING_SUBMISSIONS" || windows.size != count ||
                 egl.optLong("sourceRevision",-1) <= 0 ||
                 egl.optLong("sourceRevision") != egl.optLong("expectedRevision",-1) ||
@@ -47,7 +69,6 @@ internal object PlanA31Continuity {
                 windows.any { !it.has("tile") || it.optInt("submittedFrames") < 2 ||
                     it.optInt("source",-1)<0 || it.optInt("source")!=it.optInt("expectedSource",-1) ||
                     it.optLong("firstPtsUs",-1)<0 || it.optLong("secondPtsUs",-1)<=it.optLong("firstPtsUs") ||
-                    (it.has("retainedSwitchGapUs") && (!it.optBoolean("retainedPtsAdvanced") || it.optLong("retainedSwitchGapUs")<=0)) ||
                     it.optLong("firstSwapUs",-1) < 0 || it.optLong("secondSwapUs",-1) <= it.optLong("firstSwapUs") ||
                     it.optLong("maxAdvancingGapUs",-1)+1 < it.optLong("secondSwapUs")-it.optLong("firstSwapUs") })
                 issue(name,"WINDOW_MOTION_UNVERIFIED")
@@ -55,7 +76,8 @@ internal object PlanA31Continuity {
             if (row.optJSONObject("programmeAudioContinuity")?.optString("result") !=
                 "NO_AUDIO_DISRUPTION_EVENT_OBSERVED") issue(name,"AUDIO_CHANGED_OR_UNVERIFIED")
             val ui = row.optJSONObject("uiVisibilityDurationMs")
-            if (ui == null || ui.keys().asSequence().any { ui.optLong(it) > 0L })
+            if (ui == null || !PlanA22UiVisibility.waitRoles.all { ui.has(it) } ||
+                ui.keys().asSequence().any { (ui.opt(it) as? Number)?.toDouble() != 0.0 })
                 issue(name,"WAIT_INDICATOR_OR_UNKNOWN")
         }
         if (observed != planned || observed.isEmpty()) issue("A22_CONTINUITY_$index","INCOMPLETE_SEQUENCE")

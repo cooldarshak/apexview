@@ -1337,6 +1337,27 @@ internal object PlanRProductionBenchmark {
         suspend fun selectOutcome(channels:List<Channel>,name:String):String? {
             if(rapidRequest==null && pickerAction==null && channels.toSet()==expected && app.tiles.map{it.channel}.toSet()==expected &&
                 app.planRScenarioPlaybackReady(channels.size))return null
+            // Only continuity trials need a pre-command frame. Collect it outside
+            // the latency/CPU interval and always detach on cancellation.
+            val baselineOwner = app.benchmarkPlaybackOwner
+            val baselineCorrelation = baselineOwner?.sceneCodecCorrelation
+            val baseline = if (a22 != null && (name.startsWith("A22_CONTINUITY_") ||
+                name.startsWith("A22_REPLACE_") || name.startsWith("A22_RESTORE_AFTER_REPLACE_")))
+                app.benchmarkSourceTarget(baselineOwner,app.tiles.map { it.channel }) else null
+            val probe = if (baseline != null && baselineCorrelation != null) {
+                val observer = SelectionSwapEvidence(System.nanoTime())
+                baselineCorrelation.selectionEvidence = observer
+                try {
+                    val end = SystemClock.elapsedRealtime()+125L
+                    while (!observer.hasBaseline(baseline) && SystemClock.elapsedRealtime()<end) {
+                        guard()
+                        delay(8L)
+                    }
+                    observer
+                } finally {
+                    if (baselineCorrelation.selectionEvidence === observer) baselineCorrelation.selectionEvidence = null
+                }
+            } else null
             action(name){
                 val priorOwner=app.benchmarkPlaybackOwner
                 val priorSerial=priorOwner?.planRFirstFrameSerial?:-1L
@@ -1346,7 +1367,11 @@ internal object PlanRProductionBenchmark {
                 val started=SystemClock.elapsedRealtime()
                 val startedNs=System.nanoTime()
                 val correlation = priorOwner?.sceneCodecCorrelation?.takeIf { a22 != null }
-                val swaps = correlation?.let { SelectionSwapEvidence(startedNs) }
+                val swaps = correlation?.let {
+                    if (probe != null && it === baselineCorrelation && priorOwner === baselineOwner)
+                        probe.apply { beginCommand(startedNs,baseline) }
+                    else SelectionSwapEvidence(startedNs)
+                }
                 val previous = if (swaps == null) emptyMap() else app.tiles.associate { it.channel to it.id }
                 correlation?.selectionEvidence = swaps
                 val motion=PlanA22MotionProbe(started)
