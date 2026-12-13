@@ -94,6 +94,8 @@ internal object PlanA22Zip {
         return report
     }
     @Synchronized fun checkpoint(context:Context,report:JSONObject) {
+        val started = report.optLong("run",-1L)
+        if (started > 0) report.put("checkpointElapsedMs",SystemClock.elapsedRealtime()-started)
         val envelope=JSONObject().put("report",report).put("segments",JSONArray(DiagnosticLogs.benchmarkSegments().map{it.toString()}))
         write(journal(context),envelope)
     }

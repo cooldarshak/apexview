@@ -309,10 +309,12 @@ internal object PlanA22ContinuityRunner {
                 if(failed==null)failed=select(channels.take(1),"A22_RAPID_RESTORE_ONE_$index")
                 arm.put("rapidSupersession",report.optJSONObject("lastRapidDispatch")?:org.json.JSONObject.NULL)
             }
+            val continuityEvidence = PlanA31Continuity.review(arm,actions,counts,channels.size>=5)
+            arm.put("continuityEvidence",continuityEvidence)
             arm.put("result",failed?:if(!adaptivePlaybackReady)"PARTIAL_ADAPTIVE_START_UNAVAILABLE"
                 else if(unsupported.length()>0)"PARTIAL_UNSUPPORTED_COUNT"
                 else if(!arm.optJSONObject("rapidSupersession").let{it?.optBoolean("seekDispatchObserved")==true})"PARTIAL_RAPID_SEEK_UNVERIFIED"
-                else "OBSERVED_INTERNAL_ONLY")
+                else continuityEvidence.getString("result"))
                 .put("unsupportedCounts",unsupported).put("actionEnd",actions.length())
 
             checkpoint(index)

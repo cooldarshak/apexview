@@ -22,6 +22,7 @@ final class PilotJournal {
     private volatile String lastNativePhase="NO_NATIVE_STAGE_OBSERVED";
     String nativePhase(){return nativePhase;}
     private String lastSnapshot = "{}";
+    private final long probeStartedMs = SystemClock.elapsedRealtime();
     PilotJournal(Context context) {
         directory = new File(context.getFilesDir(), "pilot-run");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IllegalStateException("Journal unavailable");
@@ -57,6 +58,9 @@ final class PilotJournal {
     }
     synchronized void snapshot(JSONObject report) {
         if(finished)return;
+        try {
+            report.put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs).put("lastStage",stage);
+        } catch (org.json.JSONException e) { android.util.Log.e("GrandVisorPlayerPilot","Missing run time",e); }
         lastSnapshot = report.toString();
         write(lastSnapshot);
     }
@@ -105,6 +109,7 @@ final class PilotJournal {
             JSONObject partial=new JSONObject(lastSnapshot);
             if(partial.has("reason"))partial.put("priorReason",partial.optString("reason"));
             partial.put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage).put("lastNativeStage",lastNativePhase);
+            partial.put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
             write(partial.toString());
         }catch(Exception ignored){}
     }

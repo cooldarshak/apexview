@@ -48,6 +48,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private final AtomicBoolean finished=new AtomicBoolean();
     private volatile long deadline;
     private volatile String stage="SETUP";
+    private final long probeStartedMs = SystemClock.elapsedRealtime();
     private volatile Observation current;
     private volatile int armThermal;
     private volatile boolean thermalChanged;
@@ -82,7 +83,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     private synchronized void checkpoint(JSONObject report) throws Exception{
         if(finished.get())return;
-        report.put("lastStage",stage).put("checkpointElapsedMs",SystemClock.elapsedRealtime());
+        report.put("lastStage",stage).put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
         snapshot=report.toString();
         android.util.AtomicFile file=new android.util.AtomicFile(reportFile);
         FileOutputStream out=file.startWrite();
@@ -1313,7 +1314,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private synchronized void abort(String reason){
         if(!finished.compareAndSet(false,true))return;
         try{
-            JSONObject partial=new JSONObject(snapshot).put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage);
+            JSONObject partial=new JSONObject(snapshot).put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage)
+                .put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
             android.util.AtomicFile file=new android.util.AtomicFile(reportFile);FileOutputStream out=file.startWrite();
             try{out.write(partial.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));file.finishWrite(out);}
             catch(Exception e){file.failWrite(out);}

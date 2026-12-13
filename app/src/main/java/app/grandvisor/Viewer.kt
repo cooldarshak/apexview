@@ -2973,6 +2973,7 @@ private fun LayoutSheet(app: AppState) {
                 val exportContext=androidx.compose.ui.platform.LocalContext.current
                 var exportStatus by remember { mutableStateOf<String?>(null) }
                 exportStatus?.let{Text(it,style=Type.footnote)}
+                BenchmarkResultsButton()
                 PlayerSecondaryButton("Export last Plan A2.2 benchmark ZIP"){
                     exportScope.launch {
                         val exported=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){

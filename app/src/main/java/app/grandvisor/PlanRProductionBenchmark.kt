@@ -1229,6 +1229,7 @@ internal object PlanRProductionBenchmark {
             scenarioResumeDispatchNs = null
             scenarioSeekTargetMs = null
             status=name
+            if (a22 != null) report.put("lastStage",name)
             val start=SystemClock.elapsedRealtime()
             val intentNs=System.nanoTime()
             val uiBefore=PlanA22UiVisibility.snapshot(start)

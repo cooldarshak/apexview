@@ -776,6 +776,7 @@ fun SettingsScreen(app: AppState) {
                         SwitchRow("Experimental OpenGL performance hints", s.overlayPerformanceHints, s::updateOverlayPerformanceHints)
                         SettingsHint("Android 12+ performance hints for the dedicated overlay rendering thread only, if supported by the device. Off by default. Reopen the map after changing this setting. Compare with hints off before enabling permanently.")
                     }
+                    BenchmarkResultsButton()
                     SwitchRow("Enable diagnostic logs", s.diagnosticLogging) { enabled ->
                         if(!enabled){app.updateRustSelectionShadow(false);app.updateRustMapPose(false);app.updateRustArchiveSchedulerShadow(false);app.updateRustArchiveCacheCandidate(false);app.updateRustArchiveLaneCandidate(false)}
                         s.updateDiagnosticLogging(enabled)

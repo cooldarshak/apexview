@@ -1,0 +1,65 @@
+package app.grandvisor
+
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class BenchmarkSummaryTest {
+    private fun pilot(value: String): String {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use {
+            it.putNextEntry(ZipEntry("player-pilot-summary.json"))
+            it.write(value.toByteArray())
+            it.closeEntry()
+        }
+        return BenchmarkSummary.pilot(bytes.toByteArray().inputStream())
+    }
+
+    @Test fun boundedPilotIsReadOnlyAndRequiresMatchingScopeAndCounts() {
+        val row = JSONObject().put("result","COMPLETE_SCREEN_ONLY")
+        assertThrows(IllegalArgumentException::class.java) { pilot(row.toString()) }
+        row.put("scope","SYNTHETIC_AVC_AND_HEVC_VIDEO_ONLY_TEXTURE_UPDATE")
+        assertTrue(pilot(row.toString()).contains("Inconsistent"))
+        row.put("arms",JSONArray(List(12){ JSONObject() }))
+            .put("pairs",JSONArray(List(6){ JSONObject().put("status","MATCHED_SCREEN_ONLY") }))
+        assertTrue(pilot(row.toString()).contains("matched pairs 6/6"))
+        assertThrows(IllegalArgumentException::class.java) { pilot(" ".repeat(2*1024*1024)+row.toString()) }
+    }
+
+    @Test fun interruptedAndStaleReceiptsStayUnverified() {
+        val report = JSONObject().put("run",1).put("result","IN_PROGRESS")
+            .put("terminalArchiveReceipt",JSONObject().put("run",2).put("result","COMPLETE").put("zipPublished",true))
+        assertTrue(BenchmarkSummary.campaign(report).contains("publication unconfirmed"))
+        assertTrue(BenchmarkSummary.player(report.put("reason","WORKER_NATIVE_CRASH")).contains("Crashed"))
+        assertTrue(BenchmarkSummary.player(report.put("reason","USER_STOP")).contains("Cancelled"))
+    }
+
+    private fun action() = JSONObject().put("action","A22_CONTINUITY_2_TO_1").put("result","READY")
+        .put("motionEvidence",JSONObject().put("peakActiveVideoDecoders",1).put("ownerChanges",0)
+            .put("eglWindowEvidence",JSONObject().put("result","ADVANCING_SUBMISSIONS")
+            .put("windows",JSONArray().put(JSONObject().put("tile",7).put("firstSwapUs",20)
+                .put("secondSwapUs",50).put("submittedFrames",2).put("maxAdvancingGapUs",30)))))
+        .put("programmeAudioContinuity",JSONObject().put("result","NO_AUDIO_DISRUPTION_EVENT_OBSERVED"))
+        .put("uiVisibilityDurationMs",JSONObject())
+
+    @Test fun readinessAloneDoesNotProveAContinuityRound() {
+        val arm = JSONObject().put("index",2).put("actionStart",0)
+        fun verdict(row: JSONObject, counts: List<Int> = listOf(1), replacement: Boolean = false) =
+            PlanA31Continuity.review(arm,JSONArray().put(row),counts,replacement).getString("result")
+        assertEquals("OBSERVED_INTERNAL_ONLY",verdict(action()))
+        for (row in listOf(action().put("result","FAILED"), action().put("motionEvidence",JSONObject.NULL),
+            action().put("uiVisibilityDurationMs",JSONObject().put("BUFFERING_RING",1)),
+            action().put("programmeAudioContinuity",JSONObject().put("result","UNVERIFIED")),
+            action().also { it.getJSONObject("motionEvidence").put("peakActiveVideoDecoders",2) },
+            action().also { it.getJSONObject("motionEvidence").getJSONObject("eglWindowEvidence")
+                .getJSONArray("windows").getJSONObject(0).put("maxAdvancingGapUs",101000) })) {
+            assertEquals("PARTIAL_CONTINUITY_EVIDENCE",verdict(row))
+        }
+        assertEquals("PARTIAL_CONTINUITY_EVIDENCE",verdict(action(),listOf(1,2)))
+        assertEquals("PARTIAL_CONTINUITY_EVIDENCE",verdict(action(),replacement=true))
+    }
+}
