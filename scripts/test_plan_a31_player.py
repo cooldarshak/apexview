@@ -1,5 +1,5 @@
 import unittest
-from plan_a31_player import audio_seek, audit, compare, evaluate, faults
+from plan_a31_player import transition_pairs, audio_seek, audit, compare, evaluate, faults
 
 
 def pair():
@@ -12,6 +12,31 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_camera_and_resize_recheck_both_orders_and_raw_decoder_receipts(self):
+        for resize in (True,False):
+            arms=pair()+pair()[::-1]
+            for row in arms:
+                row.update(decoderInitializations=1,decodedFrames=100,textureUpdates=98,maxTextureUpdateGapMs=45,
+                    firstTextureUpdateMs=40,outputWidthRuns=3,firstThreeOutputWidths=[1280,640,1280],
+                    cutoverEvidence="CODEC_RELEASE_REQUEST_NOT_PHYSICAL_PRESENTATION",
+                    lastOldCameraPtsUs=460000,firstNewCameraPtsUs=500000,releaseRequestGapUs=35000,
+                    firstNewCameraReleaseRequestMs=510,httpRequests=1,httpBytes=2000,httpOriginErrors=0)
+            stage=dict(sha256="1"*64,frames=100,boundaryUs=500000,programmeGroupUs=500000,replacedSlot=1,
+                       candidateGroup=2,candidateBytes=1000,groupCapBytes=2000,expectedWidths=[1280,640,1280],
+                       arms=arms,pairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")],
+                       result="MATCHED_SCREEN_ONLY" if resize else "MATCHED_CAMERA_CUTOVER_SCREEN")
+            report=dict(requestedCodec="hevc",cameraCutover=stage,adaptiveRendition=dict(continuousDecoder=stage))
+            self.assertTrue(transition_pairs(report,resize)["matched"])
+            changes=dict(outputWidthRuns=4,firstThreeOutputWidths=[1280,640,640]) if resize else dict(
+                lastOldCameraPtsUs=500000,firstNewCameraPtsUs=900000,httpOriginErrors=1,releaseRequestGapUs=-1)
+            for key,value in dict(changes,decoderInitializations=2,textureUpdates=12,thermalEnd=3).items():
+                old=arms[3][key]
+                arms[3][key]=value
+                self.assertFalse(transition_pairs(report,resize)["matched"],key)
+                arms[3][key]=old
+            arms.pop()
+            self.assertFalse(transition_pairs(report,resize)["matched"])
+
     def test_combined_seek_rechecks_epoch_timing_codec_lifetime_and_audio_drain(self):
         arms=pair()+pair()[::-1]
         for a in arms:

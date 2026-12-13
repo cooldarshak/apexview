@@ -123,6 +123,74 @@ def compare(report, phase):
                 medianRustMinusMedia3Points=median(m["cpuPoints"] for m in matched) if matched else None)
 
 
+def transition_pairs(report, resize=False):
+    """Re-evaluate raw output, never rely on a fixture's summary label."""
+    phase=((report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}) if resize else (
+        report.get("cameraCutover") or {})
+    rows=phase.get("arms") or []
+    pairs=phase.get("pairs") or []
+    frames=phase.get("frames")
+    scope="DECODER_OUTPUT_WIDTHS_ONLY" if resize else "RECORDED_CODEC_RELEASES_ONLY"
+    def reject(reason):
+        return dict(scope=scope,matched=False,reason=reason,observedArms=len(rows))
+    if (type(frames) is not int or frames<10 or not report.get("requestedCodec") or
+            not re.fullmatch("[a-f0-9]{64}",phase.get("sha256") or "")):
+        return reject("MISSING_FIXTURE")
+    if (len(rows)!=4 or len(pairs)!=2 or
+            {r.get("arm") for r in rows[::2]}!=set(ENGINES)):
+        return reject("MISSING_OR_UNBALANCED_ARMS")
+    if resize:
+        widths=phase.get("expectedWidths") or []
+        if (len(widths)!=3 or any(type(w) is not int for w in widths) or
+                not widths[0]==widths[2]>widths[1]>0):
+            return reject("RESIZE_FIXTURE_UNVERIFIED")
+    else:
+        boundary=phase.get("boundaryUs")
+        if (not number(boundary) or not 200_000<=boundary<=9_000_000 or
+                phase.get("programmeGroupUs")!=boundary or not number(phase.get("replacedSlot")) or
+                not number(phase.get("candidateGroup")) or not number(phase.get("candidateBytes")) or
+                not number(phase.get("groupCapBytes")) or not 0<phase["candidateBytes"]<=phase["groupCapBytes"]):
+            return reject("CAMERA_FIXTURE_UNVERIFIED")
+    deltas=[]
+    for i,pair in enumerate(pairs):
+        block=rows[i*2:i*2+2]
+        if resize and "firstEngine" not in pair:
+            # Earlier resize rows recorded the actual engine only in each arm.
+            pair=dict(pair,firstEngine=block[0]["arm"])
+        reason=evaluate(block,pair,"transition")
+        if reason:
+            return reject(reason)
+        values={}
+        for r in block:
+            if (r["codecActual"]!=report["requestedCodec"] or r.get("decoderInitializations")!=1 or
+                    not number(r.get("maxTextureUpdateGapMs")) or not number(r.get("firstTextureUpdateMs")) or
+                    any(not number(r.get(k)) or r[k]*10<frames*9 for k in ("decodedFrames","textureUpdates"))):
+                return reject("OUTPUT_OR_DECODER_UNVERIFIED")
+            if resize:
+                if r.get("outputWidthRuns")!=3 or r.get("firstThreeOutputWidths")!=widths:
+                    return reject("SIZE_TRANSITION_UNVERIFIED")
+            else:
+                if (r.get("cutoverEvidence")!="CODEC_RELEASE_REQUEST_NOT_PHYSICAL_PRESENTATION" or
+                        any(not number(r.get(k)) for k in ("lastOldCameraPtsUs","firstNewCameraPtsUs",
+                            "releaseRequestGapUs","firstNewCameraReleaseRequestMs","httpRequests","httpBytes")) or
+                        not boundary-120_000<=r["lastOldCameraPtsUs"]<boundary or
+                        not boundary<=r["firstNewCameraPtsUs"]<=boundary+120_000 or
+                        r["firstNewCameraReleaseRequestMs"]>r["elapsedMs"] or
+                        r["releaseRequestGapUs"]>r["elapsedMs"]*1000 or not r["httpRequests"] or
+                        not r["httpBytes"] or r.get("httpOriginErrors")!=0):
+                    return reject("CAMERA_OUTPUT_UNVERIFIED")
+            values[r["arm"]]=100*r["processCpuMs"]/r["elapsedMs"]
+        deltas.append(values["RUST_NDK"]-values["MEDIA3"])
+    expected="MATCHED_SCREEN_ONLY" if resize else "MATCHED_CAMERA_CUTOVER_SCREEN"
+    if phase.get("result")!=expected:
+        return reject("PHASE_INCOMPLETE")
+    return dict(scope=scope,matched=True,rustMinusMedia3CpuPoints=deltas,
+                textureGapMs={e:intervals([r["maxTextureUpdateGapMs"] for r in rows if r["arm"]==e])
+                              for e in ENGINES},
+                releaseGapUs=None if resize else {e:intervals([r["releaseRequestGapUs"] for r in rows if r["arm"]==e])
+                                                 for e in ENGINES},physicalPresentation="UNVERIFIED")
+
+
 def faults(section):
     result = {}
     for name in ENGINES:
@@ -248,6 +316,8 @@ def audit(report):
     return dict(result=report.get("result","MISSING"), reason=report.get("reason"), stage=report.get("lastStage"),
                 identified=identified, comparisons={p or "primary":compare(report,p) for p in
                     ("","seek","rapidSeek","http","httpRecovery","httpStartup","httpMoving")} if identified else {},
+                cameraScreen=transition_pairs(report) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
+                resizeScreen=transition_pairs(report,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 secondary={p:(report.get(p) or {}).get("result","MISSING") for p in SCOPES},
                 continuousResize=((report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}).get("result","MISSING"),
                 programmeSeek=audio_seek(report.get("programmeAudio") or {}),
