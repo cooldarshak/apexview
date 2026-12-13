@@ -137,11 +137,19 @@ private fun boundFusedProbe(projection:FloatArray){
                 check(kotlin.math.abs(ex-raw[2*i])<0.0001f&&kotlin.math.abs(ey-raw[2*i+1])<0.0001f)
                 cars.add(OverlayDrawCar(ids[i]).also{it.sourceIndex=i;it.x=raw[2*i];it.y=raw[2*i+1]})
             }
-            check(candidate.drawFused(cars,projected){car,x,y->
-                val expected=reference.sample(car.number,10f+(-car.y+5f)*2f,20f+(30f-car.x)*2f,lag)
-                check(kotlin.math.abs(expected.x-x)<0.001f&&kotlin.math.abs(expected.y-y)<0.001f)
-                count++
-            })
+            val submitted=dispatchMapPose<List<OverlayDrawCar>>(
+                fused={
+                    val accepted=candidate.drawFused(cars,projected){car,x,y->
+                        val expected=reference.sample(car.number,10f+(-car.y+5f)*2f,20f+(30f-car.x)*2f,lag)
+                        check(kotlin.math.abs(expected.x-x)<0.001f&&kotlin.math.abs(expected.y-y)<0.001f)
+                        count++
+                    }
+                    if(accepted) cars else null
+                },
+                sample={error("second interpolation after native pose")},
+                packet={error("second pose packet after native pose")},
+                reference={error("second projection after native pose")})
+            check(submitted===cars)
         }
         check(candidate.kotlinPacketCallsForDiagnostics==0L)
         check(!bound.sampleMapPose(candidate.nativeOwner,1000,8,1.5f,cursor,slots,retired,raw,active,raw))
@@ -201,6 +209,21 @@ private fun towerOrderProbe(){
         check(owner.order(intArrayOf(7,4,2),intArrayOf(1,2,99),3,out)==2)
         check(out.take(3)==listOf(0,1,2))
         check(owner.order(intArrayOf(4,4),intArrayOf(1,2),2,out)==0)
+        val packet=TowerRankPacket(4)
+        packet.begin()
+        val packed=packet.prepare(4){ranks[it]}
+        check(owner.order(intArrayOf(4,4,7,2),packed,4,out)==0)
+        val fallback=packet.prepare(4){error("repacked rejected ranks")}
+        check(packed===fallback && app.grandvisor.tiled.NativeHotPath.rowOrder(fallback,4,out))
+        packet.accept()
+        check(out.contentEquals(intArrayOf(1,2,0,3)))
+        check(runCatching{packet.beforeReference()}.isFailure)
+        packet.begin()
+        check(second.order(ids,packet.prepare(4){ranks[it]},4,out)==1)
+        packet.accept()
+        check(runCatching{packet.prepare(4){ranks[it]}}.isFailure)
+        check(runCatching{packet.beforeReference()}.isFailure)
+        println("A31_TOWER_DISPATCH_JNI_PASS retry=SAME_PACKET accepted=EXCLUSIVE")
         check(owner.order(ids,ranks,4,ids)==0)
         check(owner.order(ids,ranks,4,out)==2)
     }finally{owner.close();second.close()}

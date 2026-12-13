@@ -33,7 +33,7 @@ sed -n '/^pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeM
 sed -n '/^use jni::objects::{JFloatArray,JIntArray,JLongArray,JObjectArray,JByteArray,JShortArray};/,/^pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeFloorIndices(/p' "$native/src/jni_bridge.rs" | head -n -2 | sed 's/use crate::hot_path::{self,/use crate::hot_path::{/' >> "$work/src/lib.rs"
 printf '#[no_mangle]\n' >> "$work/src/lib.rs"
 sed -n '/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_nativeCircuitOwnerOpen(/,/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_nativePrepareGeometry(/p' "$native/src/jni_bridge.rs" | head -n -2 >> "$work/src/lib.rs"
-for symbol in nativePrepareGeometry nativeProjectGeometry nativeProjectCircuitOutline; do
+for symbol in nativeRowOrder nativePrepareGeometry nativeProjectGeometry nativeProjectCircuitOutline; do
     printf '#[no_mangle]\n' >> "$work/src/lib.rs"
     sed -n "/^pub extern .* fn Java_app_grandvisor_tiled_NativeHotPath_$symbol(/,/^}/p" "$native/src/jni_bridge.rs" >> "$work/src/lib.rs"
 done
@@ -73,7 +73,7 @@ javac -d "$work/classes" "$work/Bitmap.java" "$work/NativeHotPath.java" "$work/N
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--cfg reqwest_unstable"
 cargo +1.91.1 build --locked --lib --manifest-path "$work/Cargo.toml"
-kotlinc -cp "$work/classes" "$root/app/src/main/java/app/grandvisor/PlanA2ActivationEvidence.kt" "$root/app/src/main/java/app/grandvisor/NativeMapPoseCandidate.kt" "$root/app/src/main/java/app/grandvisor/NativeCircuitProjection.kt" "$root/app/src/main/java/app/grandvisor/MapDotMotion.kt" "$root/experiments/plan-a2-map-pose/Probe.kt" -include-runtime -d "$work/probe.jar"
+kotlinc -cp "$work/classes" "$root/app/src/main/java/app/grandvisor/PlanA2ActivationEvidence.kt" "$root/app/src/main/java/app/grandvisor/NativeMapPoseCandidate.kt" "$root/app/src/main/java/app/grandvisor/NativeCircuitProjection.kt" "$root/app/src/main/java/app/grandvisor/MapDotMotion.kt" "$root/app/src/main/java/app/grandvisor/MapPoseDispatch.kt" "$root/app/src/main/java/app/grandvisor/TowerRankPacket.kt" "$root/experiments/plan-a2-map-pose/Probe.kt" -include-runtime -d "$work/probe.jar"
 java -Djava.library.path="$CARGO_TARGET_DIR/debug" -cp "$work/classes:$work/probe.jar" app.grandvisor.ProbeKt
 
 if [[ -n "${A3_LIVE_TIMING_APP_CLASSES:-}" ]]; then
