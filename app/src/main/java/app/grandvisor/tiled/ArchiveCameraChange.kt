@@ -45,6 +45,15 @@ internal object ArchiveCameraChange {
         return (QUEUE_LEAD_MS * 1000.0 * speed.coerceAtLeast(1f)).toLong()
     }
 
+    /** Recheck at arming, after the suspending fragment preparation has returned.
+     * An already queued fixed-format group only needs to remain in the future. */
+    fun canArmAt(spec: ArchiveVideoSplice.Spec<*>, positionMs: Long, speed: Float): Boolean {
+        if (positionMs < 0 || !speed.isFinite() || speed <= 0f) return false
+        val positionUs = ArchiveTimelineSearch.msToUs(positionMs)
+        val leadUs = if (spec.adaptive) queueLeadUs(speed) else 0L
+        return spec.startUs > positionUs && spec.startUs - positionUs > leadUs
+    }
+
     fun preparationMs(durationUs: Long, speed: Float): Long {
         require(speed.isFinite() && speed > 0 && durationUs > 0)
         return (durationUs / (speed.toDouble() * 1000)).toLong().coerceIn(3_000L, 6_000L)

@@ -53,6 +53,16 @@ class ArchiveCameraChangeTest {
         } catch (_: CancellationException) { assertTrue(cancelled) }
     }
 
+    @Test fun readyGroupStillNeedsQueueLeadWhenArmed() {
+        val ready = group(1)
+        assertTrue(ArchiveCameraChange.canArmAt(ready, 5_234L, 1.5f))
+        assertFalse(ArchiveCameraChange.canArmAt(ready, 5_235L, 1.5f))
+        assertFalse(ArchiveCameraChange.canArmAt(ready, 5_760L, 1f))
+        assertTrue(ArchiveCameraChange.canArmAt(ready.copy(adaptive = false), 5_759L, 1f))
+        assertFalse(ArchiveCameraChange.canArmAt(ready, Long.MAX_VALUE, 1f))
+        assertFalse(ArchiveCameraChange.canArmAt(ready, -1L, 1f))
+    }
+
     @Test fun outputWaitTracksMediaDistanceAtSlowSpeedWithABound() {
         assertEquals(13_520L,ArchiveCameraChange.outputBudgetMs(15_760_000L,10_000L,0.5f))
         assertEquals(8_000L,ArchiveCameraChange.outputBudgetMs(15_760_000L,10_000L,1f))

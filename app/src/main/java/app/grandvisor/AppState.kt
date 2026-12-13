@@ -6089,38 +6089,52 @@ class AppState(
                                     host.feed.player.playbackParameters.speed)
                                 val deadline = android.os.SystemClock.elapsedRealtime() + allowance
                                 while (commonSubmitted == true && android.os.SystemClock.elapsedRealtime() < deadline &&
-                                    compatibleHostHandoff(session, true) &&
-                                    host.feed.beginArchiveVideoSplice(previousVideoGraph, boundary, canvasW, canvasH,
-                                        selected.mapIndexed { slot, tile ->
-                                            app.grandvisor.scene.VideoWindow(tile.id, slot, tile.x, tile.y, tile.w, tile.h, tile.z)
-                                        })){
-                                    // The graph owns the candidate until the first submitted boundary
-                                    // frame, or until its original source is retired.
-                                    transferred=true
-                                    cameraBlock = CameraBlock.SUBMISSION
-                                    try {
-                                        session.startupStage("COMPATIBLE_VIDEO_SPLICE_ARMED")
-                                        val ready=kotlinx.coroutines.withTimeoutOrNull(deadline - android.os.SystemClock.elapsedRealtime()){
-                                            while(previousVideoGraph.localVideoSplice.firstSubmission(session)==null){
-                                                validateSelection()
-                                                // A codec may have consumed the target before Media3
-                                                // gets a chance to discard the unread tail. Only an
-                                                // unclaimed group can be cancelled and moved forward.
-                                                if (boundary.adaptive && host.feed.player.currentPosition * 1000L >= boundary.startUs &&
-                                                    previousVideoGraph.localVideoSplice.discardFrom() == boundary.group)
-                                                    return@withTimeoutOrNull false
-                                                if(host.feed.player.playerError!=null)throw IOException("Compatible video splice load failed")
-                                                kotlinx.coroutines.delay(20L)
+                                    compatibleHostHandoff(session, true) && host.feed.player.isPlaying) {
+                                    validateSelection()
+                                    if (!app.grandvisor.tiled.ArchiveCameraChange.canArmAt(
+                                            boundary, host.feed.player.currentPosition, host.feed.player.playbackParameters.speed)) {
+                                        cameraBlock = CameraBlock.DEADLINE
+                                        session.startupStage("CAMERA_BOUNDARY_EXPIRED_BEFORE_ARM")
+                                    } else {
+                                        // The selected group may have been retired since preflight.
+                                        val exactPositionMs = (boundary.startUs + 999L) / 1_000L
+                                        if (!session.hasRetainedHandoffAt(exactPositionMs)) {
+                                            cameraBlock = CameraBlock.LEASE
+                                            session.startupStage("CAMERA_LEASE_EXPIRED_BEFORE_ARM")
+                                            break
+                                        }
+                                        if (!host.feed.beginArchiveVideoSplice(previousVideoGraph, boundary, canvasW, canvasH,
+                                                selected.mapIndexed { slot, tile ->
+                                                    app.grandvisor.scene.VideoWindow(tile.id, slot, tile.x, tile.y, tile.w, tile.h, tile.z)
+                                                })) break
+                                        // The graph owns the candidate until the first submitted boundary
+                                        // frame, or until its original source is retired.
+                                        transferred=true
+                                        cameraBlock = CameraBlock.SUBMISSION
+                                        try {
+                                            session.startupStage("COMPATIBLE_VIDEO_SPLICE_ARMED")
+                                            val ready=kotlinx.coroutines.withTimeoutOrNull(deadline - android.os.SystemClock.elapsedRealtime()){
+                                                while(previousVideoGraph.localVideoSplice.firstSubmission(session)==null){
+                                                    validateSelection()
+                                                    // A codec may have consumed the target before Media3
+                                                    // gets a chance to discard the unread tail. Only an
+                                                    // unclaimed group can be cancelled and moved forward.
+                                                    if (boundary.adaptive && host.feed.player.currentPosition * 1000L >= boundary.startUs &&
+                                                        previousVideoGraph.localVideoSplice.discardFrom() == boundary.group)
+                                                        return@withTimeoutOrNull false
+                                                    if(host.feed.player.playerError!=null)throw IOException("Compatible video splice load failed")
+                                                    kotlinx.coroutines.delay(20L)
+                                                }
+                                                true
                                             }
-                                            true
+                                            if(ready==true){
+                                                videoSpliceReady=true
+                                                return@release
+                                            }
+                                        } finally {
+                                            if(!videoSpliceReady && host.feed.cancelArchiveVideoSplice(previousVideoGraph,session))
+                                                transferred=false
                                         }
-                                        if(ready==true){
-                                            videoSpliceReady=true
-                                            return@release
-                                        }
-                                    } finally {
-                                        if(!videoSpliceReady && host.feed.cancelArchiveVideoSplice(previousVideoGraph,session))
-                                            transferred=false
                                     }
                                     if(transferred)throw IOException("Compatible video splice output unconfirmed")
                                     if (!boundary.adaptive || rearmed || previousScene == null) break

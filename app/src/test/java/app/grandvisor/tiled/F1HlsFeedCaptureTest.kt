@@ -842,7 +842,7 @@ seg.m4s
     // case where a previous layout has already filled the whole replay.
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun verifyAdaptiveSampleStream(root: HevcArchiveVodSession, expanded: HevcArchiveVodSession,
-        interrupt: String? = null) {
+        interrupt: String? = null, continued: List<HevcArchiveVodSession> = emptyList()) {
         val manifest = requireNotNull(root.preparedStaticManifest())
         val format = manifest.getPeriod(0).adaptationSets.single().representations.single().format
         val selection = androidx.media3.exoplayer.trackselection.FixedTrackSelection(
@@ -946,19 +946,47 @@ seg.m4s
             assertNull(root.localVideoSplice.discardFrom())
             assertTrue(root.localVideoSplice.submitted(change.startUs,System.nanoTime()))
             assertNotNull(root.localVideoSplice.publish(expanded))
+            var installed = expanded
+            continued.forEachIndexed { index, next ->
+                val boundaryGroup = index + 2
+                val positionMs = boundaryGroup * 2_000L - 1_000L
+                val boundary = requireNotNull(root.nextSplice(next,positionMs,setOf(0)))
+                assertEquals(boundaryGroup,boundary.group)
+                assertNull(root.adaptiveTimelineBlock(next,"channel-0"))
+                assertTrue(next.tryRetainCachedHandoffAt(boundary.startUs/1_000L))
+                val prefix = samples.writeIndex
+                loadVideo()
+                assertEquals(prefix+retained,samples.writeIndex)
+                assertEquals(installed.codecFormatId,samples.upstreamFormat?.id)
+                assertTrue(root.localVideoSplice.arm(boundary))
+                assertEquals(boundaryGroup,source.getPreferredQueueSize(positionMs*1_000L,queue))
+                samples.discardUpstreamSamples(prefix)
+                queue.removeAt(queue.lastIndex)
+
+                loadVideo()
+                assertEquals(prefix+retained,samples.writeIndex)
+                assertEquals(boundary.startUs,queue.last().startTimeUs)
+                assertEquals(next.codecFormatId,samples.upstreamFormat?.id)
+                assertEquals(next.width,samples.upstreamFormat?.width)
+                assertFalse(root.localVideoSplice.acceptsReader(root,installed,boundaryGroup))
+                assertSame(installed,root.localVideoSplice.active())
+                assertTrue(root.localVideoSplice.submitted(boundary.startUs,System.nanoTime()))
+                assertSame(installed,root.localVideoSplice.publish(next)?.retiredSource)
+                installed=next
+            }
         } finally {
             samples.release()
             source.release()
         }
     }
 
-    private fun archiveSwitchInputs(): Map<String,ByteArray> {
+    private fun archiveSwitchInputs(groupCount: Int = 2): Map<String,ByteArray> {
         val tileDir = System.getenv("GRANDVISOR_HEVC_TILE_FIXTURE_DIR")?.let(::File)
         assumeTrue("Tiled VOD fixtures are not configured", tileDir != null)
         val primary = File(tileDir!!, "source_vod_tiled_2x2.hevc")
         val secondary = File(tileDir, "source_vod_alt_tiled_2x2.hevc")
         val files = network(8, samplesPerFragment = 50, annexBFile = primary,
-            alternateAnnexBFile = secondary, repeatIndependentGroups = 2).files.toMutableMap()
+            alternateAnnexBFile = secondary, repeatIndependentGroups = groupCount).files.toMutableMap()
         for (i in 0 until 8) {
             val base = "https://media.test/f$i/"
             val start = "#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z\n"
@@ -968,8 +996,9 @@ seg.m4s
             files[base + "master.m3u8"] = files.getValue(base + "master.m3u8").decodeToString()
                 .replace("#EXTM3U\n", "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"English\",LANGUAGE=\"en\",URI=\"en.m3u8\"\n")
                 .replace("BANDWIDTH=1000000,", "BANDWIDTH=1000000,AUDIO=\"audio\",").encodeToByteArray()
+            val audioGroups = (0 until groupCount).joinToString("") { "#EXTINF:2,\na$it.aac\n" }
             files[base + "en.m3u8"] = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n" + start +
-                "#EXTINF:2,\na0.aac\n#EXTINF:2,\na1.aac\n#EXT-X-ENDLIST\n").encodeToByteArray()
+                audioGroups + "#EXT-X-ENDLIST\n").encodeToByteArray()
         }
         return files
     }
@@ -1025,6 +1054,24 @@ seg.m4s
                 primary.reset()
                 added.reset()
             }
+        }
+    }
+
+    @Test fun multipleCameraChangesKeepOneMedia3QueueAcrossExpansionAndShrink() = runBlocking<Unit> {
+        val net = Network(archiveSwitchInputs(groupCount = 4))
+        val counts = listOf(1,4,1,8)
+        val captures = counts.map { F1HlsFeedCapture(net.factory) }
+        val sessions = mutableListOf<HevcArchiveVodSession>()
+        try {
+            for ((index,count) in counts.withIndex()) {
+                val session = captures[index].prepareVod(feeds(count),index*2_000L,"channel-0",commentary="en")
+                sessions.add(session)
+                assertEquals(count,session.encodedSlotCount)
+            }
+            verifyAdaptiveSampleStream(sessions[0],sessions[1],continued=sessions.drop(2))
+        } finally {
+            sessions.asReversed().forEach { it.close() }
+            captures.asReversed().forEach { it.reset() }
         }
     }
 
