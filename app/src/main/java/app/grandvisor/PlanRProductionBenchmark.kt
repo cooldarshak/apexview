@@ -427,14 +427,16 @@ internal object PlanRProductionBenchmark {
         try{
             PlanRMediaTransport.configure(context)
             DiagnosticLogs.append(context,"PLAN_R_PROD_BEGIN run=$runId source=${BuildConfig.SOURCE_SHA} feeds=$initialFeeds anchorMs=$anchor")
-            for((index,mode) in modes.withIndex()){
+            // Isolate the suspension points of one profile from the outer
+            // loop. Recovery and cleanup finish before the next profile.
+            suspend fun runProfile(index:Int,mode:PlanRProductionProfile){
                 guard()
                 status="${index+1}/${modes.size}: ${mode.title}"
                 if(initialFeeds>1&&mode.requiresFiniteClear&&
                     app.benchmarkPlaybackOwner?.archiveSceneSession==null){
                     publish(JSONObject().put("profile",mode.name).put("result","INAPPLICABLE")
                         .put("reason","Requires the verified finite clear archive compositor"))
-                    continue
+                    return
                 }
                 val trial=PlanRProduction.select(mode);profile=mode
                 var row=JSONObject().put("profile",mode.name).put("result","INCOMPLETE")
@@ -449,7 +451,7 @@ internal object PlanRProductionBenchmark {
                         if(!ready){
                             publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","Native Rust transport unavailable")
                                 .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
-                            continue
+                            return
                         }
                     }
                     if(mode.cronet){
@@ -459,7 +461,7 @@ internal object PlanRProductionBenchmark {
                         if(!ready){
                             publish(trial.snapshot().put("result","UNAVAILABLE").put("reason","No eligible native Cronet provider")
                                 .put("providerSetupMs",SystemClock.elapsedRealtime()-providerStart))
-                            continue
+                            return
                         }
                     }
                     val beforeOwner=checkNotNull(app.benchmarkPlaybackOwner)
@@ -713,6 +715,7 @@ internal object PlanRProductionBenchmark {
                     overlayWindow?.let{PlanROverlayEvidence.end(it)}
                 }
             }
+            for((index,mode) in modes.withIndex()) runProfile(index,mode)
             // Resetting profile selection affects future opens, but is not
             // evidence that the previous source/decoder generation retired.
             guard()
