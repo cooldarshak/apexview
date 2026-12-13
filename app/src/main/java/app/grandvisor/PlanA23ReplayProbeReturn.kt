@@ -14,8 +14,29 @@ internal object PlanA23ReplayProbeReturn {
 
     fun notifyIfPending(context:Context) {
         val token=pending(context).getString("token",null) ?: return
+        if (!token.matches(Regex("[0-9a-f-]{36}"))) { remember(context,null); return }
+        collect(context,token,0)
+    }
+
+    private fun collect(context:Context,token:String,attempt:Int) {
+        if (pending(context).getString("token",null)!=token) return
+        val lease=runCatching { ReplayWorkerLease.acquire(context.filesDir) }.getOrNull()
+        if (lease==null) {
+            // A return from multi-window can precede the worker's final
+            // export or exit. A locked or unreadable journal is never ours.
+            val activity=context as? android.app.Activity ?: return
+            if (attempt<20) activity.window.decorView.postDelayed({
+                if (!activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus())
+                    collect(activity,token,attempt+1)
+            },250)
+            return
+        }
+        try { collectOwned(context,token) }
+        finally { runCatching { lease.close() } }
+    }
+
+    private fun collectOwned(context:Context,token:String) {
         remember(context,null)
-        if (!token.matches(Regex("[0-9a-f-]{36}"))) return
         val file = android.util.AtomicFile(File(context.filesDir,"a23-last.json"))
         val report=runCatching{JSONObject(file.readFully().toString(Charsets.UTF_8))}.getOrNull()
         if (report?.optString("token")==token && report.optString("result")=="IN_PROGRESS") {
@@ -34,13 +55,13 @@ internal object PlanA23ReplayProbeReturn {
                 null -> "WORKER_RETURN_UNCONFIRMED"
                 else -> "WORKER_EXIT_$reason"
             }
-            // Only a confirmed exit can finalize the worker's private file.
-            // A split-screen or background return may leave it alive.
-            if (exit == null) {
+            // A journal with a lease was never relinquished while in progress.
+            // For older snapshots consult process liveness conservatively.
+            if (exit == null && !report.optBoolean("workerJournalLease")) {
                 if (pid>0 && runCatching {
                     context.getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses
                         ?.any { it.pid==pid && it.processName==context.packageName+":a23_player_probe" }
-                }.getOrNull()==true) {
+                }.getOrNull()!=false) {
                     remember(context,token)
                     return
                 }

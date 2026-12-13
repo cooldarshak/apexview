@@ -26,6 +26,28 @@ import java.util.zip.ZipFile
 class PlanA31PublicationTest {
     private val app:Context get() = RuntimeEnvironment.getApplication()
 
+    @Test fun returningWhileTheComparisonOwnsItsFilesCannotFinalizeOrDeleteThem() {
+        val token=java.util.UUID.randomUUID().toString()
+        val sample=File(app.cacheDir,"a23-$token.fmp4").apply { writeBytes(byteArrayOf(3,1)) }
+        val report=File(app.filesDir,"a23-last.json")
+        val row=JSONObject().put("token",token).put("workerJournalLease",true)
+            .put("result","IN_PROGRESS").put("lastStage","Synchronized A/V seek arm 2/4")
+        report.writeText(row.toString())
+        PlanA23ReplayProbeReturn.remember(app,token)
+        checkNotNull(ReplayWorkerLease.acquire(app.filesDir)).use {
+            PlanA23ReplayProbeReturn.notifyIfPending(app)
+            assertTrue(sample.isFile)
+            assertEquals("IN_PROGRESS",JSONObject(report.readText()).getString("result"))
+        }
+        // No exit reason is invented when Android supplies none.
+        PlanA23ReplayProbeReturn.notifyIfPending(app)
+        val saved=JSONObject(report.readText())
+        assertEquals("INCOMPLETE",saved.getString("result"))
+        assertEquals("WORKER_RETURN_UNCONFIRMED",saved.getString("reason"))
+        assertEquals(row.getString("lastStage"),saved.getString("lastStage"))
+        assertFalse(sample.exists())
+    }
+
     private enum class Fault { NONE, PERMISSION, FULL, CORRUPT, UPDATE, RECEIPT }
     private class Downloads(val app:Context):ContentProvider() {
         var fault=Fault.NONE
