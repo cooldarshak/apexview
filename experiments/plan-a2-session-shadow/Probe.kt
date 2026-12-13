@@ -301,6 +301,12 @@ private fun probeArchiveLaneOwner() {
 }
 
 fun main(args:Array<String>) {
+    if(args.contentEquals(arrayOf("--control-restart"))){
+        probeControlDispatch()
+        probeReboundSeek()
+        probeLeanArchiveOwners()
+        return
+    }
     if(args.size==2&&args[0]=="--lanes"){
         val events=File(args[1]).useLines { replayLanes(it) }
         println("A2_ARCHIVE_LANE_REPLAY_PASS events=$events scope=SCALAR_LANE_DECISIONS_NOT_PHYSICAL")
@@ -683,6 +689,7 @@ fun main(args:Array<String>) {
     probeForegroundWorkerPolicy()
     probeOwnedMetadataMutation()
     probeControlDispatch()
+    probeReboundSeek()
     probeLeanArchiveOwners()
 
 }
@@ -906,4 +913,55 @@ private fun probeControlDispatch() {
         c.retireSession()
         DiagnosticLogs.recording = prior
     }
+}
+
+private fun probeReboundSeek() {
+    val recording=DiagnosticLogs.recording
+    DiagnosticLogs.recording=false
+    try {
+        for (op in 1..3) {
+            val old=SelectionTransitionCoordinator<Any,String>{ true }
+            val fresh=SelectionTransitionCoordinator<Any,String>{ true }
+            val seek=ControlSeekBatch()
+            val installed=Any()
+            old.publishInstalled(installed)
+            fresh.publishInstalled(installed)
+            var replacement=false
+            var newReplies=0
+            try {
+                check(old.enableNativeCandidate { line ->
+                    if(!replacement && line.startsWith("A3_SEEK ") && line.contains(" op=$op ")) {
+                        replacement=true
+                        old.retireSession()
+                        seek.setObserver(null)
+                        if(seek.targetMs!=null)seek.clear()
+                        check(fresh.enableNativeCandidate { if(it.startsWith("A3_SEEK ")) newReplies++ })
+                        seek.setAuthority(fresh::reduceSeek){ error("fresh receipt rejected") }
+                        check(seek.offer(921))
+                    }
+                })
+                seek.setAuthority(old::reduceSeek){ error("retired receipt replayed") }
+                if(op!=1)check(seek.offer(20))
+                when(op){
+                    1->check(!seek.offer(21))
+                    2->check(seek.take()==null)
+                    3->seek.clear()
+                }
+                check(replacement && seek.targetMs==921L)
+                check(seek.take()==921L && seek.take()==null && newReplies==3)
+                // The sole platform decision discards the old timer when present.
+                check(seek.referenceDecisions==(if(op==1)0L else 1L))
+                val baseline=fresh.referenceDecisions
+                val next=Any()
+                val token=fresh.begin(installed,"restarted")
+                check(fresh.accept(token))
+                fresh.publishInstalled(next)
+                check(fresh.installed===next && fresh.referenceDecisions==baseline)
+            } finally {
+                old.retireSession()
+                fresh.retireSession()
+            }
+        }
+        println("A31_REBOUND_SEEK_HOST_JNI_PASS offer=STALE take=STALE clear=STALE freshTargets=3 duplicate=0")
+    } finally { DiagnosticLogs.recording=recording }
 }

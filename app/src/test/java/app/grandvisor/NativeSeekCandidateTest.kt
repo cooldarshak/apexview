@@ -91,6 +91,37 @@ class NativeSeekCandidateTest {
         assertEquals(2,observed)
     }
 
+    @Test fun replacementDuringReplyOrRejectionCannotReplayIntoNewOwner() {
+        for(reject in listOf(false,true)) {
+            val batch=ControlSeekBatch()
+            var target=-1L
+            fun replace() {
+                batch.setAuthority({ op,arg ->
+                    if(op==1){target=arg;NativeSeekResult(1,-1,arg)}
+                    else NativeSeekResult(3,target,-1)
+                })
+                assertTrue(batch.offer(900))
+            }
+            batch.setAuthority({ _,arg ->
+                if(reject)null else { replace();NativeSeekResult(1,-1,arg) }
+            },::replace)
+            assertFalse(batch.offer(100))
+            assertEquals(900L,batch.targetMs)
+            assertEquals(900L,batch.take())
+            assertEquals(0L,batch.referenceDecisions)
+        }
+    }
+
+    @Test fun sameCallbackReinstalledDuringDispatchCannotResurrectOldTarget() {
+        val batch=ControlSeekBatch()
+        lateinit var callback:(Int,Long)->NativeSeekResult?
+        callback={_,arg->batch.setAuthority(callback);NativeSeekResult(1,-1,arg)}
+        batch.setAuthority(callback)
+        assertFalse(batch.offer(31))
+        assertNull(batch.targetMs)
+        assertEquals(0L,batch.referenceDecisions)
+    }
+
     @Test fun candidateCanDisableItselfBeforeReturningWithoutLosingFinalSeek() {
         val batch=ControlSeekBatch()
         var calls=0

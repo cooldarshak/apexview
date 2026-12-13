@@ -23,17 +23,23 @@ internal class ControlSeekBatch {
         private set
     private var observer:((Int,Long,Long,Long,Int)->Unit)?=null
     private var authority:((Int,Long)->NativeSeekResult?)?=null
+    // A reporting callback can re-enter and install another owner, even
+    // with the same function object. Its timer must never inherit this reply.
+    private var binding=0L
+    private var command=0L
     private var rejectAuthority:(()->Unit)?=null
     internal var referenceDecisions=0L
         private set
     fun setObserver(value:((Int,Long,Long,Long,Int)->Unit)?) {
         check(value==null||targetMs==null)
         authority=null;rejectAuthority=null
+        if(value!=null)binding++
         observer=value
     }
     /** Accepted clear-route reducer. The reference is evaluated only on fallback. */
     fun setAuthority(value:((Int,Long)->NativeSeekResult?)?,onRejected:(()->Unit)?=null) {
         check(value==null||targetMs==null)
+        if(value!=null)binding++
         observer=null
         authority=value;rejectAuthority=onRejected
     }
@@ -48,9 +54,13 @@ internal class ControlSeekBatch {
     }
     private fun apply(op:Int,arg:Long,reference:()->NativeSeekResult):NativeSeekResult {
         fun fallback():NativeSeekResult { referenceDecisions++;return reference() }
+        val issued=++command
+        val owner=binding
+        fun superseded()=issued!=command || owner!=binding
         val nativeAuthority=authority
         val result=if(nativeAuthority!=null){
             val native=try{nativeAuthority(op,arg)}catch(_:Exception){null}catch(_:LinkageError){null}
+            if(superseded())return NativeSeekResult(0,-1L,-1L)
             if(native!=null&&authority===nativeAuthority&&platformReceipt(op,arg,native)){
                 PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SEEK_CANDIDATE_MATCH)
                 native
@@ -61,6 +71,7 @@ internal class ControlSeekBatch {
                     PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
                     rejected?.let { runCatching{it()} }
                 }
+                if(superseded())return NativeSeekResult(0,-1L,-1L)
                 fallback()
             }
         }else fallback()
