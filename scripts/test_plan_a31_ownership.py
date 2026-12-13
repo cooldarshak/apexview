@@ -13,6 +13,30 @@ def sample():
 
 
 class Ownership(unittest.TestCase):
+    def test_native_decisions_need_explicit_zero_reference_counts_and_complete_jni(self):
+        row=sample()
+        block=row["nativeActivation"]
+        block.update(scope="ARM",startMonoNs=1,sampleMonoNs=11)
+        block["counts"]=dict(CONTROL_CANDIDATE_MATCH=1,CONTROL_SHADOW_MATCH=0,SELECTION_FALLBACK=0)
+        block["boundaryThreads"]=[dict(operation="CONTROL_JNI",calls=1,accepted=1,
+                                       declaredInputBytes=44,acceptedOutputBytes=4,wallNs=1)]
+        def state():
+            return arm_work(row)["controlWork"]["arm"]["state"]
+        self.assertEqual("MISSING_COUNTERS",state())
+        block["boundaryMetrics"]["CONTROL_REFERENCE_DECISION"]=0
+        self.assertEqual("NATIVE_COUNTS_ONLY",state())
+        block["boundaryThreads"][0]["declaredInputBytes"]=20
+        self.assertEqual("UNRECONCILED",state())
+        block["boundaryThreads"][0]["declaredInputBytes"]=44
+        block["boundaryMetrics"]["CONTROL_REFERENCE_DECISION"]=1
+        self.assertEqual("MIXED_REQUIRES_OPERATION_TRACE",state())
+        block["counts"].update(CONTROL_CANDIDATE_MATCH=0,CONTROL_SHADOW_MATCH=1)
+        self.assertEqual("SHADOW",state())
+        block["boundaryThreads"][0]["accepted"]=0
+        self.assertEqual("UNRECONCILED",state())
+        block["boundaryBusyThreads"]=1
+        self.assertEqual("INCOMPLETE_BOUNDARY",state())
+
     def test_process_counts_are_not_exclusive_or_shadow_credit(self):
         result = arm_work(sample())
         self.assertEqual([], result["findings"])

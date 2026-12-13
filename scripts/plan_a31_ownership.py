@@ -120,6 +120,44 @@ def tower_costs(raw):
                 pinnedByteChange=raw["TOWER_RASTER_PIN_BYTES"] - raw["TOWER_RASTER_UNPIN_BYTES"])
 
 
+def control_work(scope, block, totals, flags):
+    """Reconcile decisions, keeping observational shadows and fallback separate."""
+    raw = block.get("counts") or {}
+    metrics = block.get("boundaryMetrics" if scope=="arm" else "metrics") or {}
+    accepted = raw.get("CONTROL_CANDIDATE_MATCH")
+    shadow = raw.get("CONTROL_SHADOW_MATCH")
+    kotlin = metrics.get("CONTROL_REFERENCE_DECISION")
+    fallback = raw.get("SELECTION_FALLBACK")
+    boundary = totals.get("CONTROL_JNI",{})
+    calls,valid = boundary.get("calls",0),boundary.get("accepted",0)
+    state = "NO_CONTROLS"
+    if not all(type(v) is int and v>=0 for v in (accepted,shadow,kotlin,fallback)):
+        state = "MISSING_COUNTERS"
+    elif (not block.get("scope") or block.get("boundaryBusyThreads")!=0 or
+          block.get("boundaryDroppedThreadCalls")!=0):
+        state = "INCOMPLETE_BOUNDARY"
+    elif accepted+shadow>valid or shadow>kotlin or valid>calls:
+        state = "UNRECONCILED"
+    elif accepted:
+        if kotlin or shadow or fallback or calls!=accepted:
+            state = "MIXED_REQUIRES_OPERATION_TRACE"
+        elif boundary.get("declaredInputBytes")!=44*calls or boundary.get("acceptedOutputBytes")!=4*valid:
+            # A shadow request has a shorter 20-byte input and cannot stand
+            # in for the sequence-bound 44-byte session control command.
+            state = "UNRECONCILED"
+        else:
+            state = "NATIVE_COUNTS_ONLY"
+    elif shadow:
+        state = "SHADOW"
+    elif calls or kotlin:
+        state = "FALLBACK_OR_REFERENCE"
+    if state in ("UNRECONCILED","MIXED_REQUIRES_OPERATION_TRACE") or (
+            state in ("MISSING_COUNTERS","INCOMPLETE_BOUNDARY") and (calls or accepted)):
+        flags.append(scope+"_CONTROL_"+state)
+    return dict(state=state,nativeDecisions=accepted,shadowMatches=shadow,referenceDecisions=kotlin,
+                calls=calls,acceptedReceipts=valid,platformEffects="UNVERIFIED")
+
+
 def arm_work(row):
     active = row.get("nativeActivation") or {}
     window = row.get("nativeActivationWindow") or {}
@@ -144,6 +182,7 @@ def arm_work(row):
                                   ((window.get("metrics") if scope=="steady" else active.get("boundaryMetrics")) or {}))
     ops = {}
     boundary = {}
+    controls = {}
     for scope, block in (("arm", active), ("steady", window)):
         if not block or block.get("boundaryBusyThreads") != 0 or block.get("boundaryDroppedThreadCalls") != 0:
             flags.append(scope + "_INCOMPLETE_THREAD_SNAPSHOT")
@@ -157,6 +196,7 @@ def arm_work(row):
                 continue
             totals.setdefault(op, Counter()).update({k: event[k] for k in counters})
         ops[scope] = totals
+        controls[scope] = control_work(scope,block,totals,flags)
         boundary[scope] = boundary_audit(scope,block,metrics if scope=="arm" else steady,totals,flags)
     for op,values in ops["steady"].items():
         if any(v > ops["arm"].get(op,{}).get(k,0) for k,v in values.items()):
@@ -192,7 +232,7 @@ def arm_work(row):
     return dict(cell=row.get("cell"), candidate=row.get("candidate"), result=row.get("result"),
                 shadowOnlyEvents=shadow, events=campaign - Counter(shadow), steadyEvents=during,
                 declaredBoundaryMetrics=metrics, steadyMetrics=steady, uploads=transferred, operations=ops, findings=sorted(set(flags)),
-                boundaryReconciliation=boundary, frameExclusiveOwnership="UNVERIFIED")
+                controlWork=controls,boundaryReconciliation=boundary, frameExclusiveOwnership="UNVERIFIED")
 
 
 def audit(report):
