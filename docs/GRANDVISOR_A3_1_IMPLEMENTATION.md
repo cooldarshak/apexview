@@ -6,6 +6,33 @@
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) distinguishes production owners from optional candidates. The ledger maps all 156 earlier items to 13 checkpoints. Each checkpoint records the exact changes, remaining implementation and device acceptance separately. A targeted host check can pass while other work in the same checkpoint remains open.
 
+## Build 1195 follow-up on 13 December
+
+The current candidate through `96f666f9` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The two verified checkpoints are the ownership audit and tracking infrastructure. The remaining eleven have open coding or regression work in the ledger.
+
+| Observed problem | Change and verification boundary |
+| --- | --- |
+| Five taps reached STARTING without a terminal record and two resumes refused a legacy checkpoint | Split the runner, write the launch before playback changes, expire unclaimed starts, restore temporary logging and require compatible progress. A visible refusal must leave the replay available. A started run must publish its own completion. |
+| Adding a feed took seconds and an earlier read sometimes survived cancellation | A later selection waits for any transferred graph to finish publication. A replacement format probe waits up to 250 ms for real network worker exit on IO and refuses overlap on timeout. A future cancellation alone cannot establish worker exit. The tap reader separates preparation, arm, claim, opening and submission delays. |
+| Missing evidence for sound or motion | Observe programme writes, sink positions, lifecycle and restart counters. Delay compositor timestamp queries and bound retries. Require advancing per-source timestamps on the same atlas. Unknown timing stays unverified. |
+| Ordinary native work depended on diagnostic switches | Eligible clear multiview binds selection and archive decisions, map pose and tower order. A compatible GLES renderer can use retained sprites. The benchmark takes an isolated snapshot. Direct, protected, live, PiP and remote routes have different eligibility. |
+| Temperature setting ignored by tests | Preserve raw readings while applying the effective preference to playback, comparison and scoring. A disabled app policy cannot control Android or hardware throttling. |
+| Player export confused saved and qualified tests | The original export had 17 saved principal pairs. One startup pair is separate and only two of the 16 scored pairs verified. Compare serialized rows with raw arms and independent verdicts. Test AAudio drain, seek timestamps, streaming and worker retirement separately. Media3 stays in production. |
+
+### Reproduce the Diagnostics checks
+
+On a debuggable single-APK installation, use an authorized finite replay with enough remaining time and eight available cameras. Open Layout → Diagnostics with the desired action visible and leave GrandVisor in front. The following engineering commands each tap **once**. Select the matching serial from `adb devices` and a new local directory for each run. Keep downloaded results private.
+
+```sh
+python3 -B scripts/plan_a31_device_run.py --serial "$SERIAL" --action COMPLETE --output ./private-complete
+python3 -B scripts/plan_a31_device_run.py --serial "$SERIAL" --action REMAINING --output ./private-remaining --prior "$PRIOR_ZIP"
+python3 -B scripts/plan_a31_device_run.py --serial "$SERIAL" --action PLAYER --output ./private-player
+```
+
+Use REMAINING with an interrupted campaign on the same device, replay and settings. The test checks the installed APK digest, current foreground, action, new request or player token, and newly published artifacts. A refusal, missing admission, stale result or timeout cannot count as completion. The campaign verifier also checks the original ZIP against its separate publication and notification receipts. Exit zero covers publication and retirement evidence only. Inspect `audit.json` for coverage, failed pairs, missing measurements and the physical evidence requirement. The host tests simulate the UI and journal and check a real temporary ZIP. No device was connected for the actual taps.
+
+For a private exported log bundle, run `python3 -B scripts/plan_a31_taps.py Benchmark.zip`. The log reader counts every manual selection and groups admission records by request. It cannot infer visible feedback from an event timestamp or saved results from a FINISHED log line.
+
 ## What changed in the app
 
 | Area | Observable behavior | Evidence still needed |
