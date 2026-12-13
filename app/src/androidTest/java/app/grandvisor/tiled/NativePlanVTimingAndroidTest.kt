@@ -210,9 +210,17 @@ class NativePlanVTimingAndroidTest {
             laps=linkedMapOf("44" to DriverLaps(longArrayOf(1000,2000),listOf(row(2),row(1)),longArrayOf()),
                 "1" to DriverLaps(longArrayOf(1000,2000),listOf(row(1),row(2)),longArrayOf())),
             tyres=mapOf("44" to TyreLog(longArrayOf(1000),listOf(Tyre("SOFT",5)))))
-        timing.speeds=mapOf("44" to SpeedLog(longArrayOf(1000),shortArrayOf(260),1,shortArrayOf(6)))
+        timing.speeds=mapOf("44" to SpeedLog(longArrayOf(1000,1500),shortArrayOf(260,275),2,shortArrayOf(6,7)))
         OverlayTowerSampler(timing).use{reference->
             OverlayTowerSampler(timing,nativeRequested=true,nativeTowerOrderCandidate=true).use{candidate->
+                val before = candidate.sample(1100L)
+                assertEquals(reference.sample(1100L),before)
+                val retained = candidate.retainedRowIntervalHits
+                val after = candidate.sample(1500L)
+                assertEquals(reference.sample(1500L),after)
+                assertSame(before.rows,after.rows)
+                assertNotEquals(before.speeds,after.speeds)
+                assertEquals(retained+1,candidate.retainedRowIntervalHits)
                 for(now in listOf(1100L,1200L,2100L,2200L,6000L,6001L,1000L,1100L))
                     assertEquals(reference.sample(now),candidate.sample(now))
                 assertTrue(candidate.retainedRowIntervalHits>=3)

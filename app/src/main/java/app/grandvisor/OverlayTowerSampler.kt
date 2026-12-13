@@ -74,10 +74,9 @@ internal class OverlayTowerSampler(
         if(!sampled&&previousRowsByNumber.isNotEmpty())previousRowsByNumber.clear()
         val started = if(sampled)System.nanoTime()else 0L
         val nativeIndices = nativeLookup?.sample(now, speedSource) == true
-        // Same exact native floor interval means the immutable row, rank,
-        // tyre and sector state did not change. Header clock and telemetry
-        // expiry still update independently at the current media time.
-        val reuseRows=nativeTowerOrderCandidate&&nativeIndices&&nativeLookup!!.reusedInterval&&retainedRankAccepted&&last!=null
+        // The accepted native lap and tyre cursors are enough to retain row
+        // state. Gear, speed and header floor changes have separate lifetimes.
+        val reuseRows=nativeTowerOrderCandidate&&nativeIndices&&nativeLookup!!.reusedRowIndices&&retainedRankAccepted&&last!=null
         if(reuseRows){
             retainedRowIntervalHits++
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.TOWER_ROW_INTERVAL_REUSE)
@@ -251,6 +250,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     private var compactHandles = LongArray(baseOwners.size) { baseOwners[it].handle }
     private var counts = baseCounts
     private var indices = IntArray(baseOwners.size) { -1 }
+    private val retainedRowIndices = if (retainNativeOrder) IntArray(headerOffset) { Int.MIN_VALUE } else null
     private var floorLookup = RetainedFloorLookup(times,counts,compactHandles,timeOwners)
     private val ranks = TowerRankPacket(lapCount)
     private var batchOrderFailed=false
@@ -268,6 +268,8 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     private var indicesValid = false
     var reusedInterval=false
         private set
+    var reusedRowIndices=false
+        private set
     internal var floorBatches = 0L
         private set
     internal var intervalHits = 0L
@@ -279,6 +281,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
 
     fun sample(now: Long, source: Map<String, SpeedLog>): Boolean {
         reusedInterval=false
+        reusedRowIndices=false
         ranks.begin()
         if (failed) return false
         if (source !== speedSource) {
@@ -323,6 +326,10 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
         if (!found) {
             failed = true
             return false
+        }
+        retainedRowIndices?.let { previous ->
+            reusedRowIndices = inInterval || previous.indices.all { previous[it] == indices[it] }
+            if (!reusedRowIndices) indices.copyInto(previous, endIndex = previous.size)
         }
         if(!inInterval) {
             var lap:Int?=null
