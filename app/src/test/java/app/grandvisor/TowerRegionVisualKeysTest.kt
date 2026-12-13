@@ -35,9 +35,18 @@ class TowerRegionVisualKeysTest {
         for (i in listOf(0,2,3,4)) assertSame(stable[i].asset,changed[i].asset)
         val moved=frame(241,88)
         assertTrue(moved.all { it.y==88f })
+        val repeated=frame(241,88)
+        for (i in moved.indices) {
+            assertSame(changed[i].asset,moved[i].asset)
+            assertSame(moved[i],repeated[i])
+            assertEquals(changed[i].clip?.copy(top=88f,bottom=118f),moved[i].clip)
+        }
         // Exercise >128 distinct *rendered* speeds. MPH conversion would
         // coalesce these inputs and never reach this cache's capacity.
         for (speed in 300..450) frame(speed,22,"1")
+        val hot=frame(451,22,"1")
+        val unchanged=frame(451,22,"1")
+        hot.indices.forEach { assertSame(hot[it],unchanged[it]) }
         val afterEviction=frame(241,88)
         assertNotSame(moved[1].asset,afterEviction[1].asset)
         assertEquals(5,afterEviction.size)
