@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read private campaign exports without extracting logs or publishing identifiers."""
 import argparse
+import hashlib
 import json
 from itertools import product
 import math
@@ -257,7 +258,7 @@ def changes(index):
             yield f"A22_RESTORE_AFTER_REPLACE_{index}", 4
 
 
-def audit(report):
+def audit(report, *, archive_sha256=None):
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
     hud = report.get("baselineWindows", [])
@@ -301,7 +302,11 @@ def audit(report):
         "canvas": (report.get("adaptiveCanvasSelection") or {}).get("result") == "OBSERVED_INTERNAL_ONLY",
         "quality": (report.get("exactRenditionTransition") or {}).get("result") == "READY",
         "advancingWindows": ordered and all(hooks),
-        "publication": number(report.get("run")) and receipt.get("run") == report.get("run") and
+        "publication": bool(re.fullmatch("[0-9a-f]{64}", archive_sha256 or "")) and
+            receipt.get("archiveSha256") == archive_sha256 and
+            all(re.fullmatch("[0-9a-f]{%d}" % length, report.get(k) or "") and receipt.get(k) == report[k]
+                for k,length in (("sourceSha",40),("apkSha256",64))) and
+            number(report.get("run")) and receipt.get("run") == report.get("run") and
             all(receipt.get(k) is True for k in ("checkpointSaved", "terminalReceiptSaved", "zipPublished",
                                                  "archiveReadbackVerified", "withinBudget")) and
             number(receipt.get("elapsedThroughZipPublicationMs")) and receipt["elapsedThroughZipPublicationMs"] <= 1200000,
@@ -323,6 +328,10 @@ if __name__ == "__main__":
     parser.add_argument("--receipt", help="Independent publication receipt for the same run")
     args = parser.parse_args()
     source = read(args.campaign)
+    digest = None
     if args.receipt:
         source["terminalArchiveReceipt"] = read(args.receipt)
-    print(json.dumps(audit(source), indent=2, allow_nan=False))
+        if zipfile.is_zipfile(args.campaign):
+            with open(args.campaign, "rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    print(json.dumps(audit(source, archive_sha256=digest), indent=2, allow_nan=False))

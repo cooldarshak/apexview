@@ -1,7 +1,6 @@
 package app.grandvisor
 
 import android.content.Context
-import android.util.AtomicFile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -29,12 +28,15 @@ internal fun BenchmarkResultsButton() {
     if (open) BenchmarkResults { open = false }
 }
 
-private fun playbackResult(context: Context): String {
-    val file = AtomicFile(File(context.filesDir,"a23-last.json"))
-    if (!file.baseFile.exists()) return "No saved player comparison"
-    return file.openRead().use { stream ->
+private data class ReplayResult(val text:String,val token:String?=null)
+
+private fun playbackResult(context: Context): ReplayResult {
+    val file = File(context.filesDir,"a23-last.json")
+    if (!file.isFile) return ReplayResult("No saved player comparison")
+    return file.inputStream().use { stream ->
         require(stream.channel.size() in 1..(8L*1024*1024))
-        BenchmarkSummary.player(JSONObject(stream.bufferedReader().readText()))
+        val report=JSONObject(stream.bufferedReader().readText())
+        ReplayResult(BenchmarkSummary.player(report),BenchmarkPublication.terminalToken(report))
     }
 }
 
@@ -43,7 +45,9 @@ private fun BenchmarkResults(close: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var campaign by remember { mutableStateOf("Loading…") }
-    var replay by remember { mutableStateOf("Loading…") }
+    var replay by remember { mutableStateOf(ReplayResult("Loading…")) }
+    var saving by remember { mutableStateOf(false) }
+    var exportResult by remember { mutableStateOf<String?>(null) }
     var pilot by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(context) {
         campaign = withContext(Dispatchers.IO) {
@@ -51,7 +55,7 @@ private fun BenchmarkResults(close: () -> Unit) {
                 .getOrNull() ?: "No readable saved benchmark"
         }
         replay = withContext(Dispatchers.IO) {
-            runCatching { playbackResult(context) }.getOrDefault("Unable to read saved comparison")
+            runCatching { playbackResult(context) }.getOrDefault(ReplayResult("Unable to read saved comparison"))
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -74,7 +78,23 @@ private fun BenchmarkResults(close: () -> Unit) {
                 Text("Complete or remaining tests", Modifier.padding(top = 12.dp), style = Type.title2)
                 Text(campaign)
                 Text("Media3 and Rust NDK", Modifier.padding(top = 12.dp), style = Type.title2)
-                Text(replay)
+                Text(replay.text)
+                replay.token?.let { token ->
+                    TextButton(enabled = !saving, onClick = {
+                        saving=true
+                        exportResult=null
+                        scope.launch {
+                            try {
+                                exportResult=withContext(Dispatchers.IO) {
+                                    runCatching { BenchmarkPublication.exportReplay(context,token) }
+                                        .fold({ "Saved $it in Downloads/Pitwall/Benchmark/PlanR" },
+                                            { "Could not save the ZIP. Check available space and reopen results to retry." })
+                                }
+                            } finally { saving=false }
+                        }
+                    }) { Text(if (saving) "Saving…" else "Export saved comparison ZIP") }
+                    exportResult?.let { Text(it,style=Type.footnote) }
+                }
                 Text("Standalone Player Pilot", Modifier.padding(top = 12.dp), style = Type.title2)
                 Text(pilot ?: "Synthetic clips are separate from real replay tests.")
                 TextButton(onClick = {

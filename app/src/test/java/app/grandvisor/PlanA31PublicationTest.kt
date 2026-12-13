@@ -1,0 +1,190 @@
+package app.grandvisor
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.net.Uri
+import org.robolectric.Shadows.shadowOf
+import android.os.SystemClock
+import android.provider.MediaStore
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowContentResolver
+import java.io.File
+import java.io.FileNotFoundException
+import java.util.zip.ZipFile
+
+/** Drive the actual writer, readback, private journal and export recovery. */
+@RunWith(RobolectricTestRunner::class)
+class PlanA31PublicationTest {
+    private val app:Context get() = RuntimeEnvironment.getApplication()
+
+    private enum class Fault { NONE, PERMISSION, FULL, CORRUPT, UPDATE, RECEIPT }
+    private class Downloads(val app:Context):ContentProvider() {
+        var fault=Fault.NONE
+        val visible=linkedMapOf<String,File>()
+        private val pending=linkedMapOf<Uri,File>()
+        val uncommitted get()=pending.size
+        var deleted=0
+        override fun onCreate()=true
+        override fun getType(uri:Uri):String?=null
+        override fun query(uri:Uri,projection:Array<out String>?,selection:String?,
+                           args:Array<out String>?,sort:String?):Cursor?=null
+        override fun insert(uri:Uri,values:ContentValues?):Uri {
+            if(fault==Fault.PERMISSION) throw SecurityException("Downloads denied")
+            checkNotNull(values)
+            check(values.getAsInteger(MediaStore.MediaColumns.IS_PENDING)==1)
+            val name=values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME)
+            if(fault==Fault.RECEIPT && name.endsWith(".json")) throw SecurityException("No receipt")
+            val id=Uri.withAppendedPath(uri,name)
+            val file=File(app.cacheDir,name)
+            pending[id]=file
+            val store=shadowOf(app.contentResolver)
+            store.registerOutputStreamSupplier(id) {
+                if (fault==Fault.FULL) throw FileNotFoundException("No space left on device")
+                file.outputStream()
+            }
+            store.registerInputStreamSupplier(id) {
+                if(fault==Fault.CORRUPT) file.appendBytes(byteArrayOf(7))
+                file.inputStream()
+            }
+            return id
+        }
+        override fun update(uri:Uri,values:ContentValues?,selection:String?,args:Array<out String>?):Int {
+            if(fault==Fault.UPDATE) return 0
+            check(values?.getAsInteger(MediaStore.MediaColumns.IS_PENDING)==0)
+            val file=checkNotNull(pending.remove(uri))
+            visible[file.name]=file
+            return 1
+        }
+        override fun delete(uri:Uri,selection:String?,args:Array<out String>?):Int {
+            deleted++
+            pending.remove(uri)?.delete()
+            return 1
+        }
+    }
+
+    private fun downloads():Downloads {
+        val provider=Downloads(app)
+        val authority=checkNotNull(MediaStore.Downloads.EXTERNAL_CONTENT_URI.authority)
+        provider.attachInfo(app, ProviderInfo().also { it.authority=authority })
+        ShadowContentResolver.registerProviderInternal(authority,provider)
+        return provider
+    }
+
+    private fun summary(run:Long)=JSONObject().put("sourceSha","a".repeat(40)).put("apkSha256","d".repeat(64))
+        .put("run",run).put("result","COMPLETE_SCREEN_ONLY")
+        .put("cells",org.json.JSONArray().put(JSONObject().put("result","OBSERVED").put("serial",run)))
+
+    @Test fun failuresKeepPrivateResultsAndNeverPublishBadBytes() {
+        val store=downloads()
+        val faults=listOf(Fault.PERMISSION,Fault.FULL,Fault.CORRUPT,Fault.UPDATE)
+        for ((index,fault) in faults.withIndex()) {
+            val run=100L+index
+            store.fault=fault
+            val terminal=PlanA22Zip.finish(app,run,1_200_000,summary(run))
+            assertTrue(terminal.getBoolean("checkpointSaved"))
+            assertTrue(terminal.getBoolean("terminalReceiptSaved"))
+            assertFalse(terminal.getBoolean("zipPublished"))
+            assertFalse(terminal.getBoolean("archiveReadbackVerified"))
+            assertEquals(0,store.uncommitted)
+            assertTrue(store.visible.isEmpty())
+            assertEquals(run,PlanA22Zip.readLast(app)!!.getJSONArray("cells").getJSONObject(0).getLong("serial"))
+        }
+        assertEquals(3,store.deleted)
+        store.fault=Fault.NONE
+        assertTrue(PlanA22Zip.exportLast(app))
+        ZipFile(store.visible.values.single()).use { zip ->
+            val saved=JSONObject(zip.getInputStream(zip.getEntry("summary.json")).bufferedReader().use { it.readText() })
+            assertEquals(103L,saved.getLong("run"))
+            // A later manual export cannot rewrite the original timing failure.
+            assertFalse(saved.getJSONObject("terminalArchiveReceipt").getBoolean("zipPublished"))
+        }
+    }
+
+    @Test fun zipAndTimingReceiptHaveIndependentPublicationOutcomes() {
+        val store=downloads()
+        store.fault=Fault.RECEIPT
+        val now=SystemClock.elapsedRealtime()
+        val receipt=PlanA22Zip.finish(app,now,1_200_000,summary(now))
+        assertTrue(receipt.getBoolean("zipPublished"))
+        assertFalse(receipt.getBoolean("publicReceiptSaved"))
+        assertTrue(receipt.getString("result").startsWith("PARTIAL"))
+        assertEquals(1,store.visible.size)
+        store.fault=Fault.NONE
+        val run=now+1
+        PlanA22Zip.checkpoint(app,summary(run))
+        assertFalse(PlanA22Zip.readLast(app)!!.has("terminalArchiveReceipt"))
+        SystemClock.sleep(30L)
+        val late=PlanA22Zip.finish(app,run,10L,summary(run))
+        assertTrue(late.getBoolean("publicReceiptSaved"))
+        assertFalse(late.getBoolean("withinBudget"))
+        assertEquals(3,store.visible.size)
+        val public=JSONObject(store.visible.values.single { it.extension=="json" }.readText())
+        assertEquals(run,public.getLong("run"))
+        assertFalse(public.getBoolean("withinBudget"))
+        val archive=store.visible.getValue("GrandVisor-A22-$run.zip")
+        val digest=java.security.MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+        assertEquals(digest.joinToString("") { "%02x".format(it.toInt() and 255) },public.getString("archiveSha256"))
+        PlanA22Zip.checkpoint(app,summary(run).put("apkSha256","c".repeat(64)))
+        assertFalse(PlanA22Zip.readLast(app)!!.has("terminalArchiveReceipt"))
+    }
+
+    @Test fun comparisonExportIsBoundToTerminalWorkerAndChecksReadback() {
+        val store=downloads()
+        val token="e".repeat(36)
+        val file=File(app.filesDir,"a23-last.json")
+        val report=summary(12L).put("token",token)
+        file.writeText(report.put("result","IN_PROGRESS").toString())
+        assertThrows(IllegalStateException::class.java) { BenchmarkPublication.exportReplay(app,token) }
+        file.writeText(report.put("result","INCOMPLETE").put("reason","WORKER_LOW_MEMORY").toString())
+        assertThrows(IllegalStateException::class.java) { BenchmarkPublication.exportReplay(app,"b".repeat(36)) }
+        File(app.filesDir,"a23-$token-events.log").writeText("last event")
+        store.fault=Fault.CORRUPT
+        assertThrows(IllegalStateException::class.java) { BenchmarkPublication.exportReplay(app,token) }
+        assertEquals(0,store.uncommitted)
+        assertEquals(1,store.deleted)
+        assertTrue(store.visible.isEmpty())
+        store.fault=Fault.NONE
+        val saved=BenchmarkPublication.exportReplay(app,token)
+        ZipFile(store.visible.getValue(saved)).use { zip ->
+            val summary=JSONObject(zip.getInputStream(zip.getEntry("summary.json")).bufferedReader().use { it.readText() })
+            assertEquals("WORKER_LOW_MEMORY",summary.getString("reason"))
+            assertEquals("last event",zip.getInputStream(zip.getEntry("events.log")).bufferedReader().use { it.readText() })
+        }
+    }
+
+    @Test fun firstPublicationBindsPrivateAndPublicReceiptsToIdenticalBytes() {
+        val store=downloads()
+        val run=SystemClock.elapsedRealtime()
+        val receipt=PlanA22Zip.finish(app,run,1_200_000L,summary(run))
+        for (field in listOf("terminalReceiptSaved","zipPublished","archiveReadbackVerified",
+            "withinBudget","checkpointSaved","publicReceiptSaved")) assertTrue(field,receipt.getBoolean(field))
+        val privateReceipt=PlanA22Zip.readLast(app)!!.getJSONObject("terminalArchiveReceipt")
+        val public=JSONObject(store.visible.values.single { it.extension=="json" }.readText())
+        for (key in listOf("archiveSha256","apkSha256","sourceSha","run","elapsedThroughZipPublicationMs")) {
+            assertEquals(receipt.get(key).toString(),privateReceipt.get(key).toString())
+            assertEquals(receipt.get(key).toString(),public.get(key).toString())
+        }
+        assertEquals(2,store.visible.size)
+    }
+
+    @Test fun noPrivateStorageNeverCountsAsComplete() {
+        downloads()
+        val inaccessible=File(app.cacheDir,"regular-file").also { it.writeText("not a directory") }
+        val context=object:ContextWrapper(app) { override fun getFilesDir()=inaccessible }
+        val run=SystemClock.elapsedRealtime()
+        val receipt=PlanA22Zip.finish(context,run,1_200_000,summary(run))
+        assertFalse(receipt.getBoolean("checkpointSaved"))
+        assertFalse(receipt.getBoolean("terminalReceiptSaved"))
+        assertTrue(receipt.getString("result").startsWith("PARTIAL"))
+        assertNull(PlanA22Zip.readLast(context))
+    }
+}

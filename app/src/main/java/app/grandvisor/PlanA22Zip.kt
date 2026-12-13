@@ -1,8 +1,6 @@
 package app.grandvisor
 
-import android.content.ContentValues
 import android.content.Context
-import android.provider.MediaStore
 import android.os.SystemClock
 import org.json.JSONObject
 import org.json.JSONArray
@@ -49,9 +47,12 @@ internal object PlanA22Zip {
 
     fun finish(context:Context,run:Long,budgetMs:Long,report:JSONObject):JSONObject {
         val checkpointSaved=runCatching{checkpoint(context,report)}.isSuccess
-        val exported=runCatching{save(context,run,report)}.isSuccess
+        val archiveHash=runCatching{save(context,run,report)}.getOrNull()
+        val exported=archiveHash!=null
         val receipt=terminalReceipt(run,budgetMs,SystemClock.elapsedRealtime()-run,exported,report.getString("result"))
-            .put("checkpointSaved",checkpointSaved)
+            .put("checkpointSaved",checkpointSaved).put("archiveSha256",archiveHash ?: JSONObject.NULL)
+            .put("apkSha256",report.opt("apkSha256") ?: JSONObject.NULL)
+            .put("sourceSha",report.opt("sourceSha") ?: JSONObject.NULL)
         receipt.put("archiveReadbackVerified",exported).put("terminalReceiptSaved",true)
         if (!checkpointSaved) receipt.put("result","PARTIAL: private checkpoint unavailable")
         if(runCatching{write(terminalFile(context),receipt)}.isFailure)
@@ -68,29 +69,16 @@ internal object PlanA22Zip {
     }
 
     private fun publishReceipt(context:Context,run:Long,receipt:JSONObject) {
-        val resolver = context.contentResolver
-        val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME,"GrandVisor-A22-$run-receipt.json")
-            put(MediaStore.MediaColumns.MIME_TYPE,"application/json")
-            put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/Benchmark/PlanR/")
-            put(MediaStore.MediaColumns.IS_PENDING,1)
-        }))
-        try {
-            val data = receipt.toString().toByteArray(Charsets.UTF_8)
-            checkNotNull(resolver.openOutputStream(uri,"w")).use { it.write(data) }
-            checkNotNull(resolver.openInputStream(uri)).use {
-                check(verifyArchive(it,java.security.MessageDigest.getInstance("SHA-256").digest(data)))
-            }
-            check(resolver.update(uri,ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) },null,null)==1)
-        } catch (error:Exception) {
-            resolver.delete(uri,null,null)
-            throw error
+        BenchmarkPublication.write(context,"GrandVisor-A22-$run-receipt.json","application/json") {
+            it.write(receipt.toString().toByteArray(Charsets.UTF_8))
         }
     }
 
     private fun withTerminalReceipt(context:Context,report:JSONObject):JSONObject {
         val receipt=runCatching { terminalFile(context).openRead().bufferedReader().use { JSONObject(it.readText()) } }.getOrNull()
-        if(receipt!=null&&receipt.optLong("run",-1)==report.optLong("run",-2))report.put("terminalArchiveReceipt",receipt)
+        if(receipt!=null && receipt.optLong("run",-1)==report.optLong("run",-2) &&
+            listOf("sourceSha","apkSha256").all { !receipt.has(it) || receipt.optString(it)==report.optString(it) })
+            report.put("terminalArchiveReceipt",receipt)
         return report
     }
     @Synchronized fun checkpoint(context:Context,report:JSONObject) {
@@ -113,18 +101,10 @@ internal object PlanA22Zip {
         save(context,report.getLong("run"),report,(0 until segments.length()).map{Uri.parse(segments.getString(it))})
         return true
     }
-    fun save(context:Context,run:Long,report:JSONObject,segments:List<Uri> = DiagnosticLogs.benchmarkSegments()) {
+    fun save(context:Context,run:Long,report:JSONObject,segments:List<Uri> = DiagnosticLogs.benchmarkSegments()):String {
         val resolver=context.contentResolver
-        val uri=checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
-            put(MediaStore.MediaColumns.DISPLAY_NAME,"GrandVisor-A22-$run.zip")
-            put(MediaStore.MediaColumns.MIME_TYPE,"application/zip")
-            put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/Benchmark/PlanR/")
-            put(MediaStore.MediaColumns.IS_PENDING,1)
-        }))
-        try {
-            val expected = java.security.MessageDigest.getInstance("SHA-256")
-            ZipOutputStream(java.security.DigestOutputStream(
-                checkNotNull(resolver.openOutputStream(uri,"w")), expected)).use { zip ->
+        return BenchmarkPublication.write(context,"GrandVisor-A22-$run.zip","application/zip") { stream ->
+            ZipOutputStream(stream).use { zip ->
                 fun entry(name:String,text:String){
                     zip.putNextEntry(ZipEntry(name));zip.write(text.toByteArray(Charsets.UTF_8));zip.closeEntry()
                 }
@@ -164,12 +144,6 @@ internal object PlanA22Zip {
                     .put("runElapsedAtLastEntryMs",SystemClock.elapsedRealtime()-run)
                     .put("scope","BEFORE_ZIP_CLOSE_AND_DOWNLOAD_PUBLICATION").toString())
             }
-            // Verify all bytes including the ZIP central directory before
-            // clearing IS_PENDING. No second in-memory copy of the archive.
-            checkNotNull(resolver.openInputStream(uri)).use { input ->
-                check(verifyArchive(input,expected.digest())) { "Benchmark archive readback mismatch" }
-            }
-            check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
-        } catch(error:Exception){resolver.delete(uri,null,null);throw error}
+        }
     }
 }

@@ -131,14 +131,23 @@ class Audit(unittest.TestCase):
 
     def test_publication_must_be_independent_and_for_exact_run(self):
         data = fixture()
-        data.update(run=12, terminalArchiveReceipt=dict(run=13, terminalReceiptSaved=True,
+        data.update(run=12, sourceSha="a"*40, apkSha256="b"*64,
+                    terminalArchiveReceipt=dict(run=13, sourceSha="a"*40, apkSha256="b"*64, archiveSha256="c"*64,
+            terminalReceiptSaved=True,
             checkpointSaved=True, zipPublished=True, withinBudget=True, archiveReadbackVerified=True,
             elapsedThroughZipPublicationMs=1199999))
-        self.assertFalse(screen.audit(data)["gates"]["publication"])
+        def passes(digest="c"*64):
+            return screen.audit(data,archive_sha256=digest)["gates"]["publication"]
+        self.assertFalse(passes())
         data["terminalArchiveReceipt"]["run"] = 12
-        self.assertTrue(screen.audit(data)["gates"]["publication"])
+        self.assertTrue(passes())
+        self.assertFalse(passes(None))
+        self.assertFalse(passes("d"*64))
+        data["terminalArchiveReceipt"]["sourceSha"] = "e"*40
+        self.assertFalse(passes())
+        data["terminalArchiveReceipt"]["sourceSha"] = "a"*40
         data["terminalArchiveReceipt"]["elapsedThroughZipPublicationMs"] = 1200001
-        self.assertFalse(screen.audit(data)["gates"]["publication"])
+        self.assertFalse(passes())
 
     def test_read_only_summary_in_archive_and_exploratory_tail(self):
         with tempfile.TemporaryDirectory() as directory:

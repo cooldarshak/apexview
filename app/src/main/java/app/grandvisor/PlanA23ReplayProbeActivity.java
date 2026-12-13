@@ -1362,7 +1362,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }catch(Exception ignored){}
         cleanup();
         new Thread(()->{SystemClock.sleep(3000);android.os.Process.killProcess(android.os.Process.myPid());},"a23-hard-stop").start();
-        exportReport();android.os.Process.killProcess(android.os.Process.myPid());
+        // Stop and surface-loss callbacks can run on the UI thread. Keep
+        // public storage and the full ZIP readback on the isolated worker.
+        new Thread(()->{
+            exportReport();
+            android.os.Process.killProcess(android.os.Process.myPid());
+        },"a31-interrupted-export").start();
     }
     private void cleanup(){
         for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,
@@ -1375,28 +1380,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     private void exportReport(){
         try{
-            android.content.ContentValues v=new android.content.ContentValues();
-            v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"GrandVisor-A23-player-"+SystemClock.elapsedRealtime()+".zip");
-            v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"application/zip");v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/Benchmark/PlanR/");
-            v.put(android.provider.MediaStore.MediaColumns.IS_PENDING,1);
-            android.net.Uri uri=getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
-            if(uri==null) throw new IOException("Cannot create benchmark ZIP");
-            if(!reportFile.isFile()||reportFile.length()==0){
-                getContentResolver().delete(uri,null,null);
-                throw new IOException("No comparison report");
-            }
-            try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(getContentResolver().openOutputStream(uri))){
-                for(File file:new File[]{reportFile,events})if(file.isFile()){
-                    zip.putNextEntry(new java.util.zip.ZipEntry(file.equals(reportFile)?"summary.json":"events.log"));
-                    try(InputStream in=new FileInputStream(file)){byte[] b=new byte[8192];for(int n;(n=in.read(b))!=-1;)zip.write(b,0,n);}zip.closeEntry();
-                }
-            }catch(Exception e){getContentResolver().delete(uri,null,null);throw e;}
-            android.content.ContentValues ready=new android.content.ContentValues();
-            ready.put(android.provider.MediaStore.MediaColumns.IS_PENDING,0);
-            if(getContentResolver().update(uri,ready,null,null)!=1){
-                getContentResolver().delete(uri,null,null);
-                throw new IOException("Cannot publish benchmark ZIP");
-            }
+            BenchmarkPublication.exportReplay(this,getIntent().getStringExtra("token"));
             new File(getFilesDir(),"a23-"+getIntent().getStringExtra("token")+"-exported").createNewFile();
         }catch(Exception error){
             android.util.Log.e("PitwallPlayerProbe","Comparison export failed",error);
