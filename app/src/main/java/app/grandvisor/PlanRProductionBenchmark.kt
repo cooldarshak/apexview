@@ -218,6 +218,7 @@ internal object PlanRProductionBenchmark {
             .put("deviceEvidence",evidence)
     }
     private suspend fun sample(context:Context,fullOwnership:Boolean=false,outputDisplayId:Int?=null):DeviceSample=withContext(Dispatchers.IO){
+        val observerStart=SystemClock.elapsedRealtime()
         val battery=context.getSystemService(BatteryManager::class.java)
         val sticky=runCatching{context.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))}.getOrNull()
         val memory=runCatching{Debug.MemoryInfo().also{Debug.getMemoryInfo(it)}}.getOrNull()
@@ -277,6 +278,8 @@ internal object PlanRProductionBenchmark {
             // backing capacities overlap and must never be summed.
             evidence.put("ownership",runCatching{ProcessMemoryDiagnostic.sample(context)}.getOrNull()?:JSONObject.NULL)
         }
+        evidence.put("processInventory",PlanA31DeviceEvidence.inventory(context,memory?.totalPss) ?: JSONObject.NULL)
+            .put("inventoryCollectionMs",SystemClock.elapsedRealtime()-observerStart)
         DeviceSample(SystemClock.elapsedRealtime(),Process.getElapsedCpuTime(),
             memory?.totalPss?.toLong()?:-1L,
             runCatching{battery?.getLongProperty(BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER)?:Long.MIN_VALUE}.getOrDefault(Long.MIN_VALUE),
@@ -285,16 +288,7 @@ internal object PlanRProductionBenchmark {
             sticky?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Int.MIN_VALUE)?:Int.MIN_VALUE,
             runCatching{context.getSystemService(PowerManager::class.java)?.currentThermalStatus?:-1}.getOrDefault(-1),evidence)
     }
-    private fun powerStatus(samples:JSONArray):String {
-        if(samples.length()<2)return "INSUFFICIENT_SAMPLES"
-        for(i in 0 until samples.length()){
-            val sample=samples.getJSONObject(i)
-            if(sample.optJSONObject("deviceEvidence")?.optInt("batteryPlugged",-1)!=0)return "CHARGING_OR_UNKNOWN"
-            if(sample.isNull("energyNwh"))return "ENERGY_COUNTER_UNAVAILABLE"
-        }
-        return if(samples.getJSONObject(0).optLong("energyNwh")>=samples.getJSONObject(samples.length()-1).optLong("energyNwh"))
-            "DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION" else "COUNTER_INCREASED"
-    }
+    private fun powerStatus(samples:JSONArray)=PlanA31DeviceEvidence.powerStatus(samples)
     private fun signature(app:AppState)=listOf(
         app.tiles.joinToString("|"){"${it.id}:${it.contentId}:${it.feed.sourceStream.profileLabel}:${app.settings.videoQualityForFeed(it.feed.sourceStream.profileLabel)}:${it.audible}"},
         app.settings.planJSelection.canonicalized().id,app.layoutMode,app.towerOpen,app.mapMode,app.settings.softwareDrm,
@@ -794,21 +788,24 @@ internal object PlanRProductionBenchmark {
                                               guard: () -> Unit, windowMs:Long=WINDOW_MS, lean:Boolean=false, compactNetwork:Boolean=false): String {
         guard()
         val owner=checkNotNull(app.benchmarkPlaybackOwner)
-        val first=sample(context,true,owner.planSOutputDisplayId())
-        guard()
         if(row.has("targetMeasurementStartMs")){
             val target=row.getLong("targetMeasurementStartMs")
             val deadline=SystemClock.elapsedRealtime()+30_000L
             while(app.castFramePositionMs<target && SystemClock.elapsedRealtime()<deadline){guard();delay(50)}
             if(app.castFramePositionMs<target)return "WARMUP_STALLED"
         }
+        // Keep time spent waiting for the target out of power, PSS and CPU inventory.
+        val first=sample(context,true,owner.planSOutputDisplayId())
+        guard()
+        if(app.benchmarkPlaybackOwner!==owner||app.planRPreparationActive||app.observedActiveVideoDecoders!=1)
+            throw Stopped("Playback owner changed during scenario baseline")
         val initial=app.planRObservationFields()
         val networkStart=trial.snapshot(includeRawSamples=!compactNetwork)
         val decoderStart=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
         val positionStart=app.castFramePositionMs
+        val nativeActivationWindow=PlanA2ActivationEvidence.beginWindow()
         val begin=SystemClock.elapsedRealtime()
         val beginMonoNs=System.nanoTime()
-        val nativeActivationWindow=PlanA2ActivationEvidence.beginWindow()
         val cpuBegin=Process.getElapsedCpuTime()
         val frames=JSONArray()
         val system=JSONArray().put(first.json())
@@ -831,6 +828,8 @@ internal object PlanRProductionBenchmark {
         }
         guard()
         val ended=SystemClock.elapsedRealtime()
+        val cpuEnd=Process.getElapsedCpuTime()
+        val endMonoNs=System.nanoTime()
         nativeBoundaryProbe?.let{window->
             row.put("nativeBoundaryProbe",NativeA3BoundaryReceipt.finish(window))
             nativeBoundaryProbe=null
@@ -838,8 +837,6 @@ internal object PlanRProductionBenchmark {
         nativeActivationWindow?.let{window->
             PlanA2ActivationEvidence.finishWindow(window)?.let{row.put("nativeActivationWindow",it.json())}
         }
-        val endMonoNs=System.nanoTime()
-        val cpuEnd=Process.getElapsedCpuTime()
         val final=app.planRObservationFields()
         val decoderEnd=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
         val rendered=if(decoderStart>=0&&decoderEnd>=decoderStart)decoderEnd-decoderStart else -1
@@ -870,6 +867,9 @@ internal object PlanRProductionBenchmark {
             .put("processCpuPercent",100.0*(cpuEnd-cpuBegin)/(ended-begin).coerceAtLeast(1L))
             .put("cpuMeasurementScope","STEADY_PLAYBACK_BOUNDARY")
             .put("inventoryIntervalCpuMs",last.cpu-first.cpu)
+            .put("inventoryIntervalMs",last.elapsed-first.elapsed)
+            .put("inventoryStartBeforeWindowMs",begin-first.elapsed)
+            .put("inventoryEndAfterWindowMs",last.elapsed-ended)
             .put("energyStatus",powerStatus(system))
             .put("energyMwh",if(powerStatus(system)=="DEVICE_DISCHARGE_NOT_APP_ATTRIBUTION"&&first.energyNwh!=Long.MIN_VALUE&&last.energyNwh!=Long.MIN_VALUE)
                 (first.energyNwh-last.energyNwh)/1_000_000.0 else JSONObject.NULL)
