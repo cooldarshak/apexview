@@ -1,0 +1,83 @@
+import json
+import unittest
+
+from plan_a31_ownership import audit
+from plan_a31_routes import route_audit, series, snapshot, transitions
+
+
+def frame(**extra):
+    values = dict(route="CLEAR_FINITE", decoderMode="SINGLE", feedCount=4,
+                  localActiveVideoDecoders=1, hostGeneration=10, installedAtlasGeneration=2,
+                  submittedAtlasGeneration=2, submittedAtlasFrames=50, decodedAtlasSourceCount=4,
+                  installedAtlasCodecFormatId="group", presentedCodecFormatId="group",
+                  elapsedMs=10, monoNs=100, seekDispatch=1,
+                  finiteReplayMetadataPayloadOwnership=dict(heapBytes=5, nativeLeaseBytes=4, logicalBytes=9))
+    values.update(extra)
+    return values
+
+
+class Routes(unittest.TestCase):
+    def test_counted_once_and_conflicting_copy_never_selected(self):
+        item = dict(actionId="521:2", action="CHANGE", result="FAILED", before=frame(),
+                    after=frame(feedCount=8, decodedAtlasSourceCount=2))
+        report = dict(run=521, actions=[item], cells=[dict(cell="one", actions=[dict(item)])])
+        summary = audit(report)["sampledRoutes"]
+        self.assertEqual(1, summary["copiesIgnored"])
+        self.assertEqual(1, summary["endpointFindings"]["CODED_SLOTS_DIFFER_FROM_SELECTION"])
+        self.assertEqual(1, summary["metadataEndpoints"])
+        self.assertIn("SELECTION_SIZE_CHANGED", summary["actions"][0]["changes"])
+        report["cells"][0]["actions"][0]["after"] = frame(localActiveVideoDecoders=True)
+        result = route_audit(report)
+        self.assertEqual(["521:2"], result["conflicts"])
+        self.assertEqual([], result["actions"])
+        self.assertEqual([], route_audit(dict(actions=[item, item]))["actions"])
+
+    def test_direct_multiview_is_different_from_intentional_multiple(self):
+        direct = frame(route="DIRECT_REPLAY")
+        self.assertIn("MULTIVIEW_ON_DIRECT_ROUTE", snapshot(direct)["findings"])
+        allowed = snapshot(dict(direct, decoderMode="MULTIPLE", localActiveVideoDecoders=3))
+        self.assertEqual("MULTIPLE_REPLAY", allowed["route"])
+        self.assertFalse(allowed["findings"])
+        for route in ("DIRECT_LIVE", "PROTECTED_LIVE", "PROTECTED_REPLAY"):
+            self.assertEqual(route, snapshot(frame(route=route, feedCount=1))["route"])
+
+    def test_receiver_handoff_is_distinct_and_raw_load_id_is_not_reprinted(self):
+        for route in ("PITWALL_CAST", "GOOGLE_CAST"):
+            f = frame(route=route, receiverHandedOff=True, receiverLoadId="private", receiverConfirmed=True)
+            output = snapshot(f)
+            self.assertNotIn("private", json.dumps(output))
+            self.assertEqual(["LOCAL_DECODER_AFTER_HANDOFF"], output["findings"])
+            self.assertEqual([], snapshot(dict(f, localActiveVideoDecoders=0))["findings"])
+            self.assertIn("UNCONFIRMED_HANDOFF",snapshot(dict(f,receiverConfirmed=False))["findings"])
+        self.assertIn("CONFLICTING_LOCAL_AND_REMOTE_ROLE", snapshot(frame(receiverHandedOff=True))["findings"])
+
+    def test_missing_identity_changed_format_and_accounting(self):
+        self.assertEqual([], snapshot(frame())["findings"])
+        invalid = snapshot(frame(submittedAtlasGeneration=1, localActiveVideoDecoders=2,
+                                 presentedCodecFormatId="old", finiteReplayMetadataPayloadOwnership=dict(
+                                     heapBytes=5, nativeLeaseBytes=6, logicalBytes=9)))
+        self.assertIsNone(invalid["metadataBytes"])
+        self.assertCountEqual(["SUBMISSION_GENERATION_DIFFERS", "SINGLE_DECODER_COUNT_MISMATCH",
+                               "PRESENTED_FORMAT_DIFFERS", "UNACCOUNTED_METADATA_BYTES"], invalid["findings"])
+        self.assertIn("MISSING_LOCAL_DECODER_COUNT", snapshot(frame(localActiveVideoDecoders=True))["findings"])
+        self.assertIn("MISSING_SNAPSHOT", snapshot(None)["findings"])
+        self.assertIn("CODEC_PRESENTATION_UNOBSERVED",snapshot(frame(presentedCodecFormatId=None))["findings"])
+
+    def test_timing_and_audio_counters_do_not_cross_owner_or_unknown_clock(self):
+        before = frame(decoderLifecycle=dict(audioUnderruns=0))
+        after = frame(elapsedMs=15, monoNs=200, decoderLifecycle=dict(audioUnderruns=1))
+        self.assertIn("audioUnderruns_INCREASE", transitions(before, after))
+        self.assertEqual(["HOST_CHANGED"], transitions(before, dict(after,hostGeneration=11)))
+        self.assertFalse(series([before,None,after])["changes"])
+        window = series([after,before])
+        self.assertEqual(1,window["findings"]["SAMPLE_CLOCK_REORDERED"])
+        self.assertFalse(window["changes"])
+
+    def test_manual_route_never_confers_packaged_or_physical_acceptance(self):
+        report = audit(dict(kind="REAL_ROUTE_OBSERVATION", samples=[frame(), frame(route="MISSING")]))
+        self.assertFalse(report["identified"])
+        sampled = report["sampledRoutes"]
+        self.assertEqual(1, sampled["windows"][0]["findings"]["UNKNOWN_ROUTE"])
+        self.assertFalse(sampled["receiverDecodeVerified"])
+        self.assertEqual("UNVERIFIED",sampled["visualContinuity"])
+        self.assertEqual("UNVERIFIED",sampled["ownershipClosure"])

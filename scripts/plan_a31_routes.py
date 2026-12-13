@@ -1,0 +1,170 @@
+"""Audit the local player and receiver snapshots already collected by GrandVisor.
+The timeline is sampled. Never infer uninterrupted motion or native ownership from a setting.
+"""
+from collections import Counter
+import json
+import re
+
+
+def natural(x):
+    return type(x) is int and x >= 0
+
+
+def present(x):
+    return natural(x) and x > 0
+
+
+def snapshot(frame):
+    """Keep route, configured mode, active decoders and installed output separate."""
+    flags = []
+    if not isinstance(frame, dict) or not frame:
+        return dict(route="UNKNOWN", findings=["MISSING_SNAPSHOT"])
+    route = frame.get("route")
+    mode = frame.get("decoderMode")
+    feeds = frame.get("feedCount")
+    video = frame.get("localActiveVideoDecoders")
+    generation = frame.get("hostGeneration")
+    slots = frame.get("decodedAtlasSourceCount")
+    valid = ("DIRECT_LIVE", "DIRECT_REPLAY", "PROTECTED_LIVE", "PROTECTED_REPLAY",
+             "CLEAR_FINITE", "GOOGLE_CAST", "PITWALL_CAST")
+    if route not in valid:
+        flags.append("UNKNOWN_ROUTE")
+        route = "UNKNOWN"
+    if not present(feeds) or mode not in ("SINGLE", "MULTIPLE"):
+        flags.append("UNKNOWN_SELECTION")
+    if not natural(video):
+        flags.append("MISSING_LOCAL_DECODER_COUNT")
+    if route in ("GOOGLE_CAST", "PITWALL_CAST"):
+        if frame.get("receiverHandedOff") is not True or frame.get("receiverConfirmed") is not True:
+            flags.append("UNCONFIRMED_HANDOFF")
+        if not isinstance(frame.get("receiverLoadId"), str) or not frame["receiverLoadId"].strip():
+            flags.append("MISSING_RECEIVER_LOAD")
+        if frame.get("receiverHandedOff") is True and present(video):
+            flags.append("LOCAL_DECODER_AFTER_HANDOFF")
+    elif route != "UNKNOWN":
+        if not natural(generation):
+            flags.append("MISSING_HOST_GENERATION")
+        if frame.get("receiverHandedOff") is True:
+            flags.append("CONFLICTING_LOCAL_AND_REMOTE_ROLE")
+        if mode == "SINGLE":
+            if natural(video) and video != 1:
+                flags.append("SINGLE_DECODER_COUNT_MISMATCH")
+            if route.startswith("DIRECT_") and present(feeds) and feeds > 1:
+                flags.append("MULTIVIEW_ON_DIRECT_ROUTE")
+        if route.startswith("DIRECT_") and mode == "MULTIPLE":
+            route = "MULTIPLE_" + route.split("_")[1]
+        if route == "CLEAR_FINITE":
+            if not present(slots):
+                flags.append("MISSING_CODED_SLOT_COUNT")
+            elif present(feeds) and slots != feeds:
+                flags.append("CODED_SLOTS_DIFFER_FROM_SELECTION")
+            installed = frame.get("installedAtlasGeneration")
+            submitted = frame.get("submittedAtlasGeneration")
+            if not natural(installed) or not natural(submitted) or not present(frame.get("submittedAtlasFrames")):
+                flags.append("ATLAS_SUBMISSION_UNOBSERVED")
+            elif installed != submitted:
+                flags.append("SUBMISSION_GENERATION_DIFFERS")
+            shown = frame.get("presentedCodecFormatId")
+            if not shown:
+                flags.append("CODEC_PRESENTATION_UNOBSERVED")
+            elif shown != frame.get("installedAtlasCodecFormatId"):
+                flags.append("PRESENTED_FORMAT_DIFFERS")
+    ownership = frame.get("finiteReplayMetadataPayloadOwnership")
+    accounted = None
+    if isinstance(ownership, dict):
+        keys = ("heapBytes", "nativeLeaseBytes", "logicalBytes")
+        if not all(natural(ownership.get(k)) for k in keys):
+            flags.append("INVALID_METADATA_BYTES")
+        elif ownership["heapBytes"] + ownership["nativeLeaseBytes"] != ownership["logicalBytes"]:
+            flags.append("UNACCOUNTED_METADATA_BYTES")
+        else:
+            accounted = {k: ownership[k] for k in keys}
+    elif ownership is not None:
+        flags.append("INVALID_METADATA_BYTES")
+    if frame.get("preparing") is True:
+        flags.append("PREPARING_AT_SAMPLE")
+    if frame.get("buffering") is True:
+        flags.append("BUFFERING_AT_SAMPLE")
+    return dict(route=route, feeds=feeds, localDecoders=video, codedSlots=slots, generation=generation,
+                metadataBytes=accounted, findings=flags)
+
+
+def transitions(before, after):
+    """Compare endpoints only. A host can legitimately be replaced during an action."""
+    fields = (("hostGeneration", "HOST_CHANGED"), ("seekDispatch", "SEEK_CHANGED"),
+              ("installedAtlasGeneration", "ATLAS_CHANGED"), ("receiverLoadId", "RECEIVER_LOAD_CHANGED"),
+              ("feedCount", "SELECTION_SIZE_CHANGED"), ("route", "ROUTE_CHANGED"))
+    result = [label for name, label in fields if name in before and name in after and before[name] != after[name]]
+    host = before.get("hostGeneration")
+    if natural(host) and host == after.get("hostGeneration") and before.get("route") == after.get("route"):
+        for key in ("audioUnderruns", "audioSinkErrors", "videoEvents", "audioEvents"):
+            prior, current = [s.get("decoderLifecycle") for s in (before, after)]
+            if isinstance(prior, dict) and isinstance(current, dict) and natural(prior.get(key)) and natural(current.get(key)):
+                if prior[key] != current[key]:
+                    result.append(key + ("_INCREASE" if current[key] > prior[key] else "_RESET"))
+    return result
+
+
+def series(samples):
+    """A counter reset breaks the chain. Do not bridge a missing sample."""
+    routes, flags, events = Counter(), Counter(), Counter()
+    previous = None
+    observed = 0
+    for frame in samples:
+        state = snapshot(frame)
+        routes[state["route"]] += 1
+        flags.update(state["findings"])
+        observed += int(state.get("metadataBytes") is not None)
+        if not isinstance(frame, dict) or not natural(frame.get("elapsedMs")) or not natural(frame.get("monoNs")):
+            flags["MISSING_SAMPLE_CLOCK"] += 1
+            previous = None
+            continue
+        if previous is not None:
+            if frame["elapsedMs"] <= previous["elapsedMs"] or frame["monoNs"] <= previous["monoNs"]:
+                flags["SAMPLE_CLOCK_REORDERED"] += 1
+            else:
+                events.update(transitions(previous, frame))
+        previous = frame
+    return dict(samples=len(samples), routes=routes, findings=flags, changes=events,
+                reconciledMetadataSamples=observed)
+
+
+def route_audit(report):
+    """Top-level actions and cell copies share IDs. Never count them twice."""
+    if report.get("kind") == "REAL_ROUTE_OBSERVATION":
+        windows = [series(report.get("samples", []))]
+    else:
+        windows = [dict(cell=c.get("cell"), **series(c.get("samples", []))) for c in report.get("cells", [])]
+    nested = [a for cell in report.get("cells", []) for a in cell.get("actions", [])]
+    top = report.get("actions", [])
+    actions, seen, conflicts = [], {}, set()
+    duplicates = 0
+    invalid = Counter()
+    for i, item in enumerate(top + nested):
+        key = item.get("actionId")
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9]+:[0-9]+", key):
+            invalid["INVALID_ACTION_ID"] += 1
+            continue
+        if key in seen:
+            if i < len(top) or json.dumps(item,sort_keys=True) != json.dumps(seen[key],sort_keys=True):
+                conflicts.add(key)
+            else:
+                duplicates += 1
+            continue
+        seen[key] = item
+        if i >= len(top):
+            invalid["MISSING_GLOBAL_ACTION"] += 1
+    for key, item in seen.items():
+        if key in conflicts:
+            continue
+        before, after = item.get("before"), item.get("after")
+        changes = transitions(before, after) if isinstance(before, dict) and isinstance(after, dict) else []
+        actions.append(dict(id=key, action=item.get("action"), result=item.get("result"), before=snapshot(before),
+                            after=snapshot(after), changes=changes))
+    after = [a["after"] for a in actions]
+    return dict(scope="SAMPLED_ROUTE_ENDPOINTS_ONLY", actions=actions, windows=windows,
+                copiesIgnored=duplicates, conflicts=sorted(conflicts), invalid=invalid,
+                endpointRoutes=Counter(a["route"] for a in after),
+                endpointFindings=Counter(k for a in after for k in a["findings"]),
+                metadataEndpoints=sum(a.get("metadataBytes") is not None for a in after),
+                receiverDecodeVerified=False, visualContinuity="UNVERIFIED", ownershipClosure="UNVERIFIED")

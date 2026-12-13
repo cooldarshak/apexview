@@ -6,6 +6,7 @@ import json
 import re
 
 from plan_a31_evidence import read
+from plan_a31_routes import route_audit
 
 
 def counts(block, field):
@@ -198,7 +199,7 @@ def audit(report):
                   and bool(rows) and report.get("artifactIdentityVerified") is True and
                   all(re.fullmatch("[0-9a-f]{%d}" % n, report.get(k) or "") for k,n in
                       (("sourceSha",40), ("apkSha256",64))))
-    return dict(run=report.get("run"), identified=identified, source=report.get("sourceSha"),
+    return dict(run=report.get("run"), sampledRoutes=route_audit(report), identified=identified, source=report.get("sourceSha"),
                 apk=report.get("apkSha256"), arms=rows, findings=Counter(k for r in rows for k in r["findings"]),
                 scope="PROCESS_COUNTERS_ONLY", duplicateWorkClosure="UNVERIFIED", promotion="NONE")
 
