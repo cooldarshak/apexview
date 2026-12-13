@@ -4,6 +4,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SelectionTransitionCoordinatorTest {
+    @Test fun platformCallbacksAreSingleUseAndCannotCrossAnIdenticalRestart() {
+        val c = SelectionTransitionCoordinator<Any,String>()
+        val same = Any()
+        c.publishInstalled(same)
+        val quality = SelectionTransitionCoordinator.DelayedEffect.QUALITY
+        val audio = SelectionTransitionCoordinator.DelayedEffect.COMMENTARY
+        val stale = c.reservePlaybackEffect(quality)
+        val other = c.reservePlaybackEffect(audio)
+        val latest = c.reservePlaybackEffect(quality)
+        assertFalse(c.claimEffect(stale))
+        assertTrue(c.claimEffect(other))
+        assertTrue(c.claimEffect(latest))
+        assertFalse(c.claimEffect(latest))
+        for (kind in listOf(quality,audio)) {
+            val retired = c.reservePlaybackEffect(kind)
+            c.retireSession()
+            c.publishInstalled(same)
+            assertFalse(c.claimEffect(retired))
+            val switched = c.reservePlaybackEffect(kind)
+            c.publishInstalled(Any())
+            c.publishInstalled(same)
+            assertFalse(c.claimEffect(switched))
+            val old = c.begin(same,"first")
+            val obsolete = c.reservePlaybackEffect(kind)
+            val current = c.begin(same,"newer")
+            val live = c.reservePlaybackEffect(kind)
+            c.cancel(old)
+            assertFalse(c.claimEffect(obsolete))
+            assertTrue(c.accept(current))
+            assertTrue(c.claimEffect(live))
+            val last = c.begin(same,"cancel")
+            val cancelled = c.reservePlaybackEffect(kind)
+            c.cancel(last)
+            assertFalse(c.claimEffect(cancelled))
+        }
+    }
+
     @Test fun playbackRetirementFencesLateJobsEvenWhenTheIdenticalReplayReopens() {
         val coordinator=SelectionTransitionCoordinator<Any,String>()
         val same=Any()

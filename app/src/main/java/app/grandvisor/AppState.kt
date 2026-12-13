@@ -326,59 +326,9 @@ class AppState(
         else if (!automatic) message="Rust control unavailable or selection in progress; retry when idle."
     }
 
-    private fun controlDecision(op:Int,a:Int=0,b:Int=0,flags:Int,
-        fallback:()->PlaybackControlEffectPolicy.Decision):PlaybackControlEffectPolicy.Decision {
-        // Rust owns eligible clear scalar pre-effects. Cast and protected,
-        // live, or retired routes remain the established platform policy.
-        if(PlaybackControlEffectPolicy.retireNativeSelection(rustSelectionCandidateEnabled,
-            nativeSelectionCandidateEligible(),op)){
-            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
-            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
-                "A3_SESSION verdict=ROUTE_FALLBACK reason=${if(op==5)"CAST_PREPARE" else "INELIGIBLE_CONTROL_ROUTE"}")
-            disableNativeSelection()
-        }
-        fun native():Int {
-            val start=PlanA2ActivationEvidence.boundaryStart()
-            val result=try{NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,op,a,b,flags)}
-                catch(_:Exception){0}catch(_:LinkageError){0}
-            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
-                start,result in 1..4,20L,4L)
-            return result
-        }
-        if(rustSelectionCandidateEnabled){
-            val started = PlanA2ActivationEvidence.boundaryStart()
-            val wire = selectionTransitions.reduceControl(op,a,b,flags)
-            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
-                started,wire in 1..4,44L,4L)
-            val result=PlaybackControlEffectPolicy.nativeReceipt(op,a,b,flags,wire)
-            if(result!=null&&nativeSelectionCandidateEligible()){
-                PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH)
-                if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
-                    "A3_CONTROL op=$op first=$a second=$b flags=$flags actual=$wire verdict=AUTHORITATIVE scope=PRE_EFFECT_ONLY kotlin_reference_decisions=0")
-                // A real decoder transition may leave the clear route; retire
-                // this exact selection owner BEFORE changing platform objects.
-                if(op==4&&result==PlaybackControlEffectPolicy.Decision.APPLY){
-                    if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2","A3_CONTROL_ROUTE_TRANSFER owner=RETIRED_BEFORE_DECODER_EFFECT")
-                    disableNativeSelection()
-                }
-                return result
-            }
-            PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
-            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2","A3_CONTROL op=$op verdict=UNQUALIFIED reason=NATIVE_RECEIPT")
-            disableNativeSelection()
-        }
-        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.CONTROL_REFERENCE_DECISION)
-        val decision=fallback()
-        if(rustSelectionShadowEnabled){
-            val expected=decision.ordinal+1
-            val result=native()
-            if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
-                "A2_CONTROL_SHADOW op=$op first=$a second=$b flags=$flags expected=$expected verdict=${if(result==expected)"MATCH" else "UNQUALIFIED"} scope=PRE_EFFECT_ONLY authority=SHADOW")
-            if(result==expected)PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.CONTROL_SHADOW_MATCH)
-            if(result!=expected&&rustSelectionShadowEnabled)disableNativeSelection()
-        }
-        return decision
-    }
+    private val controls = PlaybackControlRouter(selectionTransitions,
+        { rustSelectionCandidateEnabled }, { rustSelectionShadowEnabled },
+        ::nativeSelectionCandidateEligible, ::disableNativeSelection)
 
     private fun bindInstalledClearScene(host: FeedPlayer, selected: List<Tile>) {
         val atlas = checkNotNull(host.installedArchiveAtlas)
@@ -1595,8 +1545,13 @@ class AppState(
         prepareFullSceneCast(castingActive)
     }
     private fun prepareFullSceneCast(replace: Boolean, qualityReplacement: Boolean = false) {
-        if(controlDecision(5,flags=(if(castingActive)1 else 0) or (if(replace)2 else 0) or (if(castBusy)4 else 0)) {
-            PlaybackControlEffectPolicy.castPrepare(castingActive,replace,castBusy) }==PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
+        controls.dispatch(5, flags=(if(castingActive)1 else 0) or (if(replace)2 else 0) or (if(castBusy)4 else 0),
+            fallback={ PlaybackControlEffectPolicy.castPrepare(castingActive,replace,castBusy) }) {
+            applyFullSceneCast(replace,qualityReplacement)
+        }
+    }
+
+    private fun applyFullSceneCast(replace:Boolean, qualityReplacement:Boolean) {
         if (castResources.hasRetiredMedia) {
             castStatus = "Wait for the current TV transition or stop and reconnect."
             message = castStatus
@@ -3050,10 +3005,14 @@ class AppState(
         }
         val sameMode=mode==decoderMode
         val failed=singleDecoderFailure!=null
-        if(controlDecision(4,flags=(if(sameMode)1 else 0) or (if(exact)2 else 0) or
-                (if(force)4 else 0) or (if(failed)8 else 0)) {
-                PlaybackControlEffectPolicy.decoder(sameMode,exact,force,failed) }==
-            PlaybackControlEffectPolicy.Decision.NO_CHANGE)return
+        controls.dispatch(4, flags=(if(sameMode)1 else 0) or (if(exact)2 else 0) or
+                (if(force)4 else 0) or (if(failed)8 else 0),
+            fallback={ PlaybackControlEffectPolicy.decoder(sameMode,exact,force,failed) }) {
+            applyDecoderMode(mode)
+        }
+    }
+
+    private fun applyDecoderMode(mode:DecoderMode) {
         if (mode == DecoderMode.MULTIPLE) {
             stopProtectedCompositionPresentation()
             finishMultipleDecoderMode()
@@ -9550,14 +9509,14 @@ class AppState(
         val layoutFlags = (if (activeNamedLayoutId != null) 1 else 0) or
             (if (handPlaced) 2 else 0) or (if (arranging) 4 else 0) or
             (if (mode == LayoutMode.TILE_TEST || mode == LayoutMode.SINGLE_DECODER_TEST) 8 else 0)
-        val decision = controlDecision(6,layoutMode.ordinal,mode.ordinal,layoutFlags) {
+        val decision = controls.dispatch(6,layoutMode.ordinal,mode.ordinal,layoutFlags, fallback={
             if (mode == layoutMode && layoutFlags == 0) PlaybackControlEffectPolicy.Decision.NO_CHANGE
             else PlaybackControlEffectPolicy.Decision.APPLY
-        }
-        if (decision == PlaybackControlEffectPolicy.Decision.NO_CHANGE) {
-            showChrome()
-            return
-        }
+        }) { applyLayoutChoice(mode) }
+        if (decision == PlaybackControlEffectPolicy.Decision.NO_CHANGE) showChrome()
+    }
+
+    private fun applyLayoutChoice(mode: LayoutMode) {
         mapGrabbed = false
         pendingNamedLayout = null
         activeNamedLayoutId = null
@@ -11587,8 +11546,13 @@ class AppState(
         val exactPending=stillOwned&&owner!=null&&archiveAudioSelectionJob?.isActive==true&&(!byUser||!mutedAll)&&
             pendingArchiveAudioIntent?.matches(owner,owner.archiveSceneSession,tile,tile.feed.sourceStream.profileLabel,byUser,
                 bakedCastSession,castRelay,nativeComposedCast)==true
-        if(controlDecision(2,flags=(if(stillOwned)1 else 0) or (if(exactPending)2 else 0)) {
-                PlaybackControlEffectPolicy.audio(stillOwned,exactPending) }!=PlaybackControlEffectPolicy.Decision.APPLY)return
+        controls.dispatch(2,flags=(if(stillOwned)1 else 0) or (if(exactPending)2 else 0),
+            fallback={ PlaybackControlEffectPolicy.audio(stillOwned,exactPending) }) {
+            applyAudioChoice(tile,byUser)
+        }
+    }
+
+    private fun applyAudioChoice(tile:Tile, byUser:Boolean) {
         archiveAudioSelectionJob?.cancel()
         archiveAudioSelectionJob = null
         pendingArchiveAudioIntent=null
@@ -11694,7 +11658,7 @@ class AppState(
         if(archiveAudioSelectionJob?.isActive==true&&pendingArchiveAudioIntent?.matches(owner,archive,tile,label,byUser,baked,relay,nativeCast)==true)return true
         archiveAudioSelectionJob?.cancel()
         val intent=PendingArchiveAudioIntent(owner,archive,tile,label,byUser,baked,relay,nativeCast)
-        val receipt=selectionTransitions.reserveEffect(SelectionTransitionCoordinator.DelayedEffect.COMMENTARY)
+        val receipt=selectionTransitions.reservePlaybackEffect(SelectionTransitionCoordinator.DelayedEffect.COMMENTARY)
         val notice = "Preparing selected commentary…"
         message = notice
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
@@ -11704,7 +11668,7 @@ class AppState(
                 if (archiveAudioSelectionJob===coroutineContext[Job]&&pendingArchiveAudioIntent===intent&&
                     tile in tiles && tile.feed.sourceStream.profileLabel==label && singleDecoderScenePlayer === owner && owner.archiveSceneSession === archive &&
                     !castPlaybackHandedOff && bakedCastSession === baked && castRelay === relay && nativeComposedCast === nativeCast &&
-                    (receipt==null || selectionTransitions.claimEffect(receipt))) {
+                    selectionTransitions.claimEffect(receipt)) {
                     archiveAudioSelectionJob = null
                     pendingArchiveAudioIntent=null
                     if (message == notice) message = null
@@ -12550,14 +12514,14 @@ class AppState(
             return
         }
         val selection = tiles.map { it.id to it.feed }
-        val receipt=selectionTransitions.reserveEffect(SelectionTransitionCoordinator.DelayedEffect.QUALITY)
+        val receipt=selectionTransitions.reservePlaybackEffect(SelectionTransitionCoordinator.DelayedEffect.QUALITY)
         qualityRestartPending = true
         playbackWork.coalesceQualityRestart(scope) {
             qualityRestartPending = false
             if (!castPlaybackHandedOff && settings.decoderMode == DecoderMode.SINGLE &&
                 tiles.size > 1 && tiles.all { it.contentId == contentId } &&
                 tiles.map { it.id to it.feed } == selection &&
-                (receipt==null || selectionTransitions.claimEffect(receipt)))
+                selectionTransitions.claimEffect(receipt))
                 startArchiveSingleDecoderComposition(contentId)
         }
     }
@@ -12691,12 +12655,14 @@ class AppState(
         // tear down an otherwise healthy composition or its decoder surfaces.
         val target=settings.videoQualityForFeed(label).ordinal
         val failed=singleDecoderFailure!=null
-        if (controlDecision(1,previousQuality.ordinal,target,if(failed)1 else 0) {
-                PlaybackControlEffectPolicy.quality(previousQuality.ordinal,target,failed) }==
-            PlaybackControlEffectPolicy.Decision.NO_CHANGE) {
-            showChrome()
-            return
+        val decision = controls.dispatch(1,previousQuality.ordinal,target,if(failed)1 else 0,
+            fallback={ PlaybackControlEffectPolicy.quality(previousQuality.ordinal,target,failed) }) {
+            applyQualityChoice(tile,label)
         }
+        if (decision == PlaybackControlEffectPolicy.Decision.NO_CHANGE) showChrome()
+    }
+
+    private fun applyQualityChoice(tile:Tile,label:String) {
         val selected = tiles.filter { it.contentId == tile.contentId }
         val composed = selected.size > 1 && settings.decoderMode == DecoderMode.SINGLE
         singleDecoderFailure = null
@@ -12725,13 +12691,15 @@ class AppState(
     }
 
     fun chooseSpeed(value: Float) {
-        when(controlDecision(3,playbackSpeed.toRawBits(),value.toRawBits(),
-            (if(castingActive)1 else 0) or (if(speedHeld)2 else 0)) {
-            PlaybackControlEffectPolicy.speed(playbackSpeed,value,castingActive,speedHeld) }){
-            PlaybackControlEffectPolicy.Decision.INVALID->return
-            PlaybackControlEffectPolicy.Decision.NO_CHANGE->{showChrome();return}
-            else->Unit
+        val decision = controls.dispatch(3,playbackSpeed.toRawBits(),value.toRawBits(),
+            (if(castingActive)1 else 0) or (if(speedHeld)2 else 0),
+            fallback={ PlaybackControlEffectPolicy.speed(playbackSpeed,value,castingActive,speedHeld) }) {
+            applySpeedChoice(value)
         }
+        if (decision == PlaybackControlEffectPolicy.Decision.NO_CHANGE) showChrome()
+    }
+
+    private fun applySpeedChoice(value:Float) {
         if (value != playbackSpeed) castTimingClockProbe.invalidate()
         if (castingActive) {
             remoteCastClock.update(castFramePositionMs, playing && !castRemoteBuffering && reconnectingDirect == null, value, durationMs)

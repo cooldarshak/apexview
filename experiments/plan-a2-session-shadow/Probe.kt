@@ -682,6 +682,7 @@ fun main(args:Array<String>) {
     probeDemandPolicy()
     probeForegroundWorkerPolicy()
     probeOwnedMetadataMutation()
+    probeControlDispatch()
     probeLeanArchiveOwners()
 
 }
@@ -788,4 +789,121 @@ private fun probeOwnedMetadataMutation(){
     val trace=android.util.Log.events.drop(start).filter{"A2_MODEL_TRACE" in it}
     check(replayModels(trace.asSequence())==trace.size)
     println("A3_METADATA_MUTATION_HOST_JNI_PASS eviction=EXACT prune=EXACT scope=OPAQUE_KEYS trace=REPLAYED kotlin_membership_inputs=0")
+}
+
+
+/** Production AppState dispatcher and JNI, with platform calls counted at its consumer boundary. */
+private fun probeControlDispatch() {
+    val prior = DiagnosticLogs.recording
+    DiagnosticLogs.recording = false
+    var eligible = true
+    var enabled = false
+    val c = SelectionTransitionCoordinator<Any,String> { eligible }
+    val installed = Any()
+    c.publishInstalled(installed)
+    fun retire() {
+        enabled = false
+        c.disableNativeShadow()
+    }
+    val router = PlaybackControlRouter(c, { enabled }, { false }, { eligible }, ::retire)
+    var receipts = 0
+    var replace = false
+    fun open() {
+        check(!enabled)
+        enabled = c.enableNativeCandidate { event ->
+            if (event.startsWith("A31_SESSION_CONTROL ")) {
+                receipts++
+                if (replace) {
+                    replace = false
+                    c.retireSession()
+                    enabled = false
+                }
+            }
+        }
+        check(enabled)
+    }
+    var reference = 0
+    var effects = 0
+    fun issue(op:Int, a:Int, b:Int, flags:Int, expected:Int, refs:Int=0, commands:Int=1) {
+        val before = effects
+        val calls = receipts
+        val fallback = reference
+        val result = router.dispatch(op,a,b,flags, fallback={
+            reference++
+            PlaybackControlEffectPolicy.Decision.APPLY
+        }) {
+            if (op==4 || op==5) check(!enabled)
+            effects++
+        }
+        check(result.ordinal+1==expected && effects-before==(if (expected==1) 1 else 0)) { "effect op=$op result=$result" }
+        check(receipts-calls==commands && reference-fallback==refs) { "dispatch op=$op commands=${receipts-calls} fallback=${reference-fallback}" }
+    }
+    try {
+        repeat(16) {
+            open()
+            val baseline = c.referenceDecisions
+            issue(1,1,2,0,1)
+            issue(1,2,2,0,2)
+            issue(1,2,2,1,1)
+            issue(2,0,0,1,1)
+            issue(2,0,0,0,3)
+            issue(2,0,0,3,2)
+            issue(3,1f.toRawBits(),2f.toRawBits(),0,1)
+            issue(3,1f.toRawBits(),1f.toRawBits(),0,2)
+            issue(3,1f.toRawBits(),Float.NaN.toRawBits(),0,4)
+            issue(6,0,1,0,1)
+            issue(6,1,1,0,2)
+            issue(6,1,1,8,1)
+            issue(4,0,0,3,2)
+            val seek = ControlSeekBatch()
+            seek.setAuthority(c::reduceSeek, ::retire)
+            check(seek.offer(1) && !seek.offer(2))
+            check(seek.take()==2L && seek.take()==null)
+            check(seek.offer(3))
+            seek.clear()
+            check(seek.take()==null && seek.referenceDecisions==0L)
+            val cancelled = c.begin(installed,"remove")
+            val obsolete = c.reservePlaybackEffect(SelectionTransitionCoordinator.DelayedEffect.COMMENTARY)
+            c.cancel(cancelled)
+            check(!c.claimEffect(obsolete))
+            val live = c.begin(installed,"add")
+            check(!c.accept(cancelled))
+            check(c.claimRestore(live,installed) && !c.claimRestore(live,installed))
+            check(c.accept(live) && !c.accept(live))
+            for (kind in SelectionTransitionCoordinator.DelayedEffect.entries) {
+                val old = c.reservePlaybackEffect(kind)
+                val new = c.reservePlaybackEffect(kind)
+                check(old.owner!=null && new.owner!=null)
+                check(!c.claimEffect(old) && c.claimEffect(new) && !c.claimEffect(new))
+            }
+            check(c.referenceDecisions==baseline)
+            issue(4,0,0,4,1)
+            check(!enabled)
+            open()
+            replace = true
+            issue(1,1,2,0,3)
+            check(!enabled)
+            open()
+            val failure = IllegalStateException("injected platform failure")
+            val count = effects
+            val caught = runCatching {
+                router.dispatch(1,1,2,0,{error("duplicate reference")}) { effects++; throw failure }
+            }.exceptionOrNull()
+            check(caught===failure && effects==count+1)
+            issue(5,0,0,0,1,refs=1,commands=0)
+            open()
+            eligible = false
+            issue(1,1,2,0,1,refs=1,commands=0)
+            eligible = true
+            open()
+            issue(4,0,0,16,1,refs=1)
+            check(!enabled)
+            c.retireSession()
+        }
+        check(reference==48)
+        println("A31_CONTROL_DISPATCH_HOST_JNI_PASS cycles=16 effects=$effects receipts=$receipts explicitFallbacks=$reference stale=REJECTED duplicate=0")
+    } finally {
+        c.retireSession()
+        DiagnosticLogs.recording = prior
+    }
 }

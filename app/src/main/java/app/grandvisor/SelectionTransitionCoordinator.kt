@@ -70,14 +70,29 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
     @Synchronized fun reduceControl(op:Int,a:Int,b:Int,flags:Int):Int {
         if (!candidateActive()) return 0
         val owner = shadow ?: return 0
-        val result = owner.control(epoch,op,a,b,flags)
+        val issuingEpoch = epoch
+        val result = owner.control(issuingEpoch,op,a,b,flags)
+        // Reporting can synchronously retire or replace this owner. A valid
+        // reply from that session must not replay via the new owner's fallback.
+        if (shadow !== owner || issuingEpoch != epoch || !candidateActive()) return -1
         if (result !in 1..4) retireFailed(owner)
         return result
     }
 
     enum class DelayedEffect(val wire:Int) { QUALITY(1), COMMENTARY(2) }
-    class Receipt internal constructor(internal val owner:NativeSelectionShadowObserver,internal val epoch:Long,
+    class Receipt internal constructor(internal val owner:NativeSelectionShadowObserver?,internal val epoch:Long,
         internal val kind:DelayedEffect,internal val serial:Long)
+
+    // A route without an active Rust handle (including a pending selection)
+    // still needs a single-use callback fence. Only that route allocates a
+    // platform ticket. Native receipts remain owned by the session reducer.
+    private val platformTickets = arrayOfNulls<Receipt>(DelayedEffect.entries.size)
+
+    @Synchronized fun reservePlaybackEffect(kind: DelayedEffect): Receipt {
+        platformTickets[kind.ordinal] = null
+        reserveEffect(kind)?.let { return it }
+        return Receipt(null, epoch, kind, 0L).also { platformTickets[kind.ordinal] = it }
+    }
 
     private fun delayedCommand(owner:NativeSelectionShadowObserver,op:Int,kind:DelayedEffect,ticket:Long):Int {
         val start=PlanA2ActivationEvidence.boundaryStart()
@@ -102,6 +117,11 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
     // A receipt that was issued by Rust must never fall through to a
     // different owner's platform callback, even if the UI looks identical.
     @Synchronized fun claimEffect(receipt:Receipt):Boolean {
+        if (receipt.owner == null) {
+            if (receipt.epoch != epoch || platformTickets[receipt.kind.ordinal] !== receipt) return false
+            platformTickets[receipt.kind.ordinal] = null
+            return true
+        }
         if(receipt.owner!==shadow || receipt.epoch!=epoch || !candidateActive()) return false
         val result=delayedCommand(receipt.owner,9,receipt.kind,receipt.serial)
         return result==1 && receipt.owner===shadow && receipt.epoch==epoch && candidateActive()
@@ -141,6 +161,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         private set
 
     @Synchronized fun begin(actual: Installed?, request: Request): Long {
+        platformTickets.fill(null)
         val usedCandidate=candidateActive()
         val nextRequest=if(usedCandidate)Math.incrementExact(requestSerial) else 0L
         if(usedCandidate)requestSerial=nextRequest
@@ -225,7 +246,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
             if(valid==null)retireFailed(owner) else mismatch(owner,"CANCEL_OWNER")
         }
         val cancelled=if(active&&agreement){nativeDecisions++;expected&&valid?.effect==3} else {referenceDecisions++;expected}
-        if(cancelled)pending=null
+        if(cancelled) {
+            platformTickets.fill(null)
+            pending=null
+        }
         if(!active)observe(3,token,if(cancelled)3 else 5)
     }
 
@@ -240,6 +264,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         try {
             cancelPending()
         } finally {
+            platformTickets.fill(null)
             restorePermitted=false
             disableNativeShadow()
         }
@@ -254,7 +279,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
             if(native==null)retireFailed(owner) else mismatch(owner,"PUBLISH_RECEIPT")
         }
         if(!active||!valid)referenceDecisions++ else nativeDecisions++
-        if (installed !== actual) restorePermitted = false
+        if (installed !== actual) {
+            platformTickets.fill(null)
+            restorePermitted = false
+        }
         installed = actual
         if(!active||!valid)observe(4,0L,4)
     }

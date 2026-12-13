@@ -15,6 +15,18 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_clear_control_router_has_one_platform_consumer_per_opcode(self):
+        state = contents("app/src/main/java/app/grandvisor/AppState.kt")
+        for op, consumer in enumerate(("applyQualityChoice", "applyAudioChoice", "applySpeedChoice",
+                                       "applyDecoderMode", "applyFullSceneCast", "applyLayoutChoice"), 1):
+            self.assertEqual(1, state.count(f"controls.dispatch({op},"))
+            tail = state.split(f"controls.dispatch({op},", 1)[1].split(f"private fun {consumer}", 1)[0]
+            self.assertEqual(1, tail.count(consumer + "("))
+            self.assertEqual(2, state.count(consumer + "("))
+        self.assertNotIn("receipt==null || selectionTransitions.claimEffect", state)
+        self.assertEqual(2, state.count("selectionTransitions.reservePlaybackEffect("))
+        self.assertEqual(2, state.count("selectionTransitions.claimEffect(receipt)"))
+
     def test_catalogue_reads_are_capped_and_disconnected_by_caller_cancellation(self):
         api=contents("app/src/main/java/app/grandvisor/F1TvApi.kt")
         self.assertIn("private val openConnection: (URL) -> HttpURLConnection",api)
