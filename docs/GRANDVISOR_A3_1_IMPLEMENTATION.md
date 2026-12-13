@@ -8,7 +8,7 @@ The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) dist
 
 ## Build 1195 follow-up on 13 December
 
-The current candidate through `96f666f9` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The two verified checkpoints are the ownership audit and tracking infrastructure. The remaining eleven have open coding or regression work in the ledger.
+The current candidate through `3ed38625` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The two verified checkpoints are the ownership audit and tracking infrastructure. The remaining eleven have open coding or regression work in the ledger.
 
 | Observed problem | Change and verification boundary |
 | --- | --- |
@@ -18,6 +18,20 @@ The current candidate through `96f666f9` changes ordinary finite clear replay, t
 | Ordinary native work depended on diagnostic switches | Eligible clear multiview binds selection and archive decisions, map pose and tower order. A compatible GLES renderer can use retained sprites. The benchmark takes an isolated snapshot. Direct, protected, live, PiP and remote routes have different eligibility. |
 | Temperature setting ignored by tests | Preserve raw readings while applying the effective preference to playback, comparison and scoring. A disabled app policy cannot control Android or hardware throttling. |
 | Player export confused saved and qualified tests | The original export had 17 saved principal pairs. One startup pair is separate and only two of the 16 scored pairs verified. Compare serialized rows with raw arms and independent verdicts. Test AAudio drain, seek timestamps, streaming and worker retirement separately. Media3 stays in production. |
+
+### Local verification of this follow-up
+
+The last Android source edit is `28d29a1b`. The last verification-tool edit is `3ed38625`. The ledger attributes all 153 non-documentation commits since the Build 1191 baseline. No branch workflow was dispatched.
+
+| Check | Result |
+| --- | --- |
+| Rust and JNI | 211 Rust tests, strict Clippy and 35 host JNI checks passed. All 161 declared JNI methods were present in each of the four Android ABI libraries. |
+| Native ownership samples | Host probes recorded 1,200 bound map frames with zero legacy Kotlin pose packets, exact circuit projection, exclusive tower dispatch, 4,200 session decisions and 4,200 metadata hits. Installed UI consumption and energy savings remain unverified. |
+| Android | 2,234 JVM tests passed with media fixtures, zero skipped. The race test passed another 24 consecutive runs with a deliberately delayed reader. Debug lint finished with 0 errors, 234 warnings and 10 hints. Instrumentation compilation and the benchmark variants passed. |
+| Media | Five independent HEVC validations passed. The adaptive matrix decoded 1,300 pictures across 13 changes at the expected 25 fps timestamps. Luma matched on 5,700 visible camera frames including 50 replacement pictures. Two alternating camera sources were used. This does not measure real-time Android playback. |
+| Diagnostics | 784 Python tests, three receiver suites and 18 standalone Pilot JVM tests passed. The Pilot also passed lint and four ABI link checks. |
+
+The first fixture run exposed a stale network worker during a moving camera change. The successor now checks callable exit even when cancellation interrupted the original coordinator. The rerun used the stronger delayed-close test and unchanged lint detectors. Run the HEVC matrix with `python3 -B scripts/plan_a26_adaptive_hevc_probe.py "$GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR" --sources "$GRANDVISOR_HEVC_TILE_FIXTURE_DIR" --matrix` after generating the JVM media fixtures.
 
 ### Reproduce the Diagnostics checks
 
