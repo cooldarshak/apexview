@@ -112,6 +112,69 @@ def pair_report(report, name):
     return result
 
 
+def latency_groups(report):
+    """Keep unknown cache state and failed requests in the appropriate denominator."""
+    groups = {}
+    seen = set()
+    for row in report.get("actions", []):
+        name = row.get("action") or ""
+        change = re.fullmatch(r"A22_CONTINUITY_[0-5]_TO_([1-8])", name)
+        replacement = name.startswith(("A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))
+        if not change and not replacement:
+            continue
+        before, after = row.get("before") or {}, row.get("after") or {}
+        old = before.get("feedCount")
+        new = int(change[1]) if change else 4
+        trace = after.get("latestFeedSelection") or {}
+        serial = trace.get("id")
+        if (serial is None or serial in seen or
+                serial == (before.get("latestFeedSelection") or {}).get("id")):
+            trace = {}
+        seen.add(serial)
+        attempts = trace.get("cameraPreparation") or []
+        last = attempts[-1] if attempts else {}
+        cache = "UNKNOWN"
+        if last.get("outcome") == "READY":
+            if last.get("retainedCacheHit") is True:
+                cache = "EXACT_CACHE_HIT" if len(attempts) == 1 else "HIT_AFTER_RETRY"
+            elif last.get("retainedCacheHit") is False:
+                cache = "LOAD_REQUIRED"
+        kind = "REPLACE" if replacement else "CHANGE"
+        key = f"{kind}_{old}_TO_{new}_{cache}"
+        entry = groups.setdefault(key,dict(attempts=0,ready=0,feedback=[],appearance=[],gaps=[],
+            pickerFragmentConsumers=0,over100ms=0,missingMotion=0,rearms=0,missedBoundaries=0,
+            appearanceTargetMs=500 if cache == "EXACT_CACHE_HIT" else
+                1500 if replacement else {(1,4):2000,(1,8):2500,(4,8):2500}.get((old,new))))
+        entry["attempts"] += 1
+        entry["ready"] += row.get("result") == "READY"
+        entry["rearms"] += sum(a.get("unclaimedRearm") is True for a in attempts)
+        entry["missedBoundaries"] += sum(a.get("outcome") == "BOUNDARY_MOVED" for a in attempts)
+        entry["pickerFragmentConsumers"] += (trace.get("warmedMetadataConsumption") or {}).get("fragments",0) > 0
+        callback, gap = trace.get("nextUiFrameCallbackMs"), trace.get("longestObservedEglGapWithinInteractionMs")
+        if number(callback):
+            entry["feedback"].append(callback)
+        if number(gap):
+            entry["gaps"].append(gap)
+            entry["over100ms"] += gap > 100
+        requested = trace.get("requestedSources") or []
+        windows = trace.get("firstMovingFrameByFeed") or {}
+        moving = trace.get("firstMovingRequestedAtlasEglMs")
+        if (row.get("result") == "READY" and after.get("feedCount") == new and
+                number(moving) and trace.get("hasMovingRequestedEglEdge") is True and
+                len(set(requested)) == len(requested) == new and
+                all(number((windows.get(source) or {}).get("tapToEglMs")) for source in requested)):
+            entry["appearance"].append(max(moving, *(windows[s]["tapToEglMs"] for s in requested)))
+        else:
+            entry["missingMotion"] += 1
+    for entry in groups.values():
+        for metric in ("feedback","appearance","gaps"):
+            entry[metric] = intervals(entry[metric])
+            entry[metric]["missing"] = entry["attempts"] - entry[metric]["n"]
+    return {"network":(report.get("networkAtStart") or {}).get("transport"),
+            "networkStable":report.get("networkRouteStable"),"speed":(report.get("resumeScope") or {}).get("speed"),
+            "feedbackTargetMs":100, "units":"ms", "scope":"PER_RUN_INTERNAL_EGL_ONLY", "groups":groups}
+
+
 def audit(report):
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
@@ -153,7 +216,7 @@ def audit(report):
             number(receipt.get("elapsedThroughZipPublicationMs")) and receipt["elapsedThroughZipPublicationMs"] <= 1200000,
         "stopped": report.get("terminalViewerSelectionCleared") is True,
     }
-    return {"run": report.get("run"), "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
+    return {"run": report.get("run"), "latency": latency_groups(report), "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "transitionScreens": transitions,

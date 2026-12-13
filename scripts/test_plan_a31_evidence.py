@@ -102,3 +102,29 @@ class Audit(unittest.TestCase):
             self.assertEqual(fixture(), screen.read(path))
         self.assertTrue(screen.intervals([1, 4])["exploratory"])
         self.assertEqual(19, screen.intervals(range(1, 21))["p95"])
+
+class CameraLatencies(unittest.TestCase):
+    def test_only_measured_group_hits_establish_preparation(self):
+        trace = dict(id=10,requestedSources=["main"],hasMovingRequestedEglEdge=True,
+                     firstMovingRequestedAtlasEglMs=90,firstMovingFrameByFeed={"main":{"tapToEglMs":105}},
+                     warmedMetadataConsumption=dict(fragments=1),longestObservedEglGapWithinInteractionMs=101)
+        action = dict(action="A22_CONTINUITY_0_TO_1",result="READY",before=dict(feedCount=4),
+                      after=dict(feedCount=1,latestFeedSelection=trace))
+        def groups():
+            return screen.latency_groups(dict(actions=[action,action]))["groups"]
+        unknown = groups()["CHANGE_4_TO_1_UNKNOWN"]
+        self.assertEqual(1,unknown["appearance"]["missing"])
+        self.assertEqual(105,unknown["appearance"]["median"])
+        self.assertEqual(1,unknown["over100ms"])
+        trace["cameraPreparation"] = [dict(outcome="READY",retainedCacheHit=True)]
+        self.assertEqual(500,groups()["CHANGE_4_TO_1_EXACT_CACHE_HIT"]["appearanceTargetMs"])
+        trace["cameraPreparation"].insert(0,dict(outcome="BOUNDARY_MOVED"))
+        self.assertEqual(1,groups()["CHANGE_4_TO_1_HIT_AFTER_RETRY"]["missedBoundaries"])
+
+    def test_failed_change_still_belongs_to_requested_feed_count(self):
+        report = dict(actions=[dict(action="A22_CONTINUITY_2_TO_8",result="FAILED",
+                                  before={"feedCount":4},after={"feedCount":4})])
+        row = screen.latency_groups(report)["groups"]["CHANGE_4_TO_8_UNKNOWN"]
+        self.assertEqual(1,row["missingMotion"])
+        self.assertEqual(0,row["appearance"]["n"])
+        self.assertEqual(2500,row["appearanceTargetMs"])
