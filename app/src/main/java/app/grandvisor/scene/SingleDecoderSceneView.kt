@@ -1167,6 +1167,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         val submittedVideo = !producerOnly && hasFrame && (!independent || sampledAt > 0L) &&
             (model.atlasGeneration == 0L || codecCorrelation?.atlasFence?.recordSubmission(input,
                 model.atlasGeneration, sampledLatchNs) == true)
+        if (submittedVideo) codecCorrelation?.let { correlation ->
+            correlation.selectionEvidence?.observe(model, surfaceEpoch, swapCompleted,
+                correlation.frameIdentity(input, sampledLatchNs))
+        }
         val newAsyncVideo = if (independent) submittedVideo && sampledAt > lastAsyncSubmitted else null
         if (newAsyncVideo == true) lastAsyncSubmitted = sampledAt
         if (!independent && submittedVideo) lastSyncSubmitted = lastSyncLatchNs

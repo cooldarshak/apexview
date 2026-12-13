@@ -134,6 +134,7 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     private val matchedCallbacksNs = LongArray(CAPACITY)
     private val matchedFormatIds = arrayOfNulls<String>(CAPACITY)
     private var matchSequence = 0L
+    @Volatile internal var selectionEvidence: SelectionSwapEvidence? = null
     data class FrameIdentity(val generation:Long,val latchNs:Long,val ptsUs:Long,val callbackNs:Long,val formatId:String? = null)
     data class Presented(val identity:FrameIdentity,val surfaceRevision:Long,val sequence:Long,val presentNs:Long)
     private var presented:Presented?=null

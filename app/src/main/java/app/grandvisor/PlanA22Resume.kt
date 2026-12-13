@@ -68,7 +68,9 @@ internal object PlanA22Resume {
 
     fun historicalPairs(saved: JSONObject, pairs: List<PlanA2AutomaticSchedule.Pairing>): Set<String> {
         // The new bitmap upload path changes the work measured in these arms.
-        val changed = setOf(PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD,
+        val changed = setOf(PlanA2AutomaticSchedule.Factor.ATLAS,
+            PlanA2AutomaticSchedule.Factor.INSTANCING,
+            PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_HUD,
             PlanA2AutomaticSchedule.Factor.A3_RUST_RETAINED_TOWER,
             PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE,
             PlanA2AutomaticSchedule.Factor.DESCRIPTOR_ONLY,
@@ -90,7 +92,8 @@ internal object PlanA22Resume {
         })).put("adaptiveCanvasPreviouslyObserved", canvasProof)
             .put("hudPreviouslyObserved", !previousBuild && (saved.optBoolean("hudPreviouslyObserved") ||
                 eligible && completedHud(saved, PlanA22CampaignMode.hudWindows.map { it.first })))
-            .put("geometryPreviouslyObserved", saved.optBoolean("geometryPreviouslyObserved") || completedGeometry(saved))
+            .put("geometryPreviouslyObserved", !previousBuild &&
+                (saved.optBoolean("geometryPreviouslyObserved") || eligible && completedGeometry(saved)))
             .put("renditionPreviouslyObserved", !previousBuild && saved.optBoolean("renditionPreviouslyObserved") ||
                 eligible && exactRendition?.optString("result") in setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540"))
     }

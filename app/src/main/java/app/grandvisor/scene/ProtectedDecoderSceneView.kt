@@ -853,6 +853,10 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                 sampledLatchNs,surfaceEpoch,null,identity,model))
             schedulePresentationPoll()
         }
+        if (submittedVideo && !protectedOutput) codecCorrelation?.let { correlation ->
+            correlation.selectionEvidence?.observe(model, surfaceEpoch, swapEndedNs,
+                correlation.frameIdentity(input, sampledLatchNs))
+        }
         val newAsyncVideo = if (independent != null) submittedVideo && sampledAt > lastAsyncSubmitted else null
         if (newAsyncVideo == true) lastAsyncSubmitted = sampledAt
         if (independent == null && submittedVideo) lastSyncSubmitted = lastSyncLatchNs

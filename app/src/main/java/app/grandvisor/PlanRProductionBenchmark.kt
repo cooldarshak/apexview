@@ -1,5 +1,7 @@
 package app.grandvisor
 
+import app.grandvisor.scene.SelectionSwapEvidence
+
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -1326,6 +1328,10 @@ internal object PlanRProductionBenchmark {
                 val failureRevision=app.playbackActionErrorRevision
                 val started=SystemClock.elapsedRealtime()
                 val startedNs=System.nanoTime()
+                val correlation = priorOwner?.sceneCodecCorrelation?.takeIf { a22 != null }
+                val swaps = correlation?.let { SelectionSwapEvidence(startedNs) }
+                val retained = if (swaps == null) emptySet() else app.tiles.map { it.id }.toSet()
+                correlation?.selectionEvidence = swaps
                 val motion=PlanA22MotionProbe(started)
                 motion.sample(started,priorOwner,priorFrames,priorOwner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
                 try {
@@ -1367,8 +1373,20 @@ internal object PlanRProductionBenchmark {
                             delay(50L)
                         }
                     }
+                    if (swaps != null && explicitActionFailure == null && app.benchmarkPlaybackOwner === priorOwner) {
+                        val ids = app.tiles.map { it.id }.toSet()
+                        val until = SystemClock.elapsedRealtime() + 250L
+                        while (!swaps.advanced(ids) && SystemClock.elapsedRealtime() < until) {
+                            guard()
+                            delay(16L)
+                        }
+                    }
                 } finally {
-                    motionEvidence=motion.json(SystemClock.elapsedRealtime())
+                    if (correlation?.selectionEvidence === swaps) correlation?.selectionEvidence = null
+                    motionEvidence=motion.json(SystemClock.elapsedRealtime()).also { evidence ->
+                        if (swaps != null) evidence.put("eglWindowEvidence",
+                            swaps.report(app.tiles.map { it.id }.toSet(),retained))
+                    }
                 }
                 if(explicitActionFailure==null) {
                     expected=channels.toSet();alternateSelection=null
@@ -1791,6 +1809,7 @@ internal object PlanRProductionBenchmark {
             }
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
             withContext(NonCancellable+Dispatchers.IO){
+                if (a22!=null && resumeAdmitted) runCatching { PlanA22Zip.checkpoint(context,report) }
                 val saved=runCatching{save(context,run,report,if(a22!=null)"-a22-summary" else if(a3)"-a3-summary" else if(a2)"-a2-summary" else "")}.isSuccess
                 android.util.Log.i("PitwallPlanR","PLAN_R_SCENARIO_REPORT run=$run saved=$saved")
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
@@ -1885,7 +1904,10 @@ internal object PlanRProductionBenchmark {
                     .put("resumedPairIds",JSONArray(PlanA22Resume.ids(receipts).sorted()))
                     .put("originalRun",prior?.optLong("run")?:JSONObject.NULL)
                     .put("totalRequestedPairs",a2Pairs.size).put("resumedPairCount",receipts.length())
-                a2Pairs=a2Pairs.filterNot{it.id in PlanA22Resume.ids(receipts) || it.id in historicalIds}
+                // Previous APK evidence stays visible, but can never satisfy
+                // a pair on the current APK, even on a second resume.
+                val sealedIds = PlanA22Resume.ids(receipts)
+                a2Pairs=a2Pairs.filterNot{it.id in sealedIds}
                 report.put("currentRequestedPairs",JSONArray(a2Pairs.map { it.id }))
                 if(expected!=setOf(originalChannel)){
                     selectOutcome(listOf(originalChannel),"A22_INITIAL_SINGLE")?.let{result="PARTIAL: "+it;return}
@@ -1933,6 +1955,7 @@ internal object PlanRProductionBenchmark {
                         Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
                         observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
                             PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true,compactNetwork=true)})
+                    withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report)}
                     return phaseFailure==null
                 }
                 val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
@@ -1940,7 +1963,7 @@ internal object PlanRProductionBenchmark {
                     observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
                         PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed,compactNetwork=a22!=null)},
                     publish={index,row->withContext(NonCancellable+Dispatchers.IO){
-                        save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
+                        if (a22 == null) save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
                             .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
                             .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
                             .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a22!=null)"-a22-$index" else if(a3)"-a3-$index" else "-a2-$index")
@@ -1951,9 +1974,11 @@ internal object PlanRProductionBenchmark {
                             val verified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))&&
                                 resumeQualitySignature==app.settings.planA22QualitySignature()
                             val receipts=report.getJSONArray("sealedPairReceipts")
-                            val previousCount=receipts.length()
                             if(pair!=null)PlanA22Resume.seal(receipts,rows,pair,run,stable,verified)
-                            if(receipts.length()!=previousCount)PlanA22Zip.checkpoint(context,report)
+                            // Private journal first. The verified campaign ZIP contains
+                            // every arm, including the first half of an interrupted pair.
+                            report.put("networkRouteStable",stable).put("artifactIdentityVerified",verified)
+                            PlanA22Zip.checkpoint(context,report)
                         }
                     }},budgetMs=budgetMs,reserveMs=if(a22!=null)PlanA22CampaignMode.FINALIZATION_MS else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
                     measurementLeadMs=a22?.measurementLeadMs?:5_000L,reuseOverlayScene=a22==PlanA22CampaignMode.COMPLETE,

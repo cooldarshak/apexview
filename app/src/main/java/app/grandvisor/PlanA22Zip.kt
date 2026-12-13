@@ -15,6 +15,17 @@ import java.util.zip.ZipOutputStream
 /** Stream local, already redacted diagnostic segments without allocating the
  * whole log archive. Missing segments stay visible in the inventory. */
 internal object PlanA22Zip {
+    internal fun verifyArchive(input:java.io.InputStream, expected:ByteArray):Boolean {
+        val actual = java.security.MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) return false
+            actual.update(buffer,0,read)
+        }
+        return java.security.MessageDigest.isEqual(expected,actual.digest())
+    }
     private fun journal(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-last.json"))
     private fun terminalFile(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-terminal.json"))
 
@@ -41,7 +52,10 @@ internal object PlanA22Zip {
         val exported=runCatching{save(context,run,report)}.isSuccess
         val receipt=terminalReceipt(run,budgetMs,SystemClock.elapsedRealtime()-run,exported,report.getString("result"))
             .put("checkpointSaved",checkpointSaved)
-        if(runCatching{write(terminalFile(context),receipt)}.isFailure)receipt.put("terminalReceiptSaved",false)
+        receipt.put("archiveReadbackVerified",exported).put("terminalReceiptSaved",true)
+        if (!checkpointSaved) receipt.put("result","PARTIAL: private checkpoint unavailable")
+        if(runCatching{write(terminalFile(context),receipt)}.isFailure)
+            receipt.put("terminalReceiptSaved",false).put("result","PARTIAL: terminal receipt unavailable")
         return receipt
     }
 
@@ -77,7 +91,9 @@ internal object PlanA22Zip {
             put(MediaStore.MediaColumns.IS_PENDING,1)
         }))
         try {
-            ZipOutputStream(checkNotNull(resolver.openOutputStream(uri,"w"))).use { zip ->
+            val expected = java.security.MessageDigest.getInstance("SHA-256")
+            ZipOutputStream(java.security.DigestOutputStream(
+                checkNotNull(resolver.openOutputStream(uri,"w")), expected)).use { zip ->
                 fun entry(name:String,text:String){
                     zip.putNextEntry(ZipEntry(name));zip.write(text.toByteArray(Charsets.UTF_8));zip.closeEntry()
                 }
@@ -116,6 +132,11 @@ internal object PlanA22Zip {
                 entry("archive-write-timing.json",report.optJSONObject("terminalArchiveReceipt")?.toString()?:JSONObject()
                     .put("runElapsedAtLastEntryMs",SystemClock.elapsedRealtime()-run)
                     .put("scope","BEFORE_ZIP_CLOSE_AND_DOWNLOAD_PUBLICATION").toString())
+            }
+            // Verify all bytes including the ZIP central directory before
+            // clearing IS_PENDING. No second in-memory copy of the archive.
+            checkNotNull(resolver.openInputStream(uri)).use { input ->
+                check(verifyArchive(input,expected.digest())) { "Benchmark archive readback mismatch" }
             }
             check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
         } catch(error:Exception){resolver.delete(uri,null,null);throw error}
