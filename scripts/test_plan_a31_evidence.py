@@ -50,6 +50,11 @@ class Audit(unittest.TestCase):
         self.assertEqual(15, len(result["openPairs"]))
         self.assertEqual("NONE", result["promotion"])
 
+    def test_transition_only_does_not_score_steady_cpu(self):
+        data = fixture()
+        data["comparisons"][0]["status"] = "MATCHED_TRANSITION_SCREEN_ONLY"
+        self.assertNotIn("cpuDeltaPoints", screen.pair_report(data, "MAP_POSE_1"))
+
     def test_publication_must_be_independent_and_for_exact_run(self):
         data = fixture()
         data.update(run=12, terminalArchiveReceipt=dict(run=13, terminalReceiptSaved=True,

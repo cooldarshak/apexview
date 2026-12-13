@@ -5,11 +5,32 @@ import sys
 
 PREFIX = "Java_app_grandvisor_tiled_NativeHotPath_"
 
-def required(source):
+def required(source, prefix=PREFIX):
     names = re.findall(r"\bnative\s+\w+(?:\[\])?\s+(native\w+)\s*\(", source)
     if not names or len(set(names)) != len(names):
         raise ValueError("Missing or overloaded NativeHotPath JNI declarations")
-    return {PREFIX + name for name in names}
+    return {prefix + name for name in names}
+
+
+def application_required(root):
+    """Check every Java JNI adapter, including the isolated playback process."""
+    symbols = set()
+    adapters = set()
+    for path in root.rglob("*.java"):
+        source = path.read_text()
+        if not re.search(r"\bnative\s+\w+(?:\[\])?\s+native\w+\s*\(", source):
+            continue
+        package = re.search(r"^package\s+([.\w]+);", source, re.MULTILINE)
+        if not package:
+            raise ValueError(f"Missing package in {path}")
+        adapters.add(path.stem)
+        prefix = "Java_" + package.group(1).replace(".", "_") + "_" + path.stem + "_"
+        symbols.update(required(source, prefix))
+    expected = {"NativeHotPath", "NativeStitchingEngine", "NativeSessionShadow",
+                "PlanA23ReplayProbeActivity", "PlanA25RustStream"}
+    if expected - adapters:
+        raise ValueError("Missing JNI adapters: " + ", ".join(sorted(expected - adapters)))
+    return symbols
 
 def verify(source, exports):
     symbols = {line.split()[-1] for line in exports.splitlines() if line.split()}
@@ -18,10 +39,14 @@ def verify(source, exports):
         raise ValueError("Missing JNI exports: " + ", ".join(sorted(missing)))
 
 if __name__ == "__main__":
-    source = pathlib.Path(sys.argv[1]).read_text()
+    root = pathlib.Path(sys.argv[1])
+    declarations = application_required(root) if root.is_dir() else required(root.read_text())
     for filename in sys.argv[2:]:
         try:
-            verify(source, pathlib.Path(filename).read_text())
+            exports = pathlib.Path(filename).read_text()
+            missing = declarations - {line.split()[-1] for line in exports.splitlines() if line.split()}
+            if missing:
+                raise ValueError("Missing JNI exports: " + ", ".join(sorted(missing)))
         except ValueError as error:
             sys.exit(f"{filename}: {error}")
-    print("NativeHotPath JNI declarations match packaged and full exports")
+    print(f"{len(declarations)} declared JNI methods found in each supplied symbol table")

@@ -80,6 +80,8 @@ def pair_report(report, name):
     control, candidate = a[1], b[1]
     if len(comparisons) != 1 or comparisons[0].get("status") not in MATCH:
         result["reason"] = comparisons[0].get("qualificationReason") if len(comparisons) == 1 else "MISSING_COMPARISON"
+    elif comparisons[0].get("status") == "MATCHED_TRANSITION_SCREEN_ONLY":
+        result["reason"] = "TRANSITION_ONLY_NO_STEADY_CPU"
     elif report.get("networkRouteStable") is not True or report.get("artifactIdentityVerified") is not True:
         result["reason"] = "IDENTITY_OR_NETWORK"
     elif any(v["result"] != "OBSERVED" or v["cpuPct"] is None or v["wallMs"] < 12000
@@ -126,6 +128,8 @@ def audit(report):
         "stopped": report.get("terminalViewerSelectionCleared") is True,
     }
     return {"run": report.get("run"), "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
+            "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
+                              in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "openPairs": sorted(PAIRS - set(successful)), "physical": "REQUIRES_INDEPENDENT_WITNESS",
             "promotion": "NONE", "addedWindowFirstSwapUs": intervals([
                 w["firstSwapUs"] for h in hooks for w in h.get("windows", [])
