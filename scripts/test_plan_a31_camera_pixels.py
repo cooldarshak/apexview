@@ -1,0 +1,18 @@
+import unittest
+from plan_a26_adaptive_hevc_probe import check_slots
+
+
+class CameraIdentity(unittest.TestCase):
+    def test_every_row_after_splice_and_shrink(self):
+        a, b = bytes(range(100)), bytes(range(100,200))
+        frames = bytes([0,0,1,0,2,102,3,103,4,0,5,0])
+        def verify(data,refs=(a,b)):
+            return check_slots(data,1,2,2,refs,[1,2,1])
+        self.assertEqual(4,verify(frames))
+        for offset, wrong in ((5,2),(7,101),(8,104),(10,0)):
+            with self.assertRaisesRegex(ValueError,"Incorrect camera"):
+                verify(frames[:offset]+bytes([wrong])+frames[offset+1:])
+        with self.assertRaises(ValueError):
+            verify(frames[:-1])
+        with self.assertRaises(ValueError):
+            verify(frames,(a,a))

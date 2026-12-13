@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -14,7 +15,35 @@ def command(args, data=None):
     return result.stdout
 
 
-def decode(directory):
+def check_slots(frames, width, height, slots, references, counts):
+    """The JVM fixture alternates independent A and B feeds in its visible slots."""
+    stride = width * slots
+    size = width * height
+    if (len(frames) != size * slots * len(counts) or len(references) != 2 or
+            any(len(r) != size * 50 for r in references) or references[0] == references[1]):
+        raise ValueError("Camera references or decoded frame extent invalid")
+    checked = 0
+    for i, visible in enumerate(counts):
+        if not 1 <= visible <= slots:
+            raise ValueError("Invalid number of source windows")
+        for slot in range(visible):
+            source = references[slot % 2]
+            for y in range(height):
+                expected = (i % 50) * size + y * width
+                offset = (i * height + y) * stride + slot * width
+                if frames[offset:offset+width] != source[expected:expected+width]:
+                    raise ValueError(f"Incorrect camera at frame {i}, slot {slot}, line {y}")
+            checked += 1
+    return checked
+
+
+def gray(data, filters):
+    return command(["ffmpeg", "-v", "error", "-xerror", "-threads", "1", "-filter_threads", "1",
+                    "-f", "hevc", "-i", "pipe:0", "-vf", filters + ",format=gray",
+                    "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"], data)
+
+
+def decode(directory, sources=None):
     groups = [
         command(["ffmpeg", "-v", "error", "-i", str(directory / f"a26_resize_{n}.mp4"),
                  "-map", "0:v:0", "-c:v", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", "pipe:1"])
@@ -40,11 +69,31 @@ def decode(directory):
     reference = main_plane(groups[0])
     if len(reference) != width * height * 50 or retained != reference * 3:
         raise ValueError("Retained main camera pixels differ from the repeated source")
-    return {"frames": len(frames), "widths": [width, 2 * width, width], "height": height,
-            "retainedLuma": "EXACT", "scope": "HOST_HEVC_DECODE_ONLY"}
+    result = {"frames": len(frames), "widths": [width, 2 * width, width], "height": height,
+              "retainedLuma": "EXACT", "scope": "HOST_HEVC_DECODE_ONLY"}
+    if sources is not None:
+        refs = [gray((sources / f"source_vod_{prefix}tiled_2x2.hevc").read_bytes(),
+                     "trim=end_frame=50") for prefix in ("", "alt_")]
+        # Pad only the inspection output so each raw frame has a fixed stride.
+        # The bitstream dimensions above are still required to grow and shrink.
+        padded = gray(stream, f"pad={2*width}:{height}:0:0")
+        result["adaptiveCameraFrames"] = check_slots(
+            padded, width, height, 2, refs, [1]*50+[2]*50+[1]*50)
+        result["fixedControlCameraFrames"] = {}
+        for slots in (2,4,8):
+            path = directory / f"a25_fixed_archive_switch_{slots}.mp4"
+            fixed = command(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-c:v", "copy",
+                             "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", "pipe:1"])
+            result["fixedControlCameraFrames"][str(slots)] = check_slots(
+                gray(fixed,"null"), width, height, slots, refs, [1]*50+[slots]*50)
+        result["cameraReferences"] = "TWO_ALTERNATING_SOURCES"
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR used by the JVM fixture")
-    print(json.dumps(decode(parser.parse_args().directory)))
+    parser.add_argument("--sources", type=Path, default=os.getenv("GRANDVISOR_HEVC_TILE_FIXTURE_DIR"),
+                        help="Compare all visible cameras to the independent JVM input streams")
+    args=parser.parse_args()
+    print(json.dumps(decode(args.directory, args.sources)))
