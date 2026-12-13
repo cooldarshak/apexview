@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Reconcile A3.1 with its original sources. This tool never dispatches or promotes."""
+import json
+from pathlib import Path
+import re
+
+from plan_a1_gate import coding_inventory
+
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+SOURCES = {
+    "PLAN_A2_CODING_STATUS.json": "items", "PLAN_A2_1_CODING_STATUS.json": "items",
+    "PLAN_A2_2_CODING_STATUS.json": "items", "PLAN_A2_3_CODING_STATUS.json": "coding",
+    "GRANDVISOR_PLAN_A2_4.md": None, "PLAN_A2_5_CODING_STATUS.json": "items",
+    "PLAN_A2_6_CODING_STATUS.json": "checkpoints", "PLAN_A3_CODING_STATUS.json": "items",
+}
+CHECKS = {f"A3.1-{n:02d}" for n in range(1, 14)}
+AXES = ("coding", "localVerification", "packagedActivation", "phone", "tv", "independentReview")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read(path):
+    def unique(pairs):
+        require(len(pairs) == len(dict(pairs)), f"duplicate key in {path.name}")
+        return dict(pairs)
+    return json.loads(path.read_text(), object_pairs_hook=unique)
+
+
+def reconcile(data, docs=DOCS):
+    require(data["revision"] == "A3.1" and data["branch"] == "native-rust", "revision or branch mismatch")
+    rows = data["checkpoints"]
+    require(set(rows) == CHECKS, "missing or unknown checkpoint")
+    topics = re.findall(r"^### (A3\.1-\d+) ", (docs/data["plan"]).read_text(), re.M)
+    require(len(topics) == len(CHECKS) and set(topics) == CHECKS, "plan headings mismatch")
+    links = data["inheritance"]
+    require(set(links) == set(SOURCES), "missing or unexpected plan")
+    covered = {k: [] for k in CHECKS}
+    count = 0
+    for name, section in SOURCES.items():
+        if section:
+            expected = set(read(docs/name)[section])
+        else:
+            expected = set(re.findall(r"^## (.+)$", (docs/name).read_text(), re.M)) - {"Build 1184 evidence"}
+        require(set(links[name]) == expected, f"unmapped or outdated entries in {name}")
+        for item, targets in links[name].items():
+            require(isinstance(targets, list) and targets and len(targets) == len(set(targets))
+                    and set(targets) <= CHECKS, f"invalid targets for {item}")
+            for key in targets:
+                covered[key].append(item)
+        count += len(expected)
+    require(count == data["inheritedItems"] == 156 and all(covered.values()), "incomplete inheritance")
+    completed = {axis: [] for axis in AXES}
+    for key, row in rows.items():
+        for axis in AXES:
+            state = row[axis]
+            if state in ("COMPLETE", "PASSED"):
+                require(state == ("COMPLETE" if axis == "coding" else "PASSED"), f"invalid verdict {axis}")
+                proof = row["evidence"][axis]
+                require(re.fullmatch("[0-9a-f]{40}", proof["source"]) and proof["receipt"].strip(),
+                        f"unidentified evidence {key}/{axis}")
+                if axis in ("phone", "tv", "packagedActivation"):
+                    require(re.fullmatch("[0-9a-f]{64}", proof["apkSha256"]) and
+                            proof["source"] != data["baseline"]["commit"], "unidentified or baseline APK")
+                if axis in ("phone", "tv"):
+                    apk = row["evidence"]["packagedActivation"]
+                    require(row["packagedActivation"] == "PASSED" and proof["device"].strip()
+                            and all(proof[k] == apk[k] for k in ("source", "apkSha256")), "stale device receipt")
+                if axis == "coding":
+                    require(row.get("remainingCode") == [], "open coding tasks")
+                completed[axis].append(key)
+            else:
+                require(state in {"PENDING", "OPEN", "PARTIAL", "PARTIAL_REPAIR", "REPAIR_ONLY_PASSED",
+                                  "AUDIT_STARTED", "FAILED", "SCOPED_CHECKS_PASSED"}, f"invalid {axis} for {key}")
+        if row["promotion"] != "NONE":
+            require(all(key in completed[a] for a in AXES) and row["authorization"].strip(),
+                    f"unsupported promotion {key}")
+    return dict(a1=coding_inventory(read(docs/"PLAN_A1_CODING_STATUS.json")),
+                inherited=count, total=len(rows), completed=completed,
+                remainingCode=sorted(CHECKS-set(completed["coding"])),
+                fullyClosed=sorted(CHECKS.intersection(*(set(v) for v in completed.values()))),
+                dispatchPerformed=False)
+
+
+if __name__ == "__main__":
+    print(json.dumps(reconcile(read(DOCS/"PLAN_A3_1_CODING_STATUS.json")), indent=2))

@@ -1,0 +1,54 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from plan_a31_status import DOCS, read, reconcile
+
+
+class LedgerTest(unittest.TestCase):
+    def setUp(self):
+        self.data = read(DOCS/"PLAN_A3_1_CODING_STATUS.json")
+        self.row = self.data["checkpoints"]["A3.1-01"]
+
+    def test_existing_plans(self):
+        report = reconcile(self.data)
+        self.assertEqual(156, report["inherited"])
+        self.assertEqual(40, report["a1"]["total"])
+        self.assertFalse(report["dispatchPerformed"])
+
+    def test_replacement_key_cannot_pass_by_count(self):
+        links = self.data["inheritance"]["PLAN_A2_CODING_STATUS.json"]
+        links["extra"] = links.pop("A2-36")
+        with self.assertRaises(ValueError):
+            reconcile(self.data)
+
+    def test_empty_duplicate_and_unknown_targets(self):
+        links = self.data["inheritance"]["PLAN_A2_CODING_STATUS.json"]
+        for targets in ([], ["A3.1-01"]*2, ["A3.1-14"]):
+            links["A2-36"] = targets
+            with self.assertRaises(ValueError):
+                reconcile(self.data)
+
+    def test_duplicate_json_key(self):
+        with tempfile.TemporaryDirectory() as dirname:
+            path = Path(dirname)/"duplicate"
+            path.write_text('{"test":1,"test":2}')
+            with self.assertRaises(ValueError):
+                read(path)
+
+    def test_coding_does_not_qualify_physical_or_promote(self):
+        self.row.update(coding="COMPLETE", remainingCode=[], phone="PENDING",
+                        evidence={"coding": {"source": "a"*40, "receipt": "fixture"}})
+        result = reconcile(self.data)
+        self.assertIn("A3.1-01", result["completed"]["coding"])
+        self.assertNotIn("A3.1-01", result["fullyClosed"])
+        self.row["promotion"] = "PROMOTED"
+        with self.assertRaises(ValueError):
+            reconcile(self.data)
+
+    def test_stale_device_result(self):
+        proof = dict(source="a"*40, apkSha256="b"*64, receipt="suite", device="test")
+        self.row.update(phone="PASSED", packagedActivation="PASSED",
+                        evidence={"phone": proof, "packagedActivation": dict(proof, apkSha256="c"*64)})
+        with self.assertRaises(ValueError):
+            reconcile(self.data)
