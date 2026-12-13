@@ -337,7 +337,7 @@ internal object PlanRProductionBenchmark {
 
     private class Stopped(message:String):CancellationException(message)
     private class StageTimeout(message:String):Exception(message)
-    private data class DeviceSample(val elapsed:Long,val cpu:Long,val pss:Long,val energyNwh:Long,
+    internal data class DeviceSample(val elapsed:Long,val cpu:Long,val pss:Long,val energyNwh:Long,
                                     val currentUa:Int,val voltageMv:Int,val temperatureTenths:Int,val thermal:Int,
                                     val evidence:JSONObject, val temperaturePolicy: VideoThermalBudget.Policy = VideoThermalBudget.policy){
         fun json()=JSONObject().put("elapsedMs",elapsed).put("processCpuMs",cpu).put("pssKiB",pss)
@@ -1370,13 +1370,13 @@ internal object PlanRProductionBenchmark {
                 if(!startingNetwork.validated || PlanSProgressiveNetwork.observe(context)!=startingNetwork ||
                     (overlay!=null||automatic)&&DefaultNetworkEpoch.snapshot().generation!=startingNetworkEpoch)
                     throw Stopped("Active network changed; run the suite separately on the new network")
-                if((deviceWindows || overlay!=null || automatic) && app.playbackThermalStatus >=
-                    PowerManager.THERMAL_STATUS_CRITICAL) throw Stopped("Device thermal status critical")
-                if (a22 != null && app.playbackThermalStatus >=
-                    PowerManager.THERMAL_STATUS_SEVERE) {
-                    report.put("thermalPause",true)
-                    throw Stopped("Device hot. Let it cool, then run remaining tests")
+                val effective = app.playbackThermalStatus
+                if (a22 != null && effective >= PowerManager.THERMAL_STATUS_SEVERE) {
+                    report.put("thermalPause",true).put("thermalPauseStatus",effective)
+                    throw Stopped("Device hot. Let it cool or disable temperature adjustments, then run remaining tests")
                 }
+                if((deviceWindows || overlay!=null || automatic) && effective >=
+                    PowerManager.THERMAL_STATUS_CRITICAL) throw Stopped("Device thermal status critical")
             }
             if (resumeAdmitted) app.chromeVisible=false
         }

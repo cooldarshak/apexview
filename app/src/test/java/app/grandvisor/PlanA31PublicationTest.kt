@@ -92,6 +92,74 @@ class PlanA31PublicationTest {
         assertEquals("Storage full",PlanA22Zip.lastLaunchMessage(app))
     }
 
+    @Test fun phoneRestartAndPublication() = exercisePolicy()
+
+    @org.robolectric.annotation.Config(qualifiers = "w960dp-h540dp-land-television")
+    @Test fun televisionRestartAndPublication() = exercisePolicy()
+
+    private fun exercisePolicy() {
+        val store = downloads()
+        val settings = Settings(app)
+        val saved = settings.thermalPlaybackAdaptation
+        val samples = org.json.JSONArray()
+        val main = shadowOf(android.os.Looper.getMainLooper())
+        try {
+            for (enabled in listOf(false, true, false)) {
+                settings.updateThermalPlaybackAdaptation(!enabled)
+                val stale = VideoThermalBudget.policy
+                val worker = ReplayPolicy()
+                // A transition between launch and worker registration loses its broadcast.
+                settings.updateThermalPlaybackAdaptation(enabled)
+                main.idle()
+                androidx.core.content.ContextCompat.registerReceiver(app, worker,
+                    android.content.IntentFilter(VideoThermalBudget.POLICY_CHANGED),
+                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+                try {
+                    assertFalse(worker.awaitReady(0))
+                    worker.request(app)
+                    main.idle()
+                    assertTrue(worker.awaitReady(0))
+                    worker.onReceive(app,android.content.Intent(VideoThermalBudget.POLICY_CHANGED)
+                        .putExtra("thermalPlaybackAdaptation",stale.enabled)
+                        .putExtra("thermalPolicyGenerationNs",stale.generationNs))
+                    assertEquals(enabled,worker.snapshot.enabled)
+                    assertEquals(VideoThermalBudget.policy, worker.snapshot)
+                    for (next in listOf(!enabled,enabled)) {
+                        settings.updateThermalPlaybackAdaptation(next)
+                        main.idle()
+                        assertEquals(next,worker.snapshot.enabled)
+                        assertEquals(VideoThermalBudget.policy,worker.snapshot)
+                    }
+                } finally { app.unregisterReceiver(worker) }
+                // Same cold preference read used by the local Cast receiver.
+                VideoThermalBudget.setAdaptation(!enabled)
+                VideoThermalBudget.loadPreference(app)
+                assertEquals(enabled, VideoThermalBudget.adaptationEnabled)
+                assertEquals(enabled, Settings(app).thermalPlaybackAdaptation)
+                for (raw in -1..6) {
+                    assertEquals(if (enabled) raw else 0, VideoThermalBudget.effectiveStatus(raw))
+                    samples.put(PlanRProductionBenchmark.DeviceSample(10,1,1,1,1,1,300,raw,JSONObject()).json())
+                }
+                val report = summary(42).put("samples",samples)
+                PlanA22Zip.checkpoint(app,report)
+                assertEquals(samples.toString(),PlanA22Zip.readLast(app)!!.getJSONArray("samples").toString())
+            }
+            assertTrue(PlanA22Zip.exportLast(app))
+            ZipFile(store.visible.values.single()).use { zip ->
+                val rows = JSONObject(zip.getInputStream(zip.getEntry("summary.json")).bufferedReader()
+                    .use { it.readText() }).getJSONArray("samples")
+                assertEquals(24,rows.length())
+                for (i in 0 until rows.length()) {
+                    val row = rows.getJSONObject(i)
+                    assertEquals(i % 8 - 1, row.getInt("thermalStatus"))
+                    assertEquals(i in 8..15, row.getBoolean("thermalPlaybackAdaptation"))
+                    if (i == 8 || i == 16) assertTrue(row.getLong("thermalPolicyGenerationNs") >
+                        rows.getJSONObject(i-1).getLong("thermalPolicyGenerationNs"))
+                }
+            }
+        } finally { settings.updateThermalPlaybackAdaptation(saved) }
+    }
+
     private enum class Fault { NONE, PERMISSION, FULL, CORRUPT, UPDATE, RECEIPT }
     private class Downloads(val app:Context):ContentProvider() {
         var fault=Fault.NONE

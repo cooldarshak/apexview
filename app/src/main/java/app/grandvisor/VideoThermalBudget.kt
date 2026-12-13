@@ -11,7 +11,7 @@ internal object VideoThermalBudget {
         private set
     val adaptationEnabled get() = policy.enabled
     @Synchronized fun setAdaptation(enabled: Boolean) {
-        if (enabled != policy.enabled)
+        if (enabled != policy.enabled || policy.generationNs == 0L)
             policy = Policy(enabled, maxOf(System.nanoTime(), policy.generationNs + 1))
     }
     fun loadPreference(context: android.content.Context) {

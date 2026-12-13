@@ -65,17 +65,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     private final long probeStartedMs = SystemClock.elapsedRealtime();
     private volatile Observation current;
-    private volatile boolean thermalAdaptation;
-    private volatile long policyGenerationNs;
     private boolean policyRegistered;
-    private final android.content.BroadcastReceiver policyChanges = new android.content.BroadcastReceiver() {
-        @Override public void onReceive(android.content.Context context, android.content.Intent intent) {
-            long generation = intent.getLongExtra("thermalPolicyGenerationNs", -1);
-            if (generation <= policyGenerationNs || !intent.hasExtra("thermalPlaybackAdaptation")) return;
-            thermalAdaptation = intent.getBooleanExtra("thermalPlaybackAdaptation", true);
-            policyGenerationNs = generation;
-        }
-    };
+    private final ReplayPolicy policyChanges = new ReplayPolicy();
     private volatile int armThermal;
     private volatile boolean thermalChanged;
     private android.os.PowerManager power;
@@ -113,8 +104,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         requireActivePhase();
         if(workerLease==null)throw new IOException("Replay journal retired");
         report.put("principalVideoCoverage",PlanA25PlayerComparison.coverage(report));
-        report.put("thermalPolicyGenerationNs",policyGenerationNs)
-            .put("thermalPlaybackAdaptation",thermalAdaptation);
+        VideoThermalBudget.Policy policy = policyChanges.getSnapshot();
+        if (policy.getGenerationNs() >= 0) {
+            report.put("thermalPolicyGenerationNs",policy.getGenerationNs())
+                .put("thermalPlaybackAdaptation",policy.getEnabled());
+        }
         report.put("workerJournalLease",true).put("lastStage",phases.stage())
             .put("checkpointElapsedMs",SystemClock.elapsedRealtime())
             .put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
@@ -162,12 +156,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        thermalAdaptation = getIntent().getBooleanExtra("thermalPlaybackAdaptation", true);
-        policyGenerationNs = getIntent().getLongExtra("thermalPolicyGenerationNs", 0L);
         androidx.core.content.ContextCompat.registerReceiver(this, policyChanges,
             new android.content.IntentFilter(VideoThermalBudget.POLICY_CHANGED),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
         policyRegistered = true;
+        policyChanges.request(this);
         String token=getIntent().getStringExtra("token");
         String codec=getIntent().getStringExtra("codec");
         if(token==null||!token.matches("[0-9a-f-]{36}")||codec==null||codec.isEmpty()){finish();return;}
@@ -210,7 +203,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     priorReport=new JSONObject(new String(new android.util.AtomicFile(reportFile).readFully(),
                         java.nio.charset.StandardCharsets.UTF_8));
             } catch (Exception ignored) { priorReport=null; }
-            checkpoint(new JSONObject().put("probeSchema",31).put("thermalPlaybackAdaptation",thermalAdaptation)
+            checkpoint(new JSONObject().put("probeSchema",31)
                 .put("workerPid",android.os.Process.myPid()).put("startedUtcMs",System.currentTimeMillis())
                 .put("sourceIdentity",getIntent().getStringExtra("sourceIdentity"))
                 .put("result","IN_PROGRESS").put("scope","AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP")
@@ -297,6 +290,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     private void campaign(Surface surface,String codec){
         try{
+            phase("Checking playback settings",10000);
+            if (!policyChanges.awaitReady(8000)) throw new IOException("PLAYBACK_POLICY_UNAVAILABLE");
             phase("Preparing actual clear replay sample",20000);
             System.loadLibrary("pitwall_g0");
             int count=normalize(raw,normalized);raw.delete();
@@ -313,7 +308,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             for(int i=0;i<order.length;i++){
                 boolean rust=order[i];
                 if (i>=2 && i%2==0 && priorArms!=null &&
-                    PlanA25PlayerComparison.reusableWarmPair(priorArms.optJSONObject(i),priorArms.optJSONObject(i+1),rust,thermal(),thermalAdaptation)) {
+                    PlanA25PlayerComparison.reusableWarmPair(priorArms.optJSONObject(i),priorArms.optJSONObject(i+1),rust,thermal(),policyChanges.getSnapshot().getEnabled())) {
                     for (int j=i;j<=i+1;j++) {
                         JSONObject prior=priorArms.getJSONObject(j);
                         if (!prior.has("originRun")) prior.put("originRun",priorReport.optString("token"));
@@ -721,7 +716,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("processCpuPercent",100.0*cpuMs/Math.max(1,elapsed))
             .put("textureUpdates",observation.frames).put("firstTextureUpdateMs",observation.first)
             .put("maxTextureUpdateGapMs",observation.maxTextureUpdateGapMs)
-            .put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",armThermal).put("thermalEnd",thermal())
+            .put("thermalPlaybackAdaptation",policyChanges.getSnapshot().getEnabled()).put("thermalStart",armThermal).put("thermalEnd",thermal())
             .put("thermalChangedDuringArm",thermalChanged);
     }
 
@@ -857,7 +852,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }
         }
         return row.put("arm",rust?"RUST_NDK":"MEDIA3").put("elapsedMs",SystemClock.elapsedRealtime()-start)
-            .put("processCpuMs",android.os.Process.getElapsedCpuTime()-cpu).put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",armThermal)
+            .put("processCpuMs",android.os.Process.getElapsedCpuTime()-cpu).put("thermalPlaybackAdaptation",policyChanges.getSnapshot().getEnabled()).put("thermalStart",armThermal)
             .put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged);
     }
 
@@ -1047,7 +1042,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 .put("pictureGapMs",valid?gap:JSONObject.NULL).put("codecActual",initial.optString("codecActual"))
                 .put("elapsedMs",initial.optLong("elapsedMs")+alternate.optLong("elapsedMs"))
                 .put("processCpuMs",initial.optLong("processCpuMs")+alternate.optLong("processCpuMs"))
-                .put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",initial.optInt("thermalStart",-1)).put("thermalEnd",alternate.optInt("thermalEnd",-1))
+                .put("thermalPlaybackAdaptation",policyChanges.getSnapshot().getEnabled()).put("thermalStart",initial.optInt("thermalStart",-1)).put("thermalEnd",alternate.optInt("thermalEnd",-1))
                 .put("thermalChangedDuringArm",initial.optBoolean("thermalChangedDuringArm")||alternate.optBoolean("thermalChangedDuringArm"));
             if(i%2==1){
                 JSONObject first=rows.getJSONObject(i-1),second=rows.getJSONObject(i);
@@ -1141,7 +1136,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 checkpoint(report);
             }
             arm.put("result",valid?"OBSERVED":"UNVERIFIED").put("codecActual",codec).put("elapsedMs",elapsed)
-                .put("processCpuMs",cpu).put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",thermalFirst).put("thermalEnd",thermal()).put("thermalChangedDuringArm",drift);
+                .put("processCpuMs",cpu).put("thermalPlaybackAdaptation",policyChanges.getSnapshot().getEnabled()).put("thermalStart",thermalFirst).put("thermalEnd",thermal()).put("thermalChangedDuringArm",drift);
             if(i%2==1){
                 JSONObject first=arms.getJSONObject(i-1),second=arms.getJSONObject(i);
                 String reason=PlanA25PlayerComparison.rejection(rust?first:second,rust?second:first);
@@ -1440,7 +1435,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("elapsedMs",elapsed).put("processCpuMs",cpuMs)
             .put("maxTextureUpdateGapMs",observation.maxTextureUpdateGapMs)
             .put("processCpuPercent",100.0*cpuMs/Math.max(1,elapsed))
-            .put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",armThermal).put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged)
+            .put("thermalPlaybackAdaptation",policyChanges.getSnapshot().getEnabled()).put("thermalStart",armThermal).put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged)
             .put("pssBeforeKiB",pssBefore).put("pssAfterKiB",android.os.Debug.getPss()).put("nativeFirstReleaseRequestMs",firstRelease);
         if(origin!=null)row.put("httpSource",rust?rustSource:"MEDIA3_HTTP");
         row.put("decoderInitializations",rowDecoderInitializations);
