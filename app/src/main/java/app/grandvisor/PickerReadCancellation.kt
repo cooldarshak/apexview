@@ -1,6 +1,9 @@
 package app.grandvisor
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -14,10 +17,10 @@ import okhttp3.Call
  * The reader still owns DataSource.close(), byte disposal and permit retirement.
  */
 internal object PickerReadCancellation {
-    private class Owner {
+    private class Owner(private val job: Job) {
         private val calls = mutableListOf<Call>()
-        @Volatile var cancelled = false
-            private set
+        @Volatile private var retired = false
+        val cancelled get() = retired || job.isCancelled
 
         fun attach(call: Call) {
             synchronized(this) {
@@ -32,14 +35,18 @@ internal object PickerReadCancellation {
 
         fun retire() {
             val active = synchronized(this) {
-                cancelled = true
+                retired = true
                 calls.toList().also { calls.clear() }
             }
             // Never invoke client callbacks while holding the owner's lock.
             for (call in active) call.cancel()
         }
 
-        @Synchronized fun finished() = calls.clear()
+        fun finished() {
+            // runInterruptible may wake and unwind before the sibling on IO.
+            // Keep ownership until cancellation has reached every attached call.
+            if (job.isCancelled) retire() else synchronized(this) { calls.clear() }
+        }
     }
 
     private val current = ThreadLocal<Owner>()
@@ -51,9 +58,10 @@ internal object PickerReadCancellation {
 
     fun cancelled() = current.get()?.cancelled == true
 
-    suspend fun <T> read(block: () -> T): T = coroutineScope {
-        val owner = Owner()
-        val retirement = launch(Dispatchers.IO, start=CoroutineStart.UNDISPATCHED) {
+    suspend fun <T> read(retirementDispatcher: CoroutineDispatcher = Dispatchers.IO,
+                         block: () -> T): T = coroutineScope {
+        val owner = Owner(coroutineContext.job)
+        val retirement = launch(retirementDispatcher, start=CoroutineStart.UNDISPATCHED) {
             try { awaitCancellation() } finally { owner.retire() }
         }
         try {

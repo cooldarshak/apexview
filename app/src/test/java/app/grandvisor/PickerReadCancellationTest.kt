@@ -81,6 +81,48 @@ class PickerReadCancellationTest {
         }
     }
 
+    @Test fun readerUnwindsBeforeCancellationWorkerAndStillRetiresTheCall() = runBlocking {
+        val delayed=java.util.concurrent.LinkedBlockingQueue<Runnable>()
+        val dispatcher=object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context:kotlin.coroutines.CoroutineContext,block:Runnable) {
+                delayed.add(block)
+            }
+        }
+        val entered=CountDownLatch(1)
+        val stopped=CountDownLatch(1)
+        val optional=call()
+        val programme=call()
+        val classified=AtomicBoolean()
+        val job=launch(Dispatchers.IO) {
+            PickerReadCancellation.read(dispatcher) {
+                attach(optional)
+                attach(programme,PlanVRequestRole.MANDATORY)
+                entered.countDown()
+                try {
+                    CountDownLatch(1).await(5,TimeUnit.SECONDS)
+                } catch (_:InterruptedException) {
+                    classified.set(PickerReadCancellation.cancelled())
+                } finally {
+                    stopped.countDown()
+                }
+            }
+        }
+        try {
+            assertTrue(entered.await(3,TimeUnit.SECONDS))
+            job.cancel()
+            assertTrue(stopped.await(3,TimeUnit.SECONDS))
+            withTimeout(3_000L) {
+                while(!optional.isCanceled()) kotlinx.coroutines.delay(1)
+            }
+            assertTrue(classified.get())
+            assertFalse(programme.isCanceled())
+        } finally {
+            job.cancel()
+            checkNotNull(delayed.poll(3,TimeUnit.SECONDS)).run()
+            withTimeout(3_000L) { job.join() }
+        }
+    }
+
     @Test fun cancellationBeforeNewCallRejectsLateOwner() = runBlocking {
         val started=CountDownLatch(1)
         val late=call()
