@@ -81,6 +81,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertNotIn(prefix + "Av", symbols)
         verifier = (ROOT/"scripts/verify_architecture_g0_apk.sh").read_text()
         self.assertIn("verify_native_hot_path_symbols.py app/src/main/java/app/grandvisor", verifier)
+        self.assertNotIn("Java_app_grandvisor_PlanA23ReplayProbeActivity_", verifier)
 
         with tempfile.TemporaryDirectory() as temporary:
             full, packed = (pathlib.Path(temporary)/name for name in ("full.nm", "packed.nm"))
