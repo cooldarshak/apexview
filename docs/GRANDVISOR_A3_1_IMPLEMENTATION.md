@@ -2,7 +2,7 @@
 
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
 
-**Work is partial.** Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison only. No new default, candidate dispatch, release, physical result or promotion is recorded here.
+**All 13 coding checkpoints passed local verification.** Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) distinguishes production owners from optional candidates. The ledger maps all 156 earlier items to 13 checkpoints. Each checkpoint records the exact changes, remaining implementation and device acceptance separately. A targeted host check can pass while other work in the same checkpoint remains open.
 
@@ -225,7 +225,33 @@ All five jobs passed from `0cb32215`. The phone job passed all 34 emulator tests
 
 The follow-up source consists of `fb8d2fe6`, `cb5116b0` and `7db0b087`. No connected device or signed follow-up candidate was available for qualification.
 
-The ledger closes the map candidate and campaign controls at the coding and local verification levels. Their package activation and physical qualification remain open. Eight checkpoints retain implementation work covering owner receipts, duplicate work, camera switching and pacing, tower rendering, session and media ownership, and the player comparison.
+At that follow-up, the ledger closed the map candidate and campaign controls at the coding and local verification levels. Package activation and physical qualification remained open. The next changes addressed the eight other checkpoints reopened by Build 1194.
+
+### Replay ownership and camera completion work
+
+| Checkpoints | Implementation |
+| --- | --- |
+| 01, 02 | Playback snapshots carry the accepted Cast load and a separately observed receiver sample. GrandVisor Cast also supplies the TV decoder generation, clock epoch and rendered buffers. Reports reject stale samples, wrong loads and evidence from a replaced decoder. The native lane now reports acceptance only after the platform lock agrees, and its reference decision executes only on fallback. |
+| 03, 04 | The first adaptive format probe now watches the incumbent clock and cancels a producer that loses its usable boundary. The same playback speed applies to picker warming, foreground verification and arming. Initial preparation and the final lease have separate timing receipts. A cache hit created by a post-tap probe is classified separately from an exact handoff cache hit. The device report still has to verify picture cadence and audible continuity. |
+| 06 | A retained tower can keep the same rows, order, tyres and sector strips while the telemetry cursor moves. Speed, gear and headers update independently. The retained renderer remains an explicit profile and its incremental CPU and memory require a matched device comparison. |
+| 07, 08 | The existing opt-in replay session, native lane and metadata controls run independently of logging. The JNI host probe confirmed 4,200 session decisions, 4,201 FIFO events and 4,200 metadata hits in that mode. Private preflight retains its bounded group retry, and installed Media3 is the group retry authority for its own loads. |
+| 09 | Streamed Rust A/V drains ready PCM before allowing the extractor to block on more input. The loopback test still uses the same injected pause and records underruns. Hardware output, buffer acceptance and the decision to replace Media3 depend on the matched device trials. |
+
+Build 1194 recorded a 1,017 ms gap between submitted pictures and a 1,018 ms texture callback gap in the same add-feed window. The longest EGL swap in that window was 2 ms. Its startup window had a 1,300 ms picture gap and a 1,307 ms callback gap. Those observations locate the larger delays before or at texture ingress. They leave the exact provider, codec or scheduling cause unproven. The current implementation removes overtaken camera preparation and preserves the settled programme during an eligible handoff. Run the installed continuity campaign to measure the remaining delay.
+
+### Exact-source coding verification
+
+The candidate's code was verified at `1f24df1cb28efe1389e4b938a24b19d501fd1e8b`. The ledger records all 13 coding checkpoints against this test source and preserves the earlier implementation commits. The signed candidate includes the documentation closeout.
+
+| Scope | Result |
+| --- | --- |
+| Android | 2,223 JVM tests passed with zero skips. Lint reported zero errors, 234 warnings and 10 hints. App instrumentation, the app benchmark variant and both macrobenchmark variants compiled. |
+| Rust | 211 tests and strict Clippy passed. All 161 app JNI exports and ELF LOAD alignment passed on all four Android ABIs before and after stripping. |
+| Replay media | The adaptive host matrix decoded 1,300 pictures across 13 camera changes and matched 5,700 camera windows. Independent HEVC initialization, clear CMAF and grid decodes passed. |
+| Native ownership | Host JNI confirmed map, tower order, session, metadata and lane behavior. With diagnostic logging off, it observed 4,200 accepted session operations, 4,201 FIFO operations and 4,200 metadata hits. The Android JVM regression interrupted a deliberately blocked first camera probe and verified that only the later usable group was retained. |
+| Verification tools | 771 Python tests and three receiver suites passed. The standalone Player Pilot passed verification, including 18 JVM tests. The updated player verifier read Build 1194 and rejected both streamed A/V pairs for the recorded Rust sink underruns. |
+
+This closes the implementation and local checks on the eligible paths. Use the installed campaign to verify actual display, audio and device costs. A failed device result can reopen the corresponding checkpoint. No default renderer, transport or player promotion has been granted.
 
 ## Earlier local verification on 13 December 2026
 
