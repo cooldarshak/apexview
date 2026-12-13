@@ -36,15 +36,15 @@ Run these from the repository root with private exports outside the checkout. Th
 
 ```sh
 python3 -B scripts/plan_a31_status.py
-python3 -B scripts/plan_a31_evidence.py "$campaign" --receipt "$receipt"
+python3 -B scripts/plan_a31_evidence.py "$campaign" --receipt "$receipt" --completion "$completion"
 python3 -B scripts/plan_a31_ownership.py "$campaign"
 python3 -B scripts/plan_a31_player.py "$comparison"
-python3 -B scripts/plan_a31_confirmation.py "$sealed_campaign" "$receipts" "$raw_root"
+python3 -B scripts/plan_a31_confirmation.py "$sealed_campaign" "$receipts" "$raw_root" --trace-processor "$trace_processor"
 python3 -B scripts/plan_a31_parity.py
 python3 -B scripts/plan_a31_parity.py --receipts "$parity" --source "$source_sha" --apk "$apk_sha256"
 ```
 
-* Use a single campaign ZIP as `campaign`. Omit the receipt option on older runs. The report preserves missing observations, feed direction, separate transition costs and p95 sample counts. Tails with fewer than 20 samples are exploratory. `cameraPreparation` records an exact retained cache hit separately from picker metadata consumption. A cache miss can use in-flight work. The checker reports it as load required.
+* Use a single campaign ZIP as `campaign`. For a new run keep the original ZIP, its `-receipt.json` and its `-completion.json` together. The first receipt binds the hash of the published archive. The second records notification dispatch after a resumed catalogue frame. Its attempt ID must match both earlier files. If the completion file is missing, use a later private re-export of that same attempt as `completion`. Omit unavailable options on older runs. A successful notification call cannot prove the user saw the toast. The report preserves missing observations, feed direction, separate transition costs and p95 sample counts. Tails with fewer than 20 samples are exploratory. `cameraPreparation` records an exact retained cache hit separately from picker metadata consumption. A cache miss can use in-flight work. The checker reports it as load required.
 * Each arm reports the steady playback process separately from the sampled inventory. The visible Android UID group uses cumulative CPU ticks over its own interval, in which 100% represents one core. The verifier excludes changing process identities, clock changes and counter resets. Android may restrict or cache peer PSS. Do not add the two CPU readings or count external codec services as sampled. Short-lived workers can fall between samples.
 * Record inventory endpoint offsets from the playback window and battery counter resolution. Zero observed discharge, charging, missing readings and increases anywhere in the sample series yield no energy estimate. A/A observer cost and external power measurements still matter.
 * The ownership tool checks declared operation counts, thread samples, direct map leases, candidate activation and shadow events. Missing or dropped counters stay unresolved. A mixture of paths in one arm calls for frame-level investigation. It cannot by itself establish that both paths ran on the same frame.
@@ -52,6 +52,13 @@ python3 -B scripts/plan_a31_parity.py --receipts "$parity" --source "$source_sha
 * Use the existing `plan_a2_physical_campaign.py` seal and receipt workflow for physical comparisons. Include a hash-bound file ending in `-a31-metrics.json` in each steady arm's artifacts. Copy the arm's cell, pair, arm, scopeSha256, apkSha256, startMonotonicNs, endMonotonicNs, physicalDeviceTag and bootEpochTag. Include independently checked booleans `actualOwnerVerified` and `cadenceStable`, measured `observerNoisePoints` from A/A and the samples. Each sample carries elapsedMs, cumulative processCpuMs, pssKiB and thermalStatus. Start at zero elapsed time. Match sampling instants and include the end. If available, record batteryPlugged, energyNwh, renderedFrames and batteryTemperatureDeciC. Energy is device-wide. The reported PSS peak is a sampled peak. No energy inference is allowed from CPU alone.
 * Use the same `overlayBaseSha256` in the metrics for matched overlay-off and overlay-on arms. Hash the same device, boot, replay, channels, anchor, cadence, resolution, network, display, brightness, power state and workload settings excluding the overlay factor and implementation. Mismatched data receives no incremental comparison. The script subtracts each implementation's own overlay-off CPU before comparing increments. A/A noise, balanced AB/BA and confidence intervals remain mandatory.
 * Running the parity tool alone lists 92 cases additional to the inherited physical campaign. Each subsequent JSON receipt in the ordered list contains case, appSourceSha, apkSha256, physicalDeviceTag, outcome, artifact and sha256. Store each distinct raw capture relative to the receipt file. Use OBSERVED, FAILED, UNAVAILABLE or CANCELLED and give a reason for each non-observation. A later failure reopens a case. No tool can grant independent physical acceptance or promote a route.
+
+### Matching the device measurements
+
+* `observerCalibration` in a metrics file names `report`, `reportSha256` and six `witnesses`. Supply the A/A lean and detailed windows before the workload, matched by boot, phone or TV, thermal state, overlay choices and playback settings. Missing calibration prevents a calibrated result.
+* For a Perfetto capture, put the file and its SHA-256 in the existing arm artifact list. In `schedulerTrace` include `file`, `clock` set to `BOOTTIME` and `mainPid`. Set `trace_processor` to the local Perfetto trace processor executable. The query counts short-lived app workers and keeps shared services separate. Omit the option when traces are unavailable. The all-process result then remains unverified.
+* For each endurance capture, retain a hash-bound `-a31-metrics.json` file with the matching receipt metadata including `appSourceSha`. Keep cumulative rendered frames and the same time, thermal, battery and power fields as the steady windows. Record interrupted trials. A severe reading is reported at its first sampled time. Missing or plugged-in energy readings cannot establish a discharge benefit. The slowest interval is a sampled average, so individual pauses still need frame traces.
+* The two historic identifiers `TCL_55C655` and `TCL_G09` denote the model and device name of the same target TV. Check the physical device tag in both reports. Another TV, an emulator or a phone cannot qualify it.
 
 ## Post-claim recovery
 
@@ -79,7 +86,8 @@ Use the project Android SDK, NDK, JDK and Rust toolchains, the same authorized l
 gradle --offline --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
   testDebugUnitTest :app:lintDebug :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin \
   :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin --continue
-python3 -B scripts/plan_a26_adaptive_hevc_probe.py "$GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR"
+python3 -B scripts/plan_a26_adaptive_hevc_probe.py "$GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR" --sources "$GRANDVISOR_HEVC_TILE_FIXTURE_DIR"
+bash scripts/plan_a2_native_profile_probe.sh --media
 python3 -B -m unittest discover -s scripts -p 'test_*.py'
 for test in tools/test_*receiver.mjs; do node "$test" || exit 1; done
 (cd experiments/plan-a21-native-player && bash verify-and-package.sh --verify-only)
