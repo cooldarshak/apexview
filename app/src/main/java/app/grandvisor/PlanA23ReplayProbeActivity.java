@@ -57,6 +57,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         renditionRaw,renditionNormalized,adaptiveDirectory,events,reportFile;
     private TextView status;
     private String snapshot="{}";
+    private JSONObject priorReport;
+    private volatile boolean backgrounded;
+    private volatile boolean userCancelled;
     private boolean started,admitted;
     private static class Observation {
         final long start=SystemClock.elapsedRealtime();
@@ -124,7 +127,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         status=new TextView(this);status.setTextColor(-1);status.setBackgroundColor(0xcc000000);
         android.widget.LinearLayout chrome=new android.widget.LinearLayout(this);chrome.setOrientation(android.widget.LinearLayout.VERTICAL);
         chrome.addView(status);android.widget.Button stop=new android.widget.Button(this);stop.setText("Stop replay A/B test");
-        stop.setOnClickListener(v->abort("USER_STOP"));chrome.addView(stop);
+        stop.setOnClickListener(v->{userCancelled=true;abort("USER_STOP");});chrome.addView(stop);
         root.addView(chrome,new FrameLayout.LayoutParams(-1,-2));
         getWindow().setDecorFitsSystemWindows(false);
         root.setOnApplyWindowInsetsListener((v,i)->{
@@ -132,7 +135,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             v.setPadding(safe.left,safe.top,safe.right,safe.bottom);return android.view.WindowInsets.CONSUMED;
         });
         try{
-            checkpoint(new JSONObject().put("result","IN_PROGRESS").put("scope","AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP")
+            try {
+                if (reportFile.isFile() && reportFile.length()<4_000_000)
+                    priorReport=new JSONObject(new String(new android.util.AtomicFile(reportFile).readFully(),
+                        java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception ignored) { priorReport=null; }
+            checkpoint(new JSONObject().put("probeSchema",31)
+                .put("sourceIdentity",getIntent().getStringExtra("sourceIdentity"))
+                .put("result","IN_PROGRESS").put("scope","AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP")
                 .put("token",token).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)
                 .put("requestedCodec",codec).put("feedCount",getIntent().getIntExtra("feedCount",-1))
                 .put("replayPositionMs",getIntent().getLongExtra("replayPositionMs",-1)).put("group",getIntent().getIntExtra("group",-1))
@@ -154,7 +164,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 new Thread(()->campaign(surface,codec),"a23-replay-compare").start();
             }
             public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
-            public boolean onSurfaceTextureDestroyed(SurfaceTexture t){if(!finished.get())abort("SURFACE_DESTROYED");return true;}
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture t){if(!finished.get())abort(userCancelled?"USER_STOP":backgrounded?"BACKGROUND_SURFACE_LOST":"SURFACE_DESTROYED");return true;}
             public void onSurfaceTextureUpdated(SurfaceTexture t){Observation o=current;if(o!=null)o.update(t.getTimestamp());}
         });
         setContentView(root);root.requestApplyInsets();
@@ -216,13 +226,30 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             JSONArray rows=new JSONArray();
             report.put("arms",rows).put("sampleDurationUs",sampleDurationUs);
             boolean rustFirst=(report.getString("token").hashCode()&1)!=0;
+            boolean resume=PlanA25PlayerComparison.resumeScope(priorReport,report);
+            JSONArray priorArms=resume?priorReport.optJSONArray("arms"):null;
+            if (resume) rustFirst=priorReport.optBoolean("rustFirst",rustFirst);
+            report.put("rustFirst",rustFirst).put("resumedWarmPairs",0);
             boolean[] order=PlanA25PlayerComparison.order(rustFirst,5);
             for(int i=0;i<order.length;i++){
                 boolean rust=order[i];
+                if (i>=2 && i%2==0 && priorArms!=null &&
+                    PlanA25PlayerComparison.reusableWarmPair(priorArms.optJSONObject(i),priorArms.optJSONObject(i+1),rust,thermal())) {
+                    for (int j=i;j<=i+1;j++) {
+                        JSONObject prior=priorArms.getJSONObject(j);
+                        if (!prior.has("originRun")) prior.put("originRun",priorReport.optString("token"));
+                        rows.put(prior);
+                    }
+                    report.put("resumedWarmPairs",report.optInt("resumedWarmPairs")+1)
+                        .put("pairs",pairedRows(rows,false,true));
+                    checkpoint(report);
+                    i++;
+                    continue;
+                }
                 phase("Decode arm "+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),35000);
-                report.put("activeArm",i+1);checkpoint(report);
+                report.put("activeArm",i+1).put("activeEngine",rust?"RUST_NDK":"MEDIA3");checkpoint(report);
                 rows.put(runArm(surface,codec,rust,count,false,null).put("cohort",i<2?"INITIAL_PAIR":"WARM"));
-                report.put("pairs",pairedRows(rows,false,true));
+                report.put("pairs",pairedRows(rows,false,true)).put("lastRetiredArm",i+1);
                 checkpoint(report);
             }
             JSONArray pairs=pairedRows(rows,false,true);
@@ -1330,6 +1357,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }catch(Exception error){
             android.util.Log.e("PitwallPlayerProbe","Comparison export failed",error);
         }
+    }
+    @Override protected void onPause() {
+        backgrounded=true;
+        super.onPause();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        backgrounded=false;
     }
     @Override protected void onDestroy(){
         if(power!=null&&thermalListener!=null)power.removeThermalStatusListener(thermalListener);

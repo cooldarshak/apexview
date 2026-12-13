@@ -1198,6 +1198,11 @@ internal object PlanRProductionBenchmark {
                     throw Stopped("Active network changed; run the suite separately on the new network")
                 if((deviceWindows || overlay!=null || automatic) && (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: -1) >=
                     PowerManager.THERMAL_STATUS_CRITICAL) throw Stopped("Device thermal status critical")
+                if (a22 != null && (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: -1) >=
+                    PowerManager.THERMAL_STATUS_SEVERE) {
+                    report.put("thermalPause",true)
+                    throw Stopped("Device hot. Let it cool, then run remaining tests")
+                }
             }
             app.chromeVisible=false
         }
@@ -1874,8 +1879,9 @@ internal object PlanRProductionBenchmark {
                     .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)
                     .put("channels",JSONArray(channels.map{it.channelId?.toString()?:it.title}))
                     .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature))
+                report.put("resumeSchema",31)
                 val previousBuild=prior!=null && PlanA22Resume.followsPreviousBuild(prior,report)
-                val exactResume=prior!=null && PlanA22Resume.matches(prior,report)
+                val exactResume=prior!=null && prior.optInt("resumeSchema")==31 && PlanA22Resume.matches(prior,report)
                 val historicalIds=if(previousBuild)PlanA22Resume.historicalPairs(checkNotNull(prior),a2Pairs)
                     else prior?.takeIf { exactResume }?.optJSONArray("historicalPairIds")?.let { ids ->
                         (0 until ids.length()).map { ids.getString(it) }.toSet()
@@ -1885,7 +1891,7 @@ internal object PlanRProductionBenchmark {
                         report.put("resumeMismatchKeys",JSONArray(PlanA22Resume.mismatchKeys(prior,report)))
                         // No qualified pair can be lost. Restart independent
                         // tests rather than reject an empty checkpoint forever.
-                        if((prior.optJSONArray("sealedPairReceipts")?.length()?:0)>0){
+                        if(prior.optInt("resumeSchema")==31 && (prior.optJSONArray("sealedPairReceipts")?.length()?:0)>0){
                             result="PARTIAL: Resume identity or replay scope does not match; previous checkpoint preserved"
                             return
                         }

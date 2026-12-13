@@ -415,7 +415,7 @@ internal object PlanA2AutomaticRunner {
             }
             val samples=row.optJSONArray("systemSamples")?:return null
             val thermal=(0 until samples.length()).map{samples.optJSONObject(it)?.optInt("thermalStatus",-1)}
-            if(thermal.distinct().size!=1||(thermal.firstOrNull()?:-1) !in 0..3)return null
+            if(thermal.distinct().size!=1||(thermal.firstOrNull()?:-1) !in 0..2)return null
             val display=(0 until samples.length()).map{idx->
                 val d=samples.optJSONObject(idx)?.optJSONObject("deviceEvidence")
                 d?.takeIf{it.optString("displayEvidenceScope")=="ATTACHED_VIDEO_OUTPUT"&&it.optDouble("displayRefreshHz")>0}
@@ -484,6 +484,7 @@ internal object PlanA2AutomaticRunner {
                 !networkStable->"NETWORK_CHANGED_OR_UNVERIFIED"
                 !identityVerified->"ARTIFACT_IDENTITY_UNVERIFIED"
                 displayMismatch(a)!=null||displayMismatch(b)!=null->"DISPLAY_SCOPE_UNVERIFIED"
+                (thermalStates(a)+thermalStates(b)).any { it >= 3 }->"THERMAL_STRESS_ONLY"
                 thermalStates(a).size!=1||thermalStates(a)!=thermalStates(b)->"THERMAL_SCOPE_UNMATCHED"
                 aScope==null||bScope==null||aScope!=bScope->"PLAYBACK_WINDOW_SCOPE_UNMATCHED"
                 timelinePair && proof=="SOURCE_TIMELINE_FALLBACK_OBSERVED"->"SOURCE_TIMELINE_PREFLIGHT_FELL_BACK"

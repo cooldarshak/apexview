@@ -17,6 +17,36 @@ final class PlanA25PlayerComparison {
         return arms;
     }
 
+    // Only the same locally authorized, re-captured bytes can resume. Each
+    // new process always measures its own first pair. Never reuse half a pair.
+    static boolean resumeScope(JSONObject old, JSONObject now) {
+        if (old==null || !(old.optString("result").equals("INCOMPLETE") ||
+                old.optString("result").equals("IN_PROGRESS"))) return false;
+        if (old.optInt("probeSchema")!=31 || now.optInt("probeSchema")!=31) return false;
+        for (String key:new String[]{"sourceSha","apkSha256","sampleSha256","requestedCodec","device",
+                "feedCount","group","sampleFrames","sampleDurationUs","sourceIdentity"}) {
+            if (old.isNull(key) || now.isNull(key)) return false;
+            Object a=old.opt(key), b=now.opt(key);
+            if (a instanceof Number && b instanceof Number) {
+                if (!a.toString().equals(b.toString())) return false;
+            } else if (!a.equals(b)) return false;
+        }
+        return old.optString("sourceIdentity").matches("[0-9a-f]{64}") &&
+            old.optString("sampleSha256").matches("[0-9a-f]{64}") &&
+            old.optString("apkSha256").matches("[0-9a-f]{64}") &&
+            old.optString("sourceSha").matches("[0-9a-f]{40}");
+    }
+
+    static boolean reusableWarmPair(JSONObject first, JSONObject second, boolean rustFirst, int thermal) {
+        if(first==null || second==null || thermal<0 || thermal>=3 ||
+            !"WARM".equals(first.optString("cohort")) || !"WARM".equals(second.optString("cohort")) ||
+            !first.optString("arm").equals(rustFirst?"RUST_NDK":"MEDIA3") ||
+            !second.optString("arm").equals(rustFirst?"MEDIA3":"RUST_NDK") ||
+            first.optInt("thermalStart",-1)!=thermal || second.optInt("thermalStart",-1)!=thermal)
+            return false;
+        return rejection(rustFirst?second:first,rustFirst?first:second)==null;
+    }
+
     static void observeWidth(long[] widths, int width) {
         int count = (int)widths[3];
         if (width <= 0 || count > 3 || (count > 0 && widths[count - 1] == width)) return;
@@ -56,6 +86,7 @@ final class PlanA25PlayerComparison {
         if (codec.isEmpty() || !codec.equals(rust.optString("codecActual"))) return "CODEC_MISMATCH";
         int initial = media.optInt("thermalStart", -1);
         if (initial < 0 || rust.optInt("thermalStart", -1) < 0) return "THERMAL_UNAVAILABLE";
+        if (initial >= 3 || rust.optInt("thermalStart", -1) >= 3) return "THERMAL_STRESS_ONLY";
         if (initial != media.optInt("thermalEnd", -1) || initial != rust.optInt("thermalStart", -1)
             || initial != rust.optInt("thermalEnd", -1)
             || media.optBoolean("thermalChangedDuringArm") || rust.optBoolean("thermalChangedDuringArm")) {

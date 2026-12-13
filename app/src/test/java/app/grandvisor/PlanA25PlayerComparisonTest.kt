@@ -22,6 +22,25 @@ class PlanA25PlayerComparisonTest {
         assertEquals("HTTP_FAULT_MODE_MISMATCH",PlanA25PlayerComparison.rejection(sample(1000),sample(1000).put("httpFaultMode","BYTE")))
     }
 
+    @Test fun resumeRequiresSameSampleSourceAndCompleteBalancedWarmPairs() {
+        val old=JSONObject().put("result","INCOMPLETE").put("probeSchema",31)
+            .put("sourceSha","a".repeat(40)).put("apkSha256","b".repeat(64))
+            .put("sampleSha256","c".repeat(64)).put("sourceIdentity","d".repeat(64))
+            .put("requestedCodec","hevc").put("device","phone").put("feedCount",4)
+            .put("group",10).put("sampleFrames",288).put("sampleDurationUs",5760000)
+        val now=JSONObject(old.toString()).put("result","IN_PROGRESS").put("sampleDurationUs",5760000L)
+        assertTrue(PlanA25PlayerComparison.resumeScope(old,now))
+        assertFalse(PlanA25PlayerComparison.resumeScope(old,now.put("group",11)))
+        val a=arm().put("arm","MEDIA3").put("cohort","WARM")
+        val b=arm().put("arm","RUST_NDK").put("cohort","WARM")
+        assertTrue(PlanA25PlayerComparison.reusableWarmPair(a,b,false,1))
+        assertFalse(PlanA25PlayerComparison.reusableWarmPair(a,b,true,1))
+        assertFalse(PlanA25PlayerComparison.reusableWarmPair(a,null,false,1))
+        assertFalse(PlanA25PlayerComparison.reusableWarmPair(a,b,false,2))
+        assertFalse(PlanA25PlayerComparison.reusableWarmPair(a,b.put("cohort","INITIAL_PAIR"),false,1))
+        assertEquals("THERMAL_STRESS_ONLY",PlanA25PlayerComparison.rejection(arm(3),arm(3)))
+    }
+
     @Test fun balancesWarmArmOrderAfterInitialPair() {
         for (rustFirst in listOf(false, true)) {
             val pairs = PlanA25PlayerComparison.order(rustFirst, 5).toList().chunked(2)

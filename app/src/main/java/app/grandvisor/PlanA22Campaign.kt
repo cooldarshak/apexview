@@ -270,6 +270,15 @@ internal object PlanA22ContinuityRunner {
                         if(reset!=null){failed=reset;break}
                         continue
                     }
+                    if (failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE") {
+                        // A rejected camera request leaves the incumbent moving.
+                        // Keep this round partial but continue independent cases
+                        // only from a confirmed, settled single-feed selection.
+                        unsupported.put(n)
+                        val reset=select(channels.take(1),"A31_RECOVERY_${index}_$selectionIndex")
+                        if(reset!=null){ failed=reset;break }
+                        continue
+                    }
                     failed=failure;break
                 }
                 // Keep the deliberate format change out of the capacity-retention sequence.
@@ -281,6 +290,12 @@ internal object PlanA22ContinuityRunner {
                     replacementDone=true
                     val replaced=channels.take(3)+channels[4]
                     val replacedFailure=select(replaced,"A22_REPLACE_$index")
+                    if(replacedFailure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE"){
+                        unsupported.put(n)
+                        val reset=select(channels.take(1),"A31_REPLACE_RECOVERY_$index")
+                        if(reset!=null){failed=reset;break}
+                        continue
+                    }
                     if(replacedFailure!=null){failed=replacedFailure;break}
                     val restore=select(channels.take(4),"A22_RESTORE_AFTER_REPLACE_$index")
                     if(restore!=null){failed=restore;break}

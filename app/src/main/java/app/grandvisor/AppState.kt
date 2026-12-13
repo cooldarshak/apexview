@@ -13075,6 +13075,10 @@ class AppState(
                 catch(_:Exception) { null }
                 if(renditionHeight==null)renditionSample.delete()
                 check(admitted()){"Replay changed before probe"}
+                val sourceIdentity = java.security.MessageDigest.getInstance("SHA-256").digest(
+                        org.json.JSONArray(listOf(contentId,number,programme,org.json.JSONArray(exactSession.sourceLabels),
+                            exactSession.codedWidth,exactSession.codedHeight)).toString().toByteArray()
+                    ).joinToString("") { "%02x".format(java.util.Locale.ROOT,it) }
                 retiring=exactHost
                 exactHost.setProtectedCompositionVideoRole(false,1,1)
                 check(exactHost.awaitVideoDecoderRelease(3_000L)&&observedActiveVideoDecoders==0){"Main decoder retirement unconfirmed"}
@@ -13086,6 +13090,7 @@ class AppState(
                     .putExtra("audioDisposition",audioDisposition)
                     .putExtra("audioCodec",audioCodec.takeIf{audioDisposition=="AVAILABLE"})
                     .putExtra("programmeOffsetUs",programmeOffsetUs?:Long.MIN_VALUE)
+                    .putExtra("sourceIdentity",sourceIdentity)
                     .putExtra("switchDisposition",switchDisposition)
                     .putExtra("switchBytes", switchBytes).putExtra("switchGroup", number + 1)
                     .putExtra("switchSlot", switchSlot)
