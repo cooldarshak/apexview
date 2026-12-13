@@ -205,7 +205,7 @@ internal class FiniteArchiveMetadataReuse(
         else->false
     }
     private enum class Lookup {
-        PLAYLIST_HIT, PLAYLIST_MISS, INIT_HIT, INIT_MISS,
+        PLAYLIST_HIT, PLAYLIST_MISS, PLAYLIST_RAW_COPY_SKIPPED, INIT_HIT, INIT_MISS,
         FRAGMENT_HIT, FRAGMENT_MISS, FRAGMENT_PRESSURE_DENIED, STALE_SCOPE,
         WARMED_PLAYLIST_STORED, WARMED_INIT_STORED, WARMED_PLAYLIST_USED, WARMED_INIT_USED, WARMED_PLAYLIST_DISCARDED, WARMED_INIT_DISCARDED,
         INDEX_CANDIDATE_HIT, INDEX_CANDIDATE_MISS, INDEX_CANDIDATE_FALLBACK,
@@ -336,8 +336,9 @@ internal class FiniteArchiveMetadataReuse(
             expectedReceipt = receipt?.takeIf { it.owner === owner && it.epoch == epoch })
         fun notePlaylistStoreNoFreshness() = owner.notePlaylistStoreNoFreshness(epoch)
         fun playlist(key:PlaylistKey,speculative:Boolean=false):HlsPlaylist?=owner.playlist(epoch,key,speculative)
-        fun playlistHit(key:PlaylistKey,speculative:Boolean=false,networkScope:Any?=null,requireNetworkScope:Boolean=false):PlaylistHit?=
-            owner.playlistHit(epoch,key,speculative,networkScope,requireNetworkScope,expectedReceipt)
+        fun playlistHit(key:PlaylistKey,speculative:Boolean=false,networkScope:Any?=null,
+                        requireNetworkScope:Boolean=false,includeRaw:Boolean=true):PlaylistHit?=
+            owner.playlistHit(epoch,key,speculative,networkScope,requireNetworkScope,expectedReceipt,includeRaw)
         fun rememberPlaylist(key:PlaylistKey,playlist:HlsPlaylist,ttl:Long,warmup:Boolean=false,raw:ByteArray?=null,rawScope:Any?=null)=
             owner.rememberPlaylist(epoch,key,playlist,ttl,warmup,raw,rawScope,null,warmReceipt)
         fun rememberPlaylistUntil(key:PlaylistKey,playlist:HlsPlaylist,expiresAtMs:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?)=
@@ -401,9 +402,9 @@ internal class FiniteArchiveMetadataReuse(
         return validated
     }
     private fun playlist(epoch:Long,key:PlaylistKey,speculative:Boolean):HlsPlaylist?=
-        playlistHit(epoch,key,speculative,null,false,null)?.let { hit -> hit.raw?.fill(0); hit.value }
+        playlistHit(epoch,key,speculative,null,false,null,includeRaw=false)?.value
     @Synchronized private fun playlistHit(epoch:Long,key:PlaylistKey,speculative:Boolean,networkScope:Any?,requireNetworkScope:Boolean,
-                                          expectedReceipt:WarmReceipt?):PlaylistHit?{
+                                          expectedReceipt:WarmReceipt?,includeRaw:Boolean):PlaylistHit?{
         if (epoch != generation) {
             count(Lookup.STALE_SCOPE)
             return null
@@ -421,7 +422,13 @@ internal class FiniteArchiveMetadataReuse(
             entry.receiptReported = true
             expectedReceipt.consumedPlaylist()
         }
-        return entry?.let { PlaylistHit(it.value,it.raw?.let(::copyPayload),it.expires,it.rawScope) }
+        return entry?.let {
+            // The parser already consumed the immutable body. Only the
+            // programme store needs a private copy for its downstream reader.
+            if (!includeRaw && it.raw != null) count(Lookup.PLAYLIST_RAW_COPY_SKIPPED)
+            val raw = if (includeRaw) it.raw?.let(::copyPayload) else null
+            PlaylistHit(it.value,raw,it.expires,it.rawScope)
+        }
     }
     @Synchronized private fun initialization(epoch:Long,key:InitKey,speculative:Boolean):ByteArray?=
         initLookup(epoch,key,speculative)?.bytes?.let(::copyPayload)

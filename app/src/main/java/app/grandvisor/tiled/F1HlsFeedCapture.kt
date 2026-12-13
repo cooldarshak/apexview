@@ -1198,7 +1198,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
     private fun parse(uri: Uri, master: HlsMultivariantPlaylist? = null): HlsPlaylist {
         val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),master)
         val store = preparedProgrammePlaylists
-        finiteReuse?.playlistHit(key,speculativeMetadata,metadataScope(),requireNetworkScope=true)?.let { hit ->
+        finiteReuse?.playlistHit(key,speculativeMetadata,metadataScope(),requireNetworkScope=true,includeRaw=store!=null)?.let { hit ->
             val raw=hit.raw
             val admission=try {
                 if (store != null && raw != null) store.remember(uri,raw,hit.expiresAtMs,hit.rawScope)

@@ -31,6 +31,11 @@ class F1HlsFeedCaptureTest {
         assertTrue(scope.rememberPlaylistUntil(key,parsed,500L,true,raw,networkScope))
         raw.fill(0)
         now=300L
+        val parsedOnly=scope.playlistHit(key,networkScope=networkScope,requireNetworkScope=true,includeRaw=false)!!
+        assertSame(parsed,parsedOnly.value)
+        assertNull(parsedOnly.raw)
+        assertEquals(500L,parsedOnly.expiresAtMs)
+        assertNull(scope.playlistHit(key,networkScope=Any(),requireNetworkScope=true,includeRaw=false))
         val hit=scope.playlistHit(key)!!
         assertEquals(500L,hit.expiresAtMs)
         assertSame(networkScope,hit.rawScope)
