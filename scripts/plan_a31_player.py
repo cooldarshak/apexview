@@ -140,6 +140,7 @@ def audio_seek(section, combined=False):
     scope="CLEAR_LOCAL_AV_SINK_AND_VIDEO_SUBMISSION" if combined else "CLEAR_LOCAL_AUDIO_ONLY"
     label="COMBINED_AV" if combined else "AUDIO_ONLY"
     pictures={k:[[],[]] for k in ENGINES}
+    texture_gaps={k:[[],[]] for k in ENGINES}
     arms=section.get("seekArms") or []
     pairs=section.get("seekPairs") or []
     failures=[]
@@ -195,6 +196,23 @@ def audio_seek(section, combined=False):
                             s["dispatchToVideoSubmissionMs"]>r["elapsedMs"]):
                         reason="STALE_VIDEO_OR_CLOCK"
                         break
+                    if combined:
+                        trigger=ms*(20 if percent==55 else 70)//100*1000
+                        ndk=r["arm"]=="RUST_NDK"
+                        if (r.get("seekTextureResult")!="BOTH_TARGETS_ADVANCING" or
+                                r.get("textureClock")!=("BUFFER_PTS_NS" if ndk else "MEDIA3_RELEASE_NS") or
+                                any(type(s.get(key)) is not int or s[key]<0 for key in
+                                    ("firstTexturePtsUs","nextTexturePtsUs","priorTexturePtsUs",
+                                     "firstTextureStampNs","textureSwitchGapUs")) or
+                                not s["firstTextureStampNs"] or s["textureSwitchGapUs"]>r["elapsedMs"]*1000 or
+                                abs(s["priorTexturePtsUs"]-trigger)>120_000 or
+                                s["firstTexturePtsUs"]!=s["firstVideoPtsUs"] or
+                                not 0<s["nextTexturePtsUs"]-s["firstTexturePtsUs"]<=120_000 or
+                                (ndk and s["firstTextureStampNs"]!=1000*s["firstTexturePtsUs"]) or
+                                (not ndk and percent==20 and
+                                 s["firstTextureStampNs"]<=r["seekSteps"][0]["firstTextureStampNs"])):
+                            reason="TARGET_TEXTURE_UNVERIFIED"
+                            break
                     if (s.get("targetUs")!=target or s.get("obsoleteUs")!=ms*85//100*1000 or
                         not number(s.get("dispatchToSinkProgressMs")) or
                         s["dispatchToSinkProgressMs"]>r["elapsedMs"] or
@@ -209,12 +227,16 @@ def audio_seek(section, combined=False):
                 elapsed[r["arm"]][j].append(s["dispatchToSinkProgressMs"])
                 if combined:
                     pictures[r["arm"]][j].append(s["dispatchToVideoSubmissionMs"])
+                    texture_gaps[r["arm"]][j].append(s["textureSwitchGapUs"])
     return dict(scope=label, matched=not failures and section.get("seekMatched") is True,
                 rejected=failures, sinkProgressMs={k:dict(forward=intervals(a),backward=intervals(b))
                                                 for k,(a,b) in elapsed.items()},
                 videoSubmissionMs={k:dict(forward=intervals(a),backward=intervals(b))
                                   for k,(a,b) in pictures.items()} if combined else None,
-                synchronizedVideo="CODEC_AND_SINK_ONLY" if combined and not failures else "UNVERIFIED")
+                textureSwitchGapUs={k:dict(forward=intervals(a),backward=intervals(b))
+                                    for k,(a,b) in texture_gaps.items()} if combined else None,
+                synchronizedVideo="CODEC_SINK_AND_TEXTURE_ONLY" if combined and not failures and
+                    section.get("seekMatched") is True else "UNVERIFIED")
 
 
 def audit(report):

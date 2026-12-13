@@ -4,6 +4,41 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public class ProgrammeSeekTraceTest {
+    private ProgrammeSeekTrace textures(boolean ndk, int skip, boolean ambiguous) {
+        ProgrammeSeekTrace trace=new ProgrammeSeekTrace(2_000_000,true);
+        trace.nativeReceipt(new long[]{0,0,0,0,0,0,0,0,0,0,0,0,35,45,1_100_000,400_000,1_100_001,38,400_011,58});
+        long[] pts={360_000,400_000,1_100_000,1_140_000,1_200_000,1_300_000,1_400_000,400_000,440_000};
+        for(int i=0;i<pts.length;i++) {
+            long time=9_000_000_000L+i*40_000_000L;
+            if (!ndk) {
+                trace.textures.scheduled(time,pts[i]);
+                if (ambiguous && i==2) trace.textures.scheduled(time,pts[i]+10);
+            }
+            if (i!=skip) trace.textures.updated(ndk?pts[i]*1000:time,time+1000);
+        }
+        return trace;
+    }
+
+    @Test public void bothEnginesRequireFirstSubmittedPictureAndFollowingTexture() throws Exception {
+        for (boolean ndk:new boolean[]{true,false}) {
+            ProgrammeSeekTrace trace=textures(ndk,-1,false);
+            org.json.JSONArray rows=trace.report();
+            assertNull(trace.verifyTextures(ndk,rows));
+            assertEquals(1_100_000,rows.getJSONObject(0).getLong("firstTexturePtsUs"));
+            assertEquals(1_140_000,rows.getJSONObject(0).getLong("nextTexturePtsUs"));
+            assertEquals(400_000,rows.getJSONObject(1).getLong("firstTexturePtsUs"));
+            assertEquals(40_000,rows.getJSONObject(1).getLong("textureSwitchGapUs"));
+            for(int skip:new int[]{2,7,8}) {
+                trace=textures(ndk,skip,false);
+                assertNotNull(trace.verifyTextures(ndk,trace.report()));
+            }
+            trace=textures(ndk,-1,false);
+            assertNotNull(trace.verifyTextures(!ndk,trace.report()));
+        }
+        ProgrammeSeekTrace duplicate=textures(false,-1,true);
+        assertEquals("SEEK_AMBIGUOUS_RELEASE",duplicate.verifyTextures(false,duplicate.report()));
+    }
+
     @Test public void combinedRebaseRequiresTwoPicturesAndTwoFreshAudioEpochs() throws Exception {
         ProgrammeSeekTrace t=new ProgrammeSeekTrace(2_000_000,true);
         t.position(400_000,400);

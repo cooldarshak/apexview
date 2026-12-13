@@ -221,7 +221,10 @@ final class PlanA25ProgrammeAv {
                     }
                 });
                 playback.setVideoFrameMetadataListener((ptsUs, releaseNs, format, mediaFormat) -> {
-                    if (seek!=null) seek.video(ptsUs,SystemClock.elapsedRealtime());
+                    if (seek!=null) {
+                        seek.textures.scheduled(releaseNs,ptsUs);
+                        seek.video(ptsUs,SystemClock.elapsedRealtime());
+                    }
                     if (cutoverUs >= 0 && ptsUs < cutoverUs) {
                         cutReceipt[0] = ptsUs;
                         evidence.lastOldReleaseNs = System.nanoTime();

@@ -21,7 +21,12 @@ class Player(unittest.TestCase):
                      worstVideoToAudioSkewUs=40000,textureUpdates=98,ended=True,pcmSink=True,
                      seekSteps=[dict(targetUs=t,obsoleteUs=1700000,firstAcceptedPcmPtsUs=t,
                                      firstVideoPtsUs=t+10000,dispatchToVideoSubmissionMs=50,
+                                     priorTexturePtsUs=400000 if t==1100000 else 1400000,
+                                     firstTexturePtsUs=t+10000,nextTexturePtsUs=t+30000,textureSwitchGapUs=50000,
+                                     firstTextureStampNs=(t+10000)*1000 if a["arm"]=="RUST_NDK" else 9_000_000_000-t,
                                      dispatchToSinkProgressMs=40) for t in (1100000,400000)])
+            a.update(seekTextureResult="BOTH_TARGETS_ADVANCING",
+                     textureClock="BUFFER_PTS_NS" if a["arm"]=="RUST_NDK" else "MEDIA3_RELEASE_NS")
         report=dict(seekScope="CLEAR_LOCAL_AV_SINK_AND_VIDEO_SUBMISSION",sha256="d"*64,seekWindowUs=2000000,
                     requestedCodec="hevc",requestedAudioCodec="aac",frames=100,videoEndUs=2000000,audioEndsUs=2010000,
                     seekMatched=True,seekPairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")],seekArms=arms)
@@ -29,6 +34,14 @@ class Player(unittest.TestCase):
         self.assertFalse(audio_seek(report)["matched"])
         for row,k,v in ((arms[1],"sinkUnderruns",1),(arms[3],"sinkFramesPresented",0),
                         (arms[2]["seekSteps"][1],"firstVideoPtsUs",1700000),
+                        (arms[0],"seekTextureResult","SEEK_FIRST_SUBMISSION_NOT_LATCHED"),
+                        (arms[1],"textureClock","BUFFER_PTS_NS"),
+                        (arms[3]["seekSteps"][1],"firstTextureStampNs",1),
+                        (arms[2]["seekSteps"][1],"firstTextureStampNs",1),
+                        (arms[0]["seekSteps"][0],"firstTexturePtsUs",1150000),
+                        (arms[1]["seekSteps"][0],"nextTexturePtsUs",1110000),
+                        (arms[0]["seekSteps"][1],"textureSwitchGapUs",1000001),
+                        (arms[0]["seekSteps"][1],"priorTexturePtsUs",1700000),
                         (arms[1]["seekSteps"][0],"dispatchToSinkProgressMs",1100),
                         (arms[3],"videoDecoderInitializations",2),(arms[1],"audioCodecActual","other"),
                         (arms[0],"worstVideoToAudioSkewUs",130000),(arms[3],"textureUpdates",0),

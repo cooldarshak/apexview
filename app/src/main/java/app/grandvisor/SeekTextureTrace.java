@@ -7,7 +7,12 @@ package app.grandvisor;
 final class SeekTextureTrace {
     private static final int LIMIT=2048;
     private final long[] releases=new long[LIMIT], pts=new long[LIMIT], textures=new long[LIMIT];
+    private final long[] observedNs=new long[LIMIT];
     private int sent,latched;
+
+    static final class Transition {
+        long fromUs=-1,firstUs=-1,nextUs=-1,stampNs=-1,gapUs=-1;
+    }
     private boolean overflow;
 
     synchronized void scheduled(long timestampNs,long mediaUs) {
@@ -16,12 +21,19 @@ final class SeekTextureTrace {
         pts[sent++]=mediaUs;
     }
 
-    synchronized void updated(long timestampNs) {
+    void updated(long timestampNs) { updated(timestampNs,System.nanoTime()); }
+
+    synchronized void updated(long timestampNs,long nowNs) {
         if (latched==LIMIT) { overflow=true; return; }
+        observedNs[latched]=nowNs;
         textures[latched++]=timestampNs;
     }
 
     synchronized String verify(boolean ndk,long[] trigger,long[] target,long[] first) {
+        return verify(ndk,trigger,target,first,null);
+    }
+
+    synchronized String verify(boolean ndk,long[] trigger,long[] target,long[] first,Transition[] transitions) {
         if (overflow) return "SEEK_TEXTURE_OVERFLOW";
         int cursor=0,phase=0,advances=0;
         long previous=-1;
@@ -43,6 +55,19 @@ final class SeekTextureTrace {
                     !PlanA25PlayerComparison.targetFrame(target[phase],picture))
                     return "SEEK_OBSOLETE_OR_WRONG_TEXTURE";
                 if (backward && advances<1) return "SEEK_FORWARD_MOTION_MISSING";
+                if (transitions!=null) {
+                    if (!ndk) {
+                        int matches=0;
+                        for (int j=0;j<sent;j++) if(releases[j]==stamp) matches++;
+                        if (matches!=1) return "SEEK_AMBIGUOUS_RELEASE";
+                    }
+                    if (i==0 || observedNs[i]<=observedNs[i-1]) return "SEEK_TEXTURE_TIME_UNVERIFIED";
+                    Transition turn=transitions[phase];
+                    turn.fromUs=previous;
+                    turn.firstUs=picture;
+                    turn.stampNs=stamp;
+                    turn.gapUs=(observedNs[i]-observedNs[i-1])/1000L;
+                }
                 first[phase++]=picture;
                 advances=0;
             } else {
@@ -50,6 +75,7 @@ final class SeekTextureTrace {
                 if (phase>0 && picture-previous>tolerance)
                     return "SEEK_TARGET_MOTION_GAP";
                 if (phase==1 && picture>trigger[1]+tolerance) return "SEEK_REVERSE_OVERSHOOT";
+                if (phase>0 && advances==0 && transitions!=null) transitions[phase-1].nextUs=picture;
                 advances++;
             }
             previous=picture;

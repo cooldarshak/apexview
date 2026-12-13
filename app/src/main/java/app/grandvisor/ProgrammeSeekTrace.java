@@ -9,6 +9,7 @@ final class ProgrammeSeekTrace {
     private final long[] steps = {-1,-1,-1,-1};
     private final boolean combined;
     private final long[] pictures = {-1,-1,-1,-1};
+    final SeekTextureTrace textures;
     private long latestVideo=-1;
     private int step;
     private long dispatched, position=-1;
@@ -18,6 +19,7 @@ final class ProgrammeSeekTrace {
 
     ProgrammeSeekTrace(long durationUs, boolean combined) {
         this.combined=combined;
+        textures=combined?new SeekTextureTrace():null;
         if (!eligible(durationUs)) throw new IllegalArgumentException("programme seek duration");
         durationMs=durationUs/1000;
     }
@@ -96,6 +98,23 @@ final class ProgrammeSeekTrace {
         for(int n=1;n<=2;n++) if(steps[2*n-2]<target(n)-40_000 ||
             steps[2*n-2]>target(n)+40_000 || steps[2*n-1]<0) return false;
         return true;
+    }
+
+    /** A first release is insufficient when the surface drops it. Require the
+     * same picture on the engine clock, followed by motion, in both directions. */
+    synchronized String verifyTextures(boolean ndk,JSONArray steps) throws org.json.JSONException {
+        if (!combined || !complete()) return "SEEK_AV_REBASE_UNVERIFIED";
+        SeekTextureTrace.Transition[] turns={new SeekTextureTrace.Transition(),new SeekTextureTrace.Transition()};
+        String issue=textures.verify(ndk,new long[]{durationMs*20/100*1000,durationMs*70/100*1000},
+            new long[]{target(1),target(2)},new long[2],turns);
+        for (int i=0;i<2;i++) {
+            SeekTextureTrace.Transition turn=turns[i];
+            steps.getJSONObject(i).put("priorTexturePtsUs",turn.fromUs).put("firstTexturePtsUs",turn.firstUs)
+                .put("nextTexturePtsUs",turn.nextUs).put("firstTextureStampNs",turn.stampNs)
+                .put("textureSwitchGapUs",turn.gapUs);
+            if (issue==null && turn.firstUs!=pictures[2*i]) issue="SEEK_FIRST_SUBMISSION_NOT_LATCHED";
+        }
+        return issue;
     }
 
     synchronized JSONArray report() throws org.json.JSONException {

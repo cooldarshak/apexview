@@ -86,8 +86,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             if(timestamp<=0||timestamp==last)return;
             long now=SystemClock.elapsedRealtime();
             last=timestamp;
-            if(seekTrace!=null)seekTrace.updated(timestamp);
             lastTextureNs=System.nanoTime();
+            if(seekTrace!=null)seekTrace.updated(timestamp,lastTextureNs);
             if(first<0){first=now-start;firstTextureNs=lastTextureNs;}
             if(lastUpdateMs>=0)maxTextureUpdateGapMs=Math.max(maxTextureUpdateGapMs,now-lastUpdateMs);
             lastUpdateMs=now;
@@ -609,6 +609,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         thermalChanged=false;
         long cpu=android.os.Process.getElapsedCpuTime();
         Observation observation=new Observation();
+        if (seek!=null) observation.seekTrace=seek.textures;
         current=observation;
         JSONObject row;
         long[] cutReceipt={-1,-1,-1,-1};
@@ -648,8 +649,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             PlanA25PlayerComparison.avClockObserved(frames,row.optLong("decodedFrames"),row.optLong("clockedFrames"),
                 row.optLong("worstVideoToAudioSkewUs",-1),row.optLong("firstSinkProgressMs",-1));
         if(seek!=null){
-            valid&=seek.complete();
-            row.put("seekSteps",seek.report()).put("avRebased",seek.complete());
+            JSONArray steps=seek.report();
+            String issue=seek.verifyTextures(rust,steps);
+            valid&=issue==null;
+            row.put("seekSteps",steps).put("avRebased",seek.complete())
+                .put("textureClock",rust?"BUFFER_PTS_NS":"MEDIA3_RELEASE_NS")
+                .put("seekTextureResult",issue==null?"BOTH_TARGETS_ADVANCING":issue);
         }
         if(cutoverUs>=0){
             boolean cutoverObserved=PlanA25PlayerComparison.cutoverObserved(cutoverUs,cutReceipt);
