@@ -306,6 +306,44 @@ def geometry_complete(report):
     return not expected
 
 
+def restored_canvases_complete(report):
+    section=report.get("referenceCanvases") or {}
+    short,long_side=section.get("shortPx"),section.get("longPx")
+    rows=section.get("positions") or []
+    if (section.get("scope")!="SIMULATED_CANVAS_AND_LAYOUT_RESTORE" or
+            not number(short) or not number(long_side) or not 0<short<long_side or len(rows)!=108):
+        return False
+    expected=product(("PORTRAIT","LANDSCAPE"),(.5,1,1.5),(0,90),(0,.5,1),(0,.5,1))
+    for row,pose in zip(rows,expected):
+        if not isinstance(row,dict):
+            return False
+        values=tuple(row.get(k) for k in ("orientation","scale","turn","y","x"))
+        if (values!=pose or not all(number(n) for n in values[1:]) or
+                row.get("inside") is not True or row.get("restored") is not True or
+                any(type(row.get(k)) not in (int,float) or not -1<=row[k]<=1
+                    for k in ("errorXPx","errorYPx"))):
+            return False
+    return True
+
+
+def adaptive_canvas_complete(report):
+    counts=[2,1,2,3,4,3,4,8,1,8]
+    rows=report.get("actions") or []
+    if (report.get("result")!="OBSERVED_INTERNAL_ONLY" or report.get("plannedCounts")!=[1]+counts
+            or len(rows)!=len(counts)):
+        return False
+    for i,(row,n) in enumerate(zip(rows,counts)):
+        heights=row.get("activeSourceHeights") or []
+        if (row.get("graphAndOutputsRetained") is not True or row.get("failure") is not None
+                or row.get("feeds")!=n or row.get("decodedSources")!=n
+                or row.get("exact1080And540Requested") is not (i<3)
+                or any(type(row.get(k)) is not int or row[k]<=0 for k in ("codedWidth","codedHeight"))
+                or len(heights)!=n or any(type(h) is not int or h<=0 for h in heights)
+                or i<3 and heights!=[1080]+[540]*(n-1)):
+            return False
+    return True
+
+
 def changes(index):
     """The complete eight-feed campaign includes an adaptive first round."""
     counts = ([2,1,2,3,4,3,4,8,1,8,4,2,4,5,1] if index == 0 else [4,2,4,8,4,1,2,4,5,1])
@@ -412,7 +450,8 @@ def audit(report, *, archive_sha256=None):
             for i,(r,enabled) in enumerate(zip(continuity,(False,True,True,False,False,True)))),
         "hud": hud["qualified"] and hud.get("feeds") == 4,
         "geometry": geometry_complete(geometry),
-        "canvas": (report.get("adaptiveCanvasSelection") or {}).get("result") == "OBSERVED_INTERNAL_ONLY",
+        "restoredCanvases": restored_canvases_complete(geometry),
+        "canvas": adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}),
         "quality": (report.get("exactRenditionTransition") or {}).get("result") == "READY",
         "advancingWindows": ordered and all(hooks),
         "publication": bool(re.fullmatch("[0-9a-f]{64}", archive_sha256 or "")) and

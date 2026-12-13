@@ -1972,6 +1972,20 @@ internal object PlanRProductionBenchmark {
                 val pendingContinuity=a22?.timelineOrder()?.indices?.filterNot { index ->
                     (0 until priorContinuity.length()).any { priorContinuity.optInt(it,-1)==index }
                 }.orEmpty()
+                suspend fun saveScenarioProgress() {
+                    // A phase can finish after the last factor arm, or before
+                    // the first one. Never reuse stale approval from that arm.
+                    val qualityMatches=resumeQualitySignature==app.settings.planA22QualitySignature()
+                    withContext(NonCancellable+Dispatchers.IO) {
+                        val networkStable=startingNetwork?.validated==true &&
+                            startingNetwork==PlanSProgressiveNetwork.observe(context) &&
+                            DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
+                        val identity=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true &&
+                            BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}")) && qualityMatches
+                        report.put("networkRouteStable",networkStable).put("artifactIdentityVerified",identity)
+                        PlanA22Zip.checkpoint(context,report)
+                    }
+                }
                 var baselineStarted=report.optBoolean("hudPreviouslyObserved")
                 var phaseFailure:String?=null
                 suspend fun continuitySlice(indices:List<Int>):Boolean {
@@ -1981,7 +1995,7 @@ internal object PlanRProductionBenchmark {
                     phaseFailure=PlanA22ContinuityRunner.run(mode,app,channels,anchor,originalVisual,report,actions,
                         ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,
                         {count->qualityTransition(count,exact1080To540=true)},pending) {
-                        withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report)}
+                        saveScenarioProgress()
                     }
                     return phaseFailure==null
                 }
@@ -1993,7 +2007,7 @@ internal object PlanRProductionBenchmark {
                         Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
                         observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
                             PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true,compactNetwork=true)})
-                    withContext(NonCancellable+Dispatchers.IO){PlanA22Zip.checkpoint(context,report)}
+                    saveScenarioProgress()
                     return phaseFailure==null
                 }
                 val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
@@ -2055,17 +2069,17 @@ internal object PlanRProductionBenchmark {
                             row?.optInt("index",-1)==index && row.optString("result")=="OBSERVED_INTERNAL_ONLY"
                         }
                     }
-                    val baseline=report.optJSONArray("baselineWindows")?:JSONArray()
-                    val expectedWindows=report.optInt("plannedBaselineWindows")
-                    val baselineComplete=report.optBoolean("hudPreviouslyObserved") || baseline.length()==expectedWindows&&
-                        (0 until baseline.length()).all{baseline.optJSONObject(it)?.optString("result")=="OBSERVED"}
+                    val expectedWindows=if(a22==PlanA22CampaignMode.QUICK) emptyList()
+                        else PlanA22CampaignMode.hudWindows.map { it.first }
+                    val baselineComplete=report.optBoolean("hudPreviouslyObserved") ||
+                        PlanA22Resume.completedHud(report,expectedWindows)
                     result=when {
                         !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
                         !report.optBoolean("adaptiveCanvasPreviouslyObserved") &&
-                            report.optJSONObject("adaptiveCanvasSelection")?.optString("result")!="OBSERVED_INTERNAL_ONLY" ->
+                            !PlanA22Resume.completedCanvas(report) ->
                             "PARTIAL: adaptive canvas continuity unavailable; "+pairResult
                         !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
-                        !report.optBoolean("geometryPreviouslyObserved") && report.optJSONObject("mapGeometry")?.optString("result")!="PASS_INTERNAL_GEOMETRY"->
+                        !report.optBoolean("geometryPreviouslyObserved") && !PlanA22Resume.completedGeometry(report)->
                             "PARTIAL: map geometry unavailable or failed; "+pairResult
                         !report.optBoolean("renditionPreviouslyObserved") && report.optJSONObject("exactRenditionTransition")?.optString("result") !in
                             setOf("READY", "INAPPLICABLE_NO_EXACT_1080_TO_540") ->

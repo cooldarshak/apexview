@@ -10528,6 +10528,19 @@ class AppState(
         val rows=JSONArray()
         report.put("result","IN_PROGRESS").put("positions",rows).put("physicalTouchOrientationReopen","NOT_EXERCISED")
         val density=androidx.compose.ui.unit.Density(context)
+        val panelWidth=panel.w
+        val panelHeight=panel.h
+        val labelSp=mapLabelSizeSp
+        val referenceOutline=outline.copyOf()
+        val reference=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            PlanA31MapGeometry.run(referenceOutline,density,labelSp,width,height,panelWidth,panelHeight)
+        }
+        report.put("referenceCanvases",reference)
+        guard()
+        if(canvasW!=width || canvasH!=height) {
+            report.put("result","NOT_EXERCISED_CANVAS_CHANGED")
+            return
+        }
         try {
             mapLocked=false
             for(scale in listOf(.5f,1f,1.5f)){
@@ -10540,14 +10553,20 @@ class AppState(
                             report.put("result","NOT_EXERCISED_CANVAS_CHANGED")
                             return
                         }
-                        val dx=when(x){0f->-width*2;1f->width*2;else->width*.5f-(panel.x+panel.w*.5f)}
-                        val dy=when(y){0f->-height*2;1f->height*2;else->height*.5f-(panel.y+panel.h*.5f)}
+                        val visible=MapFit.published(outline,panel.w,panel.h,
+                            exteriorMapMargin(density,panel.w,panel.h,mapLabelSizeSp),panel.rotation)?.bounds(outline)
+                        val centerX=visible?.let { (it.left+it.right)*.5f } ?: (panel.w*.5f)
+                        val centerY=visible?.let { (it.top+it.bottom)*.5f } ?: (panel.h*.5f)
+                        val dx=when(x){0f->-width*2;1f->width*2;else->width*.5f-(panel.x+centerX)}
+                        val dy=when(y){0f->-height*2;1f->height*2;else->height*.5f-(panel.y+centerY)}
                         arrangeMap(androidx.compose.ui.geometry.Offset(dx,dy),1f,0f)
                         val bounds=MapFit.published(outline,panel.w,panel.h,
                             exteriorMapMargin(density,panel.w,panel.h,mapLabelSizeSp),panel.rotation)?.bounds(outline)
                         val inside=bounds!=null&&panel.x+bounds.left>=-1f&&panel.y+bounds.top>=-1f&&
                             panel.x+bounds.right<=width+1f&&panel.y+bounds.bottom<=height+1f
                         val edgeReached=bounds!=null&&
+                            (x!=.5f||kotlin.math.abs(panel.x+(bounds.left+bounds.right-width)*.5f)<=1f)&&
+                            (y!=.5f||kotlin.math.abs(panel.y+(bounds.top+bounds.bottom-height)*.5f)<=1f)&&
                             (x!=0f||kotlin.math.abs(panel.x+bounds.left)<=1f)&&
                             (x!=1f||kotlin.math.abs(panel.x+bounds.right-width)<=1f)&&
                             (y!=0f||kotlin.math.abs(panel.y+bounds.top)<=1f)&&
@@ -10559,12 +10578,18 @@ class AppState(
                 }
             }
             val temporary=panel.toJson(width,height,mapOpacity)
+            val expected=Area(panel.x,panel.y,panel.w,panel.h)
+            val expectedRotation=panel.rotation
             mapLocked=true
             arrangeMap(androidx.compose.ui.geometry.Offset(200f,200f),1f,0f)
             val lockPreserved=panel.toJson(width,height,mapOpacity)==temporary
-            panel.restore(temporary,width,height)
-            val roundTrip=panel.toJson(width,height,mapOpacity)==temporary
-            val passed=rows.length()==108&&(0 until rows.length()).all{rows.getJSONObject(it).optString("result")=="GEOMETRY_PASS"}
+            val restored=panel.restore(temporary,width,height)
+            // Normalizing and restoring a Float can change the final decimal
+            // digit of serialized JSON. Measure the actual restored geometry.
+            val roundTrip=restored==mapOpacity && panel.rotation==expectedRotation &&
+                kotlin.math.abs(panel.x-expected.x)<=.01f && kotlin.math.abs(panel.y-expected.y)<=.01f &&
+                kotlin.math.abs(panel.w-expected.w)<=.01f && kotlin.math.abs(panel.h-expected.h)<=.01f
+            val passed=PlanA31MapGeometry.complete(reference)&&rows.length()==108&&(0 until rows.length()).all{rows.getJSONObject(it).optString("result")=="GEOMETRY_PASS"}
             report.put("result",if(passed&&lockPreserved&&roundTrip)"PASS_INTERNAL_GEOMETRY" else "FAIL_INTERNAL_GEOMETRY")
                 .put("lockPreserved",lockPreserved).put("snapshotRoundTrip",roundTrip)
         } finally {

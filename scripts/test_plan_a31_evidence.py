@@ -188,6 +188,31 @@ class Audit(unittest.TestCase):
         actions[1]["motionEvidence"]["eglWindowEvidence"]["windows"][0]["maxAdvancingGapUs"]=100001
         self.assertFalse(passed(actions))
 
+    def test_loaded_track_must_reopen_on_both_simulated_canvases(self):
+        from itertools import product
+        rows=[dict(orientation=o,turn=t,scale=s,x=x,y=y,restored=True,inside=True,errorXPx=-.1,errorYPx=.2)
+              for o,s,t,y,x in product(("PORTRAIT","LANDSCAPE"),(.5,1,1.5),(0,90),(0,.5,1),(0,.5,1))]
+        report=dict(referenceCanvases=dict(scope="SIMULATED_CANVAS_AND_LAYOUT_RESTORE",
+                                           shortPx=600,longPx=1280,positions=rows))
+        self.assertTrue(screen.restored_canvases_complete(report))
+        rows[-1]["errorXPx"]=1.01
+        self.assertFalse(screen.restored_canvases_complete(report))
+        rows[-1]=rows[0]
+        self.assertFalse(screen.restored_canvases_complete(report))
+
+    def test_adaptive_canvas_requires_actual_heights_and_retirement(self):
+        counts=[2,1,2,3,4,3,4,8,1,8]
+        rows=[dict(feeds=n,graphAndOutputsRetained=True,decodedSources=n,codedWidth=n*100,codedHeight=100,
+                   exact1080And540Requested=i<3,activeSourceHeights=[1080]+[540]*(n-1)) for i,n in enumerate(counts)]
+        proof=dict(result="OBSERVED_INTERNAL_ONLY",actions=rows,plannedCounts=[1]+counts)
+        self.assertTrue(screen.adaptive_canvas_complete(proof))
+        for i,k,v in [(0,"activeSourceHeights",[1080,1080]),(1,"decodedSources",2),(7,"codedWidth",-1),
+                      (9,"graphAndOutputsRetained",False)]:
+            saved=rows[i][k]
+            rows[i][k]=v
+            self.assertFalse(screen.adaptive_canvas_complete(proof))
+            rows[i][k]=saved
+
     def test_geometry_requires_exact_product_and_lock(self):
         from itertools import product
         rows=[dict(x=x,y=y,scale=s,turn=t,inside=True,edgeReached=True,result="GEOMETRY_PASS")

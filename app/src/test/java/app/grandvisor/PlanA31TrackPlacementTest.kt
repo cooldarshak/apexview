@@ -8,6 +8,23 @@ import org.junit.Test
 /** Exercise the real fit, control and serialization code on both canvas
  * shapes. Actual input, Activity recreation and physical insets require devices. */
 class PlanA31TrackPlacementTest {
+    @Test fun diagnosticMatrixRequiresAllRestoredPositionsInBothOrientations() {
+        val outline=floatArrayOf(0f,0f,137f,34f,119f,91f,16f,78f,0f,0f)
+        val result=PlanA31MapGeometry.run(outline,Density(2.5f,1.3f),16f,1280f,600f,480f,330f)
+        assertTrue(PlanA31MapGeometry.complete(org.json.JSONObject(result.toString())))
+        val positions=result.getJSONArray("positions")
+        assertEquals(108,positions.length())
+        for ((field,value) in mapOf("orientation" to "PORTRAIT","turn" to 13,"restored" to false,
+            "errorYPx" to 1.1,"inside" to false,"errorXPx" to -2.0)) {
+            val last=positions.getJSONObject(107)
+            val old=last.get(field)
+            last.put(field,value)
+            assertTrue(field,!PlanA31MapGeometry.complete(result))
+            last.put(field,old)
+        }
+        assertTrue(PlanA31MapGeometry.complete(result))
+    }
+
     @Test fun restoreVisibleCircuitAndControlsAcrossTheEntirePlacementMatrix() {
         val outline = floatArrayOf(0f,0f, 137f,34f, 119f,91f, 16f,78f, 0f,0f)
         val density = Density(2.5f, 1.3f)

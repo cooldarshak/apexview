@@ -127,6 +127,13 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             "TOWER_ONLY" to (false to true), "HUD_BOTH" to (true to true))
         val selectionCounts = listOf(4,2,4,8,4,1,2,4,5,1)
 
+        fun continuityCounts(canvas:List<Int>):List<Int> = if(canvas.isEmpty()) selectionCounts
+            else canvas + when (canvas.last()) {
+                8 -> listOf(4,2,4,5,1)
+                4 -> listOf(2,4,8,4,5,1)
+                else -> listOf(4,8,4,5,4,1)
+            }
+
         const val FINALIZATION_MS = 60_000L
 
         fun adaptiveProofCounts(capacity: Int): List<Int> {
@@ -200,12 +207,7 @@ internal object PlanA22ContinuityRunner {
             val unsupported=org.json.JSONArray()
             var replacementDone=false
             var renditionChecked=false
-            val counts = if (canvasReady) canvasCounts + when (canvasCounts.last()) {
-                8 -> listOf(4,2,4,5,1)
-                4 -> listOf(2,4,8,4,5,1)
-                else -> listOf(4,8,4,5,4,1)
-            }
-                else PlanA22CampaignMode.selectionCounts
+            val counts = PlanA22CampaignMode.continuityCounts(canvasCounts)
             for((selectionIndex,n) in counts.withIndex()){
                 if(n>channels.size||n>app.feedSelectionLimit||n in incompatibleCounts){unsupported.put(n);continue}
                 val mixed = index == 0 && selectionIndex < 3 && canvasReady
