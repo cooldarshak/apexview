@@ -133,13 +133,29 @@ The automatic continuity trials wait up to 125 ms for an existing frame before m
 
 The map measures its fused, packet and reference routes separately. An accepted fused frame also handles an empty roster. It bypasses both the second sample and the reference projection. Labels use one shared raster per driver and opacity style within the scene. The tower reuses still-resident rows after another row evicts a cell and translates sprites and clips together during scrolling. If retained native sorting rejects a packet, the batch fallback can consume the same ranks. A rejected sort closes its own state and preserves the independent time index. Per-frame guards and aggregate counters cover these operations. Other routes still need direct attribution.
 
+## Follow-up verification and playback reports
+
+Camera changes now check queue lead and the exact fragment lease again just before arming. If an adaptive boundary passed, a single later group may be prepared within the original deadline. A Media3 host test drives one sample queue through 1 → 4 → 1 → 8 and verifies the format, unread sample count and rejection of the preceding source on every change. Separate decoder output and physical motion evidence are still required.
+
+The 20-minute clock now starts with the button tap. Each action records a small atomic stage marker before its playback work starts. Recovered reports bind that marker to the same run and checkpoint. The action's start can be reported after interruption, while coverage still comes from the completed action rows. Terminal results report actual settings after stopping playback, with playback-scoped Rust authority detached.
+
+Detailed route snapshots identify each local Media3 owner, including staged or retiring owners. The verifier reconciles decoder counts, actual output path and the observed owner set. A protected offer is recorded as a property of the offer. Secure decode and Cast receiver output require their own traces. The tower records visual-key construction and reuse separately so unchanged rows can reuse their retained keys without a new sector normalization pass.
+
+The player audit checks the reported source transport, observed bytes, complete texture counts and the request that covered the interrupted file offset. First-process observations remain visible separately. A Rust transport change between pairs prevents a pooled streaming CPU median. The original baseline exports remain readable.
+
+The resource comparison uses each arm's actual duration. Sample times can differ by one 250 ms polling interval, with the maximum skew recorded and missing samples still rejected. External energy bounds use each arm's own denominator. When the meter brackets the window, the no-regression check uses the upper bound of the compared power difference. Device measurements remain pending.
+
+A selected camera's pin must now match its offered height and actual HEVC picture. More than four requested 1080p cameras may reduce inherited 1080p options within a local mixed layout. This leaves explicit pins intact. The verifier consumes the already selected HLS offer from each preparation lane and reuses the exact cached fragment when it can be pinned immediately before arming.
+
+Terminal writes now have a bounded wait from the campaign tap. If the storage worker stalls, the viewer can return and the attempt stays partial. A later attempt cannot start a second campaign writer while the first is active. The offline reviewer cross-checks action timestamps, dispatch delay, journal coverage and cleanup timing against the same tap.
+
 ## Latest local verification on 13 December 2026
 
 | Scope | Result | What remains |
 | --- | --- | --- |
-| App through `b0ff08e5` | 2,207 JVM tests passed with zero skips. Lint reported zero errors, 233 warnings and 10 hints. Android test sources and app and macrobenchmark variants compiled. The suite exposed a cancellation race when interruption beat IO dispatch. The picker now retires that call and releases the reservation even in that order. | Installed app, provider, live decoder and surface lifecycle. |
+| App through `62188cf1` | 2,213 JVM tests passed with zero skips. Lint reported zero errors, 233 warnings and 10 hints. Android test sources and app and macrobenchmark variants compiled. The suite exposed a cancellation race when interruption beat IO dispatch. The picker now retires that call and releases the reservation even in that order. | Installed app, provider, live decoder and surface lifecycle. |
 | Rust through `bdc96ff3` | 209 tests passed normally and with address and leak checks. Strict Clippy passed. 160 required app JNI names resolved before and after stripping on all four ABIs. Build IDs and LOAD alignment passed. Removing the programme seek export caused verification to fail as expected. | Packaged candidate, upgrades and rollback. |
-| Tools through `8fd71111` | 752 Python tests and three receiver suites passed. The standalone Pilot passed 18 JVM tests in verify-only mode. The HEVC matrix below produced 1,300 decoded pictures and 5,700 matching camera windows across 13 changes with exact 25 fps decode timestamps. | These host results cannot establish display continuity or a performance benefit on Android. |
+| Tools through `b9cfb592` | 759 Python tests and three receiver suites passed. The standalone Pilot passed 18 JVM tests in verify-only mode. The HEVC matrix below produced 1,300 decoded pictures and 5,700 matching camera windows across 13 changes with exact 25 fps decode timestamps. | These host results cannot establish display continuity or a performance benefit on Android. |
 
 One earlier local test run was stopped during slow Kotlin compilation. Both variants subsequently compiled under a timing probe. The reported tests and lint use the later standard run with the split profile loop and no probe. The Android 12 audit covered 1,193 files and matched all 20 reviewed production guards. No APK was dispatched or signed.
 
@@ -187,6 +203,10 @@ For long finite commands on Linux, prefix the command with `python3 scripts/run_
 The host session test reopens the same picture with the same epoch and attempts to spend an earlier quality receipt on the new handle. It then stops with a pending change. All 64 closes were confirmed. No Kotlin reference decision was made inside the native trial. The phone and emulator inventories also require `PlanA2SelectionShadowObserverAndroidTest.stoppingAndReopeningSameReplayRejectsPriorReceiptsAndSeekTargets` to exercise commentary and seek retirement. The Android test has to run against the installed app. Compilation alone gives no device credit.
 
 ### Remaining work by dependency
+
+Seven checkpoints have locally verified coding. Camera arming, map placement and pose, session policy, media preparation, the player comparison, the automatic campaign and the resource comparison each have separate device acceptance entries. The coding verdict describes their current implementation. It leaves provider behavior, measured performance, physical presentation and the player replacement decision open.
+
+Checkpoints 01, 02, 04, 06, 12 and 13 still have open implementation. They require the route and owner traces, visible and audible captures, profiling or package observations listed below. The checkout currently has no connected Android hardware for those measurements.
 
 | Checkpoints | Unresolved implementation or decision | Evidence needed to finish |
 | --- | --- | --- |
