@@ -129,6 +129,7 @@ class Player(unittest.TestCase):
         self.assertAlmostEqual(-10,result["medianRustMinusMedia3Points"])
         self.assertEqual(1,len(result["matched"]))
         self.assertEqual(1,result["excluded"]["INITIAL_PAIR"])
+        self.assertEqual([500,600],[r["cpuMs"] for r in result["initialObservations"]["engines"]])
         self.assertEqual(3,result["excluded"]["MISSING_OR_DUPLICATE_ENGINE"])
 
     def test_independent_arm_rejection(self):
@@ -172,6 +173,48 @@ class Player(unittest.TestCase):
         rows[1]["httpInterruptionAtBytes"] = 11001
         self.assertEqual("SEEK_TARGET_MISMATCH",evaluate(rows,MATCH,"seek"))
         self.assertEqual("UNMATCHED_READ_AHEAD",evaluate(rows,MATCH,"httpMoving"))
+
+    def test_streaming_comparison_requires_actual_range_receipts_from_both_players(self):
+        rows = pair()
+        for row in rows:
+            rust = row["arm"] == "RUST_NDK"
+            row.update(httpSource="RUST_CUSTOM_RANGE_SOURCE" if rust else "MEDIA3_HTTP",
+                       httpFaultMode="BYTE", httpOriginErrors=0, httpPausePlacement="BEFORE_FIRST_TEXTURE",
+                       httpRequests=2, httpBytes=1700, httpInterruptionReached=True, httpInterruptionAtBytes=104,
+                       httpFaultFileOffset=104, httpTruncatedFileOffset=104,
+                       httpFirstRequestCoveringTruncationOffset=104 if rust else 101,
+                       decodedFrames=25, textureUpdates=25)
+        report = dict(probeSchema=31,sampleFrames=25,httpRecoveryArms=rows,httpRecoveryPairs=[MATCH])
+        self.assertEqual(1,len(compare(report,"httpRecovery")["matched"]))
+        for index, field, value, reason in (
+            (0,"httpSource","MEDIA3_HTTP","HTTP_SOURCE_UNVERIFIED"),
+            (1,"httpInterruptionReached",False,"HTTP_DELIVERY_UNVERIFIED"),
+            (0,"httpBytes",104,"HTTP_DELIVERY_UNVERIFIED"),
+            (1,"textureUpdates",22,"HTTP_DELIVERY_UNVERIFIED"),
+            (0,"httpFirstRequestCoveringTruncationOffset",100,"HTTP_RANGE_UNVERIFIED"),
+            (1,"httpFirstRequestCoveringTruncationOffset",105,"HTTP_RANGE_UNVERIFIED"),
+            (0,"httpTruncatedFileOffset",105,"HTTP_RANGE_UNVERIFIED"),
+        ):
+            saved=rows[index][field]
+            rows[index][field]=value
+            self.assertEqual(1,compare(report,"httpRecovery")["excluded"][reason],field)
+            rows[index][field]=saved
+
+    def test_startup_can_pause_before_sending_any_bytes_and_sources_do_not_mix(self):
+        rows = pair()+pair()[::-1]
+        for i,row in enumerate(rows):
+            row.update(httpSource="MEDIA3_HTTP" if row["arm"]=="MEDIA3" else
+                       "RUST_SEEKABLE_HTTP_DESCRIPTOR" if i==0 else "RUST_CUSTOM_RANGE_SOURCE",
+                       httpFaultMode="BEFORE_OUTPUT", httpOriginErrors=0,
+                       httpPausePlacement="BEFORE_FIRST_TEXTURE", httpRequests=1, httpBytes=1700,
+                       httpInterruptionReached=True, httpInterruptionAtBytes=0, httpFaultFileOffset=0,
+                       httpTruncatedFileOffset=-1, httpFirstRequestCoveringTruncationOffset=-1,
+                       decodedFrames=25, textureUpdates=25)
+        result = compare(dict(probeSchema=31,sampleFrames=25,httpStartupArms=rows,
+                              httpStartupPairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")]),"httpStartup")
+        self.assertEqual(2,len(result["matched"]))
+        self.assertEqual(["RUST_CUSTOM_RANGE_SOURCE","RUST_SEEKABLE_HTTP_DESCRIPTOR"],result["rustHttpSources"])
+        self.assertIsNone(result["medianRustMinusMedia3Points"])
 
     def test_rapid_seek_checks_exact_clip_schedule_and_reinitialization(self):
         rows = pair()

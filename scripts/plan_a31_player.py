@@ -126,11 +126,43 @@ def original_pair(report, rows, index, prior):
     return None
 
 
+def http_receipts(rows, phase, frames):
+    """Cross-check delivered bytes, ranges, and decoder evidence in new reports."""
+    if type(frames) is not int or frames <= 0:
+        return "HTTP_FIXTURE_UNVERIFIED"
+    expected_source = {"MEDIA3": {"MEDIA3_HTTP"},
+                       "RUST_NDK": {"RUST_CUSTOM_RANGE_SOURCE", "RUST_SEEKABLE_HTTP_DESCRIPTOR"}}
+    for row in rows:
+        if row.get("httpSource") not in expected_source[row["arm"]]:
+            return "HTTP_SOURCE_UNVERIFIED"
+        counts = ("httpRequests", "httpBytes", "decodedFrames", "textureUpdates")
+        if (any(type(row.get(k)) is not int or row[k] <= 0 for k in counts)
+                or type(row.get("httpInterruptionAtBytes")) is not int
+                or not 0 <= row["httpInterruptionAtBytes"] < row["httpBytes"]
+                or row.get("httpInterruptionReached") is not True
+                or row["decodedFrames"]*10 < frames*9 or row["textureUpdates"]*10 < frames*9):
+            return "HTTP_DELIVERY_UNVERIFIED"
+        truncation = row.get("httpTruncatedFileOffset")
+        resume = row.get("httpFirstRequestCoveringTruncationOffset")
+        if type(truncation) is not int or type(resume) is not int:
+            return "HTTP_RANGE_UNVERIFIED"
+        if phase == "httpRecovery":
+            if (row["httpRequests"] < 2 or truncation <= 0 or row.get("httpFaultFileOffset") != truncation
+                    or not 0 <= resume <= truncation
+                    or (row["arm"] == "RUST_NDK" and resume != truncation)):
+                return "HTTP_RANGE_UNVERIFIED"
+        elif truncation != -1 or resume != -1:
+            return "HTTP_UNEXPECTED_TRUNCATION"
+    return None
+
+
 def compare(report, phase, prior=()):
     arms = report.get(phase+"Arms" if phase else "arms") or []
     pairs = report.get(phase+"Pairs" if phase else "pairs") or []
     attempted = 5 if not phase else 2
     matched, inherited = [], []
+    initial = None
+    sources = set()
     exclusions = Counter()
     reused_count = sum("originRun" in r for r in arms)
     declared = report.get("resumedWarmPairs",0)
@@ -150,6 +182,8 @@ def compare(report, phase, prior=()):
                 reason="PRIMARY_COHORT_OR_CODEC_MISMATCH"
             elif not origin_count_ok:
                 reason="RESUME_COUNT_MISMATCH"
+        if not reason and phase.startswith("http") and report.get("probeSchema")==31:
+            reason=http_receipts(rows,phase,report.get("sampleFrames"))
         if resumed and not reason:
             reason="UNEXPECTED_PHASE_REUSE" if phase else original_pair(report,rows,i,prior)
         if phase == "rapidSeek" and not reason:
@@ -169,6 +203,12 @@ def compare(report, phase, prior=()):
         if i >= attempted:
             reason = "EXCESS_PAIR"
         if phase == "" and i == 0:
+            # Preserve observed first-process arms. Any supported comparison
+            # keeps them separate from warm decode results.
+            initial = dict(engines=[dict(arm=r.get("arm"), codec=r.get("codecActual"), result=r.get("result"),
+                                        cpuMs=r.get("processCpuMs"), elapsedMs=r.get("elapsedMs"),
+                                        firstTextureMs=r.get("firstTextureUpdateMs"), reason=r.get("reason"))
+                                    for r in rows], status=reason or "INITIAL_PAIR")
             reason = reason or "INITIAL_PAIR"
         if reason:
             exclusions[reason] += 1
@@ -179,11 +219,17 @@ def compare(report, phase, prior=()):
                 cpuMs=r["processCpuMs"],elapsedMs=r["elapsedMs"],
                 firstTextureMs=r.get("firstTextureUpdateMs"), maxTextureGapMs=r.get("maxTextureUpdateGapMs"),
                 seekSubmissionMs=[s["dispatchToSubmissionMs"] for s in r.get("seekSteps",[])])
+        if phase.startswith("http"):
+            for row in rows:
+                if row["arm"] == "RUST_NDK" and isinstance(row.get("httpSource"), str):
+                    sources.add(row["httpSource"])
         (inherited if resumed else matched).append(dict(index=i, first=rows[0]["arm"], engines=measurements,
             cpuPoints=measurements["RUST_NDK"]["cpuPct"]-measurements["MEDIA3"]["cpuPct"]))
     return dict(savedArms=len(arms), plannedArms=attempted*2, matched=matched, excluded=exclusions,
                 verifiedEarlierPairs=inherited, currentOrders=dict(Counter(m["first"] for m in matched)),
-                medianRustMinusMedia3Points=median(m["cpuPoints"] for m in matched) if matched else None)
+                initialObservations=initial, rustHttpSources=sorted(sources),
+                medianRustMinusMedia3Points=median(m["cpuPoints"] for m in matched)
+                    if matched and len(sources)<=1 else None)
 
 
 def transition_pairs(report, resize=False):
