@@ -27,6 +27,25 @@ class ReviewTests(unittest.TestCase):
                 witnesses.append(dict(cell=row["cell"],windowArtifact=file.name,windowSha256=digest(file),
                     videoArtifact=video.name,videoSha256=digest(video),scopeSha256="c"*64,physicalDeviceTag="same",
                     windowStartMonoNs=start,windowEndMonoNs=end,pictureVerdict="CORRECT_MOVING"))
+            from plan_a31_confirmation import calibrate
+            for w in witnesses:
+                w["bootEpochTag"]="session-1"
+            source=root/"aa.json"
+            source.write_text(json.dumps(report))
+            metrics={"samples":[{"thermalStatus":1}],"observerCalibration":{
+                "report":source.name,"reportSha256":digest(source),"witnesses":witnesses}}
+            arm=dict(appSourceSha="a"*40,apkSha256="b"*64,scopeSha256="c"*64,physicalDeviceTag="same",
+                     bootEpochTag="session-1",startMonotonicNs=20_000_000_000)
+            cell=dict(feeds=4,speed=1.0,overlays="BOTH")
+            result=calibrate(metrics,arm,cell,root)
+            self.assertAlmostEqual(1.0,result["maxPoints"])
+            self.assertEqual(3,len(result["signedPoints"]))
+            for change in (dict(physicalDeviceTag="different"),dict(startMonotonicNs=0),
+                           dict(bootEpochTag="other"),dict(appSourceSha="0"*40)):
+                with self.assertRaises(ValueError):
+                    calibrate(metrics,dict(arm,**change),cell,root)
+            with self.assertRaises(ValueError):
+                calibrate(metrics,arm,dict(cell,overlays="OFF"),root)
             value=review(report,witnesses,root)
             self.assertAlmostEqual(1.0,value["reviewedObserverMaxAbsCpuPercentagePoints"])
             self.assertEqual("OWNER_REVIEW_REQUIRED",value["physicalAcceptance"])

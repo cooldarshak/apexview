@@ -5,10 +5,40 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import random
+import subprocess
+import plan_a31_scheduling as scheduling
 from statistics import median
 
 from plan_a2_physical_campaign import review
 from plan_a31_evidence import number
+from plan_a2_review_overlay_pairs import artifact, review as review_aa
+
+
+def calibrate(record, arm, cell, root):
+    """Resolve independently witnessed lean/detail captures in the same scope."""
+    calibration = record.get("observerCalibration")
+    if not calibration:
+        return None
+    report = json.loads(artifact(root, calibration["report"], calibration["reportSha256"]).read_text())
+    witnesses = calibration["witnesses"]
+    if (report["kind"] != "A2_OBSERVER_AA" or report["sourceSha"] != arm["appSourceSha"] or
+            report["apkSha256"] != arm["apkSha256"] or len(witnesses) != 6 or
+            any(any(w.get(k) != arm[k] for k in ("scopeSha256","physicalDeviceTag","bootEpochTag")) or
+                w["windowEndMonoNs"] > arm["startMonotonicNs"] for w in witnesses)):
+        raise ValueError("observer scope mismatch or stale calibration")
+    overlay=cell["overlays"]
+    expected=(cell["feeds"], cell["speed"], overlay in ("MAP","BOTH"), overlay in ("TOWER","BOTH"),
+              record["samples"][0]["thermalStatus"])
+    for row in report["cells"]:
+        if tuple(row.get(k) for k in ("feeds","playbackSpeed","map","tower","thermal")) != expected:
+            raise ValueError("observer workload mismatch")
+    checked = review_aa(report,witnesses,root)
+    noise = checked["reviewedObserverMaxAbsCpuPercentagePoints"]
+    if not number(noise):
+        raise ValueError("unverified observer calibration")
+    return dict(maxPoints=noise, signedPoints=[p["cpuDeltaPercentagePoints"] for p in checked["pairs"]],
+                run=report["run"],reportSha256=calibration["reportSha256"])
+
 
 
 def paired_metrics(control, candidate):
@@ -44,6 +74,7 @@ def paired_metrics(control, candidate):
         temps = [r.get("batteryTemperatureDeciC") for r in rows]
         rise = (temps[-1] - temps[0])/10 if all(number(t) for t in temps) else None
         controls.append(dict(renderedFrames=rendered,
+                             renderedFps=1000*rendered/times[-1] if rendered else None,
                              deviceJoulesPerMinute=energy_mj * 60 / times[-1] if discharge else None,
                              deviceMilliJoulesPerFrame=energy_mj/rendered if discharge and rendered else None,
                              batteryRiseC=rise, cpuMs=cpu, wallMs=times[-1], cpuPct=100*cpu/times[-1],
@@ -117,7 +148,7 @@ def overlay_contrasts(valid, cells):
     return results
 
 
-def analyze(seal, receipts, root):
+def analyze(seal, receipts, root, processor=None):
     checked = review(seal, receipts, root)
     indexed = {(r["cell"], r["pair"], r["arm"]): r for r in receipts}
     cells = {cell["id"]: cell for cell in seal["inventory"] if cell["kind"] == "STEADY"}
@@ -132,6 +163,9 @@ def analyze(seal, receipts, root):
             continue
         arms = [indexed[cell, index, name] for name in ("CONTROL", "CANDIDATE")]
         metrics = []
+        calibration = []
+        timelines = []
+        failure = "MISSING_OR_MISMATCHED_METRIC_ARTIFACT"
         for arm in arms:
             paths = [root / path for path in arm["artifacts"] if path.endswith("-a31-metrics.json")]
             if len(paths) != 1:
@@ -144,19 +178,39 @@ def analyze(seal, receipts, root):
             series = record.get("samples") or []
             if not series or series[-1].get("elapsedMs") != duration:
                 break
+            try:
+                measured = calibrate(record, arm, cells[cell], root)
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                failure = "OBSERVER_CALIBRATION_INVALID"
+                break
+            if measured:
+                # Keep any larger independently measured A/A noise floor.
+                declared = record.get("observerNoisePoints")
+                record["observerNoisePoints"] = max(measured["maxPoints"], declared if number(declared) else 0)
+            calibration.append(measured)
+            if processor is not None:
+                try:
+                    timelines.append(scheduling.capture(root,arm,record,processor))
+                except (ValueError,KeyError,TypeError,OSError,subprocess.SubprocessError):
+                    failure = "INCOMPLETE_SCHEDULER_TRACE"
+                    break
             metrics.append(record)
         if len(metrics) != 2:
-            rejected["MISSING_OR_MISMATCHED_METRIC_ARTIFACT"] += 1
+            rejected[failure] += 1
             continue
         pair_result = paired_metrics(*metrics)
         if "reason" in pair_result:
             rejected[pair_result["reason"]] += 1
             continue
+        if timelines:
+            pair_result.update(scheduling=timelines,
+                allAppCpuPoints=timelines[1]["appCpuPct"]-timelines[0]["appCpuPct"],
+                allAppCpuRelativePct=100*(timelines[1]["appCpuPct"]/timelines[0]["appCpuPct"]-1))
         workload = metrics[0].get("overlayBaseSha256")
         if (not isinstance(workload, str) or len(workload) != 64 or
                 any(c not in "0123456789abcdef" for c in workload) or workload != metrics[1].get("overlayBaseSha256")):
             workload = None
-        pair_result.update(workload=workload, boot=arms[0]["bootEpochTag"], pair=index, order="AB" if arms[0]["captureOrdinal"] < arms[1]["captureOrdinal"] else "BA")
+        pair_result.update(observerCalibration=calibration, workload=workload, boot=arms[0]["bootEpochTag"], pair=index, order="AB" if arms[0]["captureOrdinal"] < arms[1]["captureOrdinal"] else "BA")
         valid[cell].append(pair_result)
     rows = {}
     for cell, trials in valid.items():
@@ -168,7 +222,19 @@ def analyze(seal, receipts, root):
             stats["cpuRelativePct"]["bootstrap95"][1] <= -10 and
             stats["peakPssRelativePct"]["bootstrap95"][1] <= 5 and
             stats["powerDeltaMw"]["bootstrap95"][1] <= 0)
+        all_app_clear=False
+        if processor is not None:
+            stats["allAppCpuPoints"]=estimate(trials,"allAppCpuPoints")
+            stats["allAppCpuRelativePct"]=estimate(trials,"allAppCpuRelativePct")
+            all_app_clear=("bootstrap95" in stats["allAppCpuPoints"] and
+                           "bootstrap95" in stats["allAppCpuRelativePct"] and
+                           stats["allAppCpuPoints"]["bootstrap95"][1] < -noise and
+                           stats["allAppCpuRelativePct"]["bootstrap95"][1] <= -10)
+        calibrated = all(all(r["observerCalibration"]) for r in trials)
         rows[cell] = {"pairs": trials, "statistics": stats, "observerNoisePoints": noise,
+                      "observerCalibrationVerified": calibrated,
+                      "allAppCalibratedResourceThresholds": calibrated and cpu_clear and all_app_clear,
+                      "calibratedResourceThresholds": calibrated and cpu_clear,
                       "cpuResourceThresholds": cpu_clear}
         if cells[cell]["overlays"] == "BOTH":
             cpu, pss = {1: (110,400), 4: (130,475), 8: (130,575)}[cells[cell]["feeds"]]
@@ -183,6 +249,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("campaign", "receipts", "root"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--trace-processor", type=Path,
+                        help="Require sealed BOOTTIME scheduling traces for both arms")
     args = parser.parse_args()
     print(json.dumps(analyze(json.loads(args.campaign.read_text()), json.loads(args.receipts.read_text()),
-                             args.root), indent=2, allow_nan=False))
+                             args.root,args.trace_processor), indent=2, allow_nan=False))

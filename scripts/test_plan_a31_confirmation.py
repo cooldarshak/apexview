@@ -81,6 +81,11 @@ class Confirmation(unittest.TestCase):
             report = analyze(campaign, receipts, root)
             cell = receipts[0]["cell"]
             self.assertTrue(report["steadyCells"][cell]["cpuResourceThresholds"])
+            self.assertFalse(report["steadyCells"][cell]["calibratedResourceThresholds"])
+            self.assertFalse(report["steadyCells"][cell]["allAppCalibratedResourceThresholds"])
+            missing=analyze(campaign,receipts,root,processor=Path("unused"))
+            self.assertEqual(6,missing["excludedPairs"]["INCOMPLETE_SCHEDULER_TRACE"])
+            self.assertNotIn(cell,missing["steadyCells"])
             self.assertEqual("PENDING", report["physicalAcceptance"])
             partial = analyze(campaign, receipts[:-1], root)
             self.assertFalse(partial["steadyCells"][cell]["cpuResourceThresholds"])
