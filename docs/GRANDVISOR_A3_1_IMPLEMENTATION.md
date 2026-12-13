@@ -2,13 +2,13 @@
 
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
 
-**A3.1 is open after the Build 1195 phone audit.** Eight checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
+**A3.1 is open after the Build 1195 phone audit.** Seven checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) distinguishes production owners from optional candidates. The ledger maps all 156 earlier items to 13 checkpoints. Each checkpoint records the exact changes, remaining implementation and device acceptance separately. A targeted host check can pass while other work in the same checkpoint remains open.
 
 ## Build 1195 follow-up on 13 December
 
-The current candidate through `82f01d41` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The five locally verified checkpoints cover the ownership audit, campaign automation, measurement controls, product policy checks and tracking infrastructure. The remaining eight have open coding or regression work in the ledger.
+The current candidate through `963d2541` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The six locally verified checkpoints cover the ownership audit, session controls, campaign automation, measurement controls, product policy checks and tracking infrastructure. The remaining seven have open coding or regression work in the ledger.
 
 | Observed problem | Change and verification boundary |
 | --- | --- |
@@ -367,3 +367,9 @@ The 795-test Python run passed with the trace processor enabled. The fixtures al
 Commit `82f01d41` adds a private settings request to the main process after registration for live changes. The isolated comparison waits on its worker thread with a bounded deadline before testing. A missed response cannot silently select the default. The worker records a single versioned snapshot at checkpoint time. A critical reading with adjustments enabled uses the same campaign pause and recovery path as a severe reading. With adjustments off the app preserves temperature observations without applying those restrictions.
 
 `PlanA31PublicationTest` exercises phone and TV configurations, the shared local receiver preference loader, missed broadcasts, delayed messages, repeated switch changes, recreation, status values −1 through 6, journal readback and ZIP publication. All 2,238 JVM tests passed without skips, including the two new Robolectric cases. Robolectric dispatches the explicit manifest request in the test process. Actual Android process death, Binder delivery, Cast playback and independent phone and TV qualification remain device checks.
+
+## Session command dispatch
+
+`963d2541` makes the production dispatcher responsible for invoking each authorized platform consumer. It rejects a reply after session replacement. The fallback callback fence is single-use even while the Rust owner is unavailable. A command that fails inside a platform effect cannot re-enter the reference path. Quality and commentary callbacks remain independent.
+
+The Kotlin host probe uses the production dispatcher, selection coordinator, seek batch and JNI library with diagnostics off. Sixteen cycles recorded 464 receipts, 176 platform-consumer invocations and 48 deliberately requested fallbacks across Cast transfer, eligibility loss and invalid input. Assertions check each command, including reentrant retirement, failure after dispatch, restoration, cancellation, retry and reopening. Existing probes exercise scheduler ordering, origin recovery, lane handoff and metadata. All 105 wiring tests and 2,239 app JVM tests passed. The host counts callback invocations. Real player effects, provider callbacks and starvation under device pressure require device traces.

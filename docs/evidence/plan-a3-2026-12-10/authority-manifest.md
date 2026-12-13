@@ -138,3 +138,7 @@ This section supersedes earlier manual-only descriptions for eligible local clea
 | Decoder and programme | Media3 owns ordinary playback. Rust NDK remains isolated. One active video decoder consumes the chosen camera group. ProgrammeSinkTrace observes existing calls on the Media3 renderer thread. | Invalid, stale and changed sink identities cannot establish continuous audio. An in-flight queue transfer fences the next camera mutation. | 351c4acf, 89146d67, 53994984, archive camera and programme continuity tests |
 
 No host probe certifies the installed renderer, audible sound, physical display or resource savings. Preserve the previous signed package for rollback and keep both phone and TV acceptance open.
+
+### Ordinary session dispatch
+
+In `963d2541`, AppState uses PlaybackControlRouter for quality, commentary, playback speed, decoder choice, Cast preparation and layout. SelectionTransitionCoordinator sends eligible decisions to the sequence-bound Rust session. Android retains the single platform callback. Cast retires the native owner before the platform decision. A stale in-flight reply is discarded. An ineligible route or invalid command uses the reference policy once. Delayed quality and audio tickets are independent and expire with the owner. Run `scripts/plan_a2_session_shadow_host_probe.sh` and `test_pitwall_production_wiring.py` to check JNI, callback counts, restart and consumer wiring. The host supplies counting callbacks in place of the physical player.
