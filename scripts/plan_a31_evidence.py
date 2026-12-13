@@ -8,6 +8,7 @@ from itertools import product
 import math
 import re
 import statistics
+from plan_a31_taps import motion_time, queue_times
 import zipfile
 from pathlib import Path
 
@@ -253,6 +254,7 @@ def latency_groups(report):
         entry = groups.setdefault(key,dict(attempts=0,ready=0,feedback=[],appearance=[],gaps=[],
             pickerFragmentConsumers=0,over100ms=0,missingMotion=0,rearms=0,missedBoundaries=0,
             startupMissedBoundaries=0,startupProbeMs=[],handoffPreparationMs=[],
+            queueArmToClaimMs=[],queueClaimToOpenMs=[],queueOpenToSubmissionMs=[],invalidQueueReceipts=0,
             appearanceTargetMs=500 if cache == "EXACT_CACHE_HIT" else
                 1500 if replacement else {(1,4):2000,(1,8):2500,(4,8):2500}.get((old,new))))
         entry["attempts"] += 1
@@ -271,17 +273,34 @@ def latency_groups(report):
             entry["gaps"].append(gap)
             entry["over100ms"] += gap > 100
         requested = trace.get("requestedSources") or []
-        windows = trace.get("firstMovingFrameByFeed") or {}
-        moving = trace.get("firstMovingRequestedAtlasEglMs")
-        if (row.get("result") == "READY" and after.get("feedCount") == new and
-                number(moving) and trace.get("hasMovingRequestedEglEdge") is True and
-                len(set(requested)) == len(requested) == new and
-                all(number((windows.get(source) or {}).get("tapToEglMs")) for source in requested)):
-            entry["appearance"].append(max(moving, *(windows[s]["tapToEglMs"] for s in requested)))
+        if trace.get("cameraQueue"):
+            start, elapsed = last.get("beginFromIntentUs"),last.get("elapsedUs")
+            receipt = {}
+            stages = trace.get("actionStages") or {}
+            codec = [s for s in stages.get("spans",[]) if s.get("stage")=="CODEC" and s.get("result")=="COMPLETE"]
+            if (number(start) and number(elapsed) and last.get("outcome")=="READY" and
+                    type(serial) is int and stages.get("action")==serial and
+                    type(trace.get("tapMonotonicNs")) is int and
+                    stages.get("startMonotonicNs")==trace["tapMonotonicNs"] and
+                    len(codec)==1 and number(codec[0].get("beginNs")) and number(codec[0].get("endNs")) and
+                    codec[0]["beginNs"]<=codec[0]["endNs"]):
+                receipt.update(boundaryGroup=last.get("group"),readyMs=(start+elapsed)/1000,
+                               codecMs=codec[0]["endNs"]/1e6)
+                queue_times(trace,receipt)
+            if "queueMs" in receipt:
+                for field,value in receipt["queueMs"].items():
+                    entry["queue"+field[0].upper()+field[1:]+"Ms"].append(value)
+            else:
+                entry["invalidQueueReceipts"] += 1
+        moving = motion_time(trace,requested) if (isinstance(requested,list) and len(requested)==new and
+                 all(isinstance(k,str) and k for k in requested)) else None
+        if row.get("result") == "READY" and after.get("feedCount") == new and number(moving):
+            entry["appearance"].append(moving)
         else:
             entry["missingMotion"] += 1
     for entry in groups.values():
-        for metric in ("feedback","appearance","gaps","startupProbeMs","handoffPreparationMs"):
+        for metric in ("feedback","appearance","gaps","startupProbeMs","handoffPreparationMs",
+                       "queueArmToClaimMs","queueClaimToOpenMs","queueOpenToSubmissionMs"):
             entry[metric] = intervals(entry[metric])
             entry[metric]["missing"] = entry["attempts"] - entry[metric]["n"]
     return {"network":(report.get("networkAtStart") or {}).get("transport"),

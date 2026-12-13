@@ -49,17 +49,33 @@ def tap(row):
             if ready <= out["codecMs"]:
                 out.update(preparedToCodecMs=out["codecMs"]-ready, boundaryGroup=lease.get("group"),
                            readyMs=ready, retained=lease.get("retainedCacheHit"))
+    queue_times(row,out)
+    out["motionMs"]=motion_time(row,sources,duration)
+    return out
+
+
+def queue_times(row,out):
     queue = row.get("cameraQueue") or {}
-    if out["boundaryGroup"] is not None and queue.get("group") == out["boundaryGroup"]:
-        clocks = [queue.get(k+"FromTapNs") for k in ("armed","claim","opened","submitted")]
-        if (all(type(t) is int and t>=0 for t in clocks) and clocks==sorted(clocks) and
-                out["readyMs"] <= clocks[0]/1e6 and clocks[-1]/1e6 <= out["codecMs"]):
-            out["queueMs"] = dict(zip(("armToClaim","claimToOpen","openToSubmission"),
-                                       [(b-a)/1e6 for a,b in zip(clocks,clocks[1:])]))
-        else:
-            out["queueIssue"]="BAD_CLOCK"
+    if not queue:
+        return
+    if (type(queue.get("group")) is not int or queue["group"] < 0 or
+            type(out.get("boundaryGroup")) is not int or queue["group"] != out["boundaryGroup"]):
+        out["queueIssue"]="UNMATCHED_GROUP"
+        return
+    clocks = [queue.get(k+"FromTapNs") for k in ("armed","claim","opened","submitted")]
+    if (all(type(t) is int and t>=0 for t in clocks) and clocks==sorted(clocks) and
+            out["readyMs"] <= clocks[0]/1e6 and clocks[-1]/1e6 <= out["codecMs"]):
+        out["queueMs"] = dict(zip(("armToClaim","claimToOpen","openToSubmission"),
+                                   [(b-a)/1e6 for a,b in zip(clocks,clocks[1:])]))
+    else:
+        out["queueIssue"]="BAD_CLOCK"
+
+
+def motion_time(row,sources,duration=math.inf):
     motion = row.get("firstMovingRequestedAtlasEglMs")
     per_feed = row.get("firstMovingFrameByFeed") or {}
+    if not isinstance(per_feed,dict) or not all(isinstance(per_feed.get(k),dict) for k in sources):
+        return None
     times = [(per_feed.get(k) or {}).get("tapToEglMs") for k in sources]
     epoch = row.get("firstMovingCodecEpoch")
     generation = row.get("firstMovingAtlasGeneration")
@@ -69,10 +85,10 @@ def tap(row):
             type(row.get("qualifiedEglFrames")) is int and row["qualifiedEglFrames"] >= 2 and
             all(type(per_feed[k].get("atlasGeneration")) is int and per_feed[k]["atlasGeneration"] == generation
                 and type(per_feed[k].get("programmePtsUs")) is int and per_feed[k]["programmePtsUs"] >= 0
-                for k in sources if k in per_feed) and
+                for k in sources) and
             all(valid(t) and t <= duration for t in [motion,*times])):
-        out["motionMs"]=max(motion,*times)
-    return out
+        return max(motion,*times)
+    return None
 
 
 def audit(rows):

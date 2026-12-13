@@ -468,7 +468,10 @@ class Audit(unittest.TestCase):
 class CameraLatencies(unittest.TestCase):
     def test_only_measured_group_hits_establish_preparation(self):
         trace = dict(id=10,requestedSources=["main"],hasMovingRequestedEglEdge=True,
-                     firstMovingRequestedAtlasEglMs=90,firstMovingFrameByFeed={"main":{"tapToEglMs":105}},
+                     firstMovingRequestedAtlasEglMs=90,firstMovingFrameByFeed={"main":{"tapToEglMs":105,
+                         "programmePtsUs":123,"atlasGeneration":3}},firstMovingAtlasGeneration=3,
+                     firstMovingCodecEpoch=1,firstMovingCodecPtsUs=123,qualifiedEglFrames=2,
+                     eglMotionEvidence="MATCHED_ATLAS_MOTION",
                      warmedMetadataConsumption=dict(fragments=1),longestObservedEglGapWithinInteractionMs=101)
         action = dict(action="A22_CONTINUITY_0_TO_1",result="READY",before=dict(feedCount=4),
                       after=dict(feedCount=1,latestFeedSelection=trace))
@@ -478,6 +481,8 @@ class CameraLatencies(unittest.TestCase):
         self.assertEqual(1,unknown["appearance"]["missing"])
         self.assertEqual(105,unknown["appearance"]["median"])
         self.assertEqual(1,unknown["over100ms"])
+        trace["firstMovingAtlasGeneration"]=4
+        self.assertEqual(0,groups()["CHANGE_4_TO_1_UNKNOWN"]["appearance"]["n"])
         trace["cameraPreparation"] = [dict(outcome="READY",retainedCacheHit=True)]
         self.assertEqual(500,groups()["CHANGE_4_TO_1_EXACT_CACHE_HIT"]["appearanceTargetMs"])
         trace["cameraPreparation"].insert(0,dict(outcome="BOUNDARY_MOVED"))
@@ -494,6 +499,16 @@ class CameraLatencies(unittest.TestCase):
         self.assertEqual(1,row["startupMissedBoundaries"])
         self.assertEqual(1100,row["startupProbeMs"]["median"])
         self.assertEqual(20,row["handoffPreparationMs"]["median"])
+        trace["cameraPreparation"][0].update(group=12,beginFromIntentUs=1100000)
+        trace.update(tapMonotonicNs=555,actionStages=dict(action=10,startMonotonicNs=555,
+                     spans=[dict(stage="CODEC",result="COMPLETE",beginNs=1500000000,endNs=2000000000)]))
+        trace["cameraQueue"]=dict(group=12,armedFromTapNs=1200000000,claimFromTapNs=1500000000,
+                                  openedFromTapNs=1600000000,submittedFromTapNs=1900000000)
+        def queued():
+            return screen.latency_groups(dict(actions=[action]))["groups"]["CHANGE_1_TO_4_HIT_AFTER_PROBE"]
+        self.assertEqual(300,queued()["queueArmToClaimMs"]["median"])
+        trace["cameraQueue"]["group"]=11
+        self.assertEqual(1,queued()["invalidQueueReceipts"])
 
     def test_failed_change_still_belongs_to_requested_feed_count(self):
         report = dict(actions=[dict(action="A22_CONTINUITY_2_TO_8",result="FAILED",
