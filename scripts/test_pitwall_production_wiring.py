@@ -734,7 +734,16 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("rewritten.verifyHeader(outputSps, outputPps)", grid)
         self.assertIn("(!preserveOpaqueCabacTail && clearNalBytes == sourceLength)", rewriter)
         self.assertIn("cache.readLease(number)", delivery)
-        self.assertIn("val source = if (graph != null) session else session.localVideoSplice.sourceFor(number) ?: session", session)
+        reader = session.split("private class ResourceDataSource",1)[1].split("companion object",1)[0]
+        self.assertIn("private val route = (graph ?: session).localVideoSplice", reader)
+        self.assertIn("val source = if (graph != null) session else route.sourceFor(number) ?: session", reader)
+        self.assertLess(reader.index("route.checkReader(graph, session, number)"),reader.index("source.localSegmentLease("))
+        # A delayed callback must recheck the same graph after IO and before delivery credit.
+        io = reader.split("override fun read(",1)[1].split("private fun readResource",1)[0]
+        read = io.index("val count = readResource(")
+        self.assertLess(io.index("route.checkReader(graph, session)"),read)
+        self.assertGreater(io.rindex("route.checkReader(graph, session)"),read)
+        self.assertLess(reader.index("route.acceptsReader(graph, session, number)"),reader.index("source.completeLocalDelivery("))
         chunks = contents("app/src/main/java/app/grandvisor/tiled/AdaptiveArchiveChunks.kt")
         self.assertIn("session.videoChunkDataSource(graph)", chunks)
         self.assertIn("graph.localVideoSplice.claimBoundary(index.toInt())", chunks)
