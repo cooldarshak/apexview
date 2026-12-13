@@ -347,6 +347,19 @@ fun main(args:Array<String>) {
     check(!candidateSelection.accept(firstSelection))
     check(candidateSelection.accept(nextSelection))
     check(candidateSelection.reduceControl(2,0,0,1)==NativeSessionShadow.nativeControlDecision(1,2,0,0,1))
+    check(candidateSelection.reduceControl(6,1,1,0)==2)
+    check(candidateSelection.reduceControl(6,1,1,8)==1)
+    val obsolete=candidateSelection.begin(old,"obsolete")
+    candidateSelection.publishInstalled(owners[1])
+    candidateSelection.publishInstalled(old)
+    check(!candidateSelection.claimRestore(obsolete,old))
+    val restore=candidateSelection.begin(old,"restore")
+    check(!candidateSelection.claimRestore(obsolete,old))
+    check(candidateSelection.claimRestore(restore,old))
+    check(!candidateSelection.claimRestore(restore,old))
+    check(candidateSelection.accept(restore))
+    check(!candidateSelection.accept(restore))
+    println("A31_RESTORE_HOST_JNI_PASS stale_rejected=true duplicate_rejected=true")
     println("A31_SESSION_CONTROLS_HOST_JNI_PASS shared_selection_epoch=true")
     check(candidateSelection.installed===old&&candidateSelection.pending==null)
     candidateSelection.publishInstalled(owners[1])
@@ -362,7 +375,8 @@ fun main(args:Array<String>) {
         intArrayOf(2,0,0,0,3),intArrayOf(2,0,0,1,1),intArrayOf(2,0,0,3,2),
         intArrayOf(3,1f.toRawBits(),1f.toRawBits(),0,2),
         intArrayOf(3,1f.toRawBits(),Float.NaN.toRawBits(),0,4),
-        intArrayOf(4,0,0,3,2),intArrayOf(4,0,0,7,1))
+        intArrayOf(4,0,0,3,2),intArrayOf(4,0,0,7,1),
+        intArrayOf(6,1,1,0,2),intArrayOf(6,1,1,1,1),intArrayOf(6,3,2,0,1))
     for(v in controlVectors){
         val result=NativeSessionShadow.nativeControlDecision(NativeSessionShadow.VERSION,v[0],v[1],v[2],v[3])
         check(PlaybackControlEffectPolicy.nativeReceipt(v[0],v[1],v[2],v[3],result)?.ordinal==v[4]-1)

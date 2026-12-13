@@ -10,6 +10,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
     private var shadow:NativeSelectionShadowObserver?=null
     private var candidate=false
     private var requestSerial=0L
+    private var restorePermitted=false
     private var candidateReport:((String)->Unit)?=null
 
     /** Attach only at a quiescent boundary. The candidate's Rust reducer owns
@@ -114,11 +115,38 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         epoch = fallbackEpoch
         installed = actual
         pending = Pending(next?:fallbackEpoch, request)
+        restorePermitted = true
         if(!usedCandidate)observe(1,0L,1)
         return epoch
     }
 
     @Synchronized fun isPending(token: Long): Boolean = pending?.epoch == token
+
+    /** Single-use permission just before destructive platform restoration.
+     * A delayed acknowledgement cannot replace a newer owner, even after ABA. */
+    @Synchronized fun claimRestore(token:Long, actual:Installed?):Boolean {
+        if (pending?.epoch != token || installed !== actual) return false
+        if (candidateActive()) {
+            val owner = shadow ?: return false
+            val started = PlanA2ActivationEvidence.boundaryStart()
+            val wire = owner.control(token,7,0,0,0)
+            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
+                started,wire==1||wire==3,44L,4L)
+            if (wire == 3) {
+                restorePermitted = false
+                return false
+            }
+            if (wire != 1 || !restorePermitted) {
+                mismatch(owner,"RESTORE_PERMISSION")
+                return false
+            }
+        } else {
+            referenceDecisions++
+            if (!restorePermitted) return false
+        }
+        restorePermitted = false
+        return true
+    }
 
     /** A requested selection can be accepted while the old atlas remains visible. */
     @Synchronized fun accept(token: Long): Boolean {
@@ -167,6 +195,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
             if(native==null)retireFailed(owner) else mismatch(owner,"PUBLISH_RECEIPT")
         }
         if(!active||!valid)referenceDecisions++
+        if (installed !== actual) restorePermitted = false
         installed = actual
         if(!active||!valid)observe(4,0L,4)
     }

@@ -2722,8 +2722,7 @@ class AppState(
             val job=playbackWork.launchOffer(scope) {
                 try {
                     restoreCompositionForSelection(true,selected,::owns)
-                    if(!owns())return@launchOffer
-                    selectionTransitions.accept(token)
+                    if(!owns() || !selectionTransitions.accept(token))return@launchOffer
                     finishSingleDecoderSceneFailure(reason)
                 } catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
                 catch(failure:Exception){
@@ -2856,8 +2855,7 @@ class AppState(
             var committed=false
             try {
                 restoreCompositionForSelection(true,selected,::owns)
-                if(!owns())return@launchOffer
-                selectionTransitions.accept(token)
+                if(!owns() || !selectionTransitions.accept(token))return@launchOffer
                 deferredRouteRestoreToken=null;deferredRouteRestoreIsCast=false
                 committed=true
                 resumeLocalSingleFallback(tiles.toList(),tiles.firstOrNull{it.audible})
@@ -2914,8 +2912,7 @@ class AppState(
         val job=playbackWork.launchOffer(scope) {
             try {
                 restoreCompositionForSelection(false,selected,::owns)
-                if(!owns())return@launchOffer
-                selectionTransitions.accept(token)
+                if(!owns() || !selectionTransitions.accept(token))return@launchOffer
                 deferredModeRestoreToken=null;deferredModeForTileTest=false
                 if(persistPreference)settings.updateDecoderMode(DecoderMode.MULTIPLE)
                 finishMultipleDecoderMode()
@@ -7845,10 +7842,17 @@ class AppState(
     private suspend fun restoreCompositionForSelection(
         keepSourceVideoDisabled:Boolean, restoreOnly:Set<Tile>, ownsSelection:()->Boolean,
     ) {
+        val restoreEpoch = selectionTransitions.pending?.epoch
+            ?: throw kotlinx.coroutines.CancellationException("Restoration has no pending intent")
+        fun claimRestore() {
+            if (!ownsSelection() || !selectionTransitions.claimRestore(restoreEpoch,currentInstalledSceneBinding()))
+                throw kotlinx.coroutines.CancellationException("Restoration superseded or already applied")
+        }
         val descriptors = if(nativeArchiveTiles.isNotEmpty())
             tiles.filter { it in restoreOnly && deferredSourceScopes.containsKey(it.feed) }
             else emptyList()
         if(descriptors.isEmpty()) {
+            claimRestore()
             stopProtectedCompositionPresentation(keepSourceVideoDisabled=keepSourceVideoDisabled,restoreOnly=restoreOnly)
             return
         }
@@ -7884,6 +7888,8 @@ class AppState(
                 throw IOException("Deferred restoration timeline not ready; current presentation retained")
             val target = hostFeed.player.currentPosition.coerceAtLeast(0L)
             prepared.values.forEach { it.player.seekTo(target) }
+            if (!current()) throw kotlinx.coroutines.CancellationException("Restoration superseded after seek")
+            claimRestore()
             stopProtectedCompositionPresentation(keepSourceVideoDisabled=keepSourceVideoDisabled,
                 restoreOnly=restoreOnly,restorePositionOverride=target,preparedDescriptors=prepared)
         } finally {
@@ -9409,8 +9415,14 @@ class AppState(
             startDeferredMultipleMode(persistPreference=false,forTileTest=true)
             return
         }
-        if (mode == layoutMode && activeNamedLayoutId == null && !handPlaced && !arranging &&
-            mode != LayoutMode.TILE_TEST && mode != LayoutMode.SINGLE_DECODER_TEST) {
+        val layoutFlags = (if (activeNamedLayoutId != null) 1 else 0) or
+            (if (handPlaced) 2 else 0) or (if (arranging) 4 else 0) or
+            (if (mode == LayoutMode.TILE_TEST || mode == LayoutMode.SINGLE_DECODER_TEST) 8 else 0)
+        val decision = controlDecision(6,layoutMode.ordinal,mode.ordinal,layoutFlags) {
+            if (mode == layoutMode && layoutFlags == 0) PlaybackControlEffectPolicy.Decision.NO_CHANGE
+            else PlaybackControlEffectPolicy.Decision.APPLY
+        }
+        if (decision == PlaybackControlEffectPolicy.Decision.NO_CHANGE) {
             showChrome()
             return
         }

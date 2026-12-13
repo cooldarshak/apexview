@@ -78,6 +78,9 @@ pub fn wire_decision(version:i32,op:i32,a:i32,b:i32,flags:i32)->Option<i32>{
         3 if flags&!3==0=>speed(f32::from_bits(a as u32),f32::from_bits(b as u32),flag(1),flag(2)),
         4 if a==0&&b==0&&flags&!15==0=>decoder(flag(1),flag(2),flag(4),flag(8)),
         5 if a==0&&b==0&&flags&!7==0=>cast_prepare(flag(1),flag(2),flag(4)),
+        // Layout flags preserve named, manually placed and arranging intents.
+        // Explicit test modes always require their platform effects.
+        6 if a>=0 && b>=0 && flags&!15==0=>quality(a,b,flags!=0),
         _=>return None,
     };
     Some(match decision{Decision::Apply=>1,Decision::NoChange=>2,Decision::Stale=>3,Decision::Invalid=>4})

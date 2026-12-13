@@ -49,6 +49,7 @@ pub struct SessionCore {
     state: Snapshot,
     seek_target:Option<i64>,
     control_sequence: i64,
+    restore_available: bool,
 }
 
 impl SessionCore {
@@ -57,11 +58,22 @@ impl SessionCore {
     pub fn control(&mut self, epoch: i64, sequence: i64, input: [i32; 4]) -> Option<i32> {
         let [op, a, b, flags] = input;
         if epoch < 0 || self.state.epoch != epoch as u64
-            || self.control_sequence.checked_add(1)? != sequence || !(1..=4).contains(&op)
+            || self.control_sequence.checked_add(1)? != sequence || !matches!(op, 1..=4 | 6 | 7)
         {
             return None;
         }
-        let decision = crate::control_policy::wire_decision(1, op, a, b, flags)?;
+        let decision = if op == 7 {
+            // Consume a single permission to tear down the incumbent. Invalid
+            // commands never consume a sequence or the pending permission.
+            if [a, b, flags] != [0; 3] { return None; }
+            if self.state.pending.is_some() && std::mem::take(&mut self.restore_available) {
+                1
+            } else {
+                3
+            }
+        } else {
+            crate::control_policy::wire_decision(1, op, a, b, flags)?
+        };
         self.control_sequence = sequence;
         Some(decision)
     }
@@ -102,6 +114,7 @@ impl SessionCore {
                     .ok_or(Error::EpochExhausted)?;
                 state.epoch = epoch;
                 state.installed = actual;
+                self.restore_available = true;
                 state.pending = Some(Pending { epoch, request });
                 Ok(Effect::Began(epoch))
             }
@@ -109,6 +122,7 @@ impl SessionCore {
                 if state.pending.map(|pending| pending.epoch) != Some(epoch) {
                     return Ok(Effect::Ignored);
                 }
+                self.restore_available = false;
                 state.pending = None;
                 Ok(if matches!(event, Event::Accept { .. }) {
                     Effect::Accepted
@@ -117,6 +131,9 @@ impl SessionCore {
                 })
             }
             Event::PublishInstalled { actual } => {
+                if state.installed != actual {
+                    self.restore_available = false;
+                }
                 state.installed = actual;
                 Ok(Effect::Published)
             }
@@ -224,6 +241,7 @@ mod tests {
             },
             seek_target:None,
             control_sequence: 0,
+            restore_available: false,
         };
         let before = core.snapshot();
         assert_eq!(
@@ -262,4 +280,31 @@ fn generated_latest_seek_events_keep_exact_pending_target(){
         assert_eq!(core.apply_seek(op,target),Some([effect,ret.unwrap_or(-1),expected.unwrap_or(-1)]));
     }
     assert_eq!(core.apply_seek(4,0),None);
+}
+
+#[cfg(test)]
+#[test]
+fn restore_is_one_shot_and_bound_to_original_installation_and_epoch() {
+    let mut core = SessionCore::default();
+    let begin = Event::Begin { actual: 8, request: 9 };
+    let claim = [7, 0, 0, 0];
+    assert_eq!(core.control(0, 1, claim), Some(3));
+    core.apply(begin).unwrap();
+    assert_eq!(core.control(1, 2, [7, 0, 0, 1]), None);
+    assert_eq!(core.control(1, 2, [6, 1, 1, 0]), Some(2));
+    assert_eq!(core.control(1, 3, [6, 1, 1, 16]), None);
+    assert_eq!(core.control(1, 3, [6, 1, 1, 4]), Some(1));
+    assert_eq!(core.control(1, 4, claim), Some(1));
+    assert_eq!(core.control(1, 4, claim), None);
+    assert_eq!(core.control(1, 5, claim), Some(3));
+    core.apply(begin).unwrap();
+    core.apply(Event::PublishInstalled { actual: 42 }).unwrap();
+    core.apply(Event::PublishInstalled { actual: 8 }).unwrap();
+    assert_eq!(core.control(2, 6, claim), Some(3));
+    core.apply(begin).unwrap();
+    core.apply(Event::Cancel { epoch: 3 }).unwrap();
+    assert_eq!(core.control(3, 7, claim), Some(3));
+    core.apply(begin).unwrap();
+    assert_eq!(core.control(3, 8, claim), None);
+    assert_eq!(core.control(4, 8, claim), Some(1));
 }

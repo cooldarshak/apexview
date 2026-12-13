@@ -36,6 +36,11 @@ internal object PlaybackControlEffectPolicy {
                 Decision.APPLY->flags!=3
                 else->false
             }
+            6->a>=0&&b>=0&&flags and 15.inv()==0&&when(result){
+                Decision.NO_CHANGE->a==b&&flags==0
+                Decision.APPLY->a!=b||flags!=0
+                else->false
+            }
             else->false // Cast is always platform-authoritative
         }
         return result.takeIf{valid}
