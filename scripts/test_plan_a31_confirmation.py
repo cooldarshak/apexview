@@ -67,6 +67,41 @@ class Confirmation(unittest.TestCase):
             self.assertNotIn("candidateMinusControl",stress)
             self.assertEqual(300000,stress[rows[-1]["arm"]]["firstSevereSampleMs"])
 
+    def test_external_tv_meter_cannot_mix_sources_or_replace_missing_samples_with_cpu(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from plan_a2_qualification import digest
+        from plan_a31_confirmation import meter_window,endurance_window
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            cal=root/"reference.json"
+            cal.write_text(json.dumps(dict(meterTag="meter",referenceTag="standard",
+                                           meterMilliJoules=900,referenceMilliJoules=1000)))
+            raw=root/"meter.json"
+            arm=dict(appSourceSha="a"*40,apkSha256="b"*64,physicalDeviceTag="TV",bootEpochTag="boot",
+                     scopeSha256="c"*64,arm="CONTROL",cell="TCL",pair=1,
+                     startMonotonicNs=10,endMonotonicNs=120000000010)
+            data=dict(**arm,scope="WHOLE_DEVICE",meterTag="meter",clock="BOOTTIME",readings=[
+                dict(monotonicNs=10,milliJoules=100),dict(monotonicNs=120000000010,milliJoules=108100)])
+            raw.write_text(json.dumps(data))
+            arm.update(artifacts={raw.name:digest(raw)})
+            a=capture(60000)
+            for s in a["samples"]:
+                s.pop("energyNwh")
+            a.update(externalPower=dict(file=raw.name,calibration=cal.name,calibrationSha256=digest(cal)))
+            m=meter_window(a,arm,root)
+            self.assertEqual(120000,m["milliJoules"])
+            self.assertEqual(60,endurance_window(a,120000,m)["joulesPerMinute"])
+            self.assertEqual(1000,paired_metrics(a,a,(m,m))["control"]["meanDeviceMw"])
+            self.assertEqual("POWER_SOURCE_MISMATCH",paired_metrics(a,a,(None,m))["reason"])
+            for change in (dict(physicalDeviceTag="other"),dict(startMonotonicNs=11)):
+                with self.assertRaises(ValueError):
+                    meter_window(a,dict(arm,**change),root)
+            cal.write_text("{}")
+            with self.assertRaises(ValueError):
+                meter_window(a,arm,root)
+
     def test_power_units_and_missing_energy(self):
         a, b = capture(60000), capture(48000)
         result = paired_metrics(a, b)

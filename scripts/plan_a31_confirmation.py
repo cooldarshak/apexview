@@ -41,10 +41,45 @@ def calibrate(record, arm, cell, root):
 
 
 
-def paired_metrics(control, candidate):
+def meter_window(record, arm, root):
+    """Use only a separately captured cumulative meter reading, never a CPU estimate."""
+    if "externalPower" not in record:
+        return None
+    source=record["externalPower"]
+    name=source["file"]
+    data=json.loads(artifact(root,name,arm["artifacts"][name]).read_text())
+    calibration=json.loads(artifact(root,source["calibration"],source["calibrationSha256"]).read_text())
+    meter=calibration["meterTag"]
+    if (not isinstance(meter,str) or not meter.strip() or meter!=data["meterTag"] or
+        data["clock"]!="BOOTTIME" or data["scope"]!="WHOLE_DEVICE" or
+        any(data[k]!=arm[k] for k in ("appSourceSha","apkSha256","physicalDeviceTag","bootEpochTag",
+                                     "scopeSha256","arm","cell","pair"))):
+        raise ValueError("Meter or workload changed")
+    measured=calibration["meterMilliJoules"]
+    reference=calibration["referenceMilliJoules"]
+    if (not number(measured) or not number(reference) or not min(measured,reference)
+            or not str(calibration.get("referenceTag") or "").strip()):
+        raise ValueError("Missing calibration")
+    rows=data["readings"]
+    times=[r["monotonicNs"] for r in rows]
+    energy=[r["milliJoules"] for r in rows]
+    if (len(rows)<2 or times[0]!=arm["startMonotonicNs"] or times[-1]!=arm["endMonotonicNs"] or
+        not all(type(t) is int for t in times) or not all(number(j) for j in energy) or
+        any(a>=b for a,b in zip(times,times[1:])) or any(a>b for a,b in zip(energy,energy[1:]))):
+        raise ValueError("Invalid meter interval or reset")
+    total=(energy[-1]-energy[0])*reference/measured
+    if not number(total) or not total:
+        raise ValueError("No observed discharge")
+    return dict(milliJoules=total,calibration=source["calibrationSha256"],points=len(rows))
+
+
+def paired_metrics(control, candidate, meters=(None,None)):
     """Require observed stable conditions and matching independent captures."""
     controls = []
-    for record in (control, candidate):
+    if len(meters)!=2 or (any(meters) and
+        (not all(meters) or meters[0]["calibration"]!=meters[1]["calibration"])):
+        return {"reason":"POWER_SOURCE_MISMATCH"}
+    for record,meter in zip((control,candidate),meters):
         rows = record.get("samples", [])
         if len(rows) < 3 or not all(number(r.get("elapsedMs")) for r in rows):
             return {"reason": "INSUFFICIENT_SAMPLES"}
@@ -68,19 +103,23 @@ def paired_metrics(control, candidate):
             a >= b for a, b in zip(joules, joules[1:])) and joules[0] > joules[-1]
         cpu = rows[-1]["processCpuMs"] - rows[0]["processCpuMs"]
         energy_mj = (joules[0] - joules[-1])*0.0036 if discharge else None
+        if meter:
+            energy_mj=meter["milliJoules"]
+            discharge=True
         frames = [r.get("renderedFrames") for r in rows]
         rendered = frames[-1] - frames[0] if all(type(f) is int and f >= 0 for f in frames) and all(
             b >= a for a, b in zip(frames, frames[1:])) else None
         temps = [r.get("batteryTemperatureDeciC") for r in rows]
         rise = (temps[-1] - temps[0])/10 if all(number(t) for t in temps) else None
-        controls.append(dict(renderedFrames=rendered,
+        controls.append(dict(renderedFrames=rendered,externalPower=meter,
+                             energySource="EXTERNAL" if meter else ("BATTERY" if discharge else "UNAVAILABLE"),
                              renderedFps=1000*rendered/times[-1] if rendered else None,
                              deviceJoulesPerMinute=energy_mj * 60 / times[-1] if discharge else None,
                              deviceMilliJoulesPerFrame=energy_mj/rendered if discharge and rendered else None,
                              batteryRiseC=rise, cpuMs=cpu, wallMs=times[-1], cpuPct=100*cpu/times[-1],
                              medianPssMiB=median(r["pssKiB"] for r in rows)/1024,
                              peakPssMiB=max(r["pssKiB"] for r in rows)/1024,
-                             meanDeviceMw=(joules[0]-joules[-1])*3.6/times[-1] if discharge else None,
+                             meanDeviceMw=energy_mj*1000/times[-1] if discharge else None,
                              thermal=[r["thermalStatus"] for r in rows], noise=noise))
     a, b = controls
     if [s["elapsedMs"] for s in control["samples"]] != [s["elapsedMs"] for s in candidate["samples"]]:
@@ -148,7 +187,7 @@ def overlay_contrasts(valid, cells):
     return results
 
 
-def endurance_window(record, duration_ms):
+def endurance_window(record, duration_ms, meter=None):
     """Summarise one endurance window, keeping thermal stops as observations."""
     samples = record.get("samples") or []
     times = [s["elapsedMs"] for s in samples]
@@ -166,10 +205,14 @@ def endurance_window(record, duration_ms):
     discharge=(all(number(v) for v in values) and all(s.get("batteryPlugged")==0 for s in samples)
                and all(a>=b for a,b in zip(values,values[1:])) and values[0]>values[-1])
     energy=(values[0]-values[-1])*0.0036 if discharge else None
+    if meter:
+        energy=meter["milliJoules"]
+        discharge=True
     frames=counts[-1]-counts[0] if fps else None
     temp=[s.get("batteryTemperatureDeciC") for s in samples]
     have_temp=all(number(v) for v in temp)
     return dict(durationMs=duration_ms, observedSamples=len(samples),
+                meterCalibration=meter["calibration"] if meter else None,
                 maxSamplingIntervalMs=max(b-a for a,b in zip(times,times[1:])),
                 firstSevereSampleMs=severe, thermalCoverage=measured,
                 initialThermal=levels[0], peakThermal=max(levels) if measured else None,
@@ -207,7 +250,8 @@ def endurance(seal, checked, indexed, root):
                 if any(record[k]!=arm[k] for k in ("cell","pair","arm","scopeSha256","apkSha256","appSourceSha",
                         "startMonotonicNs","endMonotonicNs","physicalDeviceTag","bootEpochTag")):
                     raise ValueError("Unmatched capture")
-                measured=endurance_window(record,(arm["endMonotonicNs"]-arm["startMonotonicNs"])/1e6)
+                measured=endurance_window(record,(arm["endMonotonicNs"]-arm["startMonotonicNs"])/1e6,
+                                          meter_window(record,arm,root))
                 item[arm["arm"]]=measured
                 windows.append((record,measured))
             except (ValueError,KeyError,TypeError,OSError):
@@ -220,7 +264,7 @@ def endurance(seal, checked, indexed, root):
                      for r,m in windows):
             item["comparison"]="THERMAL_CADENCE_OR_OWNER_UNVERIFIED"
         elif ([s["elapsedMs"] for s in windows[0][0]["samples"]]!=[s["elapsedMs"] for s in windows[1][0]["samples"]]
-              or any(windows[0][1][k]!=windows[1][1][k] for k in ("initialThermal","initialBatteryC"))):
+              or any(windows[0][1][k]!=windows[1][1][k] for k in ("initialThermal","initialBatteryC","meterCalibration"))):
             item["comparison"]="UNMATCHED_START_OR_SAMPLING"
         else:
             a,b=[m for _,m in windows]
@@ -249,6 +293,7 @@ def analyze(seal, receipts, root, processor=None):
         metrics = []
         calibration = []
         timelines = []
+        meters = []
         failure = "MISSING_OR_MISMATCHED_METRIC_ARTIFACT"
         for arm in arms:
             paths = [root / path for path in arm["artifacts"] if path.endswith("-a31-metrics.json")]
@@ -272,6 +317,11 @@ def analyze(seal, receipts, root, processor=None):
                 declared = record.get("observerNoisePoints")
                 record["observerNoisePoints"] = max(measured["maxPoints"], declared if number(declared) else 0)
             calibration.append(measured)
+            try:
+                meters.append(meter_window(record,arm,root))
+            except (OSError,ValueError,KeyError,TypeError,IndexError,OverflowError):
+                failure="INVALID_EXTERNAL_POWER"
+                break
             if processor is not None:
                 try:
                     timelines.append(scheduling.capture(root,arm,record,processor))
@@ -282,7 +332,7 @@ def analyze(seal, receipts, root, processor=None):
         if len(metrics) != 2:
             rejected[failure] += 1
             continue
-        pair_result = paired_metrics(*metrics)
+        pair_result = paired_metrics(*metrics,meters=meters)
         if "reason" in pair_result:
             rejected[pair_result["reason"]] += 1
             continue
