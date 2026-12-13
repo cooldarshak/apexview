@@ -70,6 +70,9 @@ mod rapid_seek;
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod player_probe;
+#[cfg(test)]
+#[path = "player_probe/queue.rs"]
+mod test_player_queue;
 #[cfg(any(test, all(target_os = "android", feature = "programme-audio-probe")))]
 #[path = "player_probe/adaptive.rs"]
 mod adaptive_replay;

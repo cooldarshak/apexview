@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Keep @androidx.annotation.OptIn(markerClass=UnstableApi.class)
 public final class PlanA23ReplayProbeActivity extends Activity {
     static final int ADAPTIVE_GROUP_LIMIT_BYTES=32_000_000;
+    private static native long nativeQueueWindow(long operation,long[] out);
     private static native long[] nativePlay(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeRapidSeek(int fd,long length,Surface surface,String codec,String logPath,
             long firstBoundaryUs,long secondBoundaryUs,long endUs);
@@ -1086,6 +1087,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         long[] seekPts={-1,-1};
         long[] cutReceipt={-1,-1,-1,-1};
         String rustSource="RUST_CUSTOM_RANGE_SOURCE";
+        boolean moving=origin!=null && origin.getFaultMode()==PlanA25LoopbackOrigin.FaultMode.DURING_OUTPUT;
+        DecoderQueueWindow window=moving&&!rust?new DecoderQueueWindow():null;
+        long[] timestamps=new long[3];
+        long lease=moving&&rust?nativeQueueWindow(0,timestamps):0;
+        if(moving)origin.setQueueReader(()->rust?
+            (lease>0 && nativeQueueWindow(lease,timestamps)==1?timestamps:null):window.snapshot());
         try {
             if(rust){
                 long[] nativeResult;
@@ -1132,7 +1139,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     System.arraycopy(nativeResult,6,seekPts,0,2);
                 }
             }else{
-                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths,rapid);
+                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths,rapid,window);
                 decoded=result.getLong("decoded");actual=result.optString("actual");
                 if(seek||cutoverUs>=0||resize!=null)rowDecoderInitializations=result.optInt("decoderInitializations",-1);
             }
@@ -1140,7 +1147,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             JSONObject failure=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("result","UNVERIFIED")
                 .put("reason",error.getErrorCodeName());
             return origin==null?failure:transportEvidence(failure,origin);
-        }finally{current=null;}
+        }finally{
+            current=null;
+            if(moving)origin.setQueueReader(null);
+            if(lease>0)nativeQueueWindow(-lease,timestamps);
+        }
         long elapsed=SystemClock.elapsedRealtime()-observation.start;
         long cpuMs=android.os.Process.getElapsedCpuTime()-cpu;
         JSONObject row=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("codecActual",actual)
@@ -1215,6 +1226,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
 
     private static JSONObject transportEvidence(JSONObject row,PlanA25LoopbackOrigin origin)throws Exception{
+        long[] queue=origin.getFaultQueue();
+        if(queue!=null)PlanA25PlayerComparison.recordQueue(row,queue);
         return row.put("httpFaultMode",origin.getFaultMode().name()).put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
             .put("httpPacedBandwidthBps",origin.getBandwidthBps()).put("httpMeasuredBandwidthBps",origin.getMeasuredBandwidthBps())
             .put("cancelledHttpResponses", origin.getCancelledResponses())
@@ -1293,12 +1306,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
     }
 
-    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths,PlanA25PlayerComparison.RapidSeek rapid)throws Exception{
+    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths,PlanA25PlayerComparison.RapidSeek rapid,DecoderQueueWindow window)throws Exception{
         CountDownLatch ended=new CountDownLatch(1);String[] actual={""};PlaybackException[] error={null};
         int[] initializations={0};
         long startedAt=SystemClock.elapsedRealtime();
         ExoPlayer player=onMain(()->{
-            DefaultRenderersFactory factory=new DefaultRenderersFactory(this).setMediaCodecSelector((mime,secure,tunnel)->{
+            DefaultRenderersFactory factory=new DefaultRenderersFactory(this){
+                @Override protected androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory getCodecAdapterFactory(){
+                    var factory=super.getCodecAdapterFactory();
+                    return window==null?factory:window.wrap(factory);
+                }
+            }.setMediaCodecSelector((mime,secure,tunnel)->{
                 ArrayList<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> list=new ArrayList<>();
                 if(!secure&&!tunnel&&"video/hevc".equals(mime))for(var info:MediaCodecSelector.DEFAULT.getDecoderInfos(mime,false,false))
                     if(info.name.equals(codec))list.add(info);

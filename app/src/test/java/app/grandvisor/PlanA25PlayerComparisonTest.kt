@@ -28,6 +28,10 @@ class PlanA25PlayerComparisonTest {
         fun sample(bytes:Long) = arm().put("httpFaultMode","DURING_OUTPUT")
             .put("httpPausePlacement","DURING_TEXTURE_OUTPUT").put("httpPacedBandwidthBps",8_000_000)
             .put("httpInterruptionAtBytes",bytes).put("httpFaultFileOffset",bytes)
+            .also { PlanA25PlayerComparison.recordQueue(it,longArrayOf(10_000,70_000,150_000)) }
+        assertEquals("HTTP_CODEC_WINDOW_MISSING",PlanA25PlayerComparison.rejection(sample(0),sample(0).put("httpCodecQueuedUs",-1)))
+        assertEquals("HTTP_CODEC_CLOCK_UNMATCHED",PlanA25PlayerComparison.rejection(sample(0),sample(0).put("httpCodecClockUs",160_001)))
+        assertEquals("HTTP_CODEC_BUFFER_UNMATCHED",PlanA25PlayerComparison.rejection(sample(0),sample(0).put("httpCodecQueuedUs",140_001)))
         assertNull(PlanA25PlayerComparison.rejection(sample(1000), sample(2000)))
         assertEquals("HTTP_READ_AHEAD_UNMATCHED",PlanA25PlayerComparison.rejection(sample(1000), sample(300000)))
         assertEquals("HTTP_FAULT_MODE_MISMATCH",PlanA25PlayerComparison.rejection(sample(1000),sample(1000).put("httpFaultMode","BYTE")))

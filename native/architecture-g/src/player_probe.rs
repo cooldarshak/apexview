@@ -13,6 +13,10 @@ mod resize;
 mod rapid;
 
 #[cfg(target_os = "android")]
+#[path = "player_probe/queue.rs"]
+mod queue;
+
+#[cfg(target_os = "android")]
 mod android {
     #[cfg(feature = "programme-audio-probe")]
     mod audio;
@@ -31,6 +35,26 @@ mod android {
         sync::{atomic::{AtomicBool, AtomicI64, Ordering}, Arc, Mutex, OnceLock},
         time::{Duration, Instant},
     };
+    fn decoder_queue() -> &'static Mutex<super::queue::Queue> {
+        static TRACE: OnceLock<Mutex<super::queue::Queue>> = OnceLock::new();
+        TRACE.get_or_init(Mutex::default)
+    }
+
+    // Zero starts a lease. Positive reads its timestamp window and negative
+    // ends it. The isolation process runs at most one codec at a time.
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeQueueWindow(
+        env: JNIEnv, _class: JClass, op: jlong, out: jni::objects::JLongArray,
+    ) -> jlong {
+        let Ok(mut queue) = decoder_queue().lock() else { return 0 };
+        if op == 0 { return queue.begin().unwrap_or(0); }
+        if op < 0 { return op.checked_neg().is_some_and(|id| queue.end(id)) as i64; }
+        let Some(values) = queue.snapshot(op) else { return 0 };
+        drop(queue);
+        if env.get_array_length(&out).ok() != Some(3) { return 0; }
+        env.set_long_array_region(&out, 0, &values).is_ok() as i64
+    }
+
     type Handle = *mut c_void;
     #[cfg(feature = "programme-audio-probe")]
     #[no_mangle]
@@ -443,6 +467,7 @@ mod android {
         let mut clock: Option<(Instant, i64)> = None;
         let mut before_cut = None;
         let mut cut_receipt = [-1i64; 4];
+        let queue_owner = decoder_queue().lock().ok().and_then(|queue| queue.owner());
         stage("NATIVE_DECODE");
         let timeout = if observe_resize { Duration::from_secs(24) } else { Duration::from_secs(15) };
         let max_pts = if observe_resize { 18_000_000 } else { 10_000_000 };
@@ -480,6 +505,11 @@ mod android {
                     {
                         return Err(-12);
                     }
+                    if let Some(id) = queue_owner.filter(|_| size > 0 && flags == 0) {
+                        if let Ok(mut queue) = decoder_queue().lock() {
+                            queue.sample(id, true, time as i64);
+                        }
+                    }
                     queued_input = true;
                 } else if index != -1 {
                     return Err(-13);
@@ -507,6 +537,11 @@ mod android {
                 let render = info.size > 0 && info.flags & 2 == 0
                     && awaiting_target.is_none_or(|target| info.pts >= target);
                 if render {
+                    if let Some(id) = queue_owner {
+                        if let Ok(mut queue) = decoder_queue().lock() {
+                            queue.sample(id, false, info.pts);
+                        }
+                    }
                     if observe_resize {
                         record_width(&mut sizes, output_width);
                     }

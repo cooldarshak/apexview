@@ -90,6 +90,9 @@ for abi in armeabi-v7a arm64-v8a x86 x86_64; do
     done
     grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadBitmap$" "$report/$abi-symbols.txt"
     grep -Eq "[[:space:]]Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlUploadBitmap$" "$report/$abi-packaged-symbols.txt"
+    for source in symbols packaged-symbols; do
+        grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeQueueWindow$" "$report/$abi-$source.txt"
+    done
     for mode in ProgrammeAudio ReplayCutover ProgrammeAv Adaptive RapidSeek; do
         grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_native${mode}$" "$report/$abi-symbols.txt"
         grep -Eq "[[:space:]]Java_app_grandvisor_PlanA23ReplayProbeActivity_native${mode}$" "$report/$abi-packaged-symbols.txt"

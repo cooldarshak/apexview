@@ -59,6 +59,14 @@ final class PlanA25PlayerComparison {
             widths[0] == high && widths[1] == low && widths[2] == high;
     }
 
+    static void recordQueue(JSONObject row,long[] pts) {
+        if(pts.length!=3 || pts[0]<0 || pts[1]<pts[0] || pts[2]<pts[1] || pts[2]-pts[0]>10_000_000L) return;
+        try {
+            row.put("httpCodecClockUs",pts[1]-pts[0]).put("httpCodecQueuedUs",pts[2]-pts[1])
+               .put("httpBufferScope","QUEUED_INPUT_HIGH_WATER_MINUS_DEQUEUED_OUTPUT");
+        } catch(org.json.JSONException e){throw new IllegalStateException(e);}
+    }
+
     static String rejection(JSONObject media, JSONObject rust) {
         if (!"OBSERVED".equals(media.optString("result")) || !"OBSERVED".equals(rust.optString("result"))) {
             return "ARM_EVIDENCE_INCOMPLETE";
@@ -72,8 +80,13 @@ final class PlanA25PlayerComparison {
                 media.optLong("httpPacedBandwidthBps")<=0 ||
                 media.optLong("httpPacedBandwidthBps")!=rust.optLong("httpPacedBandwidthBps"))
                 return "HTTP_MOTION_OR_RATE_UNVERIFIED";
-            // Byte progress is only a proxy for buffered time. Reject very
-            // different read-ahead even when both engines produced motion.
+            // Check the decoder clock and queue independently of HTTP bytes.
+            // These screening tolerances allow five and three 50 Hz frames.
+            long ma=media.optLong("httpCodecClockUs",-1),ra=rust.optLong("httpCodecClockUs",-1);
+            long mb=media.optLong("httpCodecQueuedUs",-1),rb=rust.optLong("httpCodecQueuedUs",-1);
+            if(ma<=0 || ra<=0 || mb<0 || rb<0) return "HTTP_CODEC_WINDOW_MISSING";
+            if(Math.abs(ma-ra)>100_000L) return "HTTP_CODEC_CLOCK_UNMATCHED";
+            if(Math.abs(mb-rb)>60_000L) return "HTTP_CODEC_BUFFER_UNMATCHED";
             long rate=media.optLong("httpPacedBandwidthBps");
             if (media.optLong("httpInterruptionAtBytes",-1)<0 || rust.optLong("httpInterruptionAtBytes",-1)<0 ||
                 Math.abs(media.optLong("httpInterruptionAtBytes")-rust.optLong("httpInterruptionAtBytes")) > rate/32)

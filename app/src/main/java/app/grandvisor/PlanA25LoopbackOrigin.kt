@@ -20,6 +20,9 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
 ) : AutoCloseable {
     enum class FaultMode { BYTE, BEFORE_OUTPUT, DURING_OUTPUT, NONE }
     private val advancing = AtomicBoolean()
+    @Volatile var queueReader:java.util.function.Supplier<LongArray?>?=null
+    @Volatile var faultQueue:LongArray?=null
+        private set
     fun outputAdvanced() { advancing.set(true) }
     init { require(bandwidthBps >= 0L && (!disconnectOnce || bandwidthBps == 0L)) }
     private val size = file.length().also { require(it in 1..ReplayProbeWindow.SEQUENCE_BYTES) }.toInt()
@@ -156,6 +159,7 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                     injectedFileOffset.set(filePosition)
                     stalledAtBytes.set(delivered)
                     gapAtNs = System.nanoTime()
+                    faultQueue=runCatching { queueReader?.get() }.getOrNull()
                     if (disconnectOnce) {
                         interruptionOffset.set(filePosition)
                         output.flush()
