@@ -1,5 +1,5 @@
 import unittest
-from plan_a31_player import transition_pairs, audio_seek, audit, compare, evaluate, faults
+from plan_a31_player import transition_pairs, audio_seek, audit, compare, evaluate, faults, programme_av_pairs
 
 
 def pair():
@@ -273,3 +273,25 @@ class Player(unittest.TestCase):
         self.assertEqual([-33],data["nativeFailures"])
         self.assertEqual(1,data["unmeasuredUnderruns"])
         self.assertIsNone(data["maxSkewUs"])
+
+    def test_programme_av_pairs_recheck_audible_path_and_the_actual_fault_receipt(self):
+        arms = [dict(row, ended=True, pcmSink=True, sinkUnderruns=0, audioCodecActual="aac",
+                     firstSinkProgressMs=200, worstVideoToAudioSkewUs=15000,
+                     decodedFrames=50, clockedFrames=50, textureUpdates=50, videoDecoderInitializations=1,
+                     sampleRate=48000, channels=2, nativeStatus=0, sinkXruns=0,
+                     sinkFramesWritten=48000, sinkFramesPresented=48000,
+                     httpSource="MEDIA3_HTTP" if row["arm"]=="MEDIA3" else "RUST_SEEKABLE_HTTP_DESCRIPTOR",
+                     httpBytes=8000, httpRequests=2, httpOriginErrors=0, httpPauseAtBytes=4000,
+                     httpInterruptionReached=True, httpFaultFileOffset=4000,
+                     httpPausePlacement="DURING_TEXTURE_OUTPUT") for row in pair()+pair()[::-1]]
+        pairs = [MATCH,dict(MATCH,firstEngine="MEDIA3")]
+        section = dict(sha256="a"*64, frames=50, requestedCodec="hevc", requestedAudioCodec="aac",
+                       http=dict(arms=arms, pairs=pairs))
+        result = programme_av_pairs(section, streamed=True)
+        self.assertTrue(result["matched"])
+        self.assertEqual("UNVERIFIED",result["physicalPresentation"])
+        arms[0]["sinkUnderruns"] = 1
+        arms[2]["httpInterruptionReached"] = False
+        result = programme_av_pairs(section, streamed=True)
+        self.assertFalse(result["matched"])
+        self.assertEqual(["SINK_UNDERRUN","AV_HTTP_DELIVERY_UNVERIFIED"],[r["reason"] for r in result["rejected"]])

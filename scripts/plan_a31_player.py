@@ -326,6 +326,60 @@ def faults(section):
     return result
 
 
+def programme_av_pairs(section, streamed=False):
+    """Reconcile sink, picture and transport receipts for the same two balanced pairs."""
+    workload = (section.get("http") or {}) if streamed else section
+    arms = workload.get("arms") or []
+    pairs = workload.get("pairs") or []
+    frames = section.get("frames")
+    rejected = []
+    accepted = []
+    if (not re.fullmatch(r"[a-f0-9]{64}",section.get("sha256") or "")
+            or type(frames) is not int or not 10 <= frames <= 1200):
+        return dict(matched=False, rejected=[dict(reason="AV_FIXTURE_UNVERIFIED")], pairs=[])
+    for i in range(2):
+        block = arms[i*2:i*2+2]
+        pair = pairs[i] if i < len(pairs) else {}
+        reason = evaluate(block,pair,"http" if streamed else "programmeAv")
+        if any(number(row.get("sinkUnderruns")) and row["sinkUnderruns"] > 0 for row in block):
+            reason = "SINK_UNDERRUN"
+        if reason is None and any(
+                row.get("ended") is not True or row.get("pcmSink") is not True
+                or row.get("sinkUnderruns") != 0 or row.get("codecActual") != section.get("requestedCodec")
+                or not row.get("audioCodecActual") or row.get("audioCodecActual") != section.get("requestedAudioCodec")
+                or row.get("videoDecoderInitializations") != 1 or row.get("audioDecoderInitializations") != 1
+                or not number(row.get("firstSinkProgressMs")) or row["firstSinkProgressMs"] > row["elapsedMs"]
+                or not number(row.get("worstVideoToAudioSkewUs")) or row["worstVideoToAudioSkewUs"] > 120_000
+                or any(not number(row.get(field)) or row[field]*10 < frames*minimum for field, minimum in
+                       (("decodedFrames",9),("clockedFrames",8),("textureUpdates",8)))
+                for row in block):
+            reason = "AV_CLOCK_OR_DECODER_UNVERIFIED"
+        if reason is None:
+            media, rust = (next(r for r in block if r["arm"] == engine) for engine in ENGINES)
+            if (any(type(media.get(k)) is not int or media[k] <= 0 or media[k] != rust.get(k) for k in ("sampleRate", "channels"))
+                    or rust.get("nativeStatus") != 0 or rust.get("sinkXruns") != 0
+                    or not number(rust.get("sinkFramesWritten")) or not rust["sinkFramesWritten"]
+                    or rust.get("sinkFramesPresented") != rust["sinkFramesWritten"]):
+                reason = "PCM_FORMAT_OR_DRAIN_UNVERIFIED"
+            elif streamed and (
+                    media.get("httpSource") != "MEDIA3_HTTP"
+                    or rust.get("httpSource") not in ("RUST_CUSTOM_RANGE_SOURCE", "RUST_SEEKABLE_HTTP_DESCRIPTOR")
+                    or any(row.get("httpInterruptionReached") is not True or not number(row.get("httpBytes"))
+                           or not number(row.get("httpPauseAtBytes")) or row["httpBytes"] <= row["httpPauseAtBytes"]
+                           or not number(row.get("httpRequests")) or not row["httpRequests"] for row in block)):
+                reason = "AV_HTTP_DELIVERY_UNVERIFIED"
+        if reason is not None:
+            rejected.append(dict(pair=i,reason=reason))
+        else:
+            accepted.append(dict(pair=i,firstEngine=pair["firstEngine"],
+                                 pausePlacement=media.get("httpPausePlacement") if streamed else None,
+                                 rustHttpSource=rust.get("httpSource") if streamed else None))
+    if not rejected and (len(arms) != 4 or len(pairs) != 2 or {p["firstEngine"] for p in accepted} != set(ENGINES)):
+        rejected.append(dict(reason="BALANCED_AV_ORDER_UNVERIFIED"))
+    return dict(matched=not rejected,rejected=rejected,pairs=accepted,
+                scope="INTERNAL_PCM_AND_TEXTURE_RECEIPTS",physicalPresentation="UNVERIFIED")
+
+
 def audio_seek(section, combined=False):
     scope="CLEAR_LOCAL_AV_SINK_AND_VIDEO_SUBMISSION" if combined else "CLEAR_LOCAL_AUDIO_ONLY"
     label="COMBINED_AV" if combined else "AUDIO_ONLY"
@@ -455,6 +509,8 @@ def audit(report, prior=()):
                 programmeSeek=audio_seek(report.get("programmeAudio") or {}),
                 combinedSeek=audio_seek(av,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 localAv=faults(av), streamedAv=faults(av.get("http") or {}),
+                localAvPairs=programme_av_pairs(av) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
+                streamedAvPairs=programme_av_pairs(av,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 missingCapabilities=report.get("playerCapabilityGaps"),
                 defaultPlayer="MEDIA3",promotion="NONE",physicalPresentation="UNVERIFIED")
 
