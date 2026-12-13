@@ -92,6 +92,109 @@ def process_inventory(samples):
             "collectionMs": intervals(costs)}
 
 
+def battery_state(row):
+    """Read the app sample shape and the flat receipt shape consistently."""
+    device = row.get("deviceEvidence")
+    readings = [value for value in (row.get("batteryPlugged"),
+                device.get("batteryPlugged") if isinstance(device,dict) else None) if value is not None]
+    if not readings or any(type(value) is not int or value != readings[0] for value in readings):
+        return None
+    return readings[0]
+
+
+def battery_temperature(row):
+    readings = [row[k] for k in ("batteryTemperatureTenthsC","batteryTemperatureDeciC")
+                if row.get(k) is not None]
+    if not readings or any(not number(value) or value != readings[0] for value in readings):
+        return None
+    return readings[0]
+
+
+def sample_fault(samples):
+    """Reject contradictions in an observed window, independent of the producer verdict.
+    Legacy exports may omit whole columns. A changing population of peer processes
+    invalidates the aggregate only. A different self invalidates the window itself.
+    """
+    if not samples:
+        return None
+    for field, reason in (("clockDomain","CLOCK_DOMAIN_CHANGED"), ("bootEpochTag","BOOT_CHANGED"),
+                          ("actualOwner","OWNER_CHANGED"), ("workloadSha256","WORKLOAD_CHANGED"),
+                          ("thermalPlaybackAdaptation","THERMAL_POLICY_MISMATCH"),
+                          ("thermalPolicyGenerationNs","THERMAL_POLICY_MISMATCH")):
+        if any(field in s for s in samples):
+            first = samples[0].get(field)
+            if (first is None or any(not identical(first, s.get(field)) for s in samples)
+                    or field == "thermalPlaybackAdaptation" and type(first) is not bool
+                    or field == "thermalPolicyGenerationNs" and (type(first) is not int or first < 0)):
+                return reason
+    previous = {}
+    identity = None
+    for sample in samples:
+        if "pssKiB" in sample and (not number(sample["pssKiB"]) or not sample["pssKiB"]):
+            return "INVALID_METRIC"
+        for key in ("processCpuMs", "elapsedMs", "renderedFrames"):
+            if key not in sample:
+                continue
+            value = sample[key]
+            if not number(value) or key in previous and (
+                    value < previous[key] or key == "elapsedMs" and value == previous[key]):
+                return "COUNTER_RESET"
+            previous[key] = value
+        device = sample.get("deviceEvidence") or {}
+        inventory = device.get("processInventory") or {}
+        if not inventory:
+            continue
+        rows = inventory.get("processes") or []
+        current = [r for r in rows if r.get("self") is True]
+        if len(current) != 1:
+            return "PROCESS_IDENTITY_UNKNOWN"
+        own = current[0]
+        key = (own.get("pid"), own.get("startTicks"), inventory.get("ticksPerSecond"))
+        if any(type(v) is not int or v <= 0 for v in key):
+            return "PROCESS_IDENTITY_UNKNOWN"
+        if identity is not None and identity != key:
+            return "PROCESS_OR_CLOCK_CHANGED"
+        identity = key
+        ticks = own.get("cpuTicks")
+        if type(ticks) is not int or ticks < previous.get("ticks", 0):
+            return "COUNTER_RESET"
+        previous["ticks"] = ticks
+        if own.get("pssKiB") is not None and sample.get("pssKiB") is not None and not identical(
+                own["pssKiB"], sample["pssKiB"]):
+            return "CONFLICTING_PSS"
+    return None
+
+
+def memory_samples(samples):
+    """Component peaks can occur on different ticks. Never add to total or to each other."""
+    peaks = {}
+    for field in ("javaHeapPssKiB", "nativeHeapPssKiB", "graphicsPssKiB"):
+        values = [(r.get("deviceEvidence") or {}).get(field) for r in samples]
+        valid = bool(values) and all(
+            type(v) is int and number(r.get("pssKiB")) and 0 <= v <= r["pssKiB"]
+            for v, r in zip(values, samples))
+        peaks[field.removesuffix("KiB")+"MiB"] = max(values)/1024 if valid else None
+    return peaks
+
+
+def retirement_memory(report):
+    data = report.get("singleFeedRetirement") or {}
+    rows = [data.get(k) for k in ("afterRestore","afterTenSecondObservation")]
+    if not all(isinstance(r,dict) and number(r.get("elapsedMs")) and number(r.get("pssKiB"))
+               and r["pssKiB"] for r in rows):
+        return dict(status="MISSING")
+    delay = rows[1]["elapsedMs"] - rows[0]["elapsedMs"]
+    fault = sample_fault(rows)
+    if fault or delay < 10_000:
+        return dict(status=fault or "SHORT_OBSERVATION")
+    if process_inventory(rows)["status"] != "SAMPLED_VISIBLE_UID_ONLY":
+        return dict(status="UNVERIFIED_PROCESS_LIFETIME")
+    before, after = (r["pssKiB"]/1024 for r in rows)
+    return dict(status="PROCESS_SAMPLES_ONLY", elapsedMs=delay, beforeMiB=before, afterMiB=after,
+                deltaMiB=after-before, beforeComponents=memory_samples(rows[:1]),
+                afterComponents=memory_samples(rows[1:]))
+
+
 def arm(row):
     samples = row.get("systemSamples") or []
     cpu, wall = row.get("cpuMs"), row.get("cpuObservationMs")
@@ -99,18 +202,19 @@ def arm(row):
     states = [s.get("thermalStatus") for s in samples]
     energy = [s.get("energyNwh") for s in samples]
     power = len(samples) >= 2 and all(number(v) for v in energy) and all(
-        (s.get("deviceEvidence") or {}).get("batteryPlugged") == 0 for s in samples
+        battery_state(s) == 0 for s in samples
     ) and all(before >= after for before, after in zip(energy, energy[1:])) and energy[0] > energy[-1]
     times = [s.get("elapsedMs") for s in samples]
     valid_time = len(times) >= 2 and all(number(t) for t in times) and all(a < b for a,b in zip(times,times[1:]))
     duration = times[-1] - times[0] if valid_time else None
-    thermals = [s.get("batteryTemperatureTenthsC") for s in samples]
+    thermals = [battery_temperature(s) for s in samples]
     rise = (thermals[-1] - thermals[0])/10 if len(thermals) >= 2 and all(number(t) for t in thermals) else None
     activation = row.get("nativeActivation") or {}
     events = {k: v for k, v in (activation.get("counts") or {}).items() if number(v) and v}
     metrics = activation.get("boundaryMetrics") or {}
     return {
-        "result": row.get("result"), "cpuMs": cpu, "wallMs": wall,
+        "componentPeaks": memory_samples(samples),
+        "sampleFault": sample_fault(samples), "result": row.get("result"), "cpuMs": cpu, "wallMs": wall,
         "cpuPct": round(100 * cpu / wall, 3) if number(cpu) and number(wall) and wall else None,
         "peakPssMiB": max(pss) / 1024 if pss and all(number(v) and v for v in pss) else None,
         "thermal": states, "adjusts": not samples or any(s.get("thermalPlaybackAdaptation") is not False for s in samples),
@@ -187,16 +291,19 @@ def pair_report(report, name):
         result["reason"] = comparisons[0].get("qualificationReason") if len(comparisons) == 1 else "MISSING_COMPARISON"
     elif report.get("networkRouteStable") is not True or report.get("artifactIdentityVerified") is not True:
         result["reason"] = "IDENTITY_OR_NETWORK"
-    elif any(v["result"] != "OBSERVED" or v["cpuPct"] is None or v["wallMs"] < 12000
+    elif any(v["result"] != "OBSERVED" or not v["cpuPct"] or v["wallMs"] < 12000
              for v in (control, candidate)):
         result["reason"] = "WINDOW_INCOMPLETE"
     elif report.get("resumeSchema") == 31 and not same_pair_workload(rows, name):
         result["reason"] = "RAW_WORKLOAD_OR_DISPLAY_MISMATCH"
     elif any(v["fallback"] for v in (control, candidate)):
         result["reason"] = "FALLBACK_OBSERVED"
+    elif control["sampleFault"] or candidate["sampleFault"]:
+        result["reason"] = control["sampleFault"] or candidate["sampleFault"]
     elif control["adjusts"] != candidate["adjusts"]:
         result["reason"] = "THERMAL_POLICY_MISMATCH"
     elif control["adjusts"] and (any(len(v["thermal"]) < 2 for v in (control, candidate)) or
+          any(type(t) is not int for t in control["thermal"] + candidate["thermal"]) or
           len(set(control["thermal"] + candidate["thermal"])) != 1 or
           control["thermal"][0] not in (0, 1, 2)):
         result["reason"] = "THERMAL_STRESS_DRIFT_OR_UNKNOWN"
@@ -343,6 +450,8 @@ def hud_costs(report):
                 row.get("tower") is not (key not in ("HUD_OFF","MAP_ONLY")) or
                 any(row.get(k) is None or row[k] != reference.get(k) for k in workload)):
             return reject("WORKLOAD_MISMATCH")
+        if metrics["sampleFault"]:
+            return reject(metrics["sampleFault"])
         if metrics["adjusts"] and (len(metrics["thermal"]) < 2 or not all(type(t) is int and 0 <= t < 3 for t in metrics["thermal"])):
             return reject("THERMAL_STRESS_OR_UNKNOWN")
         observed_thermal.update(metrics["thermal"] if metrics["adjusts"] else ["OFF"])
@@ -850,6 +959,7 @@ def audit(report, *, archive_sha256=None, prior=()):
     gates["rollbackRequests"] = all(restored[k] for k in ("flags","renderer","terminalStop"))
     gates["cleanupReturnAndNotification"] = gates["publication"] and terminal_actions(report,receipt)
     return {"run": report.get("run"), "resume":resume, "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
+            "singleFeedRetirement": retirement_memory(report),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "transitionScreens": transitions,

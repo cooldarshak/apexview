@@ -10,7 +10,7 @@ import plan_a31_scheduling as scheduling
 from statistics import median
 
 from plan_a2_physical_campaign import review
-from plan_a31_evidence import number
+from plan_a31_evidence import number, battery_state, battery_temperature, sample_fault, memory_samples
 from plan_a2_review_overlay_pairs import artifact, review as review_aa
 
 
@@ -112,24 +112,6 @@ def meter_window(record, arm, root):
                 points=len(rows),clock=data["clock"],endpointSpansNs=spans,milliJoulesBounds=[low,high])
 
 
-def battery_state(row):
-    """Read the app sample shape and the flat receipt shape consistently."""
-    device = row.get("deviceEvidence")
-    readings = [value for value in (row.get("batteryPlugged"),
-                device.get("batteryPlugged") if isinstance(device,dict) else None) if value is not None]
-    if not readings or any(type(value) is not int or value != readings[0] for value in readings):
-        return None
-    return readings[0]
-
-
-def battery_temperature(row):
-    readings = [row[k] for k in ("batteryTemperatureTenthsC","batteryTemperatureDeciC")
-                if row.get(k) is not None]
-    if not readings or any(not number(value) or value != readings[0] for value in readings):
-        return None
-    return readings[0]
-
-
 def paired_metrics(control, candidate, meters=(None,None)):
     """Require observed stable conditions and matching independent captures."""
     controls = []
@@ -144,6 +126,9 @@ def paired_metrics(control, candidate, meters=(None,None)):
         times = [r["elapsedMs"] for r in rows]
         if times[0] != 0 or times[-1] < 60000 or any(b <= a for a, b in zip(times, times[1:])):
             return {"reason": "INVALID_WINDOW"}
+        fault = sample_fault(rows)
+        if fault:
+            return {"reason": fault}
         adjusts = any(r.get("thermalPlaybackAdaptation") is not False for r in rows)
         if adjusts and not all(type(r.get("thermalStatus")) is int and 0 <= r["thermalStatus"] < 3 for r in rows):
             return {"reason": "THERMAL_STRESS_OR_UNKNOWN"}
@@ -176,6 +161,7 @@ def paired_metrics(control, candidate, meters=(None,None)):
                              deviceJoulesPerMinute=energy_mj * 60 / times[-1] if discharge else None,
                              deviceMilliJoulesPerFrame=energy_mj/rendered if discharge and rendered else None,
                              batteryRiseC=rise, cpuMs=cpu, wallMs=times[-1], cpuPct=100*cpu/times[-1],
+                             componentPeaks=memory_samples(rows),
                              medianPssMiB=median(r["pssKiB"] for r in rows)/1024,
                              peakPssMiB=max(r["pssKiB"] for r in rows)/1024,
                              meanDeviceMw=energy_mj*1000/times[-1] if discharge else None,
@@ -197,7 +183,7 @@ def paired_metrics(control, candidate, meters=(None,None)):
                   1000*(test_range[1]/b["wallMs"] - base_range[0]/a["wallMs"])]
     power_delta = (None if None in (a["meanDeviceMw"], b["meanDeviceMw"])
                    else b["meanDeviceMw"] - a["meanDeviceMw"])
-    return {"thermalContext": "MATCHED" if len(set(a["thermal"] + b["thermal"])) == 1 and all(type(t) is int and 0<=t<=6 for t in a["thermal"]+b["thermal"]) else "MIXED_OR_UNKNOWN",
+    return {"thermalContext": "MATCHED" if all(type(t) is int and 0<=t<=6 for t in a["thermal"]+b["thermal"]) and len(set(a["thermal"] + b["thermal"])) == 1 else "MIXED_OR_UNKNOWN",
             "control": a, "candidate": b, "powerDeltaBoundsMw":bounds,
             "sampleClockMaxSkewMs":sample_skew,
             "powerDeltaUpperMw":bounds[1] if bounds is not None else power_delta,
@@ -290,6 +276,9 @@ def endurance_window(record, duration_ms, meter=None):
     if (len(times)<3 or not all(number(t) for t in times) or times[0]!=0 or times[-1]!=duration_ms
             or any(a>=b for a,b in zip(times,times[1:]))):
         raise ValueError("Invalid endurance clock")
+    fault = sample_fault(samples)
+    if fault:
+        raise ValueError(fault)
     levels=[s.get("thermalStatus") for s in samples]
     measured=all(type(s) is int and 0<=s<=6 for s in levels)
     severe=next((t for t,s in zip(times,levels) if type(s) is int and 3<=s<=6),None)
