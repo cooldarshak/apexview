@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
@@ -56,11 +57,14 @@ internal object NativePlanRTransportRegression {
                     }
                 }
                 val metrics=checkNotNull(NativePlanRHttp.metrics(mode))
-                assertEquals(7,metrics.size)
-                assertTrue(metrics[0]>0)
-                assertTrue(metrics[1] in 1L..metrics[4])
+                assertEquals("Native transport metrics schema",11,metrics.size)
+                assertEquals("Each failed request must acquire a slot",if(mode==3)1L else 13L,metrics[0])
+                assertEquals("Sequential requests peak at one slot",1L,metrics[1])
                 assertEquals(0L,metrics[2])
                 assertEquals(0L,metrics[3])
+                // Failed opens must not accept or discard bytes, retire a published
+                // response, or leave an open reservation behind.
+                assertArrayEquals("Failed-open byte and slot counts",LongArray(4),metrics.copyOfRange(7,11))
                 if(mode==3)assertEquals(-1L,metrics[6]) else assertTrue(metrics[6]>0)
                 NativePlanRMediaSource.retire()
                 assertTrue(NativePlanRHttp.metrics(mode)==null)

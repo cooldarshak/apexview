@@ -265,7 +265,7 @@ private fun probeArchiveLaneOwner() {
             } finally { release.countDown() }
         }
         val normalLogs=android.util.Log.events.drop(logsStart).filter{"A3_NATIVE_ARCHIVE_LANE" in it}
-        check(normalLogs.any{"op=7 " in it && "actual=1 " in it && "verdict=APPLIED" in it})
+        check(normalLogs.count{"op=7 " in it && "actual=1 " in it && "verdict=APPLIED" in it}==2)
         check(normalLogs.none{"op=3 " in it || "op=2 " in it})
         check(normalLogs.any{"op=4 " in it && "verdict=APPLIED" in it})
         check(normalLogs.count{"close=CONFIRMED" in it}==2)

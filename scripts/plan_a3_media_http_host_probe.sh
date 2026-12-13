@@ -59,6 +59,7 @@ mod closed_loopback_transport {
             assert_eq!(metrics[1],1);
             assert_eq!(metrics[2],0);
             assert_eq!(metrics[3],0);
+            assert_eq!(&metrics[7..11],&[0,0,0,0]);
             assert!(metrics[6]>0);
             media_http::retire();
             assert!(media_http::metrics(mode).is_none());
@@ -75,6 +76,7 @@ mod closed_loopback_transport {
         assert_eq!(metrics[2],0);
         assert_eq!(metrics[3],0);
         assert_eq!(metrics[6],-1);
+        assert_eq!(&metrics[7..11],&[0,0,0,0]);
         media_http::retire();
         assert_eq!(media_http::open(3,&packet,false,0,-1,false,||false),Err(-7));
         media_http::prepare(1,&roots).unwrap();

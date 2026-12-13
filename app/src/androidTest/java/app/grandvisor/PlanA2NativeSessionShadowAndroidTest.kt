@@ -91,8 +91,14 @@ class PlanA2NativeSessionShadowAndroidTest {
                     assertEquals(7,active.get(10,seconds).toInt())
                 } finally { release.countDown() }
             }
-            assertTrue(lines.any{"op=3 " in it&&"verdict=APPLIED" in it})
-            assertTrue(lines.any{"op=4 " in it&&"verdict=APPLIED" in it})
+            val claim="op=${ArchiveLaneCandidate.TRY_CLAIM} "
+            assertEquals("Each admitted waiter uses one atomic claim",2,lines.count{
+                claim in it && "actual=${ArchiveLaneCandidate.ACTIVE} " in it && "verdict=APPLIED" in it
+            })
+            assertFalse("The adapter must not poll and then issue a second claim",lines.any{
+                "op=${ArchiveLaneCandidate.POLL} " in it || "op=${ArchiveLaneCandidate.CLAIM} " in it
+            })
+            assertTrue(lines.any{"op=${ArchiveLaneCandidate.CANCEL} " in it&&"verdict=APPLIED" in it})
             assertEquals(2,lines.count{"close=CONFIRMED" in it})
             assertFalse(lines.any{"FALLBACK" in it||"UNAVAILABLE" in it||"UNCONFIRMED" in it})
         } finally {
