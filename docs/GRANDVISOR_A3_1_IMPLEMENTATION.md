@@ -27,3 +27,28 @@ The first fresh export uses the existing Download/Pitwall/Benchmark/PlanR direct
 * A **continuity round** checks the ordered changes, replacement and restoration. Missing motion, changes in owner, extra decoders, wait indicators, unverified audio callbacks or gaps above 100 ms leave the round partial. The EGL correlation records advancing timestamps on a submitted atlas. Identifying moving camera content in each tile needs an independent recording.
 * **No final result recorded** identifies an interrupted or still-active journal. A confirmed Android worker exit can identify a crash, memory pressure or timeout. Missing exit evidence stays unclassified.
 * Use **Run remaining benchmark tests** on a compatible installation to recover missed work. A fresh full campaign is necessary for the 20-minute claim. Existing Diagnostics entry points run the sequence automatically.
+
+## Reproducing the local audit
+
+Run these from the repository root with private exports outside the checkout. The new tools use Python 3.11 or later. They read the existing files without a network connection. Keep generated reports private.
+
+```sh
+python3 -B scripts/plan_a31_status.py
+python3 -B scripts/plan_a31_evidence.py "$campaign" --receipt "$receipt"
+python3 -B scripts/plan_a31_ownership.py "$campaign"
+python3 -B scripts/plan_a31_player.py "$comparison"
+python3 -B scripts/plan_a31_confirmation.py "$sealed_campaign" "$receipts" "$raw_root"
+python3 -B scripts/plan_a31_parity.py
+python3 -B scripts/plan_a31_parity.py --receipts "$parity" --source "$source_sha" --apk "$apk_sha256"
+```
+
+* Use a single campaign ZIP as `campaign`. Omit the receipt option on older runs. The report preserves missing observations, feed direction, separate transition costs and p95 sample counts. Tails with fewer than 20 samples are exploratory. `cameraPreparation` records an exact retained cache hit separately from picker metadata consumption. A cache miss can use in-flight work. The checker reports it as load required.
+* The ownership tool checks declared operation counts, thread samples, direct map leases, candidate activation and shadow events. Missing or dropped counters stay unresolved. A mixture of paths in one arm calls for frame-level investigation. It cannot by itself establish that both paths ran on the same frame.
+* Use one in-app replay comparison ZIP as `comparison`. The player checker rejects a synthetic Pilot file and separates the initial pair, warm pairs, seeks and each streaming phase. It preserves partial arms and missing sink measurements. A texture or submitted picture gives internal timing only.
+* Use the existing `plan_a2_physical_campaign.py` seal and receipt workflow for physical comparisons. Include a hash-bound file ending in `-a31-metrics.json` in each steady arm's artifacts. Copy the arm's cell, pair, arm, scopeSha256, apkSha256, startMonotonicNs, endMonotonicNs, physicalDeviceTag and bootEpochTag. Include independently checked booleans `actualOwnerVerified` and `cadenceStable`, measured `observerNoisePoints` from A/A and the samples. Each sample carries elapsedMs, cumulative processCpuMs, pssKiB and thermalStatus. Start at zero elapsed time. Match sampling instants and include the end. If available, record batteryPlugged, energyNwh, renderedFrames and batteryTemperatureDeciC. Energy is device-wide. The reported PSS peak is a sampled peak. No energy inference is allowed from CPU alone.
+* Use the same `overlayBaseSha256` in the metrics for matched overlay-off and overlay-on arms. Hash the same device, boot, replay, channels, anchor, cadence, resolution, network, display, brightness, power state and workload settings excluding the overlay factor and implementation. Mismatched data receives no incremental comparison. The script subtracts each implementation's own overlay-off CPU before comparing increments. A/A noise, balanced AB/BA and confidence intervals remain mandatory.
+* Running the parity tool alone lists 92 cases additional to the inherited physical campaign. Each subsequent JSON receipt in the ordered list contains case, appSourceSha, apkSha256, physicalDeviceTag, outcome, artifact and sha256. Store each distinct raw capture relative to the receipt file. Use OBSERVED, FAILED, UNAVAILABLE or CANCELLED and give a reason for each non-observation. A later failure reopens a case. No tool can grant independent physical acceptance or promote a route.
+
+## Post-claim recovery
+
+An unclaimed request can be cancelled without releasing the incumbent. A decoder that already took new bytes changes the safe recovery options. On failed publication, the current capture must still own the graph and the candidate must match the claimed source. Retire that mapping, reject late timestamps and seek reuse, invalidate its atlas, and retain the leases until graph close. Restore through the existing authorized recovery path and report an interruption. A stale callback cannot retire a successor. Deferred descriptor restoration, obsolete capture cancellation and actual decoder recovery need device fault injection.
