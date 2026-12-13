@@ -1229,22 +1229,28 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     val p = dotMotion.sample(number, raw.x, raw.y, maxLag)
                     present(number,state,p.x,p.y)
                 }
-                val fusedMoving=if(rustPose!=null&&!PlanIHudTrace.enabled())
-                    motion?.drawNativePose?.invoke(mediaTime,rustPose,sharedClock?.epoch?.value?:0L,maxLag){car,x,y->
-                        present(car.number,car.state,x,y)
-                    }
-                else null
-                val moving=fusedMoving?:motion?.carsAt(mediaTime)
-                if (moving != null) {
-                    val nativeDrawn=if(fusedMoving!=null)true else if(rustPose==null)false else if(PlanIHudTrace.enabled()){
-                        rustPose.qualityTraceControl();false
-                    }else {
-                        val epoch=sharedClock?.epoch?.value?:0L
-                        rustPose.draw(moving,mediaTime,epoch,maxLag){car,x,y->
+                val tracing=PlanIHudTrace.enabled()
+                val epoch=sharedClock?.epoch?.value?:0L
+                val moving=dispatchMapPose<List<OverlayMotionCar>>(
+                    fused={
+                        if (rustPose==null || tracing) null else
+                            motion?.drawNativePose?.invoke(mediaTime,rustPose,epoch,maxLag){car,x,y->
+                                present(car.number,car.state,x,y)
+                            }
+                    },
+                    sample={motion?.carsAt(mediaTime)},
+                    packet={ cars ->
+                        if (rustPose==null) false else if (tracing) {
+                            rustPose.qualityTraceControl()
+                            false
+                        } else rustPose.draw(cars,mediaTime,epoch,maxLag){car,x,y->
                             present(car.number,car.state,x,y)
                         }
-                    }
-                    if(!nativeDrawn) moving.forEach { car -> add(car.number, car.state, fit.map(car.x, car.y)) }
+                    },
+                    reference={ cars ->
+                        cars.forEach { car -> add(car.number, car.state, fit.map(car.x, car.y)) }
+                    })
+                if (moving != null) {
                     if (flags.track.safetyCar) moving.firstOrNull { it.number == currentSafetyLeader }?.let { car ->
                         markerScene.safety(lapPoint(progress(car.x, car.y) + SAFETY_CAR_AHEAD), markers)
                     }
@@ -1412,9 +1418,8 @@ internal class RetainedMapMarkerScene(
 ) {
     private data class Key(val number: String, val state: LapState, val stop: Boolean)
     private data class Mark(val asset: OverlaySpriteAsset, val left: Float, val top: Float)
-    private data class Parts(val marker: Mark, val label: Mark?) {
-        val bytes: Long get() = marker.asset.bytes + (label?.asset?.bytes ?: 0L)
-    }
+    private data class Parts(val marker: Mark, val label: Mark?)
+    private val sharedLabels=MapLabelCache<Mark> { it.asset.bytes }
     private val radius = with(density) { dotSizeDp.dp.toPx() }
     private val px = with(density) { 1.dp.toPx() }
     private val assets = LinkedHashMap<Key, Parts>(96, .75f, true)
@@ -1445,10 +1450,7 @@ internal class RetainedMapMarkerScene(
                 cells, radius, color, alpha)
         }, left, top)
         // Label pixels are independent of push-lap state and pit ring.
-        val previousLabel=assets.entries.firstOrNull{(k,v)->
-            k.number==number&&mapLabelDimmed(k.state)==mapLabelDimmed(state)&&v.label!=null
-        }?.value?.label
-        val label = previousLabel ?: if (cell != null && text != null) {
+        val label = if (cell != null && text != null) sharedLabels.acquire(number,state) {
             val padding = ceil(px).toInt().coerceAtLeast(1)
             val y = cell.y + cell.h - cells.underlineInset - text.size.height - .5f * px
             Mark(asset(text.size.width + padding * 2, text.size.height + padding * 2) {
@@ -1456,11 +1458,12 @@ internal class RetainedMapMarkerScene(
             }, cell.x - padding, y - padding)
         } else null
         return Parts(marker, label).also {
-            assets[key] = it; bytes += it.bytes
-            while (assets.size > 96 || (assets.size > 1 && bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
+            assets[key] = it; bytes += marker.asset.bytes
+            while (assets.size > 96 || (assets.size > 1 && bytes + sharedLabels.bytes > OVERLAY_SPRITE_BYTE_BUDGET)) {
                 val iter = assets.entries.iterator()
                 val evicted = iter.next()
-                bytes -= evicted.value.bytes
+                bytes -= evicted.value.marker.asset.bytes
+                evicted.value.label?.let { sharedLabels.release(evicted.key.number,evicted.key.state,it) }
                 if (currentKeys[evicted.key.number] == evicted.key) currentKeys.remove(evicted.key.number)
                 iter.remove()
             }

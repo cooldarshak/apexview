@@ -56,6 +56,24 @@ class Ownership(unittest.TestCase):
         self.assertIn("INCONSISTENT_STEADY_METRICS",findings)
         self.assertIn("INVALID_STEADY_METRIC",findings)
 
+    def test_only_rejected_retained_ranks_can_reuse_a_packet(self):
+        row=sample()
+        block=row["nativeActivation"]
+        block.update(scope="ARM",startMonoNs=1,sampleMonoNs=10)
+        block["boundaryMetrics"].update(TOWER_RANK_PACK=2,TOWER_RANK_PACKET_REUSE=1,MAP_POSE_FUSED_FRAME=0)
+        threads=block["boundaryThreads"]
+        threads.extend(dict(operation=op,calls=count,accepted=1,declaredInputBytes=64,
+                            acceptedOutputBytes=4,wallNs=10)
+                       for op,count in (("TOWER_ORDER_JNI",2),("TOWER_BATCH_ORDER_JNI",1)))
+        block["boundaryThreads"]=[dict(t,threadId=i,linuxTid=100+i) for i,t in enumerate(threads,1)]
+        self.assertEqual([],arm_work(row)["findings"])
+        block["boundaryThreads"][-2]["accepted"]=2
+        block["boundaryMetrics"].update(TOWER_RANK_PACK=3,MAP_POSE_FUSED_FRAME=1)
+        issues=arm_work(row)["findings"]
+        self.assertIn("arm_TOWER_RANK_PACK_MISMATCH",issues)
+        self.assertIn("arm_UNEXPLAINED_RANK_RETRY",issues)
+        self.assertIn("arm_MAP_POSE_FUSED_FRAME_WITHOUT_ACCEPTANCE",issues)
+
     def test_full_packet_and_pose_attribution_does_not_assume_frame_exclusivity(self):
         row=sample()
         active=row["nativeActivation"]

@@ -44,6 +44,19 @@ def boundary_audit(scope, block, stats, totals, flags):
         if key in raw and stats[key]!=totals.get(op,{}).get("calls",0):
             flags.append(scope+"_"+op+"_ATTEMPTS_UNRECONCILED")
     placements=stats["HUD_KOTLIN_PLACEMENT_RECORDS"]
+    if "TOWER_RANK_PACK" in raw:
+        retained=totals.get("TOWER_ORDER_JNI",{})
+        batch=totals.get("TOWER_BATCH_ORDER_JNI",{})
+        attempts=retained.get("calls",0)+batch.get("calls",0)
+        rejected=retained.get("calls",0)-retained.get("accepted",0)
+        reused=stats["TOWER_RANK_PACKET_REUSE"]
+        if attempts!=stats["TOWER_RANK_PACK"]+reused:
+            flags.append(scope+"_TOWER_RANK_PACK_MISMATCH")
+        if reused>min(rejected,batch.get("calls",0)):
+            flags.append(scope+"_UNEXPLAINED_RANK_RETRY")
+    for key,op in (("MAP_POSE_FUSED_FRAME","MAP_FUSED_JNI"),("MAP_POSE_PACKET_FRAME","MAP_LEGACY_JNI")):
+        if key in raw and stats[key]>totals.get(op,{}).get("accepted",0):
+            flags.append(scope+"_"+key+"_WITHOUT_ACCEPTANCE")
     input_bytes=totals.get("HUD_GL_FULL_JNI",{}).get("declaredInputBytes",0)
     if "HUD_KOTLIN_PLACEMENT_RECORDS" in raw and not (
             placements*52==stats["HUD_PLACEMENT_PACKET_BYTES"]==input_bytes):

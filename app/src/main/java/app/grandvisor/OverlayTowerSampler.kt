@@ -116,7 +116,10 @@ internal class OverlayTowerSampler(
                 if (orderChanged) {
                     priorCount = scratchRows.size
                     priorNativeOrder = nativeIndices && nativeLookup!!.order(scratchRows)
-                    val fallback = if (priorNativeOrder) null else scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
+                    val fallback = if (priorNativeOrder) null else {
+                        nativeLookup?.beforeReference()
+                        scratchRows.indices.sortedBy { scratchRows[it].second.position ?: 99 }
+                    }
                     for (i in scratchRows.indices) {
                         priorNumbers[i] = scratchRows[i].first
                         priorPositions[i] = scratchRows[i].second.position ?: 99
@@ -226,7 +229,8 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     private var counts = baseCounts
     private var indices = IntArray(baseOwners.size) { -1 }
     private var floorLookup = RetainedFloorLookup(times,counts,compactHandles,timeOwners)
-    private val positions = IntArray(lapCount)
+    private val ranks = TowerRankPacket(lapCount)
+    private var batchOrderFailed=false
     private val order = IntArray(lapCount)
     private var orderOwner = if(retainNativeOrder)NativeHotPath.openTowerOrderOwner() else null
     private var retainedOrderFailed = retainNativeOrder && orderOwner==null
@@ -258,6 +262,7 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
 
     fun sample(now: Long, source: Map<String, SpeedLog>): Boolean {
         reusedInterval=false
+        ranks.begin()
         if (failed) return false
         if (source !== speedSource) {
             indicesValid = false
@@ -308,24 +313,37 @@ private class NativeTowerLookup(private val laps: List<DriverLaps>, tyres: List<
     fun tyreIndex(i: Int) = indices[lapCount + i]
     fun speedIndex(i: Int) = indices[speedOffset + 2 * i]
     fun gearIndex(i: Int) = indices[speedOffset + 2 * i + 1]
+    fun beforeReference() = ranks.beforeReference()
+
     fun order(rows: List<Pair<String, CardState>>): Boolean {
-        if (failed) return false
-        for (i in rows.indices) positions[i] = rows[i].second.position ?: 99
-        if (!NativeHotPath.rowOrder(positions, rows.size, order)) {
-            failed = true
+        if (failed || batchOrderFailed) return false
+        val positions=ranks.prepare(rows.size) { rows[it].second.position ?: 99 }
+        val start=PlanA2ActivationEvidence.boundaryStart()
+        val accepted=NativeHotPath.rowOrder(positions, rows.size, order)
+        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.TOWER_BATCH_ORDER_JNI,
+            start,accepted,rows.size*4L,rows.size*4L)
+        if (!accepted) {
+            batchOrderFailed=true
             return false
         }
+        ranks.accept()
         return true
     }
     fun retainedOrder(rows: List<Pair<String, CardState>>, slots: IntArray): Boolean {
         if (failed || retainedOrderFailed || rows.size > 64) return false
-        for (i in rows.indices) positions[i] = rows[i].second.position ?: 99
         val owner=orderOwner?:return false
+        val positions=ranks.prepare(rows.size) { rows[it].second.position ?: 99 }
         val callStart=PlanA2ActivationEvidence.boundaryStart()
         val result = owner.order(slots,positions,rows.size,order)
         PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.TOWER_ORDER_JNI,
             callStart,result!=0,rows.size*8L,rows.size*4L)
-        if(result==0){retainedOrderFailed=true;close();return false}
+        if(result==0){
+            retainedOrderFailed=true
+            orderOwner=null
+            owner.close()
+            return false
+        }
+        ranks.accept()
         nativeOrderFrames++
         if(result==2)nativeOrderRecomputes++
         if(nativeOrderFrames==1L||nativeOrderFrames%600L==0L)
