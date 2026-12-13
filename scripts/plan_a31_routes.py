@@ -125,6 +125,49 @@ def route_owners(frame, flags):
     return result
 
 
+def google_receiver_media(frame, flags):
+    receipt = frame.get("googleReceiverMedia")
+    if receipt is None:
+        return None
+    limits = {"sequence": (1, 1_000_000), "ageMs": (0, 12_000),
+              "positionMs": (-1, 604_800_000), "bufferedAheadMs": (-1, 604_800_000),
+              "readyState": (-1, 4), "paused": (-1, 1), "seeking": (-1, 1)}
+    load = frame.get("receiverLoadId")
+    if (frame.get("route") != "GOOGLE_CAST" or not isinstance(load, str) or not load.strip()
+            or not isinstance(receipt, dict) or receipt.get("loadId") != load
+            or receipt.get("scope") != "SAMPLED_RECEIVER_MEDIA"
+            or any(type(receipt.get(k)) is not int or not lo <= receipt[k] <= hi for k, (lo, hi) in limits.items())
+            or not all(natural(receipt.get(k)) for k in ("receiverElapsedMs", "senderArrivalElapsedMs"))
+            or any(type(receipt.get(k)) is not int or receipt[k] < -1 for k in ("totalFrames", "droppedFrames"))
+            or (receipt["totalFrames"] >= 0 and receipt["droppedFrames"] > receipt["totalFrames"])):
+        flags.append("INVALID_GOOGLE_RECEIVER_MEDIA_RECEIPT")
+        return None
+    return {k: receipt[k] for k in (*limits, "scope", "receiverElapsedMs", "senderArrivalElapsedMs",
+                                    "totalFrames", "droppedFrames")}
+
+
+def pitwall_receiver_decoder(frame, flags):
+    receipt = frame.get("pitwallReceiverDecoder")
+    if receipt is None:
+        return None
+    keys = ("clockEpoch", "generation", "receiverElapsedMs", "senderArrivalElapsedMs", "ageMs",
+            "activeVideoDecoders", "renderedVideoBuffers", "droppedVideoBuffers")
+    load = frame.get("receiverLoadId")
+    if (frame.get("route") != "PITWALL_CAST" or not isinstance(load, str) or not load.strip()
+            or not isinstance(receipt, dict) or receipt.get("loadId") != load
+            or receipt.get("scope") != "SAMPLED_RECEIVER_DECODER_CALLBACKS"
+            or not all(natural(receipt.get(k)) for k in keys)
+            or not natural(frame.get("receiverClockEpoch")) or receipt["clockEpoch"] != frame["receiverClockEpoch"]
+            or not 1 <= receipt["generation"] <= 2_147_483_647 or receipt["ageMs"] > 12_000
+            or receipt["activeVideoDecoders"] > 8
+            or max(receipt["renderedVideoBuffers"], receipt["droppedVideoBuffers"]) > 2_147_483_647):
+        flags.append("INVALID_PITWALL_RECEIVER_DECODER_RECEIPT")
+        return None
+    if receipt["activeVideoDecoders"] > 1:
+        flags.append("MULTIPLE_PITWALL_RECEIVER_VIDEO_DECODERS")
+    return {k: receipt[k] for k in (*keys, "scope")}
+
+
 def snapshot(frame):
     """Keep route, configured mode, active decoders and installed output separate."""
     flags = []
@@ -198,9 +241,12 @@ def snapshot(frame):
         flags.append("BUFFERING_AT_SAMPLE")
     owners = local_owners(frame,flags)
     routing = route_owners(frame,flags)
+    receiver_media = google_receiver_media(frame, flags)
+    receiver_decoder = pitwall_receiver_decoder(frame, flags)
     return dict(route=route, routeOwners=routing, feeds=feeds, localDecoders=video, codedSlots=slots, generation=generation,
                 localOwners=list(owners.values()) if owners is not None else None,
-                metadataBytes=accounted, findings=flags)
+                metadataBytes=accounted, googleReceiverMedia=receiver_media, pitwallReceiverDecoder=receiver_decoder,
+                findings=flags)
 
 
 def transitions(before, after):
@@ -224,6 +270,25 @@ def transitions(before, after):
         for field in ("viewerOutput","castSender","senderSources","radioPlayer","selectionOwner"):
             if routes[0][field]!=routes[1][field]:
                 result.append(field+"_CHANGED")
+    if before.get("receiverLoadId") == after.get("receiverLoadId"):
+        old, new = (google_receiver_media(frame, []) for frame in (before, after))
+        if old is not None and new is not None and old["sequence"] != new["sequence"]:
+            if any(new[k] <= old[k] for k in ("sequence", "receiverElapsedMs", "senderArrivalElapsedMs")):
+                result.append("GOOGLE_RECEIVER_SAMPLE_REORDERED")
+            elif old["totalFrames"] >= 0 and new["totalFrames"] >= 0:
+                if new["totalFrames"] < old["totalFrames"]:
+                    result.append("GOOGLE_RECEIVER_FRAME_COUNTER_RESET")
+                elif new["totalFrames"] > old["totalFrames"]:
+                    result.append("GOOGLE_RECEIVER_FRAME_COUNTER_ADVANCED")
+        old, new = (pitwall_receiver_decoder(frame, []) for frame in (before, after))
+        if old is not None and new is not None:
+            if old["generation"] != new["generation"] or old["clockEpoch"] != new["clockEpoch"]:
+                result.append("PITWALL_RECEIVER_DECODER_GENERATION_OR_EPOCH_CHANGED")
+            elif new["receiverElapsedMs"] > old["receiverElapsedMs"] and new["senderArrivalElapsedMs"] > old["senderArrivalElapsedMs"]:
+                if new["renderedVideoBuffers"] < old["renderedVideoBuffers"]:
+                    result.append("PITWALL_RECEIVER_BUFFER_COUNTER_RESET")
+                elif new["renderedVideoBuffers"] > old["renderedVideoBuffers"] and new["activeVideoDecoders"] == old["activeVideoDecoders"] == 1:
+                    result.append("PITWALL_RECEIVER_SINGLE_DECODER_BUFFERS_ADVANCED")
     host = before.get("hostGeneration")
     if natural(host) and host == after.get("hostGeneration") and before.get("route") == after.get("route"):
         for key in ("audioUnderruns", "audioSinkErrors", "videoEvents", "audioEvents"):

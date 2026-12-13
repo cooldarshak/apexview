@@ -16,5 +16,9 @@ class GoogleReceiverStatsGateTest {
             bufferedAheadMs=-1, totalFrames=-1, droppedFrames=-1)))
         assertTrue(gate.accept("next", "next", 2100, s))
         assertFalse(gate.accept("next", "new", 3000, s.copy(sequence=3, receiverElapsedMs=9000)))
+        assertNull(gate.latest("new",3000))
+        assertNull(gate.latest("next",2099))
+        assertEquals(GoogleReceiverStatsGate.Receipt(s,2100),gate.latest("next",14100))
+        assertNull(gate.latest("next",14101))
     }
 }

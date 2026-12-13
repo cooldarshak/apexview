@@ -59,6 +59,40 @@ class Routes(unittest.TestCase):
         owner["selectionAuthority"]["nativeDecisions"] = True
         self.assertIn("INVALID_SELECTION_AUTHORITY_RECEIPT",snapshot(frame(routeOwners=owner))["findings"])
 
+    def test_google_receiver_samples_bind_a_fresh_counter_to_the_exact_load(self):
+        receipt = dict(scope="SAMPLED_RECEIVER_MEDIA", loadId="current-load", sequence=1,
+                       receiverElapsedMs=1000, senderArrivalElapsedMs=4600, ageMs=150,
+                       positionMs=100, bufferedAheadMs=6000, readyState=4, paused=0, seeking=0,
+                       totalFrames=100, droppedFrames=2)
+        before = frame(route="GOOGLE_CAST", receiverLoadId="current-load", googleReceiverMedia=receipt,
+                       localActiveVideoDecoders=0, receiverConfirmed=True, receiverHandedOff=True)
+        later = dict(receipt, sequence=2, receiverElapsedMs=6000, senderArrivalElapsedMs=9600, totalFrames=350)
+        after = dict(before, googleReceiverMedia=later)
+        self.assertEqual(350,snapshot(after)["googleReceiverMedia"]["totalFrames"])
+        self.assertNotIn("loadId",snapshot(after)["googleReceiverMedia"])
+        self.assertIn("GOOGLE_RECEIVER_FRAME_COUNTER_ADVANCED",transitions(before,after))
+        self.assertIn("GOOGLE_RECEIVER_SAMPLE_REORDERED",transitions(after,before))
+        for invalid in (dict(later,loadId="old-load"),dict(later,ageMs=12001),dict(later,totalFrames=True)):
+            wrong = snapshot(dict(after,googleReceiverMedia=invalid))
+            self.assertIsNone(wrong["googleReceiverMedia"])
+            self.assertIn("INVALID_GOOGLE_RECEIVER_MEDIA_RECEIPT",wrong["findings"])
+
+    def test_pitwall_decoder_receipts_keep_load_epoch_and_generation_together(self):
+        receipt = dict(scope="SAMPLED_RECEIVER_DECODER_CALLBACKS", loadId="receiver-load", clockEpoch=4,
+                       receiverElapsedMs=1000, senderArrivalElapsedMs=4600, ageMs=100, generation=2,
+                       activeVideoDecoders=1, renderedVideoBuffers=100, droppedVideoBuffers=2)
+        before = frame(route="PITWALL_CAST", receiverLoadId="receiver-load", receiverClockEpoch=4,
+                       localActiveVideoDecoders=0, receiverConfirmed=True, receiverHandedOff=True, pitwallReceiverDecoder=receipt)
+        later = dict(receipt, receiverElapsedMs=1250, senderArrivalElapsedMs=4850, renderedVideoBuffers=110)
+        after = dict(before, pitwallReceiverDecoder=later)
+        self.assertIn("PITWALL_RECEIVER_SINGLE_DECODER_BUFFERS_ADVANCED",transitions(before,after))
+        new_owner = dict(after, pitwallReceiverDecoder=dict(later,generation=3))
+        self.assertNotIn("PITWALL_RECEIVER_SINGLE_DECODER_BUFFERS_ADVANCED",transitions(before,new_owner))
+        bad_epoch = snapshot(dict(after, receiverClockEpoch=5))
+        self.assertIn("INVALID_PITWALL_RECEIVER_DECODER_RECEIPT",bad_epoch["findings"])
+        two = snapshot(dict(after,pitwallReceiverDecoder=dict(later,activeVideoDecoders=2)))
+        self.assertIn("MULTIPLE_PITWALL_RECEIVER_VIDEO_DECODERS",two["findings"])
+
     def test_counted_once_and_conflicting_copy_never_selected(self):
         item = dict(actionId="521:2", action="CHANGE", result="FAILED", before=frame(),
                     after=frame(feedCount=8, decodedAtlasSourceCount=2))

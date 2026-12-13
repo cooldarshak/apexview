@@ -669,6 +669,7 @@ class AppState(
             castTimingClockProbe.invalidate()
             googleTimingClockProbe.invalidate()
             castCoordinator.beginLoad(value)
+            localReceiverDecoderReceipt = null
             watchLocalLoad(value)
             remoteCaptionTracks = emptyList()
             remoteDirectQualityOffers = emptyList()
@@ -685,6 +686,7 @@ class AppState(
         android.os.SystemClock.elapsedRealtime()
     }
     private var castRemoteBuffering = false
+    private var localReceiverDecoderReceipt: Pair<app.grandvisor.cast.local.ReceiverDecoderReceipt,Long>? = null
     private var googleHasPlayed by mutableStateOf(false)
     private var googleLoadId = ""
     private var googleRenderingAckId: String? = null
@@ -1217,6 +1219,14 @@ class AppState(
                     val previousClockEpoch = castTimingEpoch
                     if (!castCoordinator.acceptClock(packetId, body.optLong("clockEpoch", 0L))) return
                     if (previousClockEpoch != castTimingEpoch) castTimingClockProbe.invalidate()
+                    if (DiagnosticLogs.recording && packetId == localLoadId && state in 1..2) {
+                        app.grandvisor.cast.local.ReceiverDecoderReceipt.decode(body.optJSONObject("decoderReceipt"),
+                            localLoadId,castTimingEpoch)?.let { receipt ->
+                            val prior = localReceiverDecoderReceipt?.first
+                            if (prior == null || receipt.follows(prior))
+                                localReceiverDecoderReceipt = receipt to android.os.SystemClock.elapsedRealtime()
+                        }
+                    }
                     val wall = body.optLong("wallClockMs", 0)
                     if (wall in 946684800000L..4102444800000L) remoteWallClockBaseMs = wall - (time * 1000).toLong()
                     if (directCast != null && localDirectQualitySupported && packetId == localLoadId) {
@@ -12975,6 +12985,29 @@ class AppState(
             .put("seekDispatchTargetMs",benchmarkSeekTargetMs).put("localActiveVideoDecoders",observedActiveVideoDecoders)
             .put("receiverLoadId",if(castingActive||castPlaybackHandedOff)if(localChosen)localLoadId else googleLoadId else JSONObject.NULL)
             .put("receiverConfirmed",castSceneConfirmed).put("receiverHandedOff",castPlaybackHandedOff)
+            .put("receiverClockEpoch",if (route == "PITWALL_CAST") castTimingEpoch else JSONObject.NULL)
+            .put("pitwallReceiverDecoder",if (route == "PITWALL_CAST" && DiagnosticLogs.recording) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                localReceiverDecoderReceipt?.let { (receipt, arrival) ->
+                    if (receipt.loadId == localLoadId && receipt.clockEpoch == castTimingEpoch && now - arrival in 0..12_000L)
+                        receipt.json().put("scope","SAMPLED_RECEIVER_DECODER_CALLBACKS")
+                            .put("senderArrivalElapsedMs",arrival).put("ageMs",now-arrival)
+                    else null
+                } ?: JSONObject.NULL
+            } else JSONObject.NULL)
+            .put("googleReceiverMedia",if (route == "GOOGLE_CAST" && DiagnosticLogs.recording) {
+                val sampledAt = android.os.SystemClock.elapsedRealtime()
+                googleReceiverStats.latest(googleLoadId,sampledAt)?.let { receipt ->
+                    val sample = receipt.sample
+                    JSONObject().put("scope","SAMPLED_RECEIVER_MEDIA").put("loadId",googleLoadId)
+                        .put("sequence",sample.sequence).put("receiverElapsedMs",sample.receiverElapsedMs)
+                        .put("senderArrivalElapsedMs",receipt.senderElapsedMs)
+                        .put("ageMs",sampledAt-receipt.senderElapsedMs)
+                        .put("positionMs",sample.positionMs).put("bufferedAheadMs",sample.bufferedAheadMs)
+                        .put("readyState",sample.readyState).put("paused",sample.paused).put("seeking",sample.seeking)
+                        .put("totalFrames",sample.totalFrames).put("droppedFrames",sample.droppedFrames)
+                } ?: JSONObject.NULL
+            } else JSONObject.NULL)
             .put("buffering",if(castingActive||castPlaybackHandedOff)castRemoteBuffering else owner?.buffering==true)
             .put("initialDirectPrepareAtElapsedMs",owner?.firstDirectPrepareMs ?: JSONObject.NULL)
             .put("codecFirstFrameAtMs",owner?.planRFirstFrameAtMs?:-1L).put("codecFirstFrameSerial",owner?.planRFirstFrameSerial?:-1L)

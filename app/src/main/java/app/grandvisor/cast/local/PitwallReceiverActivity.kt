@@ -1247,6 +1247,15 @@ class PitwallReceiverActivity : ComponentActivity() {
             .put("buffering", loadingRequested || current?.playbackState == Player.STATE_BUFFERING)
             .put("finished", current?.playbackState == Player.STATE_ENDED)
             .put("captionTracks", CaptionTrackProtocol.encode(receiverCaptionTracks)).apply {
+                val id = playbackId()
+                if (active && !loadingRequested && id.isNotEmpty()) {
+                    current?.videoDecoderCounters?.let { counters ->
+                        counters.ensureUpdated()
+                        put("decoderReceipt", ReceiverDecoderReceipt(id,timingState.clockEpoch,generation,
+                            android.os.SystemClock.elapsedRealtime(),decoderCount,
+                            counters.renderedOutputBufferCount,counters.droppedBufferCount).json())
+                    }
+                }
                 streamMetadata()?.takeIf { it.has("wallClockBaseMs") }?.let {
                     put("wallClockMs", Math.addExact(it.getLong("wallClockBaseMs"), controllerPosition()))
                 }
