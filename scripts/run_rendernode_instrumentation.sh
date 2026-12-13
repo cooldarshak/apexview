@@ -114,7 +114,9 @@ run_required_instrumentation() {
         "app.grandvisor.test/$runner" \
         > "$output" 2>&1 || rc=$?
     if [[ "$rc" == 0 ]]; then
-      if [[ "$(grep -Fxc "$expected_footer" < <(tr -d '\r' < "$output") || true)" == 1 ]] &&
+      # A pipeline waits for both children. Process substitution here left a
+      # tr child per case behind when the container init did not reap exits.
+      if [[ "$(tr -d '\r' < "$output" | grep -Fxc "$expected_footer" || true)" == 1 ]] &&
          ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed' "$output"; then
         if [[ "$class_name" == *HudPanelParityAndroidTest ]]; then
           timeout 15s adb logcat -d -s PitwallPlanI:I '*:S' >> "$output" || return 1
