@@ -155,6 +155,19 @@
       "hostLane": "TWO_ATOMIC_GRANTS_ZERO_LEGACY_OPERATIONS",
       "hostHttpLoopbackChecksPassed": 8,
       "emulatorRerun": "PENDING"
+    },
+    "candidateRun": {
+      "build": 1192,
+      "id": 49099863314,
+      "source": "fdedca699050804dfba827a6953569dc26c4e947",
+      "outcome": "FAILED",
+      "publication": "WITHHELD",
+      "workflowJobsPassed": 4,
+      "workflowJobsTotal": 5,
+      "emulatorCasesPassed": 32,
+      "emulatorCasesFailed": 2,
+      "correctionSource": "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf",
+      "freshCandidate": "PENDING"
     }
   },
   "checkpoints": {
