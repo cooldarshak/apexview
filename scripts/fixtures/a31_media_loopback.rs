@@ -118,6 +118,13 @@ fn tls_reuse_preemption_and_exact_retirement() {
         assert_eq!(stats[7], stats[3] + stats[8]);
         assert_eq!(stats[9], 5);
         assert_eq!(stats[10], 0);
+        assert_eq!(http::active_counts(), Some([1, 0]));
+        let pending=http::open(mode,&request("range"),false,2,8,false,||false).unwrap();
+        assert_eq!(http::active_counts(),Some([1,1]));
         http::retire();
+        assert_eq!(http::active_counts(),Some([0,1]));
+        assert!(http::metrics(mode).is_none());
+        assert!(http::close(pending));
+        assert_eq!(http::active_counts(),Some([0,0]));
     }
 }
