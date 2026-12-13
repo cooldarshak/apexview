@@ -26,7 +26,7 @@ import java.util.zip.ZipFile
 class PlanA31PublicationTest {
     private val app:Context get() = RuntimeEnvironment.getApplication()
 
-    @Test fun returningWhileTheComparisonOwnsItsFilesCannotFinalizeOrDeleteThem() {
+    @Test fun returningWhileTheComparisonOwnsItsFilesCannotFinalizeOrDeleteThem() = kotlinx.coroutines.runBlocking {
         val token=java.util.UUID.randomUUID().toString()
         val sample=File(app.cacheDir,"a23-$token.fmp4").apply { writeBytes(byteArrayOf(3,1)) }
         val report=File(app.filesDir,"a23-last.json")
@@ -46,6 +46,37 @@ class PlanA31PublicationTest {
         assertEquals("WORKER_RETURN_UNCONFIRMED",saved.getString("reason"))
         assertEquals(row.getString("lastStage"),saved.getString("lastStage"))
         assertFalse(sample.exists())
+    }
+
+    @Test fun recoverOnlyNewWholeEventsForTheInterruptedToken() {
+        val events=File(app.filesDir,"interrupted-events.log")
+        fun read(at:Long)=PlanA23ReplayProbeReturn.recoverStage(events,at)
+        events.writeText("998 Decode arm 1/4 Rust NDK\nnative elapsedMs=10 NATIVE_DONE\n1005 Retiring output\n1010 Partial")
+        assertEquals("Retiring output",read(1000))
+        assertNull(read(-1))
+        assertNull(read(1005))
+        events.appendText("\n1 Reordered\n")
+        assertNull(read(1))
+        events.writeText("1005 Partial")
+        assertNull(read(1000))
+    }
+
+    @Test fun recoverStalledWorkerBetweenTwoCheckpointsAndKeepThePreviousArm() = kotlinx.coroutines.runBlocking {
+        val token=java.util.UUID.randomUUID().toString()
+        val report=File(app.filesDir,"a23-last.json")
+        val events=File(app.filesDir,"a23-$token-events.log")
+        val row=JSONObject().put("token",token).put("workerJournalLease",true)
+            .put("result","IN_PROGRESS").put("lastStage","Decode arm 3/4 Rust NDK")
+            .put("checkpointElapsedMs",470).put("arms",org.json.JSONArray().put("previous"))
+        report.writeText(row.toString())
+        events.writeText("400 Decode arm 3/4 Rust NDK\nnative elapsedMs=25 OUTPUT\n500 Decode arm 4/4 Media3\n")
+        PlanA23ReplayProbeReturn.remember(app,token)
+        PlanA23ReplayProbeReturn.notifyIfPending(app)
+        val recovered=JSONObject(report.readText())
+        assertEquals("INCOMPLETE",recovered.getString("result"))
+        assertEquals("Decode arm 3/4 Rust NDK",recovered.getString("lastCommittedStage"))
+        assertEquals("Decode arm 4/4 Media3",recovered.getString("lastStage"))
+        assertEquals("previous",recovered.getJSONArray("arms").getString(0))
     }
 
     private enum class Fault { NONE, PERMISSION, FULL, CORRUPT, UPDATE, RECEIPT }
