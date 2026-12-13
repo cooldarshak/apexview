@@ -53,6 +53,14 @@ internal object PlanA22Zip {
             .put("checkpointSaved",checkpointSaved).put("archiveSha256",archiveHash ?: JSONObject.NULL)
             .put("apkSha256",report.opt("apkSha256") ?: JSONObject.NULL)
             .put("sourceSha",report.opt("sourceSha") ?: JSONObject.NULL)
+        if (report.optInt("terminalProtocol")==1) {
+            receipt.put("terminalPhase","ZIP_FINISHED")
+                .put("cleanupStartedMs",report.opt("cleanupStartedMs"))
+                .put("cleanupFinishedMs",report.opt("cleanupFinishedMs"))
+                .put("catalogueFrameMs",report.opt("catalogueFrameMs") ?: JSONObject.NULL)
+            if (!report.optBoolean("terminalViewerSelectionCleared") || report.isNull("catalogueFrameMs"))
+                receipt.put("result","PARTIAL: catalogue return unconfirmed")
+        }
         receipt.put("archiveReadbackVerified",exported).put("terminalReceiptSaved",true)
         if (!checkpointSaved) receipt.put("result","PARTIAL: private checkpoint unavailable")
         if(runCatching{write(terminalFile(context),receipt)}.isFailure)
@@ -63,9 +71,42 @@ internal object PlanA22Zip {
             val published = runCatching { publishReceipt(context,run,receipt) }.isSuccess
             receipt.put("publicReceiptSaved",published)
             if (!published) receipt.put("result","PARTIAL: ZIP saved, timing receipt unavailable")
-            runCatching { write(terminalFile(context),receipt) }
         }
+        val throughReceipt=SystemClock.elapsedRealtime()-run
+        receipt.put("elapsedThroughReceiptAttemptMs",throughReceipt)
+        if (report.optInt("terminalProtocol")==1) {
+            receipt.put("terminalPhase","AWAITING_NOTIFICATION")
+            if (throughReceipt !in 0..budgetMs && receipt.optBoolean("withinBudget") && exported)
+                receipt.put("result","PARTIAL: receipt exceeded campaign budget")
+        }
+        if (runCatching { write(terminalFile(context),receipt) }.isFailure)
+            receipt.put("terminalReceiptSaved",false).put("result","PARTIAL: terminal receipt unavailable")
         return receipt
+    }
+
+    /** Persist completion separately from the ZIP and its publication. A late
+     * worker must never rewrite a newer campaign or claim its notification. */
+    @Synchronized fun complete(context:Context,receipt:JSONObject,toast:Boolean,elapsedMs:Long):Boolean {
+        val persisted = runCatching {
+            terminalFile(context).openRead().bufferedReader().use { JSONObject(it.readText()) }
+        }.getOrNull() ?: return false
+        if (persisted.optString("terminalPhase")!="AWAITING_NOTIFICATION" ||
+            listOf("run","sourceSha","apkSha256","archiveSha256","elapsedThroughReceiptAttemptMs").any {
+                persisted.optString(it)!=receipt.optString(it)
+            }) return false
+        val ordered=elapsedMs>=persisted.getLong("elapsedThroughReceiptAttemptMs") &&
+            persisted.optLong("catalogueFrameMs",-1) in 0..persisted.getLong("elapsedThroughZipPublicationMs")
+        val within=ordered && elapsedMs<=persisted.getLong("budgetMs")
+        persisted.put("elapsedThroughNotificationMs",elapsedMs).put("notificationDispatched",toast)
+            .put("terminalPhase","FINISHED").put("terminalWithinBudget",within)
+        if (!persisted.getString("result").startsWith("PARTIAL")) when {
+            !toast -> persisted.put("result","PARTIAL: notification failed")
+            !ordered -> persisted.put("result","PARTIAL: terminal timing unavailable")
+            !within -> persisted.put("result","PARTIAL: terminal actions exceeded campaign budget")
+        }
+        if (runCatching { write(terminalFile(context),persisted) }.isFailure) return false
+        receipt.put("result",persisted.getString("result"))
+        return true
     }
 
     private fun publishReceipt(context:Context,run:Long,receipt:JSONObject) {
@@ -79,6 +120,12 @@ internal object PlanA22Zip {
         if(receipt!=null && receipt.optLong("run",-1)==report.optLong("run",-2) &&
             listOf("sourceSha","apkSha256").all { !receipt.has(it) || receipt.optString(it)==report.optString(it) })
             report.put("terminalArchiveReceipt",receipt)
+        if (report.optInt("terminalProtocol")==1 &&
+            report.optJSONObject("terminalArchiveReceipt")?.optString("terminalPhase")!="FINISHED") {
+            val pending=report.optJSONObject("terminalArchiveReceipt") ?: report
+            if (!pending.optString("result").startsWith("PARTIAL"))
+                pending.put("result","PARTIAL: campaign interrupted before final acknowledgement")
+        }
         return report
     }
     @Synchronized fun checkpoint(context:Context,report:JSONObject) {

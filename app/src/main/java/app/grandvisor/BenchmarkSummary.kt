@@ -109,7 +109,8 @@ internal object BenchmarkSummary {
         val lastAction = actions?.optJSONObject(actions.length()-1)
         val errors = (0 until (actions?.length() ?: 0)).mapNotNull { actions?.optJSONObject(it) }
             .filter { it.optString("result") !in setOf("READY", "COMPLETE", "OBSERVED") }
-        val elapsedMs = terminal?.optLong("elapsedThroughZipPublicationMs", -1)
+        val elapsedMs = terminal?.optLong("elapsedThroughNotificationMs",
+            terminal.optLong("elapsedThroughZipPublicationMs",-1))
             ?: report.optLong("measurementElapsedMs", report.optLong("checkpointElapsedMs", -1))
         return buildString {
             append(if (result == "IN PROGRESS") "No final result recorded" else result)

@@ -309,7 +309,18 @@ internal object PlanRProductionBenchmark {
             finally {transportConfig=null;running=false;stopRequested=false}
             return
         }
-        if(scenariosOnly){executeScenarios(app,view);return}
+        if(scenariosOnly){
+            val ownedRequest=request
+            try { executeScenarios(app,view) }
+            finally {
+                if (running && request==ownedRequest) {
+                    a22Suite=null; a22Resume=null; scenariosOnly=false
+                    running=false; stopRequested=false
+                    status="Campaign interrupted before final acknowledgement"
+                }
+            }
+            return
+        }
         if(observeOnly){executeObservation(app,view);return}
         val context=view.context.applicationContext
         val identity=signature(app)
@@ -1641,6 +1652,8 @@ internal object PlanRProductionBenchmark {
         // Keeping cleanup out of the enormous scenario state machine avoids
         // duplicated finally bytecode at every suspension/early return.
         suspend fun finishScenario(){
+            var terminalReceipt:JSONObject?=null
+            if (a22!=null) report.put("terminalProtocol",1).put("cleanupStartedMs",SystemClock.elapsedRealtime()-run)
             transientQualityLabel?.let{app.clearPlanRScenarioQuality(it)}
             // A stopped/user-changed scenario must not initiate more media
             // actions. Resume only the exact still-owned pause.
@@ -1809,9 +1822,16 @@ internal object PlanRProductionBenchmark {
             if(a22!=null)withContext(NonCancellable+Dispatchers.Main.immediate){
                 val owned=contentId!=null&&app.tiles.isNotEmpty()&&app.tiles.all{it.contentId==contentId}&&
                     app.tiles.any{it===origin&&it.audible}&&!app.castingActive&&!app.castPlaybackHandedOff
-                val stopped=owned&&runCatching{app.stopAll();app.tiles.isEmpty()}.getOrDefault(false)
-                report.put("terminalDisposition",if(stopped)"OWNED_REPLAY_STOPPED" else "REPLAY_ALREADY_STOPPED_OR_OWNERSHIP_CHANGED")
-                    .put("terminalViewerSelectionCleared",app.tiles.isEmpty())
+                val ticket=PlanA31Terminal.begin(run,app)
+                try {
+                    val stopped=owned&&runCatching{app.stopAll();app.tiles.isEmpty()}.getOrDefault(false)
+                    val cleared=app.tiles.isEmpty()
+                    report.put("terminalDisposition",if(stopped)"OWNED_REPLAY_STOPPED" else "REPLAY_ALREADY_STOPPED_OR_OWNERSHIP_CHANGED")
+                        .put("terminalViewerSelectionCleared",cleared)
+                        .put("cleanupFinishedMs",SystemClock.elapsedRealtime()-run)
+                    val frame=if (cleared) ticket.awaitMs() else null
+                    report.put("catalogueFrameMs",frame ?: JSONObject.NULL)
+                } finally { PlanA31Terminal.end(ticket) }
             }
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
             withContext(NonCancellable+Dispatchers.IO){
@@ -1821,15 +1841,23 @@ internal object PlanRProductionBenchmark {
                 runCatching{DiagnosticLogs.flushBenchmark(context)}
                 if(a22!=null&&resumeAdmitted){
                     val terminal=PlanA22Zip.finish(context,run,budgetMs,report)
+                    terminalReceipt=terminal
                     DiagnosticLogs.append(context,"PLAN_A25_ZIP run=$run "+terminal)
                     result=terminal.getString("result")
                 }
             }
             if(a22!=null)withContext(NonCancellable+Dispatchers.Main.immediate){
+                val sent=runCatching {
+                    android.widget.Toast.makeText(context,"GrandVisor benchmark: "+result,android.widget.Toast.LENGTH_LONG).show()
+                }.isSuccess
+                val elapsed=SystemClock.elapsedRealtime()-run
+                DiagnosticLogs.append(context,"PLAN_A25_TOAST run=$run dispatched=$sent elapsedMs=$elapsed")
+                terminalReceipt?.let { receipt ->
+                    val saved=withContext(Dispatchers.IO) { PlanA22Zip.complete(context,receipt,sent,elapsed) }
+                    result=if(saved) receipt.getString("result") else "PARTIAL: final acknowledgement unavailable"
+                }
                 status="Plan A2.6 campaign "+result
                 running=false;stopRequested=false
-                android.widget.Toast.makeText(context,"GrandVisor benchmark: "+result,android.widget.Toast.LENGTH_LONG).show()
-                DiagnosticLogs.append(context,"PLAN_A25_TOAST run=$run dispatched=true elapsedMs=${SystemClock.elapsedRealtime()-run}")
             }
         }
         var cancellation:CancellationException?=null

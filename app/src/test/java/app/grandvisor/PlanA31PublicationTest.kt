@@ -83,6 +83,48 @@ class PlanA31PublicationTest {
         .put("run",run).put("result","COMPLETE_SCREEN_ONLY")
         .put("cells",org.json.JSONArray().put(JSONObject().put("result","OBSERVED").put("serial",run)))
 
+    @Test fun returnIsBoundToCurrentScreenAndRun() {
+        val owner=Any()
+        val ticket=CatalogueReturn(20L,owner)
+        assertFalse(ticket.acknowledge(Any(),true,true,30L))
+        assertFalse(ticket.acknowledge(owner,false,true,30L))
+        assertFalse(ticket.acknowledge(owner,true,false,30L))
+        assertFalse(ticket.acknowledge(owner,true,true,19L))
+        assertTrue(ticket.acknowledge(owner,true,true,30L))
+        assertFalse(ticket.acknowledge(owner,true,true,31L))
+        assertEquals(10L,kotlinx.coroutines.runBlocking { ticket.awaitMs() })
+        val retired=CatalogueReturn(20L,owner)
+        retired.retire()
+        assertFalse(retired.acknowledge(owner,true,true,32L))
+    }
+
+    @Test fun missingOrStaleTerminalActionsCannotCompleteAnExportedCampaign() {
+        downloads()
+        fun finish(frame:Boolean):JSONObject {
+            SystemClock.sleep(5)
+            val run=SystemClock.elapsedRealtime()
+            val report=summary(run).put("terminalProtocol",1).put("terminalViewerSelectionCleared",true)
+                .put("catalogueFrameMs",if (frame) 0 else JSONObject.NULL)
+            return PlanA22Zip.finish(app,run,1000L,report)
+        }
+        fun last()=PlanA22Zip.readLast(app)!!.getJSONObject("terminalArchiveReceipt")
+        val old=finish(true)
+        assertTrue(last().getString("result").contains("interrupted"))
+        val current=finish(true)
+        assertFalse(PlanA22Zip.complete(app,old,true,100L))
+        assertTrue(PlanA22Zip.complete(app,current,true,100L))
+        assertFalse(PlanA22Zip.complete(app,current,true,100L))
+        assertEquals("COMPLETE_SCREEN_ONLY",last().getString("result"))
+        assertTrue(last().getBoolean("terminalWithinBudget"))
+        assertTrue(PlanA22Zip.complete(app,finish(false),true,100L))
+        assertTrue(last().getString("result").contains("catalogue"))
+        assertTrue(PlanA22Zip.complete(app,finish(true),false,100L))
+        assertTrue(last().getString("result").contains("notification failed"))
+        assertTrue(PlanA22Zip.complete(app,finish(true),true,1001L))
+        assertFalse(last().getBoolean("terminalWithinBudget"))
+        assertTrue(last().getString("result").contains("exceeded"))
+    }
+
     @Test fun failuresKeepPrivateResultsAndNeverPublishBadBytes() {
         val store=downloads()
         val faults=listOf(Fault.PERMISSION,Fault.FULL,Fault.CORRUPT,Fault.UPDATE)

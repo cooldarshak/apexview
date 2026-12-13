@@ -432,6 +432,7 @@ private fun Root(app: AppState) {
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun Browse(app: AppState) {
+    PlanA31Terminal.Observe(app)
     val reducedMotion = LocalReduceMotion.current
     SharedTransitionLayout {
         AnimatedContent(
