@@ -512,10 +512,21 @@ def audio_seek(section, combined=False):
 def check_coverage(report, phases, verified):
     """Independently count serialized pair records, raw arms and qualified results."""
     saved = matched = failed = unavailable = extra = missing_arms = 0
+    invalid_phases = []
     for phase in phases:
         limit = 2 if phase else 5
         pairs = report.get(phase+"Pairs" if phase else "pairs") or []
         arms = report.get(phase+"Arms" if phase else "arms") or []
+        valid = len(arms)==2*limit and len(pairs)>=limit
+        for i in range(limit):
+            if not valid:
+                break
+            a,b = arms[2*i:2*i+2]
+            valid = (all(isinstance(item,dict) for item in (a,b,pairs[i])) and
+                     (a.get("arm"),b.get("arm")) in (ENGINES,ENGINES[::-1]) and
+                     pairs[i].get("firstEngine")==a["arm"])
+        if not valid:
+            invalid_phases.append(phase or "primary")
         extra += max(0,len(pairs)-limit)
         for index, row in enumerate(pairs[:limit]):
             if not isinstance(row,dict):
@@ -535,9 +546,12 @@ def check_coverage(report, phases, verified):
                   matchedScoredPairs=matched,failedOrUnverified=failed,unavailable=unavailable,
                   missingPairs=17-saved, unexpectedPairs=extra)
     claims = report.get("principalVideoCoverage")
+    # Old exports predate the arm-shape counter. Still report the raw failures.
+    if claims is None or (isinstance(claims,dict) and "invalidArmPhases" in claims):
+        counts["invalidArmPhases"] = len(invalid_phases)
     different = [k for k,v in counts.items() if not isinstance(claims,dict) or
                  type(claims.get(k)) != type(v) or claims[k] != v]
-    return dict(serialized=counts, pairsWithoutBothArms=missing_arms,
+    return dict(serialized=counts, pairsWithoutBothArms=missing_arms,invalidArmPhases=invalid_phases,
                 counterCheck="NOT_EXPORTED" if claims is None else "MISMATCH" if different else "MATCH",
                 inconsistentFields=different if claims is not None else [],
                 matchedButNotIndependentlyVerified=matched-verified)

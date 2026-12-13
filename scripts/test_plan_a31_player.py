@@ -33,6 +33,19 @@ class Player(unittest.TestCase):
         self.assertEqual(["matchedScoredPairs"],audit(report)["coverageReconciliation"]["inconsistentFields"])
         self.assertFalse(audit(report)["programmeSeek"]["matched"])
 
+    def test_summary_cannot_hide_duplicate_engines_or_wrong_first_engine(self):
+        data=dict(scope="AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP",seekArms=pair()+pair()[::-1],
+                  seekPairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")])
+        check=audit(data)["coverageReconciliation"]
+        self.assertNotIn("seek",check["invalidArmPhases"])
+        data["principalVideoCoverage"]=check["serialized"]
+        data["seekArms"][1]["arm"]="RUST_NDK"
+        check=audit(data)["coverageReconciliation"]
+        self.assertEqual(["invalidArmPhases"],check["inconsistentFields"])
+        self.assertIn("seek",check["invalidArmPhases"])
+        data["seekArms"]=pair()[::-1]+pair()[::-1]
+        self.assertIn("seek",audit(data)["coverageReconciliation"]["invalidArmPhases"])
+
     def test_temperature_override_preserves_other_evidence_checks(self):
         for status in range(-1, 7):
             rows = pair()
