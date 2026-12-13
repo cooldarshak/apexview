@@ -19,6 +19,12 @@ class ArchiveLaneCandidateTest {
                     ENTER->if(closed)CLOSED else if(active==null&&queue.isEmpty()){
                         active=ticket;ACTIVE
                     }else if(queue.size==1)FULL else{queue.addLast(ticket);QUEUED}
+                    TRY_CLAIM->when {
+                        closed -> closedPoll ?: CLOSED
+                        active!=null || queue.firstOrNull()!=ticket -> WAIT
+                        failClaim -> 0
+                        else -> { queue.removeFirst(); active=ticket; ACTIVE }
+                    }
                     POLL->if(closed)closedPoll?:CLOSED else if(active==null&&queue.firstOrNull()==ticket)READY else WAIT
                     CLAIM->if(failClaim)0 else{
                         check(active==null&&queue.removeFirst()==ticket);active=ticket;ACTIVE
@@ -54,7 +60,7 @@ class ArchiveLaneCandidateTest {
             assertEquals(2,next.get(5,TimeUnit.SECONDS))
             admission.close()
             assertEquals(1,model.retired)
-            assertTrue(model.events.any{it.contains("op=3")&&it.contains("verdict=APPLIED")})
+            assertTrue(model.events.any{it.contains("op=7")&&it.contains("verdict=APPLIED")})
         }finally{release.countDown();admission.close();pool.shutdownNow()}
     }
     @Test fun invalidNativeClaimRetiresModelAndAppliesKotlinWorkOnce() {
@@ -76,11 +82,11 @@ class ArchiveLaneCandidateTest {
             assertEquals(1,calls.get())
             admission.close()
             assertEquals(1,model.retired)
-            assertTrue(model.events.any{it.contains("op=3")&&it.contains("verdict=FALLBACK")})
+            assertTrue(model.events.any{it.contains("op=7")&&it.contains("verdict=FALLBACK")})
         }finally{release.countDown();admission.close();pool.shutdownNow()}
     }
     @Test fun malformedReadyOrWaitAfterCloseCannotStartQueuedWork() {
-        for(wrong in listOf(ArchiveLaneCandidate.READY,ArchiveLaneCandidate.WAIT)) {
+        for(wrong in listOf(ArchiveLaneCandidate.ACTIVE,ArchiveLaneCandidate.WAIT)) {
             val model=Model(closedPoll=wrong)
             val admission=ArchiveWorkAdmission(1,model.lane)
             val pool=Executors.newFixedThreadPool(2)

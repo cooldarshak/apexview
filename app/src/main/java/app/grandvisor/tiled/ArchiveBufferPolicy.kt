@@ -452,19 +452,24 @@ internal class ArchiveWorkAdmission(
         return kotlinAdmission()
     }
 
-    private fun pollAdmission(ticket:Long,localTicket:Any):Int {
-        val locallyReady=!busy&&waiting.peekFirst()===localTicket
-        val native=nativeLane?.candidateDecision(ArchiveLaneCandidate.POLL,ticket)
-            ?:return if(closed)ArchiveLaneCandidate.CLOSED else if(locallyReady)ArchiveLaneCandidate.READY else ArchiveLaneCandidate.WAIT
-        val consistent=when(native){
-            ArchiveLaneCandidate.READY -> !closed&&locallyReady
-            ArchiveLaneCandidate.WAIT -> !closed&&!locallyReady
-            ArchiveLaneCandidate.CLOSED -> closed
-            else -> false
+    private fun tryClaim(ticket:Long, localTicket:Any):Int {
+        val native = nativeLane?.candidateDecision(ArchiveLaneCandidate.TRY_CLAIM,ticket)
+        // Android owns the condition and a recovery ticket per actual sleeper.
+        // Rust atomically dequeues and claims. Validate the lock safety fence
+        // without a separate JNI poll or committing a second claim.
+        if (native != null) {
+            when (native) {
+                ArchiveLaneCandidate.ACTIVE -> if (!closed && !busy && waiting.peekFirst() === localTicket) return native
+                ArchiveLaneCandidate.WAIT -> if (!closed && (busy || waiting.peekFirst() !== localTicket)) return native
+                ArchiveLaneCandidate.CLOSED -> if (closed) return native
+            }
+            nativeLane?.fallback(ArchiveLaneCandidate.TRY_CLAIM,ticket,"LOCK_STATE")
         }
-        if(consistent)return native
-        nativeLane?.fallback(ArchiveLaneCandidate.POLL,ticket,"LOCK_STATE")
-        return if(closed)ArchiveLaneCandidate.CLOSED else if(locallyReady)ArchiveLaneCandidate.READY else ArchiveLaneCandidate.WAIT
+        return when {
+            closed -> ArchiveLaneCandidate.CLOSED
+            !busy && waiting.peekFirst() === localTicket -> ArchiveLaneCandidate.ACTIVE
+            else -> ArchiveLaneCandidate.WAIT
+        }
     }
 
     fun <T> run(timeoutNs: Long, work: () -> T): T {
@@ -491,22 +496,17 @@ internal class ArchiveWorkAdmission(
                 try {
                     var remaining = timeoutNs
                     while(true){
-                        val actual=pollAdmission(nativeTicket,ticket)
-                        if(actual==ArchiveLaneCandidate.CLOSED)throw IOException("Archive work admission closed")
-                        if(remaining<=0L)throw ArchiveVodMediaException(
-                            "Archive work admission timed out",retryable=true)
-                        if(actual==ArchiveLaneCandidate.READY)break
+                        // A zero deadline cannot consume a native grant.
+                        if (remaining <= 0L) {
+                            if (closed) throw IOException("Archive work admission closed")
+                            throw ArchiveVodMediaException("Archive work admission timed out",retryable=true)
+                        }
+                        when (tryClaim(nativeTicket,ticket)) {
+                            ArchiveLaneCandidate.CLOSED -> throw IOException("Archive work admission closed")
+                            ArchiveLaneCandidate.ACTIVE -> break
+                        }
                         remaining=changed.awaitNanos(remaining)
                     }
-                    val claim=nativeLane?.candidateDecision(ArchiveLaneCandidate.CLAIM,nativeTicket)
-                    val granted=if(claim==ArchiveLaneCandidate.ACTIVE&&!closed&&!busy&&waiting.peekFirst()===ticket)
-                        ArchiveLaneCandidate.ACTIVE else {
-                            nativeLane?.fallback(ArchiveLaneCandidate.CLAIM,nativeTicket,"LOCK_STATE")
-                            if(closed)throw IOException("Archive work admission closed")
-                            if(!busy&&waiting.peekFirst()===ticket)ArchiveLaneCandidate.ACTIVE
-                            else ArchiveLaneCandidate.WAIT
-                        }
-                    check(granted==ArchiveLaneCandidate.ACTIVE)
                     claimed=true
                 } finally {
                     if(!claimed)nativeLane?.candidateDecision(ArchiveLaneCandidate.CANCEL,nativeTicket)

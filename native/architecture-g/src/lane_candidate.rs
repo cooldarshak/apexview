@@ -45,6 +45,18 @@ impl Lane {
                     Some(QUEUED)
                 } else { Some(FULL) }
             },
+            // Atomically test and claim the head. No separate grant can
+            // race a timeout, closure, or retirement between JNI calls.
+            7 => {
+                if !self.queued.contains(&ticket) { return None; }
+                if self.closed { return Some(CLOSED); }
+                if self.active.is_some() || self.queued.front() != Some(&ticket) {
+                    return Some(WAIT);
+                }
+                self.queued.pop_front();
+                self.active = Some(ticket);
+                Some(ACTIVE)
+            },
             2 => {
                 if !self.queued.contains(&ticket) { return None; }
                 if self.closed { return Some(CLOSED); }
@@ -145,6 +157,24 @@ mod tests {
         assert_eq!(lane.event(5, 1), Some(OK));
         assert_eq!(lane.event(5, 1), None);
         assert!(lane.active.is_none() && lane.queued.is_empty());
+    }
+
+    #[test]
+    fn atomic_claim_preserves_order_and_rejects_stale_and_closed_tickets() {
+        let mut lane = Lane::new(2);
+        assert_eq!(lane.event(1, 1), Some(ACTIVE));
+        assert_eq!(lane.event(1, 2), Some(QUEUED));
+        assert_eq!(lane.event(1, 3), Some(QUEUED));
+        assert_eq!(lane.event(7, 2), Some(WAIT));
+        assert_eq!(lane.event(5, 1), Some(OK));
+        assert_eq!(lane.event(7, 3), Some(WAIT));
+        assert_eq!(lane.event(7, 2), Some(ACTIVE));
+        assert_eq!(lane.event(7, 2), None);
+        assert_eq!(lane.event(6, 0), Some(OK));
+        assert_eq!(lane.event(5, 2), Some(OK));
+        assert_eq!(lane.event(7, 3), Some(CLOSED));
+        assert_eq!(lane.event(4, 3), Some(OK));
+        assert_eq!(lane.event(7, 3), None);
     }
 
     #[test]

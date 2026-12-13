@@ -25,7 +25,7 @@ internal class ArchiveLaneCandidate(
     companion object {
         @Volatile var enabled=false
         const val ENTER=1; const val POLL=2; const val CLAIM=3
-        const val CANCEL=4; const val RELEASE=5; const val CLOSE=6
+        const val CANCEL=4; const val RELEASE=5; const val CLOSE=6; const val TRY_CLAIM=7
         const val ACTIVE=1; const val QUEUED=2; const val FULL=3
         const val CLOSED=4; const val READY=5; const val WAIT=6; const val OK=7
         private val ids=java.util.concurrent.atomic.AtomicLong()
@@ -47,6 +47,7 @@ internal class ArchiveLaneCandidate(
         val valid=when(op){
             ENTER->actual in ACTIVE..CLOSED
             POLL->actual==READY||actual==WAIT||actual==CLOSED
+            TRY_CLAIM->actual==ACTIVE||actual==WAIT||actual==CLOSED
             CLAIM->actual==ACTIVE
             CANCEL,RELEASE,CLOSE->actual==OK
             else->false

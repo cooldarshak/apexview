@@ -181,6 +181,8 @@ private fun replayLanes(lines:Sequence<String>):Int {
                 4->check(actual==7&&lane.queued.remove(ticket))
                 5->{check(actual==7&&lane.active==ticket);lane.active=null}
                 6->{check(actual==7&&ticket==0L&&!lane.closing);lane.closing=true}
+                7->if(actual==1){check(lane.active==null&&lane.queued.remove(ticket));lane.active=ticket}
+                    else check(actual in setOf(4,6)&&ticket in lane.queued)
                 else->error("unknown lane operation")
             }
         }
@@ -242,7 +244,8 @@ private fun probeArchiveLaneOwner() {
             } finally { release.countDown() }
         }
         val normalLogs=android.util.Log.events.drop(logsStart).filter{"A3_NATIVE_ARCHIVE_LANE" in it}
-        check(normalLogs.any{"op=3 " in it && "verdict=APPLIED" in it})
+        check(normalLogs.any{"op=7 " in it && "actual=1 " in it && "verdict=APPLIED" in it})
+        check(normalLogs.none{"op=3 " in it || "op=2 " in it})
         check(normalLogs.any{"op=4 " in it && "verdict=APPLIED" in it})
         check(normalLogs.count{"close=CONFIRMED" in it}==2)
         check(normalLogs.none{"FALLBACK" in it || "UNAVAILABLE" in it || "UNCONFIRMED" in it})
