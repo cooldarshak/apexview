@@ -6,7 +6,7 @@ import json
 import re
 from statistics import median
 
-from plan_a31_evidence import read, number, intervals
+from plan_a31_evidence import read, number, intervals, identical
 
 ENGINES = ("MEDIA3", "RUST_NDK")
 SCOPES = ("programmeAudio", "programmeAv", "cameraCutover", "renditionChange", "adaptiveRendition")
@@ -97,15 +97,58 @@ def evaluate(rows, pair, phase):
     return None
 
 
-def compare(report, phase):
+PRIMARY_SCOPE = ("probeSchema","sourceSha","apkSha256","sampleSha256","requestedCodec","device",
+                 "feedCount","group","sampleFrames","sampleDurationUs","sourceIdentity","rustFirst")
+TOKEN = re.compile("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+
+
+def original_pair(report, rows, index, prior):
+    """Check both warm arms against a single original, interrupted comparison."""
+    origin = rows[0].get("originRun")
+    if (not isinstance(origin,str) or not TOKEN.fullmatch(origin) or origin == report.get("token")
+            or origin != rows[1].get("originRun") or index == 0):
+        return "MIXED_OR_INVALID_PAIR_ORIGIN"
+    history = [old for old in prior if old.get("token") == origin]
+    if len(history) != 1:
+        return "MISSING_OR_DUPLICATE_ORIGINAL"
+    old = history[0]
+    if (old.get("result") not in ("INCOMPLETE","IN_PROGRESS") or report.get("probeSchema") != 31
+            or not TOKEN.fullmatch(str(report.get("token","")))
+            or not re.fullmatch("[0-9a-f]{64}",str(report.get("sourceIdentity","")))
+            or any(report.get(k) in (None,"") or not identical(report[k],old.get(k)) for k in PRIMARY_SCOPE)):
+        return "ORIGINAL_SCOPE_MISMATCH"
+    original = (old.get("arms") or [])[2*index:2*index+2]
+    pairs = old.get("pairs") or []
+    stripped = [{k:v for k,v in row.items() if k != "originRun"} for row in rows]
+    if (not identical(original,stripped) or index >= len(pairs)
+            or evaluate(original,pairs[index],"") or any(r.get("cohort")!="WARM" for r in original)):
+        return "ORIGINAL_ARM_MISMATCH"
+    return None
+
+
+def compare(report, phase, prior=()):
     arms = report.get(phase+"Arms" if phase else "arms") or []
     pairs = report.get(phase+"Pairs" if phase else "pairs") or []
     attempted = 5 if not phase else 2
-    matched = []
+    matched, inherited = [], []
     exclusions = Counter()
+    reused_count = sum("originRun" in r for r in arms)
+    declared = report.get("resumedWarmPairs",0)
+    origin_count_ok = type(declared) is int and 0 <= declared <= 4 and reused_count == declared*2
     for i in range(max(attempted, len(pairs), (len(arms)+1)//2)):
         rows = arms[2*i:2*i+2]
         reason = evaluate(rows, pairs[i] if i < len(pairs) else {}, phase)
+        resumed = any("originRun" in r for r in rows)
+        if not reason and not phase and report.get("probeSchema")==31:
+            rust_first=report.get("rustFirst")
+            if type(rust_first) is not bool or (rows[0]["arm"]=="RUST_NDK") != (rust_first==(i%2==0)):
+                reason="PRIMARY_ORDER_MISMATCH"
+            elif i and any(r.get("cohort")!="WARM" or r["codecActual"]!=report.get("requestedCodec") for r in rows):
+                reason="PRIMARY_COHORT_OR_CODEC_MISMATCH"
+            elif not origin_count_ok:
+                reason="RESUME_COUNT_MISMATCH"
+        if resumed and not reason:
+            reason="UNEXPECTED_PHASE_REUSE" if phase else original_pair(report,rows,i,prior)
         if phase == "rapidSeek" and not reason:
             ends = report.get("rapidSeekGroupEndsUs") or []
             sha = report.get("rapidSeekSampleSha256") or ""
@@ -133,9 +176,10 @@ def compare(report, phase):
                 cpuMs=r["processCpuMs"],elapsedMs=r["elapsedMs"],
                 firstTextureMs=r.get("firstTextureUpdateMs"), maxTextureGapMs=r.get("maxTextureUpdateGapMs"),
                 seekSubmissionMs=[s["dispatchToSubmissionMs"] for s in r.get("seekSteps",[])])
-        matched.append(dict(index=i, first=rows[0]["arm"], engines=measurements,
+        (inherited if resumed else matched).append(dict(index=i, first=rows[0]["arm"], engines=measurements,
             cpuPoints=measurements["RUST_NDK"]["cpuPct"]-measurements["MEDIA3"]["cpuPct"]))
     return dict(savedArms=len(arms), plannedArms=attempted*2, matched=matched, excluded=exclusions,
+                verifiedEarlierPairs=inherited, currentOrders=dict(Counter(m["first"] for m in matched)),
                 medianRustMinusMedia3Points=median(m["cpuPoints"] for m in matched) if matched else None)
 
 
@@ -323,14 +367,14 @@ def audio_seek(section, combined=False):
                     section.get("seekMatched") is True else "UNVERIFIED")
 
 
-def audit(report):
+def audit(report, prior=()):
     if report.get("scope") != "AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP":
         raise ValueError("Expected the in-app clear replay comparison")
     identified = all(re.fullmatch("[0-9a-f]{%d}"%n, report.get(k) or "") for k,n in
                      (("sourceSha",40),("apkSha256",64),("sampleSha256",64)))
     av = report.get("programmeAv") or {}
     return dict(result=report.get("result","MISSING"), reason=report.get("reason"), stage=report.get("lastStage"),
-                identified=identified, comparisons={p or "primary":compare(report,p) for p in
+                identified=identified, comparisons={p or "primary":compare(report,p,prior) for p in
                     ("","seek","rapidSeek","http","httpRecovery","httpStartup","httpMoving")} if identified else {},
                 cameraScreen=transition_pairs(report) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 resizeScreen=transition_pairs(report,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
@@ -346,4 +390,6 @@ def audit(report):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("comparison")
-    print(json.dumps(audit(read(parser.parse_args().comparison)),indent=2,allow_nan=False))
+    parser.add_argument("--prior",action="append",default=[],help="Original interrupted player ZIP, repeat as needed")
+    args=parser.parse_args()
+    print(json.dumps(audit(read(args.comparison),[read(p) for p in args.prior]),indent=2,allow_nan=False))

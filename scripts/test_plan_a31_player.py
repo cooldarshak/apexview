@@ -12,6 +12,33 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_reused_primary_never_changes_current_cpu_or_uses_another_original(self):
+        token="aaaaaaaa-0000-0000-0000-000000000001"
+        common=dict(probeSchema=31,sourceSha="a"*40,sampleSha256="b"*64,apkSha256="c"*64,
+                    sourceIdentity="d"*64,requestedCodec="hevc",device="fixture",feedCount=4,
+                    sampleDurationUs=5760000,group=12,sampleFrames=288,rustFirst=True)
+        warm=[dict(r,cohort="WARM") for r in pair()[::-1]]
+        pairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")]
+        original=dict(common,token=token,result="INCOMPLETE",arms=pair()+warm,pairs=pairs)
+        current=[dict(r,cohort="WARM",processCpuMs=400) for r in pair()]
+        copied=[dict(r,originRun=token) for r in warm]
+        report=dict(common,token=token[:-1]+"2",resumedWarmPairs=1,arms=pair()+copied+current,pairs=pairs+[MATCH])
+        result=compare(report,"",[original])
+        self.assertEqual(0,result["medianRustMinusMedia3Points"])
+        self.assertEqual([2],[r["index"] for r in result["matched"]])
+        self.assertEqual(-10,result["verifiedEarlierPairs"][0]["cpuPoints"])
+        for history in ([],[original,original],[dict(original,result="COMPLETE_SCREEN_ONLY")],
+                        [dict(original,group=8)],[dict(original,sourceIdentity="e"*64)],
+                        [dict(original,arms=pair()+warm[:1])]):
+            self.assertFalse(compare(report,"",history)["verifiedEarlierPairs"])
+        for patch in (dict(processCpuMs=0),dict(originRun=None),dict(cohort="INITIAL_PAIR"),
+                      dict(originRun=report["token"]),dict(codecActual="other")):
+            bad=dict(report,arms=pair()+[dict(copied[0],**patch),copied[1]]+current)
+            self.assertFalse(compare(bad,"",[original])["verifiedEarlierPairs"])
+        for patch in (dict(resumedWarmPairs=0),dict(rustFirst=False),dict(resumedWarmPairs=True)):
+            self.assertFalse(compare(dict(report,**patch),"",[original])["verifiedEarlierPairs"])
+
+
     def test_camera_and_resize_recheck_both_orders_and_raw_decoder_receipts(self):
         for resize in (True,False):
             arms=pair()+pair()[::-1]
