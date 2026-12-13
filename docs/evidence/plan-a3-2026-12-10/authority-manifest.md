@@ -154,3 +154,7 @@ In `46f71f0b`, AdaptiveArchiveChunks uses the Media3 unread-tail cancellation ho
 ### Selection presentation evidence
 
 At `8a14715f` the app records output geometry during selection diagnostics. FFmpeg and Perfetto run offline. No additional media decoder, Android readback or second production render owner is installed. See test_plan_a31_windows and PlanA31ViewportTest.
+
+### Ordinary replay ownership
+
+In `3264dc55` an eligible GLES panel without a profile uses the retained Rust renderer under the same exclusions as a profiled panel. Rust owns projection, retained vertex updates and batch submission. Android owns platform textures, text shaping, view lifetime, accessibility and fallback. The labelled raw, atlas, instancing, damage and Swappy experiments keep their own paths. In `dcd94f77` the Kotlin timer binding fences callback replacement while the native session reduces accepted seeks. See the session restart, map pose and GLES host probes.

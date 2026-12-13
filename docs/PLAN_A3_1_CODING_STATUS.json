@@ -258,8 +258,8 @@
     },
     "A3.1-02": {
       "title": "Remove duplicate execution and close A3-40",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -290,20 +290,22 @@
         "d21e1f056aa79799aacbb9690e3771edebbb3067",
         "86dafb7f74097620e166080de417c71e2411714e",
         "0cdc14fb14524bcd3e8ce7e84be8e8fc89cbd477",
-        "963d2541780afc9ebd23cc8bfed91cfc62f14758"
+        "963d2541780afc9ebd23cc8bfed91cfc62f14758",
+        "dcd94f7728de8337611239ce237cbfba02d66237",
+        "3264dc559dc56e84a555a1081518f6cdfba1794f"
       ],
-      "delivered": "Used accepted native ranks and leased pose data directly. Removed an unnecessary progressive copy adapter. Rust claims the next admission in one transaction. Bounded native pose scratch, retained tower slots and counted glyph measurement and uploaded bytes separately. Cross-checked thread costs with actual scheduled execution. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Use lazy mutually exclusive fused, packet and projected map paths. Guard native tower rank packet acceptance and reject a second pack or reference sort after success. Exercise the actual dispatcher's branches. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. The actual native admission probe now measures reference decisions. The retained HUD dispatch prevents repacking a successful empty or moving frame and converting a directly accepted bitmap. Tests deliberately fail if either branch is invoked. Host accounting separates leased input extents from packed descriptors. Reuse the tower painter's composite visual keys when the immutable text and other style fields match. Retain exact keys and assets through scroll and add separate measured build and reuse counts. Mixed HLS video preparation carries the exact selected offer and playlist from each source lane into the picture check. Selection and quality polling no longer reconstruct maps or pairs on every playback poll. The accepted map, tower and retained GLES paths report nested render work for the actual invocation. Per-thread Perfetto attribution rejects reference sampling after accepted fused pose and full descriptor work after accepted retained drawing. The fused host JNI probe passed 1,200 frames with zero legacy pose packets and exact coordinates. A real Perfetto parser and synthetic traces verify nested frame attribution, including duplicate-work detection and ignoring mismatched scopes. Unchanged platform rendering still has to be measured on Android. The retained tower skips the row, sort, tyre and sector update when the accepted native row cursors agree. The archive lane reports a native decision only after the Android lock validates it. The exact host adapter verifies the reference and native paths and confirmed retirement. Automatic finite clear replay binds the installed selection owner. A real viewer fixture checks a control with diagnostics off and counts reference decisions. JNI control accounting requires accepted 44-byte session commands, rejected mixed paths and explicit reference counters. Centralized six AppState operations on PlaybackControlRouter. Exercised the production command consumer boundary through JNI with logging off, with no shadow or benchmark session. Delayed platform acknowledgements expire on supersession, playback retirement and replacement.",
-      "remainingCode": ["Extend the normal-route one-effect and zero-reference assertions across every accepted operation, including restart and failure paths."],
+      "delivered": "Used accepted native ranks and leased pose data directly. Removed an unnecessary progressive copy adapter. Rust claims the next admission in one transaction. Bounded native pose scratch, retained tower slots and counted glyph measurement and uploaded bytes separately. Cross-checked thread costs with actual scheduled execution. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Use lazy mutually exclusive fused, packet and projected map paths. Guard native tower rank packet acceptance and reject a second pack or reference sort after success. Exercise the actual dispatcher's branches. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. The actual native admission probe now measures reference decisions. The retained HUD dispatch prevents repacking a successful empty or moving frame and converting a directly accepted bitmap. Tests deliberately fail if either branch is invoked. Host accounting separates leased input extents from packed descriptors. Reuse the tower painter's composite visual keys when the immutable text and other style fields match. Retain exact keys and assets through scroll and add separate measured build and reuse counts. Mixed HLS video preparation carries the exact selected offer and playlist from each source lane into the picture check. Selection and quality polling no longer reconstruct maps or pairs on every playback poll. The accepted map, tower and retained GLES paths report nested render work for the actual invocation. Per-thread Perfetto attribution rejects reference sampling after accepted fused pose and full descriptor work after accepted retained drawing. The fused host JNI probe passed 1,200 frames with zero legacy pose packets and exact coordinates. A real Perfetto parser and synthetic traces verify nested frame attribution, including duplicate-work detection and ignoring mismatched scopes. Unchanged platform rendering still has to be measured on Android. The retained tower skips the row, sort, tyre and sector update when the accepted native row cursors agree. The archive lane reports a native decision only after the Android lock validates it. The exact host adapter verifies the reference and native paths and confirmed retirement. Automatic finite clear replay binds the installed selection owner. A real viewer fixture checks a control with diagnostics off and counts reference decisions. JNI control accounting requires accepted 44-byte session commands, rejected mixed paths and explicit reference counters. Centralized six AppState operations on PlaybackControlRouter. Exercised the production command consumer boundary through JNI with logging off, with no shadow or benchmark session. Delayed platform acknowledgements expire on supersession, playback retirement and replacement. ControlSeekBatch rejects a late reply during replacement, rejection, nested dispatch and same-function rebinding. Repeated production dispatcher probes in two JVM processes verify one consumer and zero reference decisions for accepted commands. Retained marker rejection and renderer fallback checks cover duplicate and rejected commands.",
+      "remainingCode": [],
       "acceptance": "Check installed-frame and thread attribution under overlay controls, exact A/A observer cost, Android shaping and upload copies, and retirement under pressure and restart.",
       "evidence": {
         "coding": {
-          "source": "843e8178ca7d6701226c85d5d8df25787a4d5213",
-          "receipt": "The retained tower skips the row, sort, tyre and sector update when the accepted native row cursors agree. The archive lane reports a native decision only after the Android lock validates it. The exact host adapter verifies the reference and native paths and confirmed retirement."
+          "source": "dcd94f7728de8337611239ce237cbfba02d66237",
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
-          "implementationSource": "843e8178ca7d6701226c85d5d8df25787a4d5213",
-          "receipt": "The retained tower skips the row, sort, tyre and sector update when the accepted native row cursors agree. The archive lane reports a native decision only after the Android lock validates it. The exact host adapter verifies the reference and native paths and confirmed retirement. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "source": "dcd94f7728de8337611239ce237cbfba02d66237",
+          "implementationSource": "dcd94f7728de8337611239ce237cbfba02d66237",
+          "receipt": "Two fresh JVMs with actual Rust JNI each passed 16 cycles, 176 platform effects and 464 receipts, including three rebound seek cases. Negative reference tests, injected exceptions and the full 2247 app and 803 Python tests passed."
         }
       }
     },
@@ -414,8 +416,8 @@
     },
     "A3.1-05": {
       "title": "Finish the map path first",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -434,27 +436,28 @@
         "868cb4d26a88261c8eff2561d7086d25215d649c",
         "cb5116b0a5ea4eb67054012e1001bda89ca9df5b",
         "d21e1f056aa79799aacbb9690e3771edebbb3067",
-        "86dafb7f74097620e166080de417c71e2411714e"
+        "86dafb7f74097620e166080de417c71e2411714e",
+        "3264dc559dc56e84a555a1081518f6cdfba1794f"
       ],
-      "delivered": "Reused retained geometry, passed XY positions from leased buffers and compared incremental CPU against overlay-off controls. Exercised all 108 simulated placement and restoration cases across both canvas shapes and checked uniqueness of the separate 108 in-app cases. Validated bounded pose scratch retirement and leased map updates without a second placement buffer. Restore the loaded track on 108 simulated portrait and landscape settings in addition to the active canvas exercise. Check visible bounds and locking after in-memory layout restore. Share one label allocation per driver, style and dimming state across marker variants. Release on the last eviction, with separate creation, reuse and eviction metrics. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. The retained draw and upload paths now have explicit lazy dispatch and fallback counters. Verified one active pose dispatcher, retained Rust placement and labels, and the exact 108-case map geometry, lock and save/restore checks on the host. The production JNI adapter rendered 1,200 fused poses with zero Kotlin pose packets and zero pixel error. Ordinary eligible replay requests native map pose without the experiment switch.",
-      "remainingCode": ["Complete ordinary solo and combined marker ownership assertions including duplicate placement, clipping, cache and failure checks."],
+      "delivered": "Reused retained geometry, passed XY positions from leased buffers and compared incremental CPU against overlay-off controls. Exercised all 108 simulated placement and restoration cases across both canvas shapes and checked uniqueness of the separate 108 in-app cases. Validated bounded pose scratch retirement and leased map updates without a second placement buffer. Restore the loaded track on 108 simulated portrait and landscape settings in addition to the active canvas exercise. Check visible bounds and locking after in-memory layout restore. Share one label allocation per driver, style and dimming state across marker variants. Release on the last eviction, with separate creation, reuse and eviction metrics. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. The retained draw and upload paths now have explicit lazy dispatch and fallback counters. Verified one active pose dispatcher, retained Rust placement and labels, and the exact 108-case map geometry, lock and save/restore checks on the host. The production JNI adapter rendered 1,200 fused poses with zero Kotlin pose packets and zero pixel error. Ordinary eligible replay requests native map pose without the experiment switch. The ordinary replay profile and unprofiled GLES path share explicit route eligibility. Preflight rejects duplicate source and driver slots before emitting any marker. Exact GPU fixtures cover clipped edges, repeated assets, malformed commands and fallback.",
+      "remainingCode": [],
       "acceptance": "Observe fused retained map pose on eligible ordinary playback using the retained profile. Verify touch, remote positioning, persistence, edge controls and 108-case orientation behavior on both devices. Compare incremental map CPU to the matched overlay-off control. Preserve the 25% reduction target and use Android traces to decide whether more raster or label work is worthwhile.",
       "evidence": {
         "coding": {
-          "source": "cb5116b0a5ea4eb67054012e1001bda89ca9df5b",
-          "receipt": "The retained map profile dispatches one fused native pose on eligible ordinary clear replay and reuses timing eligibility within the native floor interval. Benchmark factor arms stay separate. The normal renderer default is unchanged."
+          "source": "3264dc559dc56e84a555a1081518f6cdfba1794f",
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
-          "implementationSource": "cb5116b0a5ea4eb67054012e1001bda89ca9df5b",
-          "receipt": "Route wiring, geometry, lock and save/restore checks pass locally. The host JNI probe processed 1,200 fused poses with zero Kotlin pose packets. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "source": "3264dc559dc56e84a555a1081518f6cdfba1794f",
+          "implementationSource": "3264dc559dc56e84a555a1081518f6cdfba1794f",
+          "receipt": "Production JNI passed 1200 fused frames without a pose packet. Malformed fused frames emitted no markers and invoked one reference consumer. Mesa verified clipped pixels, reuse, invalid packet rejection and exact retirement. Android instrumentation compiled. Device checks remain separate."
         }
       }
     },
     "A3.1-06": {
       "title": "Finish tower and shared rendering",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -476,20 +479,21 @@
         "95a657eefc853a84a1f18ef5a35653928b72cb63",
         "843e8178ca7d6701226c85d5d8df25787a4d5213",
         "d21e1f056aa79799aacbb9690e3771edebbb3067",
-        "86dafb7f74097620e166080de417c71e2411714e"
+        "86dafb7f74097620e166080de417c71e2411714e",
+        "3264dc559dc56e84a555a1081518f6cdfba1794f"
       ],
-      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons. Reused unchanged row placements and measured glyph lookups, evictions and upload subsets. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Keep time lookup live after a rejected rank and avoid a second packet build when falling back to the batch sort. Report batch and retained submissions separately. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. Cache the baseline for an exact font style and horizontal scale. Count text draws and time width measurement, drawing and raster painting. Track active, resident and released tower raster bytes separately from uploads, including shared leases and pressure. Reuse visual keys when stable text, colours, tyre, pace and scale agree. Preserve field changes without repainting unrelated regions, and report construction and reuse. The tower reuses independently sampled gear and speed while the native timing interval and expiry permit it. Timing source changes and backward seeks invalidate reuse. The retained lap summary changes only with the native floor indices. The retained native time floor and rank choose the current tower state. Speed, gear and race-lap reuse invalidate on expiry, interval or source replacement. The JVM tests passed exact expiry and independent track histories. The Android native sampler fixture covers source replacement and seeks. Mesa GLES verified exact output and retirement on trim. The retained tower integrates accepted Rust floor, rank and draw state on the explicit renderer profile. A speed, gear or header change does not rebuild a row set whose lap and tyre cursors agree. Android retains text, controls and accessibility. Eligible replay requests native tower order and compatible retained sprite rendering.",
-      "remainingCode": ["Verify dirty row and glyph reuse, one consumer and exact retirement for ordinary tower and combined HUD paths."],
+      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons. Reused unchanged row placements and measured glyph lookups, evictions and upload subsets. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Keep time lookup live after a rejected rank and avoid a second packet build when falling back to the batch sort. Report batch and retained submissions separately. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. Cache the baseline for an exact font style and horizontal scale. Count text draws and time width measurement, drawing and raster painting. Track active, resident and released tower raster bytes separately from uploads, including shared leases and pressure. Reuse visual keys when stable text, colours, tyre, pace and scale agree. Preserve field changes without repainting unrelated regions, and report construction and reuse. The tower reuses independently sampled gear and speed while the native timing interval and expiry permit it. Timing source changes and backward seeks invalidate reuse. The retained lap summary changes only with the native floor indices. The retained native time floor and rank choose the current tower state. Speed, gear and race-lap reuse invalidate on expiry, interval or source replacement. The JVM tests passed exact expiry and independent track histories. The Android native sampler fixture covers source replacement and seeks. Mesa GLES verified exact output and retirement on trim. The retained tower integrates accepted Rust floor, rank and draw state on the explicit renderer profile. A speed, gear or header change does not rebuild a row set whose lap and tyre cursors agree. Android retains text, controls and accessibility. Eligible replay requests native tower order and compatible retained sprite rendering. Texture identity now controls batching separately from vertex changes. Replacing a matching glyph retains the VBO. The same owner admission applies to ordinary map and tower roles.",
+      "remainingCode": [],
       "acceptance": "Measure tower text, Unicode, accessibility, scroll, seeks, background and GL context loss on installed phone and TV. Compare the offscreen, atlas, instanced, map and combined profiles before changing any default.",
       "evidence": {
         "coding": {
-          "source": "843e8178ca7d6701226c85d5d8df25787a4d5213",
-          "receipt": "The retained tower integrates accepted Rust floor, rank and draw state on the explicit renderer profile. A speed, gear or header change does not rebuild a row set whose lap and tyre cursors agree. Android retains text, controls and accessibility."
+          "source": "3264dc559dc56e84a555a1081518f6cdfba1794f",
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
-          "implementationSource": "843e8178ca7d6701226c85d5d8df25787a4d5213",
-          "receipt": "The retained tower integrates accepted Rust floor, rank and draw state on the explicit renderer profile. A speed, gear or header change does not rebuild a row set whose lap and tyre cursors agree. Android retains text, controls and accessibility. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "source": "3264dc559dc56e84a555a1081518f6cdfba1794f",
+          "implementationSource": "3264dc559dc56e84a555a1081518f6cdfba1794f",
+          "receipt": "Actual Rust/Mesa EGL draw readback passed repeat, replacement, one-row movement, invalid clip and recovery, trim, eviction and zero final owners. 211 Rust tests and strict Clippy passed. All 161 JNI exports verified for four ABIs. The mandatory Android overlay test count is now 21."
         }
       }
     },
