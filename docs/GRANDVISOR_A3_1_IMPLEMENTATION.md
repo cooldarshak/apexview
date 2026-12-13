@@ -186,9 +186,20 @@ All 13 coding checkpoints passed local verification. The application source is `
 | Rust and ABI | 210 tests passed normally and with address and leak checks. Strict Clippy passed. All 161 app JNI exports resolved on four Android ABIs before and after stripping. Missing the new registry export caused the verifier to fail. |
 | Playback | The host HEVC matrix decoded 1,300 pictures from 13 camera changes and matched 5,700 camera windows. All eight loopback retirement tests passed. JNI delivered exactly 4 MiB each over HTTP/1.1, HTTP/2 and HTTP/3 and passed all six preemption cases. |
 | Map and tower | The fused host JNI probe processed 1,200 frames with zero legacy pose packets. Mesa verified 16,384 pixel bytes exactly. The tower expiry test passed in the JVM suite. The Perfetto fixtures verified per-frame attribution. |
-| Diagnostics | 764 Python tests, three receiver suites and 18 standalone Pilot JVM tests passed. All 120 commits affecting code and tools through `3e78be16` map to the ledger. |
+| Diagnostics | 764 Python tests, three receiver suites and 18 standalone Pilot JVM tests passed. All 121 commits affecting code and tools through `aaee50ce` map to the ledger. |
 
 A signed test candidate, physical display and audio, provider timing, CPU, RAM, battery and thermal measurements, and independent review have separate results. The Media3 replacement decision depends on the measured device comparison.
+
+### Build 1192
+
+The signed app and test harness assembled from `fdedca69`. Four of five jobs passed, including the standalone Player Pilot. The final job passed 32 of its 34 emulator tests. Two outdated assertions prevented candidate publication. [Build 1192](https://github.com/cooldarshak/apexview/actions/runs/49099863314/job/151035840615)
+
+| Failed check | Correction in `aaee50ce` |
+| --- | --- |
+| Native HTTP precheck in the Android TLS test | Validate the current eleven metrics and require no delivered or discarded bytes or retained slots after the failed opens. The previous assertion expected seven metrics. |
+| Native archive FIFO instrumentation | Require both queued work items to receive one atomic Rust grant each. Reject the older poll and separate-claim sequence and continue checking cancellation and retirement. |
+
+The corrected instrumentation compiled. The real host JNI archive-lane test and eight Rust HTTP loopback checks passed. The corrected Android emulator suite and all physical acceptance checks are pending.
 
 ## Earlier local verification on 13 December 2026
 

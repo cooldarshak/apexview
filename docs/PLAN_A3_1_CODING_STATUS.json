@@ -40,7 +40,7 @@
     "scope": "EXACT_APP_LOCAL_REGRESSION_AND_NATIVE_TOOL_RECEIPTS",
     "appSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
     "nativeSource": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
-    "verificationTools": "3e78be16833b2175ee4a319ce7ae0bb1da7f3123",
+    "verificationTools": "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf",
     "appJvm": {
       "tests": 2216,
       "failures": 0,
@@ -110,7 +110,7 @@
       }
     },
     "pilot": "VERIFY_ONLY_PASSED",
-    "candidateDispatch": "READY_AFTER_LOCAL_VERIFICATION",
+    "candidateDispatch": "BUILD_1192_FAILED_EMULATOR_ASSERTIONS",
     "physicalQualification": "PENDING",
     "testSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
     "addressLeakSanitizerPassed": 210,
@@ -148,6 +148,13 @@
       "invalidCapturesRejected": 3,
       "perfetto": "PASSED",
       "physical": "PENDING"
+    },
+    "correctedAndroidInstrumentation": {
+      "source": "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf",
+      "compilation": "PASSED",
+      "hostLane": "TWO_ATOMIC_GRANTS_ZERO_LEGACY_OPERATIONS",
+      "hostHttpLoopbackChecksPassed": 8,
+      "emulatorRerun": "PENDING"
     }
   },
   "checkpoints": {
@@ -411,9 +418,10 @@
         "8380137ec6737d13b0afcccdc665acad83675daf",
         "97bd23a46c169a76371141bf2a73cd442b40b7c3",
         "ecfeef302f268974c5c2a91087a8fd1d3e471245",
-        "b0ff08e554b934a3c60ff44734adc9ee374e4640"
+        "b0ff08e554b934a3c60ff44734adc9ee374e4640",
+        "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf"
       ],
-      "delivered": "Bound quality, speed, audio and decoder decisions to the Rust selection session. Added atomic archive claims. Bound layout and single-use restore commands to the active native session. Exercised native recovery ordering on owned transport trials. The live Rust command owner now validates each delayed quality and commentary effect once, with independent issued serials and rejection of stale, duplicate and superseded effects. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt. Release the elected origin probe if the caller fails before taking its permit. Reject an expired first observation. JNI cancellation and worker handoff now require zero reference decisions on accepted operations. On playback stop, clear the seek and retire the exact selection handle before platform teardown. Reject stale restore and delayed commands even on a reopen of the same picture. Sixty-four JNI closes were confirmed without reference decisions. The eligible Rust control, seek, admission and worker paths pass the real JNI vectors and exact handle retirement checks. The host observed 64 confirmed closes and 8,000 matched scheduler decisions without duplicate reference decisions in accepted operations.",
+      "delivered": "Bound quality, speed, audio and decoder decisions to the Rust selection session. Added atomic archive claims. Bound layout and single-use restore commands to the active native session. Exercised native recovery ordering on owned transport trials. The live Rust command owner now validates each delayed quality and commentary effect once, with independent issued serials and rejection of stale, duplicate and superseded effects. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt. Release the elected origin probe if the caller fails before taking its permit. Reject an expired first observation. JNI cancellation and worker handoff now require zero reference decisions on accepted operations. On playback stop, clear the seek and retire the exact selection handle before platform teardown. Reject stale restore and delayed commands even on a reopen of the same picture. Sixty-four JNI closes were confirmed without reference decisions. The eligible Rust control, seek, admission and worker paths pass the real JNI vectors and exact handle retirement checks. The host observed 64 confirmed closes and 8,000 matched scheduler decisions without duplicate reference decisions in accepted operations. Build 1192 exposed a stale emulator assertion for an older lane claim. The updated Android check requires two successful atomic FIFO grants, no redundant poll or separate claim, cancellation and both confirmed retirements.",
       "remainingCode": [],
       "acceptance": "Exercise actual device routes, provider callback populations, teardown, starvation, handle loss and rapid supersession. Use measured workload to decide whether to extend the native scheduler further.",
       "evidence": {
@@ -450,9 +458,10 @@
         "ecfeef302f268974c5c2a91087a8fd1d3e471245",
         "0bcaf4f20f7f42d364e637a7c6b7f04b957318f4",
         "9ca261dc57290dcc4c3a155864177570ba85d46a",
-        "e6acd57311a5b60546aca6778e361fce728532c5"
+        "e6acd57311a5b60546aca6778e361fce728532c5",
+        "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf"
       ],
-      "delivered": "Removed raw manifest copies from parsed-only hits and exercised native admission and delivery probes. Scoped cancellation to the exact speculative OkHttp read and distinguished cancellation from network failure. Associated consumed picker data with verified group output. Native outage admission passed cancellation and queue handoff over JNI. Account for discarded unread chunks on retirement and verify same-socket reuse, cancellation, failed destination and selected progress on local TLS HTTP/1.1 and HTTP/2. A cancelled picker read retires its speculative calls even when thread interruption precedes the cancellation worker. Delayed-dispatch and blocked-body regressions passed 20 runs. Verify 4 MiB per protocol and all six cancellation cases, keeping selected traffic live over local TCP and QUIC. Release the elected origin probe if the caller fails before taking its permit. Reject an expired first observation. JNI cancellation and worker handoff now require zero reference decisions on accepted operations. A superseded or retired adaptive media reader cannot claim delivery as complete on close. The read path checks ownership around IO without holding the mapping lock. The production path check verifies the source selected by the reader and both sides of the IO boundary before accepting a completed delivery. The protocol wrapper passes exact quality constraints through the finite HLS route. An already selected per-source rendition is carried with its private playlist without a second Kotlin selection. The finite media pipeline retains source and cache identity through actual handoff, verifies exact decoder bytes and expires stale work. Real Rust JNI loopback delivered 4 MiB per HTTP protocol and passed six interruption cases. JVM regressions verified lease, prepared data and stale reader handling.",
+      "delivered": "Removed raw manifest copies from parsed-only hits and exercised native admission and delivery probes. Scoped cancellation to the exact speculative OkHttp read and distinguished cancellation from network failure. Associated consumed picker data with verified group output. Native outage admission passed cancellation and queue handoff over JNI. Account for discarded unread chunks on retirement and verify same-socket reuse, cancellation, failed destination and selected progress on local TLS HTTP/1.1 and HTTP/2. A cancelled picker read retires its speculative calls even when thread interruption precedes the cancellation worker. Delayed-dispatch and blocked-body regressions passed 20 runs. Verify 4 MiB per protocol and all six cancellation cases, keeping selected traffic live over local TCP and QUIC. Release the elected origin probe if the caller fails before taking its permit. Reject an expired first observation. JNI cancellation and worker handoff now require zero reference decisions on accepted operations. A superseded or retired adaptive media reader cannot claim delivery as complete on close. The read path checks ownership around IO without holding the mapping lock. The production path check verifies the source selected by the reader and both sides of the IO boundary before accepting a completed delivery. The protocol wrapper passes exact quality constraints through the finite HLS route. An already selected per-source rendition is carried with its private playlist without a second Kotlin selection. The finite media pipeline retains source and cache identity through actual handoff, verifies exact decoder bytes and expires stale work. Real Rust JNI loopback delivered 4 MiB per HTTP protocol and passed six interruption cases. JVM regressions verified lease, prepared data and stale reader handling. The Build 1192 TLS fixture now validates the eleven-counter JNI schema, the expected reservations and that failed opens leave no delivered bytes, discarded bytes or live reservations.",
       "remainingCode": [],
       "acceptance": "Confirm provider freshness, positive cache reuse, actual codec consumption, pressure, interrupted delivery, expiry and Android network changes. Include device QUIC, and diagnose any differences in authorization or recovery.",
       "evidence": {
@@ -668,9 +677,10 @@
         "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
         "c7214b7e51b3b64e944e08be570e10648578e400",
         "df796a192b95b164ce71113aced277053b60309f",
-        "3e78be16833b2175ee4a319ce7ae0bb1da7f3123"
+        "3e78be16833b2175ee4a319ce7ae0bb1da7f3123",
+        "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf"
       ],
-      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates. Optional Git history reconciliation locates omitted or unresolved implementation commits. Require an explicit implementation link when local evidence was verified on a subsequent source revision. The retirement check accounts for actual native playback registries, HTTP body readers, Cronet ownership, audio tracks and local players. The new symbol resolved in all four Android ABI builds, including after stripping. Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. The ledger regression now exercises synthetic missing, stale and mixed-package evidence independently of the real checkpoint state.",
+      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates. Optional Git history reconciliation locates omitted or unresolved implementation commits. Require an explicit implementation link when local evidence was verified on a subsequent source revision. The retirement check accounts for actual native playback registries, HTTP body readers, Cronet ownership, audio tracks and local players. The new symbol resolved in all four Android ABI builds, including after stripping. Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. The ledger regression now exercises synthetic missing, stale and mixed-package evidence independently of the real checkpoint state. Two outdated emulator assertions prevented Build 1192 candidate publication. The corrected Android instrumentation sources compiled, the matching host JNI and HTTP checks passed, and a fresh candidate run remains pending.",
       "remainingCode": [],
       "acceptance": "Verify signed package installation and upgrade, renderer reactivation and resource release from an installed matching candidate. Independent review and any production promotion require separate approval.",
       "evidence": {
