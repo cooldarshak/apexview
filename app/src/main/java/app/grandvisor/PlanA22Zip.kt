@@ -46,6 +46,8 @@ internal object PlanA22Zip {
     }
 
     fun finish(context:Context,run:Long,budgetMs:Long,report:JSONObject):JSONObject {
+        if (report.optInt("terminalProtocol")==1)
+            report.put("terminalAttempt",java.util.UUID.randomUUID().toString())
         val checkpointSaved=runCatching{checkpoint(context,report)}.isSuccess
         val archiveHash=runCatching{save(context,run,report)}.getOrNull()
         val exported=archiveHash!=null
@@ -54,7 +56,7 @@ internal object PlanA22Zip {
             .put("apkSha256",report.opt("apkSha256") ?: JSONObject.NULL)
             .put("sourceSha",report.opt("sourceSha") ?: JSONObject.NULL)
         if (report.optInt("terminalProtocol")==1) {
-            receipt.put("terminalPhase","ZIP_FINISHED")
+            receipt.put("terminalPhase","ZIP_FINISHED").put("terminalAttempt",report.getString("terminalAttempt"))
                 .put("cleanupStartedMs",report.opt("cleanupStartedMs"))
                 .put("cleanupFinishedMs",report.opt("cleanupFinishedMs"))
                 .put("catalogueFrameMs",report.opt("catalogueFrameMs") ?: JSONObject.NULL)
@@ -91,11 +93,14 @@ internal object PlanA22Zip {
             terminalFile(context).openRead().bufferedReader().use { JSONObject(it.readText()) }
         }.getOrNull() ?: return false
         if (persisted.optString("terminalPhase")!="AWAITING_NOTIFICATION" ||
-            listOf("run","sourceSha","apkSha256","archiveSha256","elapsedThroughReceiptAttemptMs").any {
+            persisted.optString("terminalAttempt").isBlank() ||
+            listOf("run","terminalAttempt","sourceSha","apkSha256","archiveSha256","elapsedThroughReceiptAttemptMs").any {
                 persisted.optString(it)!=receipt.optString(it)
             }) return false
         val ordered=elapsedMs>=persisted.getLong("elapsedThroughReceiptAttemptMs") &&
-            persisted.optLong("catalogueFrameMs",-1) in 0..persisted.getLong("elapsedThroughZipPublicationMs")
+            persisted.optLong("cleanupStartedMs",-1) in 0..persisted.optLong("cleanupFinishedMs",-1) &&
+            persisted.getLong("cleanupFinishedMs") <= persisted.optLong("catalogueFrameMs",-1) &&
+            persisted.getLong("catalogueFrameMs") <= persisted.getLong("elapsedThroughZipPublicationMs")
         val within=ordered && elapsedMs<=persisted.getLong("budgetMs")
         persisted.put("elapsedThroughNotificationMs",elapsedMs).put("notificationDispatched",toast)
             .put("terminalPhase","FINISHED").put("terminalWithinBudget",within)
@@ -105,6 +110,16 @@ internal object PlanA22Zip {
             !within -> persisted.put("result","PARTIAL: terminal actions exceeded campaign budget")
         }
         if (runCatching { write(terminalFile(context),persisted) }.isFailure) return false
+        // The independent ZIP receipt cannot attest to actions performed after its own publication.
+        if (persisted.optBoolean("publicReceiptSaved")) {
+            val published=runCatching {
+                BenchmarkPublication.write(context,"GrandVisor-A22-${persisted.getLong("run")}-completion.json","application/json") {
+                    it.write(persisted.toString().toByteArray(Charsets.UTF_8))
+                }
+            }.isSuccess
+            persisted.put("publicCompletionSaved",published)
+            if (runCatching { write(terminalFile(context),persisted) }.isFailure) return false
+        }
         receipt.put("result",persisted.getString("result"))
         return true
     }
@@ -117,7 +132,11 @@ internal object PlanA22Zip {
 
     private fun withTerminalReceipt(context:Context,report:JSONObject):JSONObject {
         val receipt=runCatching { terminalFile(context).openRead().bufferedReader().use { JSONObject(it.readText()) } }.getOrNull()
-        if(receipt!=null && receipt.optLong("run",-1)==report.optLong("run",-2) &&
+        if (report.optInt("terminalProtocol")==1) report.remove("terminalArchiveReceipt")
+        if(receipt!=null && (report.optInt("terminalProtocol")!=1 ||
+                (report.optString("terminalAttempt").isNotBlank() &&
+                 report.optString("terminalAttempt")==receipt.optString("terminalAttempt"))) &&
+            receipt.optLong("run",-1)==report.optLong("run",-2) &&
             listOf("sourceSha","apkSha256").all { !receipt.has(it) || receipt.optString(it)==report.optString(it) })
             report.put("terminalArchiveReceipt",receipt)
         if (report.optInt("terminalProtocol")==1 &&

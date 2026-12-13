@@ -99,11 +99,12 @@ class PlanA31PublicationTest {
     }
 
     @Test fun missingOrStaleTerminalActionsCannotCompleteAnExportedCampaign() {
-        downloads()
+        val files=downloads()
         fun finish(frame:Boolean):JSONObject {
             SystemClock.sleep(5)
             val run=SystemClock.elapsedRealtime()
             val report=summary(run).put("terminalProtocol",1).put("terminalViewerSelectionCleared",true)
+                .put("cleanupStartedMs",0).put("cleanupFinishedMs",0)
                 .put("catalogueFrameMs",if (frame) 0 else JSONObject.NULL)
             return PlanA22Zip.finish(app,run,1000L,report)
         }
@@ -112,7 +113,13 @@ class PlanA31PublicationTest {
         assertTrue(last().getString("result").contains("interrupted"))
         val current=finish(true)
         assertFalse(PlanA22Zip.complete(app,old,true,100L))
+        val stale=JSONObject(current.toString()).put("terminalAttempt",old.getString("terminalAttempt"))
+        assertFalse(PlanA22Zip.complete(app,stale,true,100L))
         assertTrue(PlanA22Zip.complete(app,current,true,100L))
+        val published=JSONObject(files.visible.getValue("GrandVisor-A22-${current.getLong("run")}-completion.json").readText())
+        assertEquals("FINISHED",published.getString("terminalPhase"))
+        assertTrue(published.getBoolean("notificationDispatched"))
+        assertEquals(current.getString("terminalAttempt"),published.getString("terminalAttempt"))
         assertFalse(PlanA22Zip.complete(app,current,true,100L))
         assertEquals("COMPLETE_SCREEN_ONLY",last().getString("result"))
         assertTrue(last().getBoolean("terminalWithinBudget"))

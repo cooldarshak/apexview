@@ -321,7 +321,9 @@ def terminal_actions(report, receipt):
     stages = ("cleanupStartedMs","cleanupFinishedMs","catalogueFrameMs",
               "elapsedThroughZipPublicationMs","elapsedThroughReceiptAttemptMs","elapsedThroughNotificationMs")
     times = [receipt.get(k) for k in stages]
-    return (report.get("terminalProtocol") == 1 and report.get("terminalViewerSelectionCleared") is True and
+    return (isinstance(report.get("terminalAttempt"),str) and bool(report["terminalAttempt"]) and
+            report["terminalAttempt"] == receipt.get("terminalAttempt") and
+            report.get("terminalProtocol") == 1 and report.get("terminalViewerSelectionCleared") is True and
             all(report.get(k) == receipt.get(k) for k in stages[:3]) and
             all(type(t) is int and 0 <= t <= 1_200_000 for t in times) and
             all(a <= b for a,b in zip(times,times[1:])) and
@@ -334,7 +336,7 @@ def bind_completion(source, completion):
     public = source.get("terminalArchiveReceipt") or {}
     if (not isinstance(final,dict) or final.get("terminalPhase")!="FINISHED" or
             any(public.get(k) is None or public[k] != final.get(k)
-                for k in ("apkSha256","archiveSha256","sourceSha","run","elapsedThroughZipPublicationMs",
+                for k in ("terminalAttempt","apkSha256","archiveSha256","sourceSha","run","elapsedThroughZipPublicationMs",
                           "budgetMs","checkpointSaved","terminalReceiptSaved","archiveReadbackVerified","zipPublished",
                           "withinBudget","measurementResult"))):
         raise ValueError("Completion does not match the original publication")

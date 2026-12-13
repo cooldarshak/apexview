@@ -19,7 +19,7 @@ def fixture():
 
 class Audit(unittest.TestCase):
     def test_publication_alone_cannot_acknowledge_cleanup_or_notification(self):
-        report=dict(terminalProtocol=1,terminalViewerSelectionCleared=True,
+        report=dict(terminalProtocol=1,terminalAttempt="attempt",terminalViewerSelectionCleared=True,
                     cleanupStartedMs=10,cleanupFinishedMs=20,catalogueFrameMs=30)
         receipt=dict(**report, terminalPhase="FINISHED",budgetMs=1_200_000,run=10,
                      sourceSha="a"*40,apkSha256="b"*64,archiveSha256="c"*64,
@@ -29,13 +29,15 @@ class Audit(unittest.TestCase):
                      terminalReceiptSaved=True,archiveReadbackVerified=True,zipPublished=True,
                      withinBudget=True,measurementResult="COMPLETE_SCREEN_ONLY")
         self.assertTrue(screen.terminal_actions(report,receipt))
-        for change in (dict(terminalPhase="ZIP_FINISHED"),dict(notificationDispatched=False),
+        for change in (dict(terminalAttempt="stale"),dict(terminalPhase="ZIP_FINISHED"),dict(notificationDispatched=False),
                        dict(elapsedThroughNotificationMs=49),dict(elapsedThroughNotificationMs=1_200_001),
                        dict(catalogueFrameMs=31),dict(publicReceiptSaved=False)):
             self.assertFalse(screen.terminal_actions(report,dict(receipt,**change)))
         source=dict(terminalArchiveReceipt=dict(receipt,terminalPhase="ZIP_FINISHED"))
         with self.assertRaises(ValueError):
             screen.bind_completion(source,dict(receipt,run=11))
+        with self.assertRaises(ValueError):
+            screen.bind_completion(source,dict(receipt,terminalAttempt="stale"))
         screen.bind_completion(source,dict(terminalArchiveReceipt=receipt))
         self.assertEqual("FINISHED",source["terminalArchiveReceipt"]["terminalPhase"])
 

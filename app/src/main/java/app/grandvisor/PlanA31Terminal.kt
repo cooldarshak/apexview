@@ -27,11 +27,15 @@ internal object PlanA31Terminal {
         val visible=app.tiles.isEmpty() && !app.inPip
         LaunchedEffect(ticket,app,view,visible) {
             if (!visible) return@LaunchedEffect
-            withFrameNanos { }
-            val resumed=view.findViewTreeLifecycleOwner()?.lifecycle?.currentState == Lifecycle.State.RESUMED
-            if (target === ticket) ticket.acknowledge(app,resumed,
-                view.isAttachedToWindow && view.isShown && app.tiles.isEmpty() && !app.inPip,
-                SystemClock.elapsedRealtime())
+            // The first frame after leaving the viewer can precede ON_RESUME.
+            // end() retires the ticket when awaitMs() reaches its deadline.
+            while (target === ticket) {
+                withFrameNanos { }
+                val resumed=view.findViewTreeLifecycleOwner()?.lifecycle?.currentState == Lifecycle.State.RESUMED
+                if (target !== ticket || ticket.acknowledge(app,resumed,
+                    view.isAttachedToWindow && view.isShown && app.tiles.isEmpty() && !app.inPip,
+                    SystemClock.elapsedRealtime())) break
+            }
         }
     }
 }
