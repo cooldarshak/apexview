@@ -210,6 +210,12 @@ internal class SelectionPresentationTrace(
             .put("hasTapEglEdge", hasTapEdge)
             .put("hasMovingRequestedEglEdge", firstMovingNs != null)
             .put("qualifiedEglFrames", observed)
+            .put("eglMotionEvidence", when {
+                firstMovingNs != null -> "MATCHED_ATLAS_MOTION"
+                observed == 0L -> "NO_CORRELATED_EGL_TIMESTAMPS"
+                !requestedVisible -> "REQUESTED_ATLAS_NOT_MATCHED"
+                else -> "SECOND_ADVANCING_FRAME_MISSING"
+            })
             .put("cameraPreparation",org.json.JSONArray((0 until cameraGroups.length()).map { cameraGroups.getJSONObject(it) }))
             .put("warmedMetadataConsumption",warmedMetadataConsumption?:JSONObject.NULL)
             .put("verifiedPickerOutput",pickerOutput?:JSONObject.NULL)

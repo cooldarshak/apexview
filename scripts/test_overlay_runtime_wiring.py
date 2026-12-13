@@ -27,8 +27,12 @@ class LiveOverlayWiringTest(unittest.TestCase):
         fused=sampler.split("internal fun drawForNativePose",1)[1].split("fun sample(atMs: Long)",1)[0]
         self.assertIn("batch.sampleMapPose",fused)
         self.assertIn("candidate.drawFused",fused)
-        self.assertIn("batch.setPoseEligible(index,!batch.retired(index))",fused)
-        self.assertIn("private var fusedSlots=IntArray(0)",sampler)
+        self.assertIn("private var fusedSlots:IntArray?=null",sampler)
+        self.assertNotIn(".retired(index)",fused)
+        native=sampler.split("fun sampleMapPose(now:",1)[1].split("private var closed",1)[0]
+        self.assertLess(native.index("if (!poseEligibilityValid)"),native.index("if (retired(index))"))
+        self.assertIn("poseEligibilityValid=false",native)
+        self.assertIn("nativePoseRequested = app.rustMapPoseEnabled || retainedReplayPose",track)
         candidate=source("NativeMapPoseCandidate.kt")
         fused_candidate=candidate.split("fun drawFused",1)[1].split("fun qualityTraceControl",1)[0]
         self.assertNotIn("retainedMapPoseFrame",fused_candidate)

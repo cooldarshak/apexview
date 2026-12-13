@@ -48,6 +48,17 @@ class Routes(unittest.TestCase):
         self.assertIn("RETAINED_CAST_SOURCE_AFTER_SENDER",
                       snapshot(frame(routeOwners=dict(owner,castSender="NONE")))["findings"])
 
+    def test_requested_rust_owner_does_not_hide_a_platform_fallback(self):
+        owner = dict(viewerOutput="VIEWER",castSender="NONE",senderSources=[],radioPlayer=False,
+                     radioPlaying=False,externalDisplayRequested=False,selectionOwner="KOTLIN",
+                     selectionOwnerRequested="RUST_CANDIDATE",
+                     selectionAuthority=dict(epoch=3,nativeDecisions=2,referenceDecisions=4))
+        observed = snapshot(frame(routeOwners=owner))
+        self.assertEqual("KOTLIN",observed["routeOwners"]["selectionOwner"])
+        self.assertIn("SELECTION_AUTHORITY_FALLBACK",observed["findings"])
+        owner["selectionAuthority"]["nativeDecisions"] = True
+        self.assertIn("INVALID_SELECTION_AUTHORITY_RECEIPT",snapshot(frame(routeOwners=owner))["findings"])
+
     def test_counted_once_and_conflicting_copy_never_selected(self):
         item = dict(actionId="521:2", action="CHANGE", result="FAILED", before=frame(),
                     after=frame(feedCount=8, decodedAtlasSourceCount=2))

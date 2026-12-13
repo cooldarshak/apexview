@@ -926,6 +926,10 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
     }
     val planJ=LocalPlanJScene.current
     val vector=planJ?.vector
+    // The existing retained map profile can use its full native path on an
+    // eligible ordinary replay. A3 factor arms still select pose independently.
+    val retainedReplayPose = vector?.nativeRetainedHudCandidate == true &&
+        !PlanRBenchmarkRequest.running && app.nativeSelectionCandidateEligible()
     val rawMode=vector?.map?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
         interactive=(app.isTv&&app.settings.mapDriverSelection)||app.arranging||
             shouldShowMapControls(app.isTv||app.layoutMode==LayoutMode.TV,app.arranging,
@@ -934,7 +938,8 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
         now, cars, stop, timing.flags.at(now, app.settings.nativeRustStitching), targets = if (app.settings.mapDriverSelection) {
             { targets -> CarTargets(app, targets) }
         } else null, motion = motion, nativeRequested = app.settings.nativeRustStitching,
-        nativePoseRequested = app.rustMapPoseEnabled, rendererMode = rawMode, foregroundMode=if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE) TrackForegroundMode.RETAINED else TrackForegroundMode.FULL)
+        nativePoseRequested = app.rustMapPoseEnabled || retainedReplayPose, rendererMode = rawMode,
+        foregroundMode=if(vector?.map==PlanJProfileRegistry.MapBackend.RETAINED_COMPOSE) TrackForegroundMode.RETAINED else TrackForegroundMode.FULL)
 }
 
 /** Diagnostic ablations are internal only; FULL remains the shipping control. */

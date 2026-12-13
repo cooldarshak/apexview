@@ -437,6 +437,23 @@ internal class HevcArchiveVodSession(
             }
         }
     }
+
+    private class OptionalPause(val untilMs: Long)
+    private val optionalPause = java.util.concurrent.atomic.AtomicReference<OptionalPause?>()
+
+    /** Give camera preparation brief headroom only when the incumbent has
+     * buffered video. A warm read already in progress can still become demand. */
+    internal fun deferOptionalForCameraChange(bufferedMs: Long): AutoCloseable? {
+        if (bufferedMs < 12_000L) return null
+        val pause = OptionalPause(android.os.SystemClock.elapsedRealtime() + 3_000L)
+        optionalPause.set(pause)
+        startupStage("CAMERA_OPTIONAL_PREFETCH_DEFERRED")
+        return AutoCloseable { optionalPause.compareAndSet(pause,null) }
+    }
+
+    private fun optionalDeferred(): Boolean = optionalPause.get()?.let {
+        android.os.SystemClock.elapsedRealtime() < it.untilMs
+    } == true
     /** Predict at most four groups forward using measured production cost.
      * A future group is never allowed to authorize freezing the current clock. */
     internal fun predictedHandoffPositionMs(clock: ArchiveStartupClock): Long {
@@ -883,8 +900,8 @@ internal class HevcArchiveVodSession(
             require(track.hevcConfiguration != null) { "Archive input is not HEVC CMAF" }
         }
         val clock = startupSourceClock?.first
-        val probe = if (clock != null && clock.advancing && clock.upcomingCameraChange && adaptiveVideoEligible)
-            unopenedVideoGroup(positionMs, clock.speed)
+        val probe = if (clock != null && clock.upcomingCameraChange && adaptiveVideoEligible)
+            unopenedVideoGroup(clock.positionMs, clock.speed)
                 ?: throw IOException("No further independent camera group in this replay")
         else segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         actionProbe = probe to productionEpoch
@@ -1332,7 +1349,7 @@ internal class HevcArchiveVodSession(
     /** Optional admission and memory sampling run on the existing background worker. */
     private fun scheduleFollowingWarmup(number: Int, requestEpoch: Long, trimOnWorker: Boolean = false) {
         synchronized(warmLock) {
-            if (closed || requestEpoch != productionEpoch || number >= groups.lastIndex ||
+            if (closed || requestEpoch != productionEpoch || number >= groups.lastIndex || optionalDeferred() ||
                 !app.grandvisor.PlanRProduction.prefetch || warmTask?.isDone == false) return
             warmer.purge()
             try {
@@ -1363,7 +1380,7 @@ internal class HevcArchiveVodSession(
                         val currentLimit = ArchiveBufferPolicy.demandWarmLimit(1,warmLimit, nativeDemand,
                             android.os.SystemClock.elapsedRealtime(), owners.get() == 1 && !baseReleased.get())
                         if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || candidate - number > currentLimit) break
-                        if (!app.grandvisor.PlanRProduction.prefetch) break
+                        if (!app.grandvisor.PlanRProduction.prefetch || optionalDeferred()) break
                         val currentMemory = nativeBudgetContext?.let { context ->
                             runCatching { NativeStitchingDeviceBudget.sample(context) }.getOrNull()
                         }
@@ -1383,7 +1400,7 @@ internal class HevcArchiveVodSession(
                         try {
                             val receipt = app.grandvisor.OptionalGroupReceipt()
                             synchronized(warmLock) {
-                                if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted)
+                                if (closed || requestEpoch != productionEpoch || Thread.currentThread().isInterrupted || optionalDeferred())
                                     return@submit
                                 warmActiveNumber = candidate
                                 warmActiveTid = android.os.Process.myTid()

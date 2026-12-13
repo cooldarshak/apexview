@@ -139,8 +139,8 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
         retiredCache.read(index, metadataIndices[states.size + index]) { snapshot ->
             laps[index]?.retiredAtSnapshot(snapshot) == true
         }
-    fun setPoseEligible(index:Int,eligible:Boolean){poseEligibility[index]=if(eligible)1 else 0}
     fun poseEligible(index:Int):Boolean=poseEligibility[index]!=0
+    private var poseEligibilityValid = false
     private val timeOwners = tracks.map { it.timeline }.toTypedArray()
     private val times = timeOwners.map { it.array }.toTypedArray()
     private val compactHandles = LongArray(timeOwners.size) { timeOwners[it].handle }
@@ -192,15 +192,7 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
             java.lang.ref.Reference.reachabilityFence(timeOwners)
             java.lang.ref.Reference.reachabilityFence(pointOwners)
         }
-        // The native floor batch supplies the exact shared interval even for mixed packed/JVM histories.
-        val inInterval = metadataValid && now >= validity[0] && (validity[2] != 0L || now < validity[1])
-        val metadataOk = if (!includeMetadata) true else if (inInterval) {
-            metadataIntervalHits++
-            true
-        } else try {
-            metadataFloorBatches++
-            metadataLookup.sample(now,metadataIndices,validity).also { metadataValid = it }
-        } finally { java.lang.ref.Reference.reachabilityFence(metadataOwners) }
+        val metadataOk = !includeMetadata || prepareMetadata(now)
         if (!positionOk || !metadataOk) {
             failed = true
             android.util.Log.i("PitwallNativeHotPath", "MAP_ENGINE requested=RUST actual=JVM reason=NATIVE_BATCH_UNAVAILABLE")
@@ -217,7 +209,7 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
      * in one call; Kotlin still resolves small metadata indexes for labels. */
     fun sampleMapPose(now:Long,poseOwner:Long,epoch:Long,lag:Float,slots:IntArray):Boolean {
         if(failed||slots.size!=counts.size)return false
-        if(!metadataValid||now<validity[0]||(validity[2]==0L&&now>=validity[1]))return false
+        if(!prepareMetadata(now))return false
         if(!attemptedBinding){
             attemptedBinding=true
             if(counts.isNotEmpty()&&compactHandles.all{it!=0L}&&positionHandles.all{it!=0L})
@@ -225,6 +217,10 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
                     arrayOf(timeOwners,pointOwners))
         }
         val bound=boundPositions?:return false
+        if (!poseEligibilityValid) {
+            for (index in counts.indices) poseEligibility[index] = if (retired(index)) 0 else 1
+            poseEligibilityValid = true
+        }
         val positionOk=try{
             val callStart=PlanA2ActivationEvidence.boundaryStart()
             bound.sampleMapPose(poseOwner,now,epoch,lag,cursors,slots,poseEligibility,xy,active,projected).also{
@@ -245,11 +241,13 @@ internal class NativePositionBatch(timing: SessionTiming) : AutoCloseable {
         }
         return true
     }
-    fun prepareMapMetadata(now:Long):Boolean {
+    // The floor batch supplies one exact interval for both map sampling paths.
+    private fun prepareMetadata(now:Long):Boolean {
         if(failed)return false
         val inInterval=metadataValid&&now>=validity[0]&&(validity[2]!=0L||now<validity[1])
         return if(inInterval){metadataIntervalHits++;true}else try{
             metadataFloorBatches++
+            poseEligibilityValid=false
             metadataLookup.sample(now,metadataIndices,validity).also{metadataValid=it}
         }finally{java.lang.ref.Reference.reachabilityFence(metadataOwners)}
     }
@@ -303,7 +301,7 @@ internal class OverlayPositionSampler(
     private var lastDrawMs = Long.MIN_VALUE
     private var lastDrawBeforePositions = false
     private var fusedCandidate:NativeMapPoseCandidate?=null
-    private var fusedSlots=IntArray(0)
+    private var fusedSlots:IntArray?=null
 
     /**
      * Called ONLY from the map's Canvas draw lambda. Entries remain mutable for this
@@ -351,13 +349,12 @@ internal class OverlayPositionSampler(
         if(closedOrBefore(atMs))return null
         if(fusedCandidate!==candidate){
             fusedCandidate=candidate
-            fusedSlots=IntArray(entries.size){candidate.slotFor(entries[it].id)}
+            fusedSlots=IntArray(entries.size){candidate.slotFor(entries[it].id)}.takeUnless { slots -> slots.any { it < 0 } }
         }
-        val slots=fusedSlots
+        val slots=fusedSlots?:return null
         val batch=native?:return null
         val owner=candidate.nativeOwner
-        if(owner<=0L||slots.any{it<0}||!batch.prepareMapMetadata(atMs))return null
-        for(index in entries.indices)batch.setPoseEligible(index,!batch.retired(index))
+        if(owner<=0L)return null
         if(!batch.sampleMapPose(atMs,owner,epoch,lag,slots))return null
         lastDrawMs=atMs
         lastDrawBeforePositions=false

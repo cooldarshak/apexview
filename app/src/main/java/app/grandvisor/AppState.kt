@@ -4946,7 +4946,15 @@ class AppState(
             it.put("programme", captionSourceFeed?.planSProgrammeEvidence(
                 tiles.firstOrNull { tile -> tile.audible }?.feed?.sourceStream?.profileLabel,
                 mutedAll,settings.subtitles) ?: JSONObject.NULL)
-            android.util.Log.i("PitwallPlanT", "SELECTION_RESULT $it")
+            val payload = it.toString()
+            // Logcat may truncate a single entry before the camera or renderer
+            // receipts. The asynchronous diagnostic writer retains the full row.
+            DiagnosticLogs.append(context,"SELECTION_RESULT $payload")
+            val summary = JSONObject()
+            for (key in listOf("id","outcome","requestedSources","nextUiFrameCallbackMs","qualifiedEglFrames",
+                "eglMotionEvidence","firstMovingRequestedAtlasEglMs","longestObservedEglGapWithinInteractionMs"))
+                summary.put(key,it.opt(key) ?: JSONObject.NULL)
+            android.util.Log.i("PitwallPlanT", "SELECTION_RESULT_SUMMARY $summary")
         }
     }
 
@@ -5951,6 +5959,8 @@ class AppState(
             }
             android.util.Log.e("GrandVisorSingleDecoder", "CAPTURE_RETIREMENT_UNVERIFIED replacementBlocked=true")
         }) {
+            val optionalPause = if (preserveProgramme && previousScene != null && host.feed.playerOrNull?.isPlaying == true)
+                previousScene.deferOptionalForCameraChange(host.feed.player.totalBufferedDuration) else null
             try {
                 startup.start(
                     preflight = {
@@ -6509,6 +6519,7 @@ class AppState(
                             selected.map { it.id to it.feed.sourceStream.profileLabel })
                     },
                 )
+                optionalPause?.close()
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
                 var previousLog = ""
@@ -6673,6 +6684,7 @@ class AppState(
                 android.util.Log.w("GrandVisorSingleDecoder", "ARCHIVE_VOD_FAILED stage=$failedAt " +
                     "retryable=$retryableFailure fallback=${singleDecoderFallbackTileId != null} reason=$failure")
             } finally {
+                optionalPause?.close()
                 if (reservedArchiveStartupOwner === capture) reservedArchiveStartupOwner = null
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
@@ -12828,7 +12840,9 @@ class AppState(
             rustSelectionCandidateEnabled || rustSelectionShadowEnabled)
     }
 
-    private fun planA31RouteOwners() = JSONObject()
+    private fun planA31RouteOwners(): JSONObject {
+        val selection = selectionTransitions.authority()
+        return JSONObject()
         .put("viewerOutput",when {
             castPlaybackHandedOff -> "RECEIVER"
             inPip -> "PIP"
@@ -12850,11 +12864,15 @@ class AppState(
         })
         .put("radioPlayer", radioPlayer != null)
         .put("radioPlaying", radioPlayer?.isPlaying == true)
-        .put("selectionOwner",when {
+        .put("selectionOwner",selection.mode)
+        .put("selectionOwnerRequested",when {
             rustSelectionCandidateEnabled -> "RUST_CANDIDATE"
             rustSelectionShadowEnabled -> "KOTLIN_WITH_RUST_SHADOW"
             else -> "KOTLIN"
         })
+        .put("selectionAuthority",JSONObject().put("epoch",selection.epoch)
+            .put("nativeDecisions",selection.native).put("referenceDecisions",selection.reference))
+    }
 
     private fun planA31SelectionEndpoints() = JSONObject()
         .put("monoNs",System.nanoTime())

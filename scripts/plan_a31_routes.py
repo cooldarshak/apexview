@@ -108,8 +108,21 @@ def route_owners(frame, flags):
         flags.append("RECEIVER_OUTPUT_WITHOUT_HANDOFF")
     if sources and data["castSender"]=="NONE":
         flags.append("RETAINED_CAST_SOURCE_AFTER_SENDER")
-    return {key:data[key] for key in ("viewerOutput","castSender","selectionOwner","senderSources",
-                                      "radioPlayer","radioPlaying","externalDisplayRequested")}
+    result = {key:data[key] for key in ("viewerOutput","castSender","selectionOwner","senderSources",
+                                       "radioPlayer","radioPlaying","externalDisplayRequested")}
+    if "selectionAuthority" in data or "selectionOwnerRequested" in data:
+        requested = data.get("selectionOwnerRequested")
+        authority = data.get("selectionAuthority")
+        if (requested not in ("KOTLIN","KOTLIN_WITH_RUST_SHADOW","RUST_CANDIDATE") or
+                not isinstance(authority,dict) or not all(natural(authority.get(k)) for k in
+                ("epoch","nativeDecisions","referenceDecisions"))):
+            flags.append("INVALID_SELECTION_AUTHORITY_RECEIPT")
+        else:
+            result["selectionOwnerRequested"] = requested
+            result["selectionAuthority"] = authority
+            if requested != data["selectionOwner"]:
+                flags.append("SELECTION_AUTHORITY_FALLBACK")
+    return result
 
 
 def snapshot(frame):

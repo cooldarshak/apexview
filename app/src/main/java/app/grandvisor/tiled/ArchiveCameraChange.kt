@@ -1,5 +1,9 @@
 package app.grandvisor.tiled
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Preparation never owns the running decoder. Each successive unclaimed
@@ -78,14 +82,17 @@ internal object ArchiveCameraChange {
         repeat(if (discardedGroup == null) MAX_PREPARATIONS else 1) {
             val spec = target
             val budget = if (spec.adaptive) preparationMs(spec.endUs - spec.startUs, speed) else 2_500L
-            val loaded = withTimeoutOrNull(budget) { load(spec) }
+            val loaded = withTimeoutOrNull(budget) {
+                if (!spec.adaptive) load(spec)
+                else loadWhileAdmissible(spec,next,current,load)
+            }
             current()
             val remaining = next()
             val outcome = when {
-                loaded == null -> "TIMEOUT"
-                !loaded -> "LEASE_MISSING"
                 remaining == null -> "END_OF_TIMELINE"
                 remaining.group != spec.group -> "BOUNDARY_MOVED"
+                loaded == null -> "TIMEOUT"
+                !loaded -> "LEASE_MISSING"
                 else -> "READY"
             }
             report(outcome, spec.group, budget)
@@ -95,6 +102,24 @@ internal object ArchiveCameraChange {
             target = remaining
         }
         return null
+    }
+
+    private suspend fun <T : Any> loadWhileAdmissible(spec: ArchiveVideoSplice.Spec<T>,
+        next: () -> ArchiveVideoSplice.Spec<T>?, current: () -> Unit,
+        load: suspend (ArchiveVideoSplice.Spec<T>) -> Boolean): Boolean? = coroutineScope {
+        val work = async(start = CoroutineStart.UNDISPATCHED) { load(spec) }
+        while (!work.isCompleted) {
+            val ready = withTimeoutOrNull(50L) { work.await() }
+            if (ready != null) return@coroutineScope ready
+            current()
+            if (next()?.group != spec.group) {
+                // Cancel the producer before admitting the next group. The
+                // same source must never have two competing candidate reads.
+                work.cancelAndJoin()
+                return@coroutineScope null
+            }
+        }
+        work.await()
     }
 
     /** A global 1080p preference can exceed the HEVC picture envelope from

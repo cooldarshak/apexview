@@ -1,6 +1,7 @@
 package app.grandvisor.tiled
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -27,6 +28,22 @@ class ArchiveCameraChangeTest {
                 { loads++; true }) { _, _, _ -> })
             assertEquals(if (step < 0) 1 else 2, loads)
         }
+    }
+
+    @Test fun overtakenReadIsRetiredBeforeTheNextGroupLoads() = runBlocking<Unit> {
+        var index = 674
+        var retired = false
+        val results = mutableListOf<String>()
+        val result = ArchiveCameraChange.prepare({ group(index) }, 1f, {}, { spec ->
+            if (spec.group == 674) {
+                index++
+                try { awaitCancellation() } finally { retired = true }
+            }
+            assertTrue(retired)
+            true
+        }) { status, _, _ -> results.add(status) }
+        assertEquals(675,result?.group)
+        assertEquals(listOf("BOUNDARY_MOVED","READY"),results)
     }
 
     @Test fun rearmCannotRestartAnExpiredBudgetOrRefetchTheDiscardedGroup() = runBlocking<Unit> {

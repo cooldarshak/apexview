@@ -124,6 +124,16 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
      * An accepted native transition must never increment this counter. */
     internal var referenceDecisions=0L
         private set
+    private var nativeDecisions = 0L
+
+    data class Authority(val mode: String, val epoch: Long, val native: Long, val reference: Long)
+
+    /** Read the actual reducer binding without taking, retiring or exercising it. */
+    @Synchronized fun authority() = Authority(when {
+        shadow == null -> "KOTLIN"
+        candidate -> "RUST_CANDIDATE"
+        else -> "KOTLIN_WITH_RUST_SHADOW"
+    },epoch,nativeDecisions,referenceDecisions)
 
     @Volatile var installed: Installed? = null
         private set
@@ -143,7 +153,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val fallbackEpoch=if(next==null){
             referenceDecisions++
             Math.incrementExact(epoch)
-        }else next
+        }else {
+            nativeDecisions++
+            next
+        }
         epoch = fallbackEpoch
         installed = actual
         pending = Pending(next?:fallbackEpoch, request)
@@ -165,6 +178,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
             PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
                 started,wire==1||wire==3,44L,4L)
             if (wire == 3) {
+                nativeDecisions++
                 restorePermitted = false
                 return false
             }
@@ -172,6 +186,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
                 mismatch(owner,"RESTORE_PERMISSION")
                 return false
             }
+            nativeDecisions++
         } else {
             referenceDecisions++
             if (!restorePermitted) return false
@@ -192,7 +207,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(active&&!agreement&&owner!=null){
             if(valid==null)retireFailed(owner) else mismatch(owner,"ACCEPT_OWNER")
         }
-        val accepted=if(active&&agreement)expected&&valid?.effect==2 else {referenceDecisions++;expected}
+        val accepted=if(active&&agreement){nativeDecisions++;expected&&valid?.effect==2} else {referenceDecisions++;expected}
         if(accepted)pending = null
         if(!active)observe(2,token,if(accepted)2 else 5)
         return accepted
@@ -209,7 +224,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(active&&!agreement&&owner!=null){
             if(valid==null)retireFailed(owner) else mismatch(owner,"CANCEL_OWNER")
         }
-        val cancelled=if(active&&agreement)expected&&valid?.effect==3 else {referenceDecisions++;expected}
+        val cancelled=if(active&&agreement){nativeDecisions++;expected&&valid?.effect==3} else {referenceDecisions++;expected}
         if(cancelled)pending=null
         if(!active)observe(3,token,if(cancelled)3 else 5)
     }
@@ -238,7 +253,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(active&&!valid&&owner!=null){
             if(native==null)retireFailed(owner) else mismatch(owner,"PUBLISH_RECEIPT")
         }
-        if(!active||!valid)referenceDecisions++
+        if(!active||!valid)referenceDecisions++ else nativeDecisions++
         if (installed !== actual) restorePermitted = false
         installed = actual
         if(!active||!valid)observe(4,0L,4)
