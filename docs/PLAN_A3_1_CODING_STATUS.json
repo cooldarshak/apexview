@@ -997,6 +997,21 @@
     "independentReview": "PENDING",
     "defaultPlayer": "MEDIA3",
     "promotion": "NONE",
-    "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#exact-source-coding-verification"
+    "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#exact-source-coding-verification",
+    "signedCandidate": {
+      "build": 1195,
+      "runId": "49128748453",
+      "artifactId": "16683195092",
+      "source": "114c466b071701353cf96c974430a0f2bf76ebc4",
+      "ci": "PASSED",
+      "jobsPassed": 5,
+      "versionCode": 102390,
+      "apkSha256": "b0af2ee2bf235022d15eb347ca97147ca1f06e3fd8f686d3556e37016260228d",
+      "testApkSha256": "c3b42326b4f348bf7cb1ba3b5168a939bf3b876e4e1bd6e5dee3c433d49ddd07",
+      "focusedJvmTestsPassed": 721,
+      "markedEmulatorTests": 34,
+      "physicalAcceptance": "PENDING",
+      "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#signed-build-1195"
+    }
   }
 }

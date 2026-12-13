@@ -253,6 +253,12 @@ The candidate's code was verified at `1f24df1cb28efe1389e4b938a24b19d501fd1e8b`.
 
 This closes the implementation and local checks on the eligible paths. Use the installed campaign to verify actual display, audio and device costs. A failed device result can reopen the corresponding checkpoint. No default renderer, transport or player promotion has been granted.
 
+### Signed Build 1195
+
+All five jobs passed on the first dispatch for `114c466b071701353cf96c974430a0f2bf76ebc4`. The signed phone candidate recorded 721 focused JVM tests and 34 marked API 31 emulator tests. The downloaded APKs matched the published SHA-256 values and passed signature checks. The app APK passed 16 KiB ZIP alignment and retained the native libraries for all four ABIs. [Build 1195 run](https://github.com/cooldarshak/apexview/actions/runs/49128748453) · [Signed APK archive](https://github.com/cooldarshak/apexview/actions/runs/49128748453/artifacts/16683195092)
+
+Physical phone and TV acceptance and the independent promotion review are pending. Media3 remains the default player.
+
 ## Earlier local verification on 13 December 2026
 
 | Check | Local observation | Limit |
