@@ -8,7 +8,7 @@ root="$PWD"
 port="${A2_FIXTURE_PORT:-8443}"
 [[ "$port" =~ ^[0-9]+$ ]] && (( port >= 1024 && port <= 65535 ))
 work="$(mktemp -d)"
-trap 'if [[ -n "${server:-}" ]]; then kill "$server" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
+trap 'if [[ -n "${server:-}" ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
 mkdir -p "$work/src" "$work/classes" "$work/tls"
 native="$root/native/architecture-g"
 cp "$native"/src/{bmff.rs,media_http.rs,media_delivery.rs} "$work/src/"
@@ -38,6 +38,7 @@ openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$tls/ser
 printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' > "$tls/extensions"
 openssl x509 -req -in "$tls/server.csr" -CA "$tls/ca.pem" -CAkey "$tls/ca.key" -CAcreateserial -days 1 -extfile "$tls/extensions" -out "$tls/server.pem" 2>/dev/null
 openssl x509 -in "$tls/ca.pem" -outform DER -out "$tls/ca.der"
+export A31_STALL_FIXTURE="$work"
 python -m hypercorn --bind "127.0.0.1:$port" --quic-bind "127.0.0.1:$port" --certfile "$tls/server.pem" --keyfile "$tls/server.key" scripts.plan_r_transport_fixture:app > "$work/server.log" 2>&1 &
 server=$!
 for _ in $(seq 1 30); do

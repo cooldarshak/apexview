@@ -16,6 +16,56 @@ public class HttpProbe {
         var bytes=new ByteArrayOutputStream();
         var out=new DataOutputStream(bytes);field(out,url.getBytes(StandardCharsets.UTF_8));out.writeInt(0);return bytes.toByteArray();
     }
+    static void preempt(int protocol,String origin,boolean body)throws Exception {
+        String key=(body?"body-":"headers-")+protocol;
+        Path marker=Path.of(System.getenv("A31_STALL_FIXTURE"),key);
+        var ready=new java.util.concurrent.CountDownLatch(1);
+        var probe=new java.util.concurrent.FutureTask<Long>(()->{
+            long handle=NativePlanRHttp.openWithRole(protocol,request(origin+"/fixture/hold/"+key),false,0,-1,true);
+            if(handle<=0)return handle;
+            try{
+                check(body,"headers completed before cancellation");
+                byte[] first=new byte[1];
+                check(NativePlanRHttp.read(handle,first,0,1)==1 && first[0]=='x',"body prefix");
+                ready.countDown();
+                return (long)NativePlanRHttp.read(handle,first,0,1);
+            }finally{check(NativePlanRHttp.close(handle),"cancelled response retirement");}
+        });
+        Thread loader=new Thread(probe,"a31-optional");
+        loader.setDaemon(true);
+        loader.start();
+        try{
+            long until=System.nanoTime()+4_000_000_000L;
+            while(!probe.isDone() && System.nanoTime()<until && (!Files.exists(marker)||Files.size(marker)==0))
+                Thread.sleep(5);
+            check(Files.exists(marker) && Files.readString(marker).equals(new String[]{"1.1","2","3"}[protocol-1]),
+                "missing or wrong negotiated protocol "+key);
+            if(body)check(ready.await(2,java.util.concurrent.TimeUnit.SECONDS),"no prefix "+key);
+            check(!probe.isDone(),"not stalled "+key);
+            long selected=NativePlanRHttp.openWithRole(protocol,request(origin+"/health"),false,0,-1,false);
+            check(selected>0,"selected call refused "+key);
+            try{
+                check(!probe.isDone(),"prefetch ended before cancellation");
+                loader.interrupt();
+                check(probe.get(2,java.util.concurrent.TimeUnit.SECONDS)==-6L,"wrong interrupt outcome "+key);
+                byte[] bytes=new byte[2];
+                int at=0;
+                while(at<2){
+                    int n=NativePlanRHttp.read(selected,bytes,at,2-at);
+                    check(n>0,"mandatory delivery interrupted");
+                    at+=n;
+                }
+                check(Arrays.equals(bytes,new byte[]{'o','k'}),"selected bytes "+key);
+            }finally{check(NativePlanRHttp.close(selected),"mandatory retirement");}
+        }finally{
+            loader.interrupt();
+            Files.createFile(marker.resolveSibling(key+".done"));
+            loader.join(2000);
+        }
+        check(!loader.isAlive(),"leaked prefetch loader");
+        System.out.println("PASS preemption="+key+" selected=EXACT");
+    }
+
     public static void main(String[] args)throws Exception{
         byte[] certs=roots(Path.of(args[0]));
         int total=4*1024*1024;
@@ -65,6 +115,10 @@ public class HttpProbe {
                 check(NativePlanRHttp.read(h,target,0,5)==-5,"EOF");
             }finally{check(NativePlanRHttp.close(h),"close");}
             check(NativePlanRHttp.metrics(protocol)[3]==total,"delivery count");
+            String origin="https://127.0.0.1:"+Integer.parseInt(args[1]);
+            preempt(protocol,origin,false);
+            preempt(protocol,origin,true);
+            check(NativePlanRHttp.metrics(protocol)[3]==total+5,"post-cancel delivery count");
             NativePlanRHttp.retire();
             System.out.println("PASS protocol="+actual+" exactBytes="+received);
         }
