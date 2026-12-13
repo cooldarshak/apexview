@@ -292,6 +292,7 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             bytes += asset.bytes
             if (recording) peakLogicalTextureBytes = maxOf(peakLogicalTextureBytes, logicalTextureBytes)
             uploads++
+            asset.recordUpload(PlanA2ActivationEvidence.Metric.HUD_STANDALONE_UPLOAD_BYTES)
             committed = true
             return id
         } finally {
@@ -337,6 +338,8 @@ internal class OverlayGlSprites(surface: Any?, width: Int, height: Int,
             GLUtils.texSubImage2D(GL.GL_TEXTURE_2D,0,region.x-1,region.y-1,padded)
             check(GL.glGetError() == GL.GL_NO_ERROR) { "Overlay atlas upload failed" }
             uploads++
+            asset.recordUpload(PlanA2ActivationEvidence.Metric.HUD_ATLAS_UPLOAD_BYTES,
+                padded.width.toLong()*padded.height*4)
         } finally { padded.recycle() }
     }
     private fun prepareAtlas(frame: OverlaySpriteFrame, retained:OverlayRasterFrame): Boolean {

@@ -25,7 +25,10 @@ internal object PlanA2ActivationEvidence {
     enum class Metric {
         HUD_PRESENCE_JNI_CALLS, HUD_PRESENCE_INPUT_BYTES, HUD_PRESENCE_OUTPUT_BYTES,
         HUD_UPLOAD_JNI_CALLS, HUD_UPLOAD_PIXEL_COPY_BYTES,
-        HUD_DRAW_JNI_CALLS, HUD_PLACEMENT_PACKET_BYTES, HUD_KOTLIN_PLACEMENT_RECORDS, TOWER_ROW_INTERVAL_REUSE, HUD_LEASED_POSITION_FRAMES
+        HUD_DRAW_JNI_CALLS, HUD_PLACEMENT_PACKET_BYTES, HUD_KOTLIN_PLACEMENT_RECORDS, TOWER_ROW_INTERVAL_REUSE, HUD_LEASED_POSITION_FRAMES,
+        TOWER_ROW_REPLAY, TOWER_ROW_REBUILT, TOWER_WIDTH_MEASURE, TOWER_WIDTH_HIT, TOWER_WIDTH_EVICT,
+        TOWER_ASSET_EVICT_BYTES, TOWER_BASE_UPLOAD_BYTES, TOWER_SECTOR_UPLOAD_BYTES, TOWER_TYRE_UPLOAD_BYTES,
+        HUD_NATIVE_UPLOAD_BYTES, HUD_ATLAS_UPLOAD_BYTES, HUD_STANDALONE_UPLOAD_BYTES
     }
     /** Bounded diagnostic-only boundary clocks; payload bytes are declared
      * lengths, not allocator or total copy counts. JNI wall time includes
@@ -106,17 +109,19 @@ internal object PlanA2ActivationEvidence {
         if(elapsed>=0)session.boundary(op,accepted,inputBytes,outputBytes,elapsed)
     }
     class Window internal constructor(internal val session:Session,internal val startMonoNs:Long,
-        internal val before:LongArray,internal val boundaryBefore:BoundarySnapshot)
+        internal val before:LongArray,internal val metricsBefore:LongArray,internal val boundaryBefore:BoundarySnapshot)
     data class WindowResult(val startMonoNs:Long,val endMonoNs:Long,val counts:LongArray,
-        internal val boundaryRows:List<BoundaryRow>,internal val busyBoundaryThreads:Int,internal val droppedBoundaryCalls:Long)
+        val metrics:LongArray,internal val boundaryRows:List<BoundaryRow>,internal val busyBoundaryThreads:Int,internal val droppedBoundaryCalls:Long)
     fun beginWindow():Window?{
         val session=active.get()?:return null
         val start=System.nanoTime()
-        return Window(session,start,LongArray(Event.entries.size){session.counts.get(it)},session.boundarySnapshot())
+        return Window(session,start,LongArray(Event.entries.size){session.counts.get(it)},
+            LongArray(Metric.entries.size){session.metrics.get(it)},session.boundarySnapshot())
     }
     fun finishWindow(window:Window):WindowResult?{
         if(active.get()!==window.session)return null
         val counts=LongArray(Event.entries.size){window.session.counts.get(it)-window.before[it]}
+        val metrics=LongArray(Metric.entries.size){window.session.metrics.get(it)-window.metricsBefore[it]}
         val after=window.session.boundarySnapshot()
         val busy=window.boundaryBefore.busyThreads+after.busyThreads
         val before=window.boundaryBefore.rows.associateBy{it.threadId to it.op}
@@ -131,8 +136,8 @@ internal object PlanA2ActivationEvidence {
         }
         val dropped=after.dropped-window.boundaryBefore.dropped
         val end=System.nanoTime()
-        if(counts.any{it<0}||dropped<0||deltas.any{it.calls<=0||it.accepted !in 0..it.calls||it.inputBytes<0||it.outputBytes<0||it.wallNs<0})return null
-        return WindowResult(window.startMonoNs,end,counts,deltas,busy.size,dropped)
+        if(active.get()!==window.session||metrics.any{it<0}||counts.any{it<0}||dropped<0||deltas.any{it.calls<=0||it.accepted !in 0..it.calls||it.inputBytes<0||it.outputBytes<0||it.wallNs<0})return null
+        return WindowResult(window.startMonoNs,end,counts,metrics,deltas,busy.size,dropped)
     }
     fun end(session:Session) { active.compareAndSet(session,null) }
 }

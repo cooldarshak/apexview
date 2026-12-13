@@ -38,6 +38,10 @@ internal fun PlanA2ActivationEvidence.WindowResult.json():JSONObject=JSONObject(
     .put("counts",JSONObject().also{out->
         PlanA2ActivationEvidence.Event.entries.forEach{out.put(it.name,counts[it.ordinal])}
     })
+    .put("metrics",JSONObject().also { out ->
+        PlanA2ActivationEvidence.Metric.entries.forEach { out.put(it.name,metrics[it.ordinal]) }
+    })
+    .put("uploadAccounting","RGBA_BYTES_BY_BACKEND_AND_TOWER_REGION_OVERLAP")
     .put("boundaryRatesScope","STABLE_ENDPOINT_DELTAS_OF_COMPLETED_CALLS_NOT_WHOLE_CALL_INTERVALS_OR_LOCK_WAIT_ATTRIBUTION")
     .put("boundaryBusyThreads",busyBoundaryThreads).put("boundaryDroppedThreadCalls",droppedBoundaryCalls)
     .put("boundaryThreads",JSONArray().also{out->boundaryRows.forEach{out.put(it.json(endMonoNs-startMonoNs))}})

@@ -17,6 +17,30 @@ class TowerRegionVisualKeysTest {
         ahead = "+0.670", bestLap = SectorCell("1:22.100", Pace.PURPLE)
     )
     private val tyre = Tyre("SOFT", 4)
+    @Test fun retainedTowerReusesExactRowAndInvalidatesTelemetryPositionAndEvictedCells() {
+        val cache=TowerSpriteCache(androidx.compose.ui.unit.Density(1f),androidx.compose.ui.unit.LayoutDirection.Ltr,true)
+        fun frame(speed:Int,top:Int=0,who:String="44"):List<OverlaySpritePlacement> {
+            val out=mutableListOf<OverlaySpritePlacement>()
+            cache.beginFrame()
+            cache.append(out,361,30,top,driver,who,state,tyre,speed,4,"km/h",false,null)
+            cache.endFrame()
+            return out
+        }
+        val stable=frame(240)
+        val repeat=frame(240)
+        assertEquals(5,stable.size)
+        stable.indices.forEach { assertSame(stable[it],repeat[it]) }
+        val changed=frame(241)
+        assertNotSame(stable[1].asset,changed[1].asset)
+        for (i in listOf(0,2,3,4)) assertSame(stable[i].asset,changed[i].asset)
+        val moved=frame(241,88)
+        assertTrue(moved.all { it.y==88f })
+        for (speed in 300..450) frame(speed,22,"1")
+        val afterEviction=frame(241,88)
+        assertNotSame(moved[1].asset,afterEviction[1].asset)
+        assertEquals(5,afterEviction.size)
+    }
+
     private fun keys(
         state: CardState = this.state, tyre: Tyre? = this.tyre,
         speed: Int = 267, gear: Int = 7, highlighted: Boolean = false

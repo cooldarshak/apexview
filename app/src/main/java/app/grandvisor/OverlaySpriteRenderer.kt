@@ -61,6 +61,23 @@ internal class OverlaySpriteAsset private constructor(
     var fineTowerRegion=false
         private set
     fun markFineTowerRegion() {fineTowerRegion=true}
+    private var towerRegion:Int?=null
+    fun markTowerRegion(region:Int) {
+        require(region in 0..2 && towerRegion==null)
+        towerRegion=region
+    }
+    /** Submitted RGBA payload, including atlas gutters. Region and backend
+     * breakdowns describe the same bytes and must not be summed together. */
+    fun recordUpload(backend:PlanA2ActivationEvidence.Metric,payload:Long=bytes) {
+        PlanA2ActivationEvidence.record(backend,payload)
+        val metric=when(towerRegion) {
+            0 -> PlanA2ActivationEvidence.Metric.TOWER_BASE_UPLOAD_BYTES
+            1 -> PlanA2ActivationEvidence.Metric.TOWER_SECTOR_UPLOAD_BYTES
+            2 -> PlanA2ActivationEvidence.Metric.TOWER_TYRE_UPLOAD_BYTES
+            else -> return
+        }
+        PlanA2ActivationEvidence.record(metric,payload)
+    }
     private fun paintContent(canvas:AndroidCanvas){
         CanvasDrawScope().draw(density,direction,Canvas(canvas),Size(width.toFloat(),height.toFloat()),block=painter)
     }

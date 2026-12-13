@@ -180,6 +180,7 @@ struct Renderer {
     bytes: usize,
     tick: u64,
     sprites: Vec<Sprite>,
+    validated_poses: Vec<(f32, f32)>,
     dirty: [bool; MAX_PLACEMENTS],
     ids: Vec<i64>,
     previous_count: usize,
@@ -335,6 +336,7 @@ impl Renderer {
             bytes: 0,
             tick: 0,
             sprites,
+            validated_poses: Vec::new(),
             dirty: [true; MAX_PLACEMENTS],
             ids,
             previous_count: 0,
@@ -519,13 +521,16 @@ impl Renderer {
         };
         if !self.current()||!self.retained_valid||width!=self.width||height!=self.height||
             count!=self.sprites.len()||count>MAX_PLACEMENTS||bytes.len()!=MAX_PLACEMENTS*8{return None;}
+        // Read each leased coordinate once. Validate the complete frame
+        // before changing any resident geometry or touching the framebuffer.
+        self.validated_poses.clear();
+        self.validated_poses.try_reserve_exact(count).ok()?;
         for i in 0..count{
-            read(i)?;
+            self.validated_poses.push(read(i)?);
             if !self.textures.contains_key(&self.sprites[i].id){return None;}
         }
         self.retained_valid=false;
-        for i in 0..count{
-            let (x,y)=read(i)?;
+        for (i, &(x,y)) in self.validated_poses.iter().enumerate(){
             self.dirty[i] = self.sprites[i].x != x || self.sprites[i].y != y;
             self.sprites[i].x=x;self.sprites[i].y=y;
             self.tick=self.tick.wrapping_add(1);
@@ -683,6 +688,7 @@ impl Renderer {
         self.bytes = 0;
         self.previous_count = 0;
         self.retained_valid=false;self.sprites.clear();
+        self.validated_poses = Vec::new();
         self.ids.fill(0);
         self.vertices.fill([0.0; VERTEX_FLOATS]);
         true
@@ -933,8 +939,15 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDrawLa
         let (ptr,len)=check_id(&mut env,&poses,MAX_PLACEMENTS*8)?;
         // SAFETY: private direct pose frame, consumed synchronously on exact EGL owner.
         let mut owners=probe.lock(owners()).ok()?;
-        let result=owners.get_mut(&id)?.draw_poses(width,height,unsafe{slice::from_raw_parts(ptr.cast_const(),len)},n,usize::try_from(markers).ok()?)?;
-        probe.direct_read(n*8);probe.accept();Some(result)
+        let renderer=owners.get_mut(&id)?;
+        let before=renderer.validated_poses.capacity();
+        let result=renderer.draw_poses(width,height,unsafe{slice::from_raw_parts(ptr.cast_const(),len)},n,usize::try_from(markers).ok()?);
+        if renderer.validated_poses.capacity()>before {
+            probe.alloc(renderer.validated_poses.capacity()*std::mem::size_of::<(f32,f32)>());
+        }
+        let draws=result?;
+        probe.direct_read(n*8);
+        probe.accept();Some(draws)
     })).ok().flatten().unwrap_or(-1)
 }
 #[no_mangle]
@@ -994,6 +1007,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlMemory
             words[1]=words[1].checked_add(renderer.textures.len() as i64)?;
             words[2]=words[2].checked_add(renderer.bytes as i64)?;
             let cpu=renderer.sprites.capacity().checked_mul(std::mem::size_of::<Sprite>())?
+                .checked_add(renderer.validated_poses.capacity().checked_mul(std::mem::size_of::<(f32,f32)>())?)?
                 .checked_add(renderer.ids.capacity().checked_mul(std::mem::size_of::<i64>())?)?
                 .checked_add(renderer.vertices.capacity().checked_mul(std::mem::size_of::<[f32;VERTEX_FLOATS]>())?)?;
             words[3]=words[3].checked_add(i64::try_from(cpu).ok()?)?;

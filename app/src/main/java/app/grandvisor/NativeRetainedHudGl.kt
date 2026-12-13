@@ -102,6 +102,7 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
                 }
                 uploadedAssets++
                 uploadedBytes += asset.bytes
+                asset.recordUpload(PlanA2ActivationEvidence.Metric.HUD_NATIVE_UPLOAD_BYTES)
                 lastUploads++
             }
             val at = index * SPRITE_BYTES

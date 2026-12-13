@@ -6,6 +6,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA2ActivationEvidenceTest {
+    @Test fun transferAndTextMetricsExcludePreparationAndExpiredObservers() {
+        val evidence=PlanA2ActivationEvidence
+        val metric=PlanA2ActivationEvidence.Metric.TOWER_SECTOR_UPLOAD_BYTES
+        val session=evidence.begin()
+        try {
+            evidence.record(metric,9999)
+            val window=checkNotNull(evidence.beginWindow())
+            evidence.record(metric,64)
+            val result=checkNotNull(evidence.finishWindow(window))
+            evidence.record(metric,8000)
+            assertEquals(64L,result.json().getJSONObject("metrics").getLong(metric.name))
+            evidence.end(session)
+            assertNull(evidence.finishWindow(window))
+        } finally { evidence.end(session) }
+    }
+
     @Test fun staleSessionEndCannotRetireNextArmAndIdleEventsDiscarded() {
         val e=PlanA2ActivationEvidence
         e.mark(Event.DESCRIPTOR_CREATED)
