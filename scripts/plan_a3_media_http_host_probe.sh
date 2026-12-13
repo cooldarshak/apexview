@@ -5,7 +5,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 native="$PWD/native/architecture-g"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+    if [[ -n "${server:-}" ]]; then
+        kill "$server" 2>/dev/null || true
+        wait "$server" 2>/dev/null || true
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
 mkdir "$work/src"
 cp "$native"/src/{media_http,media_delivery,bmff}.rs "$work/src/"
 cp "$native/Cargo.lock" "$work/"
@@ -14,8 +21,20 @@ printf 'mod bmff;\nmod media_delivery;\nmod media_http;\n' >"$work/src/lib.rs"
 # Generate an ephemeral test-only public trust root. No remote requests:
 # a closed loopback TCP port exercises the real request/error/lease path.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=GrandVisor host probe' \
-    -keyout "$work/test-key.pem" -outform DER -out "$work/test-root.der" 2>/dev/null
+    -addext 'subjectAltName=IP:127.0.0.1' -addext 'basicConstraints=critical,CA:FALSE' \
+    -keyout "$work/test-key.pem" -out "$work/test-cert.pem" 2>/dev/null
+openssl x509 -in "$work/test-cert.pem" -outform DER -out "$work/test-root.der"
+node scripts/fixtures/a31_media_loopback.cjs "$work" &
+server=$!
+for _ in {1..100}; do
+    if [[ -s "$work/port" ]]; then break; fi
+    sleep 0.05
+done
+test -s "$work/port"
+cp scripts/fixtures/a31_media_loopback.rs "$work/src/"
 cat >> "$work/src/lib.rs" <<'RS'
+#[cfg(test)]
+mod a31_media_loopback;
 #[cfg(test)]
 mod closed_loopback_transport {
     use super::media_http;

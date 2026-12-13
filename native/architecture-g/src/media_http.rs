@@ -33,6 +33,7 @@ type Result<T>=std::result::Result<T,i64>;
 #[derive(Default)]
 struct ClientMetrics {
     tcp_connector_calls:AtomicU64, admissions:AtomicU64, peak_sessions:AtomicU64, peak_chunk:AtomicU64, delivered:AtomicU64,
+    accepted:AtomicU64, discarded:AtomicU64, retired:AtomicU64,
 }
 // The reqwest connector layer observes new TCP connection attempts, not
 // requests or completed connections. HTTP/3 bypasses this hyper connector.
@@ -68,6 +69,18 @@ struct Body{
     pending:Vec<u8>,
     offset:usize,
     remaining:Option<u64>,
+}
+// This is the one disposal path, including a response cancelled before its
+// handle is published. Account only accepted application chunks. Unread
+// transport buffers have unknown sizes and are outside this accounting.
+impl Drop for Body {
+    fn drop(&mut self) {
+        let unread=self.pending.len().saturating_sub(self.offset);
+        self.pending.fill(0);
+        self.metadata.fill(0);
+        self.metrics.discarded.fetch_add(unread as u64,Ordering::Relaxed);
+        self.metrics.retired.fetch_add(1,Ordering::Release);
+    }
 }
 struct BodyOwner<T> {
     closing:AtomicBool,
@@ -181,12 +194,14 @@ pub(crate) fn prepare(mode:i32,roots:&[u8])->Result<()>{
     state().lock().map_err(|_|RUNTIME_FAILURE)?.client=Some((mode,hash,client,metrics));
     SLOT_READY.notify_all();Ok(())
 }
-pub(crate) fn metrics(mode:i32)->Option<[i64;7]>{
+pub(crate) fn metrics(mode:i32)->Option<[i64;11]>{
     let s=state().lock().ok()?;
     let (_,_,_,m)=s.client.as_ref().filter(|(p,_,_,_)|*p==mode)?;
     Some([m.admissions.load(Ordering::Relaxed) as i64,m.peak_sessions.load(Ordering::Relaxed) as i64,
         m.peak_chunk.load(Ordering::Relaxed) as i64,m.delivered.load(Ordering::Relaxed) as i64,MAX_SESSIONS as i64,MAX_PENDING as i64,
-        if mode==3{-1}else{m.tcp_connector_calls.load(Ordering::Relaxed) as i64}])
+        if mode==3{-1}else{m.tcp_connector_calls.load(Ordering::Relaxed) as i64},
+        m.accepted.load(Ordering::Relaxed) as i64,m.discarded.load(Ordering::Relaxed) as i64,
+        m.retired.load(Ordering::Acquire) as i64,s.active.len() as i64])
 }
 pub(crate) fn retire(){if let Ok(mut s)=state().lock(){s.client=None;SLOT_READY.notify_all();}}
 fn decode_request(packet:&[u8])->Result<(Url,HeaderMap)>{
@@ -352,6 +367,7 @@ pub(crate) fn read<C>(id:i64,maximum:usize,context:&mut C,
                 if bytes.len()>MAX_PENDING||b.remaining.is_some_and(|n|bytes.len() as u64>n){return Err(INVALID);}
                 b.metrics.peak_chunk.fetch_max(bytes.len() as u64,Ordering::Relaxed);
                 b.pending.extend_from_slice(&bytes);
+                b.metrics.accepted.fetch_add(bytes.len() as u64,Ordering::Relaxed);
             }
             None=>return if b.remaining.is_none(){Err(EOF)}else{Err(INVALID)},
         }
@@ -376,7 +392,7 @@ pub(crate) fn close(id:i64)->bool{
         Ok(s)=>match s.active.get(&id){Some(Some(owner))=>owner.clone(),Some(None)=>return false,None=>return true},
         Err(_)=>return false,
     };
-    owner.retire(|mut b|{b.pending.fill(0);b.metadata.fill(0);drop(b);});
+    owner.retire(drop);
     if let Ok(mut s)=state().lock(){s.active.remove(&id);}else{return false;}
     SLOT_READY.notify_all();
     true

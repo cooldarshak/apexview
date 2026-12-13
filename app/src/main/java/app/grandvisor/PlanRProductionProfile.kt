@@ -238,7 +238,7 @@ internal object PlanRProduction {
             return sorted[(kotlin.math.ceil(sorted.size*p).toInt()-1).coerceIn(0,sorted.lastIndex)]
         }
         @Synchronized fun snapshot(includeRawSamples:Boolean = true):JSONObject {
-            val nativeMetrics=if(transportProfile.rustProtocol>0) runCatching { NativePlanRHttp.metrics(transportProfile.rustProtocol) }.getOrNull()?.takeIf{it.size==7} else null
+            val nativeMetrics=if(transportProfile.rustProtocol>0) runCatching { NativePlanRHttp.metrics(transportProfile.rustProtocol) }.getOrNull()?.takeIf{it.size==11} else null
             val sortedTimes=times.sorted()
             val sortedFirst=firstBytes.sorted()
             return JSONObject()
@@ -259,7 +259,12 @@ internal object PlanRProduction {
             .put("nativeTransportMetrics",nativeMetrics?.let { JSONObject().put("clientAdmissions",it[0]).put("peakRegistrySessions",it[1])
                 .put("maxAcceptedResponseChunkBytes",it[2]).put("deliveredBytes",it[3]).put("sessionLimit",it[4]).put("responseChunkLimitBytes",it[5])
                 .put("scope","NATIVE_CLIENT_LIFETIME_REGISTRY_AND_APPLICATION_CHUNKS_NOT_SOCKET_BUFFERS")
-                 .put("tcpConnectorAttempts",if(it[6]>=0)it[6] else JSONObject.NULL)
+                .put("acceptedChunkBytes",it[7]).put("discardedUnreadBytes",it[8])
+                .put("retiredResponseBodies",it[9]).put("registrySlotsInUse",it[10])
+                // Registry mutations and the snapshot share a lock. Chunk counters
+                // can advance independently while any slot is still in use.
+                .put("acceptedBytesReconciled",if(it[10]==0L) it[7]==it[3]+it[8] else JSONObject.NULL)
+                .put("tcpConnectorAttempts",if(it[6]>=0)it[6] else JSONObject.NULL)
                 .put("connectionReuse",if(it[6]>=0)"TCP_CONNECTOR_ATTEMPTS_NOT_SOCKET_IDENTITY" else "QUIC_POOL_ENABLED_ACTUAL_REUSE_UNMEASURED") } ?: JSONObject.NULL)
             .put("nativeAdmissionFailures",JSONObject(nativeAdmissionFailures as Map<*,*>))
             .put("nativeExactProofs",nativeProofs).put("progressiveExactProofs",progressiveProofs)
