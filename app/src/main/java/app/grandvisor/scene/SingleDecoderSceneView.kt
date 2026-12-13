@@ -1116,7 +1116,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             if(hasExtension&&EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)){
                 val capability=app.grandvisor.tiled.NativeHotPath.overlayPresentation(0,0)
                 if(capability==1L){
-                    clearPresentation=app.grandvisor.HudPresentationProbe(graphicsOwnerId,
+                    clearPresentation=app.grandvisor.HudPresentationProbe(graphicsOwnerId, deferSceneQueries=true,
                         nextId={app.grandvisor.tiled.NativeHotPath.overlayPresentation(1,0)},
                         query={id->app.grandvisor.tiled.NativeHotPath.overlayPresentation(2,id)},
                         trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP outputLifetime=$graphicsLifetime "+fields.replace("sceneClock=","sampleLatchNs="))}).also { probe ->

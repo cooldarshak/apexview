@@ -807,7 +807,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                 EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)) {
                 val capability=app.grandvisor.tiled.NativeHotPath.overlayPresentation(0,0)
                 if (capability==1L) {
-                    clearPresentation=app.grandvisor.HudPresentationProbe(graphicsOwnerId,
+                    clearPresentation=app.grandvisor.HudPresentationProbe(graphicsOwnerId, deferSceneQueries=true,
                         nextId={app.grandvisor.tiled.NativeHotPath.overlayPresentation(1,0)},
                         query={id->app.grandvisor.tiled.NativeHotPath.overlayPresentation(2,id)},
                         trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_COMPOSITOR_TIMESTAMP outputLifetime=$graphicsLifetime "+fields.replace("sceneClock=","sampleLatchNs="))},

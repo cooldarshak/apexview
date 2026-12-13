@@ -4,6 +4,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HudPresentationProbeTest {
+    @Test fun sceneDefersAccessAndOnlyAttributesTheOriginalFrame() {
+        var now = 100L
+        val seen = mutableListOf<Long>()
+        val probe = HudPresentationProbe(1, { 7L }, { id ->
+            seen.add(id)
+            if (seen.size == 1) -0x13002L else now
+        }, { now }, {}, deferSceneQueries = true)
+        probe.afterSwap(probe.beforeSwap(), null)
+        assertTrue(seen.isEmpty())
+        now += 32_000_000L
+        probe.poll()
+        assertEquals(0L, probe.take().presentCompleted)
+        now += 32_000_000L
+        probe.poll()
+        assertEquals(listOf(7L, 7L), seen)
+        assertEquals(1L, probe.take().presentCompleted)
+    }
+
+    @Test fun persistentAccessDenialCannotQualifyPresentation() {
+        var now = 100L
+        var id = 0L
+        val probe = HudPresentationProbe(1, { ++id }, { -0x13002L }, { now }, {}, deferSceneQueries = true)
+        repeat(3) {
+            probe.afterSwap(probe.beforeSwap(), null)
+            repeat(3) { now += 32_000_000L; probe.poll() }
+        }
+        assertNull(probe.beforeSwap())
+        val proof = probe.take()
+        assertEquals(3L, proof.presentQueryFailed)
+        assertEquals(0L, proof.presentCompleted)
+    }
+
     @Test fun missingCurrentEglContextIsRetryableAndDoesNotBecomeCapabilityProof() {
         var now=100L; var calls=0
         val probe=HudPresentationProbe(17,{ if(calls++==0) -8L else 1L },{ now+1L },{now},{})

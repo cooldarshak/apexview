@@ -13,8 +13,10 @@ internal class HudPresentationProbe(private val owner:Long,
     private val nextId:()->Long,private val query:(Long)->Long,
     private val now:()->Long=System::nanoTime,
     private val trace:(String)->Unit={android.util.Log.i("PitwallHudPresent",it)},
-    private val observed:((Long,Long)->Unit)?=null):AutoCloseable {
-    private data class Pending(val id:Long,val submitted:Long,val stamp:HudFrameStamp?)
+    private val observed:((Long,Long)->Unit)?=null,
+    private val deferSceneQueries:Boolean=false):AutoCloseable {
+    private data class Pending(val id:Long,val submitted:Long,val stamp:HudFrameStamp?,
+        var retryAfter:Long = 0L, var accessRetries:Int = 0)
     private val pending=ArrayDeque<Pending>(8)
     var observedStamped:((HudFrameStamp,Long,Long)->Unit)?=null
     private var requested=0L
@@ -80,7 +82,8 @@ internal class HudPresentationProbe(private val owner:Long,
         if(closed||id==null)return
         requested++;totalRequested++
         if(pending.size>=8){pending.removeFirst();expired++;totalExpired++}
-        pending.addLast(Pending(id,start,stamp))
+        // Texture consumers may only publish the frame record on a later refresh.
+        pending.addLast(Pending(id,start,stamp,if (deferSceneQueries) now()+32_000_000L else 0L))
         poll()
     }
     fun failedSwap(){ /* The frame ID was not committed. Never query it. */ }
@@ -91,14 +94,27 @@ internal class HudPresentationProbe(private val owner:Long,
         repeat(count){
             if(unsupported) return@repeat
             val frame=pending.removeFirst()
+            if (deferSceneQueries && now() < frame.retryAfter) {
+                pending.addLast(frame)
+                return@repeat
+            }
             val value=query(frame.id)
+            if (deferSceneQueries && value == -0x13002L && frame.accessRetries < 2 &&
+                now() - frame.submitted < 400_000_000L) {
+                frame.accessRetries++
+                frame.retryAfter = now() + 32_000_000L
+                status("retry", value)
+                pending.addLast(frame)
+                return@repeat
+            }
             when {
                 value==-2L && now()-frame.submitted<500_000_000L -> pending.addLast(frame)
                 value==-2L -> { expired++;totalExpired++ }
                 value==-1L -> { invalid++;totalInvalid++ }
                 value<0L -> {
                     failed++;totalFailed++;status("query",value)
-                    if(value == -4L) {
+                    if(value == -4L || (deferSceneQueries && value == -0x13002L && consecutiveQueryFailures >= 2)) {
+                        trace("owner=$owner status=TIMESTAMP_UNAVAILABLE fallback=SUBMISSION_ONLY physicalPresentation=UNVERIFIED")
                         unsupported=true
                         abandoned+=pending.size
                         pending.clear()
