@@ -18,7 +18,7 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
     private val file: File, private val disconnectOnce: Boolean = false, val bandwidthBps: Long = 0L,
 ) : AutoCloseable {
     init { require(bandwidthBps >= 0L && (!disconnectOnce || bandwidthBps == 0L)) }
-    private val size = file.length().also { require(it in 1..32_000_000) }.toInt()
+    private val size = file.length().also { require(it in 1..ReplayProbeWindow.SEQUENCE_BYTES) }.toInt()
     private val route = "/${UUID.randomUUID()}.mp4"
     private val server = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
     private val closed = AtomicBoolean(false)
@@ -51,7 +51,7 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
         return if (elapsed > 0L) pacedBytes.get() * 8_000_000_000L / elapsed else 0L
     }
     private val worker = thread(name = "a25-probe-origin", isDaemon = true) {
-        while (!closed.get() && requests.get() < 64) {
+        while (!closed.get() && requests.get() < 96) {
             val connection = runCatching { server.accept() }.getOrNull() ?: break
             active = connection
             try {

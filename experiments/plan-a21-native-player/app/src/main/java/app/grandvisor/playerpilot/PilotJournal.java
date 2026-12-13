@@ -19,6 +19,7 @@ final class PilotJournal {
     private long nativeOuterDeadline;
     private long nativeOffset;
     private volatile String nativePhase="";
+    private volatile String lastNativePhase="NO_NATIVE_STAGE_OBSERVED";
     String nativePhase(){return nativePhase;}
     private String lastSnapshot = "{}";
     PilotJournal(Context context) {
@@ -84,6 +85,7 @@ final class PilotJournal {
                             String phase=line.substring(line.lastIndexOf(' ')+1);
                             if(!phase.equals(nativePhase)&&PilotDeadline.nativeBudget(phase)>0){
                                 nativePhase=phase;
+                                lastNativePhase=phase;
                                 deadline=PilotDeadline.boundedStage(now,nativeOuterDeadline,phase);
                             }
                         }
@@ -102,14 +104,14 @@ final class PilotJournal {
         try {
             JSONObject partial=new JSONObject(lastSnapshot);
             if(partial.has("reason"))partial.put("priorReason",partial.optString("reason"));
-            partial.put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage).put("lastNativeStage",nativePhase);
+            partial.put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage).put("lastNativeStage",lastNativePhase);
             write(partial.toString());
         }catch(Exception ignored){}
     }
     synchronized void complete(JSONObject report) {
         if(finished)return;
         try {
-            report.put("stage", "CAMPAIGN_COMPLETE");
+            report.put("stage", "CAMPAIGN_COMPLETE").put("lastStage",stage).put("lastNativeStage",lastNativePhase);
         } catch (org.json.JSONException error) {
             android.util.Log.e("GrandVisorPlayerPilot", "Could not record terminal stage", error);
         }

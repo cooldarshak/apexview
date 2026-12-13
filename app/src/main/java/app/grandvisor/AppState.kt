@@ -12817,7 +12817,7 @@ class AppState(
                 return kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO){
                     if(!incumbent.spliceCompatible(next,programme))"REPLACEMENT_FORMAT_OR_TIMELINE_MISMATCH"
                     else {
-                        next.copyClearProbeVideo(group+1,destination,16_000_000L)
+                        next.copyClearProbeVideo(group+1,destination,ReplayProbeWindow.GROUP_BYTES.toLong())
                         "AVAILABLE"
                     }
                 }
@@ -12857,7 +12857,7 @@ class AppState(
                     next.probeGroupStartUs(group + 1) != startUs || next.probeGroupDurationUs(group + 1) != durationUs ||
                     (next.codedWidth == incumbent.codedWidth && next.codedHeight == incumbent.codedHeight)) return@use null
                 kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                    next.copyClearProbeVideo(group + 1,destination,16_000_000L)
+                    next.copyClearProbeVideo(group + 1,destination,ReplayProbeWindow.GROUP_BYTES.toLong())
                 }
                 // The adaptive comparison gets the same programme groups at both exact
                 // source rungs. It can make its own choice after measuring HTTP delivery.
@@ -13008,12 +13008,23 @@ class AppState(
                     catch(_:Exception) { "PROGRAMME_SAMPLE_READ_FAILED" }
                 }
                 if(audioDisposition!="AVAILABLE")audioSample.delete()
+                var rejectedBytes: Long? = null
+                val switchSlot = tiles.indexOfLast { !it.audible && it.feed.sourceStream.profileLabel != programme }
                 val switchDisposition=try{
                     kotlinx.coroutines.withTimeoutOrNull(15_000L){
                         capturePlayerSwitchProbe(contentId,exactSession,number,programme,switchSample,::admitted)
                     }?:"REPLACEMENT_CAPTURE_DEADLINE"
                 }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
-                catch(_:Exception){"REPLACEMENT_CAPTURE_UNAVAILABLE"}
+                catch (e: app.grandvisor.tiled.HevcArchiveVodSession.ProbeSizeException) {
+                    rejectedBytes = e.bytes
+                    "REPLACEMENT_SIZE_LIMIT"
+                }
+                catch (_: java.net.SocketTimeoutException) { "REPLACEMENT_NETWORK_TIMEOUT" }
+                catch (_: java.io.IOException) { "REPLACEMENT_IO_FAILED" }
+                catch (_: IllegalArgumentException) { "REPLACEMENT_INPUT_REJECTED" }
+                catch (_: IllegalStateException) { "REPLACEMENT_SESSION_UNAVAILABLE" }
+                catch (_: Exception) { "REPLACEMENT_CAPTURE_FAILED" }
+                val switchBytes = rejectedBytes ?: switchSample.length()
                 if(switchDisposition!="AVAILABLE")switchSample.delete()
                 val switchCutoverUs=exactSession.probeGroupDurationUs(number)?:-1L
                 val renditionHeight=try {
@@ -13036,6 +13047,8 @@ class AppState(
                     .putExtra("audioCodec",audioCodec.takeIf{audioDisposition=="AVAILABLE"})
                     .putExtra("programmeOffsetUs",programmeOffsetUs?:Long.MIN_VALUE)
                     .putExtra("switchDisposition",switchDisposition)
+                    .putExtra("switchBytes", switchBytes).putExtra("switchGroup", number + 1)
+                    .putExtra("switchSlot", switchSlot)
                     .putExtra("switchCutoverUs",switchCutoverUs)
                     .putExtra("renditionHeight",renditionHeight?:0)
                     .putExtra("firstRenditionHeight",exactSession.sourceDisplayHeight)

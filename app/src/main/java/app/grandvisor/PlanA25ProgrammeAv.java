@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 final class PlanA25ProgrammeAv {
     private static final String AUDIO = "audio/mp4a-latm";
     private static final String VIDEO = "video/hevc";
-    private static final int MAX_BYTES = 32_000_000;
+    private static final int MAX_BYTES = ReplayProbeWindow.SEQUENCE_BYTES;
 
     record Fixture(int frames, long videoEndUs, long audioStartsUs, long audioEndsUs) {}
 

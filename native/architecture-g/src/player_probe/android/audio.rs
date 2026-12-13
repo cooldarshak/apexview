@@ -128,7 +128,7 @@ impl Output {
 
 unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&ProgrammeClock>,
                  loopback: Option<HttpReader>) -> Result<[i64; 8], i64> {
-    let (tracks, audio_index, max_bytes) = if programme.is_some() { (2, 1, 32_000_000) } else { (1, 0, 2_000_000) };
+    let (tracks, audio_index, max_bytes) = if programme.is_some() { (2, 1, 64_000_000) } else { (1, 0, 2_000_000) };
     if fd < 0 || !(1..=max_bytes).contains(&length) {
         return Err(-1);
     }
@@ -316,7 +316,9 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             if !sink_started && (written == 0 || AAudioStream_requestStart(sink.0) != 0) { return Err(-16); }
             // Keep the hardware fed through its timestamp reporting burst.
             // Padding is outside the measured programme frame count.
-            let tail_frames = (burst_frames * 2).max(rate / 20);
+            // Some sinks report the last position more than two bursts late.
+            // Supply a bounded drain reserve and keep counting every xrun.
+            let tail_frames = (burst_frames * 4).max(lead_frames).max(rate / 8);
             let silence = vec![0i16; (tail_frames * channels) as usize];
             let mut padding = 0;
             while padding < tail_frames && !cancelled() && Instant::now() < deadline {

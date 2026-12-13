@@ -355,7 +355,7 @@ mod android {
     ) -> Result<[i64; 8], i64> {
         let Input { fd, length, replay_sample, observe_resize, loopback } = input;
         let started = Instant::now();
-        if fd < 0 || !(1..=if replay_sample {32_000_000} else {2_000_000}).contains(&length) {
+        if fd < 0 || !(1..=if replay_sample {64_000_000} else {2_000_000}).contains(&length) {
             return Err(-1);
         }
         let http = loopback.map(|reader| HttpDataSource::new(reader, length as usize)).transpose()?;
@@ -441,9 +441,10 @@ mod android {
         let timeout = if observe_resize { Duration::from_secs(24) } else { Duration::from_secs(15) };
         let max_pts = if observe_resize { 18_000_000 } else { 10_000_000 };
         while started.elapsed() < timeout {
+            let seek_preroll = script.as_ref().is_some_and(|state| state.pending.is_some());
             let mut queued_input = false;
             if !input_done {
-                let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
+                let index = AMediaCodec_dequeueInputBuffer(codec.0, if seek_preroll { 0 } else { 2_000 });
                 if index >= 0 {
                     let mut cap = 0;
                     let buf = AMediaCodec_getInputBuffer(codec.0, index as usize, &mut cap);
@@ -481,9 +482,8 @@ mod android {
             let mut info = Info::default();
             // During seek preroll keep the decoder's input queue filled. A blocking
             // output wait after each access unit throttles decoding of long GOPs.
-            let seek_preroll = script.as_ref().is_some_and(|state| state.pending.is_some());
             let output = AMediaCodec_dequeueOutputBuffer(codec.0, &mut info,
-                if seek_preroll && queued_input { 0 } else { 2_000 });
+                if !seek_preroll { 2_000 } else if queued_input { 0 } else { 500 });
             if observe_resize && output == -2 {
                 let raw = AMediaCodec_getOutputFormat(codec.0);
                 if raw.is_null() { return Err(-34); }
@@ -509,7 +509,7 @@ mod android {
                     } else {
                         let (base, pts0) = *clock.get_or_insert_with(|| (Instant::now(), info.pts));
                         let delta = info.pts.saturating_sub(pts0);
-                        if !(0..=10_000_000).contains(&delta) {
+                        if !(0..=max_pts).contains(&delta) {
                             return Err(-14);
                         }
                         let due = Duration::from_micros(delta as u64);
@@ -541,6 +541,7 @@ mod android {
                     }
                     if let Some(script) = script.as_mut() {
                         if let Some(dispatched) = script.pending.take() {
+                            stage("NATIVE_SEEK_TARGET_RELEASED");
                             let index = script.applied - 1;
                             script.elapsed_ms[index] = dispatched.elapsed().as_millis() as i64;
                             script.first_pts_us[index] = info.pts;
@@ -551,11 +552,14 @@ mod android {
                                 // Flush queued output before repositioning to the preceding sync sample.
                                 // Suppress preroll until the requested PTS on the new decode epoch.
                                 let absolute = input_origin.unwrap_or(0) + step.target_us;
-                                if AMediaCodec_flush(codec.0) != 0
-                                    || AMediaExtractor_seekTo(ex.0, absolute, 0) != 0
+                                stage("NATIVE_SEEK_FLUSH");
+                                if AMediaCodec_flush(codec.0) != 0 { return Err(-26); }
+                                stage("NATIVE_SEEK_POSITION");
+                                if AMediaExtractor_seekTo(ex.0, absolute, 0) != 0
                                 {
                                     return Err(-26);
                                 }
+                                stage("NATIVE_SEEK_PREROLL");
                                 script.applied += 1;
                                 script.pending = Some(dispatched);
                                 input_done = false;

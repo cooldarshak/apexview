@@ -2315,10 +2315,14 @@ internal class HevcArchiveVodSession(
 
     internal fun probeGroupDurationUs(number: Int): Long? = groups.getOrNull(number)?.durationUs
 
+    internal class ProbeSizeException(val bytes: Long, val cap: Long) :
+        IOException("Clear replay sample outside probe budget")
+
     internal fun copyClearProbeVideo(number: Int, file: java.io.File, limit: Long = 32_000_000L) {
         initializationLease().use { init ->
             segmentLease(number).use { media ->
-                require(init.size.toLong()+media.size in 1L..limit) { "Replay sample exceeds probe budget" }
+                val bytes = init.size.toLong() + media.size
+                if (bytes !in 1L..limit) throw ProbeSizeException(bytes, limit)
                 file.outputStream().use { output ->
                     init.writeTo(output,0,init.size)
                     media.writeTo(output,0,media.size)
@@ -2417,7 +2421,9 @@ internal class HevcArchiveVodSession(
         private var deliverySession: HevcArchiveVodSession? = null
         override fun addTransferListener(listener: TransferListener) {}
         override fun getUri(): Uri? = uri
-        override fun open(spec: DataSpec): Long {
+        override fun open(spec: DataSpec): Long = archiveLoaderIo { openResource(spec) }
+
+        private fun openResource(spec: DataSpec): Long {
             close(); uri = spec.uri
             val body = when (val name = spec.uri.lastPathSegment) {
                 "manifest.mpd" -> session.manifestLease().also { session.startupStage("MEDIA3_MPD_OPEN") }
@@ -2475,7 +2481,10 @@ internal class HevcArchiveVodSession(
                 (graph ?: session).localVideoSplice.opened(source, number, System.nanoTime())
             return (end - cursor).toLong()
         }
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            archiveLoaderIo { readResource(buffer, offset, length) }
+
+        private fun readResource(buffer: ByteArray, offset: Int, length: Int): Int {
             if (offset < 0 || length < 0 || offset > buffer.size - length) {
                 throw IndexOutOfBoundsException("Invalid archive data source read bounds")
             }

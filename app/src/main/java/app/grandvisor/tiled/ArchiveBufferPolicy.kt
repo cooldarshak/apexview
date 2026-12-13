@@ -710,3 +710,12 @@ internal object ArchiveBufferPolicy {
     fun audioMayPlay(userPlaying: Boolean, videoReady: Boolean, fillingStartupBuffer: Boolean = false) =
         userPlaying && videoReady && !fillingStartupBuffer
 }
+
+/** Media3 expects IOException at its DataSource boundary. Keep cancellation
+ * inside the single-flight producer unchanged, including its owner cleanup. */
+internal inline fun <T> archiveLoaderIo(block: () -> T): T = try {
+    block()
+} catch (interrupted: InterruptedException) {
+    Thread.currentThread().interrupt()
+    throw java.io.InterruptedIOException("Archive loader interrupted").apply { initCause(interrupted) }
+}

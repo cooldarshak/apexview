@@ -167,7 +167,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
 
     private static NormalizedSample normalizeTrack(File input,File output,String mime,int maxBytes,int maxSampleBytes)throws Exception{
-        long durationUs=0;
+        ReplayProbeWindow window=new ReplayProbeWindow();
         if(!input.isFile()||input.length()<1||input.length()>maxBytes)throw new IOException("Sample size outside probe budget");
         MediaExtractor ex=new MediaExtractor();MediaMuxer mux=null;boolean begun=false;
         try{
@@ -195,13 +195,13 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 if(size<=0||size>buffer.capacity())throw new IOException("Invalid sample size");
                 info.set(0,size,relative,(flags&MediaExtractor.SAMPLE_FLAG_SYNC)!=0?MediaCodec.BUFFER_FLAG_KEY_FRAME:0);
                 mux.writeSampleData(track,buffer,info);count++;
-                durationUs=Math.max(durationUs,relative);
+                window.include(relative);
                 if(count>1200||output.length()>maxBytes)throw new IOException("Sample budget exceeded");
                 if(!ex.advance())break;
             }
             mux.stop();begun=false;
             if(count<10||output.length()>maxBytes)throw new IOException("Incomplete sample");
-            return new NormalizedSample(count,durationUs);
+            return new NormalizedSample(count,window.exclusiveEnd());
         }finally{ex.release();if(mux!=null){if(begun)try{mux.stop();}catch(Exception ignored){}mux.release();}}
     }
     private void campaign(Surface surface,String codec){
@@ -304,7 +304,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }catch(Throwable error){abort(error.getClass().getSimpleName()+": "+String.valueOf(error.getMessage()));}
     }
     private int prepareCameraCutover(long boundaryUs)throws Exception{
-        if(boundaryUs<200_000||boundaryUs>9_000_000||!switchRaw.isFile()||switchRaw.length()>16_000_000)
+        if(boundaryUs<200_000||boundaryUs>9_000_000||!switchRaw.isFile()||switchRaw.length()>ReplayProbeWindow.GROUP_BYTES)
             throw new IOException("Replay camera cutover outside the fixture budget");
         MediaExtractor incumbent=new MediaExtractor(), candidate=new MediaExtractor();
         try{
@@ -335,7 +335,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 int b=writeCutoverSequence(candidate,mux,track,buffer,boundaryUs,10_000_001L);
                 mux.stop();
                 started=false;
-                if(a<10||b<10||switchNormalized.length()>32_000_000)
+                if(a<10||b<10||switchNormalized.length()>ReplayProbeWindow.SEQUENCE_BYTES)
                     throw new IOException("Incomplete camera cutover fixture");
                 return a+b;
             }finally{if(started)try{mux.stop();}catch(IllegalStateException ignored){}mux.release();}
@@ -383,6 +383,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         long boundary=getIntent().getLongExtra("switchCutoverUs",-1);
         String availability=getIntent().getStringExtra("switchDisposition");
         JSONObject summary=new JSONObject().put("scope","ADJACENT_AUTHORIZED_CAMERA_GROUPS_OVER_PRIVATE_HTTP");
+        summary.put("groupCapBytes",ReplayProbeWindow.GROUP_BYTES)
+            .put("sequenceCapBytes",ReplayProbeWindow.SEQUENCE_BYTES)
+            .put("candidateBytes",getIntent().getLongExtra("switchBytes",-1))
+            .put("candidateGroup",getIntent().getIntExtra("switchGroup",-1))
+            .put("replacedSlot",getIntent().getIntExtra("switchSlot",-1))
+            .put("programmeGroupUs",boundary);
         report.put("cameraCutover",summary);
         if(!"AVAILABLE".equals(availability)||!switchRaw.isFile()){
             summary.put("result","UNAVAILABLE").put("reason",availability==null?"NO_CAPTURE_RECEIPT":availability);
@@ -392,7 +398,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         int frames;
         try{frames=prepareCameraCutover(boundary);}
         catch(Exception unavailable){
-            summary.put("result","UNAVAILABLE").put("reason","CAMERA_CUTOVER_REMUX_REJECTED");
+            summary.put("result","UNAVAILABLE").put("reason","CAMERA_CUTOVER_REMUX_REJECTED").put("fixtureFailure",fixtureFailure(unavailable));
             checkpoint(report);
             return summary;
         }finally{switchRaw.delete();}
@@ -754,7 +760,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
         phase("Preparing matched alternate rendition",18000);
         int alternateFrames;
-        try{alternateFrames=normalizeTrack(renditionRaw,renditionNormalized,"video/hevc",16_000_000,8_000_000).samples();}
+        try{alternateFrames=normalizeTrack(renditionRaw,renditionNormalized,"video/hevc",ReplayProbeWindow.GROUP_BYTES,8_000_000).samples();}
         catch(Exception rejected){
             summary.put("result","UNAVAILABLE").put("reason","ALTERNATE_RENDITION_REMUX_REJECTED");
             checkpoint(report);
@@ -932,7 +938,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 }
                 mux.stop();
             } finally { mux.release(); }
-            if(file.length()<=0 || file.length()>32_000_000 || time>18_000_000 ||
+            if(file.length()<=0 || file.length()>ReplayProbeWindow.SEQUENCE_BYTES || time>18_000_000 ||
                     expected[0]<=expected[1] || expected[0]!=expected[2]) throw new IOException("Resize outside probe limits");
         } catch(IOException|RuntimeException rejected) {
             result.put("result","UNAVAILABLE").put("reason","CONTINUOUS_FIXTURE_UNSUPPORTED")

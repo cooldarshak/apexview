@@ -26,7 +26,7 @@ impl LoopbackReader {
         let (port, path) = url.strip_prefix("http://127.0.0.1:")?.split_once('/')?;
         let port = port.parse::<u16>().ok().filter(|p| *p != 0)?;
         let token = path.strip_suffix(".mp4")?;
-        if !(1..=32_000_000).contains(&size) || token.len() != 36 ||
+        if !(1..=64_000_000).contains(&size) || token.len() != 36 ||
             !token.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) {
                 b == b'-'
             } else { b.is_ascii_digit() || (b'a'..=b'f').contains(&b) }) {
@@ -79,7 +79,7 @@ impl LoopbackReader {
         let mut filled = 0;
         for _ in 0..3 {
             self.active(closed)?;
-            if self.requests >= 64 { return Err(invalid_response()); }
+            if self.requests >= 96 { return Err(invalid_response()); }
             self.requests += 1;
             let position = start + filled;
             let mut socket = TcpStream::connect_timeout(&self.address, CONNECT_TIMEOUT)?;

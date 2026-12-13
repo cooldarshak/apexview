@@ -47,7 +47,7 @@ final class PilotExport {
                 }
             }
             if(report!=null){
-                entry(zip,"player-pilot-errors.log","result="+report.optString("result")+"\nreason="+report.optString("reason")+"\nlastStage="+report.optString("lastStage")+"\nlastNativeStage="+report.optString("lastNativeStage")+"\n");
+                entry(zip,"player-pilot-errors.log","result="+report.optString("result")+"\nreason="+report.optString("reason","NO_REASON_RECORDED")+"\nlastStage="+report.optString("lastStage",report.optString("stage","UNKNOWN"))+"\nlastNativeStage="+report.optString("lastNativeStage","NO_NATIVE_STAGE_OBSERVED")+"\n");
                 entry(zip,"player-pilot-arms.json",report.optJSONArray("arms")==null?"[]":report.optJSONArray("arms").toString());
                 JSONObject device=new JSONObject(),build=new JSONObject();
                 try{

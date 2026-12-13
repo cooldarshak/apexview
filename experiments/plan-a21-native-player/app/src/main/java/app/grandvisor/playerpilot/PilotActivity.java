@@ -261,7 +261,9 @@ public final class PilotActivity extends Activity {
             report.put("pairs",pairs);
             boolean complete=unavailable.length()==0 && pairs.length()==6;
             for (int i=0;i<pairs.length();i++) complete &= "MATCHED_SCREEN_ONLY".equals(pairs.getJSONObject(i).optString("status"));
-            report.put("result",complete?"COMPLETE_SCREEN_ONLY":"INCOMPLETE_OR_UNQUALIFIED");
+            report.put("result",complete?"COMPLETE_SCREEN_ONLY":"INCOMPLETE_OR_UNQUALIFIED")
+                .put("reason",complete?"NONE":unavailable.length()>0?"FIXTURE_UNAVAILABLE":
+                    pairs.length()!=6?"MISSING_PAIRS":"PAIR_EVIDENCE_REJECTED");
         } catch (Throwable failure) {
             forceRetire=true;
             try { report.put("result","INCOMPLETE").put("reason",failure.toString()); } catch (Exception ignored) {}
