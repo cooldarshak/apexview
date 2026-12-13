@@ -52,7 +52,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private long sampleDurationUs;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final AtomicBoolean finished=new AtomicBoolean();
-    private volatile long deadline;
+    private final ReplayPhaseDeadline phases=new ReplayPhaseDeadline();
     private ReplayWorkerLease workerLease;
     private void releaseJournal() {
         ReplayWorkerLease lease=workerLease;
@@ -60,7 +60,6 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         if (lease!=null) try { lease.close(); }
         catch (IOException error) { android.util.Log.w("PitwallPlayerProbe","Lease close failed",error); }
     }
-    private volatile String stage="SETUP";
     private final long probeStartedMs = SystemClock.elapsedRealtime();
     private volatile Observation current;
     private volatile int armThermal;
@@ -97,12 +96,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
     }
     private synchronized void checkpoint(JSONObject report) throws Exception{
-        if(finished.get())return;
+        requireActivePhase();
         if(workerLease==null)throw new IOException("Replay journal retired");
-        report.put("workerJournalLease",true).put("lastStage",stage)
+        report.put("workerJournalLease",true).put("lastStage",phases.stage())
             .put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
-        snapshot=report.toString();
-        persist(snapshot);
+        String next=report.toString();
+        persist(next);
+        requireActivePhase();
+        snapshot=next;
     }
     private void persist(String json)throws IOException {
         byte[] bytes=json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -113,8 +114,23 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         catch(IOException|RuntimeException failure){file.failWrite(out);throw failure;}
         if(!java.util.Arrays.equals(file.readFully(),bytes))throw new IOException("Replay report readback failed");
     }
-    private void phase(String name,long budget){
-        stage=name;deadline=SystemClock.elapsedRealtime()+budget;
+    private void requireActivePhase(){
+        if(finished.get())throw new IllegalStateException("Comparison stopped");
+        if(phases.expired(SystemClock.elapsedRealtime())){
+            abort("WATCHDOG_TIMEOUT");
+            throw new IllegalStateException("Comparison deadline expired");
+        }
+    }
+    private synchronized boolean complete(JSONObject report)throws Exception{
+        checkpoint(report);
+        return finished.compareAndSet(false,true);
+    }
+    private synchronized void phase(String name,long budget){
+        requireActivePhase();
+        if(!phases.enter(name,SystemClock.elapsedRealtime(),budget)){
+            abort("WATCHDOG_TIMEOUT");
+            throw new IllegalStateException("Comparison deadline expired");
+        }
         main.post(()->{if(!finished.get())status.setText(name);});
         try(FileOutputStream out=new FileOutputStream(events,true)){
             out.write((SystemClock.elapsedRealtime()+" "+name+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -183,7 +199,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
         admitted=true;phase("Waiting for output surface",15000);
         new Thread(()->{while(!finished.get()){
-            if(SystemClock.elapsedRealtime()>=deadline){abort("WATCHDOG_TIMEOUT");return;}
+            if(phases.expired(SystemClock.elapsedRealtime())){abort("WATCHDOG_TIMEOUT");return;}
             SystemClock.sleep(150);
         }},"a23-watchdog").start();
         video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
@@ -359,8 +375,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             phase("Retiring output",10000);
             surface.release();
             report.put("surfaceReleased",true);
-            checkpoint(report);
-            if(finished.compareAndSet(false,true)){cleanup();
+            if(complete(report)){cleanup();
                 new Thread(()->{SystemClock.sleep(10_000);if(!isFinishing())android.os.Process.killProcess(android.os.Process.myPid());},"a23-export-watchdog").start();
                 exportReport();
                 releaseJournal();
@@ -1502,7 +1517,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private synchronized void abort(String reason){
         if(!finished.compareAndSet(false,true))return;
         try{
-            JSONObject partial=new JSONObject(snapshot).put("result","INCOMPLETE").put("reason",reason).put("lastStage",stage)
+            JSONObject partial=new JSONObject(snapshot).put("result","INCOMPLETE").put("reason",reason).put("lastStage",phases.stage())
                 .put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
             persist(partial.toString());
         }catch(Exception failure){android.util.Log.e("PitwallPlayerProbe","Interrupted checkpoint unavailable",failure);}
