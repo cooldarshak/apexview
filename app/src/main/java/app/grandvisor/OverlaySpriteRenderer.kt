@@ -164,6 +164,7 @@ internal class OverlaySpriteTopology private constructor(private val ids: LongAr
          * and clip state in addition to exact ordered asset identity. */
         fun translationOnly(sprites: List<OverlaySpritePlacement>):OverlaySpriteTopology? =
             (sprites as? Ordered)?.takeIf{it.slot!=null}?.topology
+        fun leasedSlot(sprites: List<*>) = (sprites as? Ordered)?.slot
         fun retain(sprites: List<*>) { (sprites as? Ordered)?.slot?.retain() }
         fun release(sprites: List<*>) { (sprites as? Ordered)?.slot?.release() }
     }
@@ -269,6 +270,7 @@ internal class OverlayFrameTicker(private val view: View,
     private val coordinated:Boolean=OverlayAtlasExperiment.coordinated,
     private val recording:Boolean=OverlayAtlasExperiment.recording,
     private val leasedPoses: Boolean = false,
+    private val nativeLanes: Boolean = false,
     private val motionAdmission: (() -> Boolean)? = null,
     private val transition: (() -> Unit)? = null,
     private val requestMotionWake:(()->Unit)?=null,
@@ -423,7 +425,7 @@ internal class OverlayFrameTicker(private val view: View,
                     val start = if(sampled)System.nanoTime()else 0L
                     val builder = if (leasedPoses) current.leasedBuild else null
                     val frame = if (builder == null) current.build(now, view.width, view.height)
-                        else builder(poseSlots ?: OverlayPoseSlots().also { poseSlots = it }, now, view.width, view.height)
+                        else builder(poseSlots ?: OverlayPoseSlots(nativeLanes).also { poseSlots = it }, now, view.width, view.height)
                             ?: if(structural||motionAdmission==null)current.build(now,view.width,view.height)
                             else {deferMotion();return}
                     try {
@@ -596,7 +598,7 @@ internal class OverlayGlMarkerView(context: Context, private val role: String = 
     private val motionAdmissionEnabled = motionAdmissionRequested && !damageRequested
     private val ticker = OverlayFrameTicker(this, { frame ->
         worker?.submit(frame)==true
-    }, "$role-gl-sample-submit", failed,coordinated,recording,leasedPoses=true,
+    }, "$role-gl-sample-submit", failed,coordinated,recording,leasedPoses=true,nativeLanes=nativeHudRequested,
         motionAdmission = if (motionAdmissionEnabled) ({ worker?.canAcceptMotion() == true }) else null,
         transition = if (motionAdmissionEnabled) ({ worker?.advanceGeneration() }) else null,
         requestMotionWake=if(motionAdmissionEnabled)({worker?.requestMotionWake()})else null)

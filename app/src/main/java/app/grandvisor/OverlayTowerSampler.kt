@@ -102,7 +102,6 @@ internal class OverlayTowerSampler(
             if (nativeTowerOrderCandidate) {
                 if (nativeOrder) {
                     PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.TOWER_ORDER_APPLIED)
-                    for (i in scratchRows.indices) permutation[i] = nativeLookup!!.orderedIndex(i)
                     // Any later fallback must rebuild its own reference cache.
                     priorNativeOrder = true
                     priorCount = -1
@@ -126,7 +125,10 @@ internal class OverlayTowerSampler(
                 }
             }
             orderedRows.clear()
-            for (i in scratchRows.indices) orderedRows.add(scratchRows[permutation[i]])
+            for (i in scratchRows.indices) {
+                val index = if (nativeOrder) nativeLookup!!.orderedIndex(i) else permutation[i]
+                orderedRows.add(scratchRows[index])
+            }
         }
         val rows = if(reuseRows)requireNotNull(last).rows else orderedRows
         nativeLookup?.report(nativeIndices && priorNativeOrder)

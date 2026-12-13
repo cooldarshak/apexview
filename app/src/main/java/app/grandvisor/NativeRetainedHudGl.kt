@@ -14,7 +14,7 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
     private var retainedTopology:OverlaySpriteTopology?=null
     private var retainedWidth=0
     private var retainedHeight=0
-    private var posePacket:ByteBuffer?=null
+    private var leasedFrames=0L
     private var poseFrames=0L
     private var fullFrames=0L
     private var poseBytes=0L
@@ -38,17 +38,17 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
         lastUploads = 0
         val topology=OverlaySpriteTopology.translationOnly(frame.sprites)
         if(topology!=null&&topology===retainedTopology&&frame.width==retainedWidth&&frame.height==retainedHeight){
-            val poses=posePacket?:ByteBuffer.allocateDirect(MAX_PLACEMENTS*8).order(ByteOrder.LITTLE_ENDIAN).also{posePacket=it}
-            for((index,sprite) in frame.sprites.withIndex()){
-                poses.putFloat(index*8,sprite.x);poses.putFloat(index*8+4,sprite.y)
-            }
+            val slot = requireNotNull(OverlaySpriteTopology.leasedSlot(frame.sprites))
+            val poses = slot.lanes
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_DRAW_JNI_CALLS)
             PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_PLACEMENT_PACKET_BYTES,frame.sprites.size*8L)
-            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_KOTLIN_PLACEMENT_RECORDS,frame.sprites.size.toLong())
             val start=PlanA2ActivationEvidence.boundaryStart()
-            val draws=NativeHotPath.hudGlDrawPoses(owner,frame.width,frame.height,poses,frame.sprites.size)
+            val draws = if (poses == null) -1 else NativeHotPath.hudGlDrawLanes(owner, frame.width,
+                frame.height, poses, frame.sprites.size, slot.markerCount)
             PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.HUD_GL_POSE_JNI,start,draws>=0,frame.sprites.size*8L,0)
             if(draws>=0){
+                leasedFrames++
+                PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.HUD_LEASED_POSITION_FRAMES)
                 poseFrames++;poseBytes+=frame.sprites.size*8L
                 PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.HUD_RETAINED_POSE_APPLIED)
                 return finishFrame(draws,frame.sprites.size)
@@ -179,7 +179,7 @@ internal class NativeRetainedHudGl(width: Int, height: Int, private val role: St
             "residentTextureBytes=${metrics[1]} peakResidentTextureBytes=$peakResidentBytes " +
                 "geometryUploadBytes=${metrics[2]} texturePresenceBatches=$texturePresenceBatches " +
                 "placementPacketBytes=${placementPacketBytes+poseBytes} fullPlacementPacketBytes=$placementPacketBytes " +
-                "fullPacketFrames=$fullFrames retainedPoseFrames=$poseFrames retainedPoseBytes=$poseBytes kotlinRasterLeaseRetained=true proof=CURRENT_EGL_CONTEXT")
+                "fullPacketFrames=$fullFrames leasedPositionFrames=$leasedFrames retainedPoseFrames=$poseFrames retainedPoseBytes=$poseBytes kotlinRasterLeaseRetained=true proof=CURRENT_EGL_CONTEXT")
     }
 
     companion object {

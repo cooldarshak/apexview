@@ -67,6 +67,21 @@ public final class Probe {
             packet.putFloat(16,20);packet.putFloat(20,24);
             check(NativeHotPath.hudGlDraw(owner,64,64,packet,1)==1);
             check(Arrays.equals(compact,image()));
+            // Two independently filled lanes. Labels grow from the end and
+            // must be read in insertion order without a Kotlin repack.
+            for (int j=0;j<52;j++) packet.put(52+j,packet.get(j));
+            packet.putFloat(52+16,37);packet.putFloat(52+20,38);
+            check(NativeHotPath.hudGlDraw(owner,64,64,packet,2)>0);
+            byte[] both=image();
+            pose.putFloat(8192-8,37);pose.putFloat(8192-4,38);
+            check(NativeHotPath.hudGlDrawLanes(owner,64,64,pose,2,1)>0);
+            check(Arrays.equals(both,image()));
+            check(NativeHotPath.hudGlDrawLanes(owner,64,64,pose,2,3)==-1);
+            pose.putFloat(8192-8,Float.NaN);
+            check(NativeHotPath.hudGlDrawLanes(owner,64,64,pose,2,1)==-1);
+            check(Arrays.equals(both,image()));
+            check(NativeHotPath.hudGlDraw(owner,64,64,packet,1)==1);
+            System.out.println("A31_NATIVE_LEASED_LANES_PASS");
             pose.putFloat(0,Float.NaN);
             check(NativeHotPath.hudGlDrawPoses(owner,64,64,pose,1)==-1);
             check(Arrays.equals(compact,image()));
@@ -101,10 +116,10 @@ public final class Probe {
             check(Arrays.equals(NativeHotPath.hudGlMemorySnapshot(),new long[5]));
             System.out.println("A3_HUD_MEMORY_HOST_JNI_PASS resident_texture_bytes=EXACT VBO_LOGICAL=196608 trim=ZERO_TEXTURES retirement=ZERO_OWNERS");
             int full=2+4*10,poseAt=2+5*10,upload=2+6*10;
-            check(receipt[full+1]==4&&receipt[full+2]==0&&receipt[full+4]==4*52);
-            check(receipt[poseAt+1]==1&&receipt[poseAt+2]==0&&receipt[poseAt+4]==8);
+            check(receipt[full+1]==6&&receipt[full+2]==0&&receipt[full+4]==7*52);
+            check(receipt[poseAt+1]==2&&receipt[poseAt+2]==0&&receipt[poseAt+4]==24);
             check(receipt[upload+1]==3&&receipt[upload+2]==192&&receipt[upload+8]==192&&receipt[upload+6]==3);
-            System.out.println("A3_HUD_NATIVE_BOUNDARY_HOST_JNI_PASS upload_region_bytes=192 observed_alloc_capacity=MEASURED full_direct_bytes=208 compact_direct_bytes=8 mutex_acquisition=MEASURED");
+            System.out.println("A3_HUD_NATIVE_BOUNDARY_HOST_JNI_PASS upload_region_bytes=192 observed_alloc_capacity=MEASURED full_direct_bytes=364 compact_direct_bytes=24 mutex_acquisition=MEASURED");
             System.out.println("A3_HUD_GLES_HOST_JNI_PASS pixels=16384 parity=EXACT retained=ACTIVE invalid=REJECTED trim=RETIRED scope=SYNTHETIC_HOST_EGL_NOT_ANDROID_DISPLAY");
         }finally{
             if(owner>0)check(NativeHotPath.destroyHudGl(owner));

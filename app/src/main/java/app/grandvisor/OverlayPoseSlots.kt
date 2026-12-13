@@ -6,18 +6,28 @@ internal fun interface OverlayPoseSink {
     fun place(asset: OverlaySpriteAsset, x: Float, y: Float)
 }
 
-internal class OverlayPoseSlots {
-    internal class Slot : AbstractList<OverlaySpritePlacement>(), java.util.RandomAccess {
-        private class Pose(asset: OverlaySpriteAsset) : OverlaySpritePlacement(asset, 0f, 0f) {
+internal class OverlayPoseSlots(private val nativeLanes: Boolean = false) {
+    internal class Slot(nativeLanes: Boolean = false) : AbstractList<OverlaySpritePlacement>(), java.util.RandomAccess {
+        // The leased buffer is the sole position store on the native path.
+        // Labels grow backwards so no pass is needed to concatenate lanes.
+        val lanes = if (nativeLanes) java.nio.ByteBuffer.allocateDirect(OVERLAY_MAX_PLACEMENTS * 8)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN) else null
+        val markerCount: Int get() = dots.count
+        private class Pose(asset: OverlaySpriteAsset, val data: java.nio.ByteBuffer?, val at: Int) :
+            OverlaySpritePlacement(asset, 0f, 0f) {
             override var x = 0f
+                get() = data?.getFloat(at) ?: field
+                set(value) { if (data != null) data.putFloat(at, value) else field = value }
             override var y = 0f
+                get() = data?.getFloat(at + 4) ?: field
+                set(value) { if (data != null) data.putFloat(at + 4, value) else field = value }
         }
-        private class Lane : OverlayPoseSink {
+        private inner class Lane(val reverse: Boolean) : OverlayPoseSink {
             val poses = ArrayList<Pose>(32)
             var count = 0
             override fun place(asset: OverlaySpriteAsset, x: Float, y: Float) {
-                check(x.isFinite() && y.isFinite() && count < OVERLAY_MAX_PLACEMENTS)
-                val pose = poses.getOrNull(count)?.takeIf { it.asset === asset } ?: Pose(asset).also {
+                check(x.isFinite() && y.isFinite() && this@Slot.size < OVERLAY_MAX_PLACEMENTS)
+                val pose = poses.getOrNull(count)?.takeIf { it.asset === asset } ?: Pose(asset, lanes, 8 * (if (reverse) OVERLAY_MAX_PLACEMENTS - 1 - count else count)).also {
                     if (count == poses.size) poses.add(it) else poses[count] = it
                 }
                 pose.x = x
@@ -28,8 +38,8 @@ internal class OverlayPoseSlots {
                 if (count < poses.size) poses.subList(count, poses.size).clear()
             }
         }
-        private val dots = Lane()
-        private val labels = Lane()
+        private val dots = Lane(false)
+        private val labels = Lane(true)
         private var readers = 0
         private var retiring = false
         override val size get() = dots.count + labels.count
@@ -68,7 +78,7 @@ internal class OverlayPoseSlots {
 
     // Producer, pending/in-flight worker, and last successfully drawn geometry
     // may each own a distinct pose. Never wait on GPU or overwrite an old pose.
-    private val slots = Array(3) { Slot() }
+    private val slots = Array(3) { Slot(nativeLanes) }
     fun capture(topology: OverlaySpriteTopology.Frames, time: Long, width: Int, height: Int,
                 draw: (Long, OverlayPoseSink, OverlayPoseSink) -> Unit): OverlaySpriteFrame? {
         val slot = slots.firstOrNull { it.tryAcquire() } ?: return null

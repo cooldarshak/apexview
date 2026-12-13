@@ -682,6 +682,13 @@ public final class NativeHotPath {
         catch (LinkageError | RuntimeException failed) { return -1; }
     }
     private static native int nativeHudGlDrawPoses(long owner,int width,int height,ByteBuffer poses,int count);
+    public static int hudGlDrawLanes(long owner,int width,int height,ByteBuffer poses,int count,int markers) {
+        if (!available() || owner<=0 || width<=0 || height<=0 || poses==null || !poses.isDirect() ||
+                poses.isReadOnly() || poses.capacity()!=1024*8 || markers<0 || markers>count || count>1024) return -1;
+        try { return nativeHudGlDrawLanes(owner,width,height,poses,count,markers); }
+        catch (LinkageError | RuntimeException failed) { return -1; }
+    }
+    private static native int nativeHudGlDrawLanes(long owner,int width,int height,ByteBuffer poses,int count,int markers);
     public static boolean hudGlTrim(long owner) {
         if (!available() || owner<=0) return false;
         try { return nativeHudGlTrim(owner)==1; }

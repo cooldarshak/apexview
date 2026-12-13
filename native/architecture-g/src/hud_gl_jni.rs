@@ -146,7 +146,7 @@ unsafe extern "C" {
     fn glGetError() -> u32;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Sprite {
     id: i64,
     w: i32,
@@ -180,6 +180,7 @@ struct Renderer {
     bytes: usize,
     tick: u64,
     sprites: Vec<Sprite>,
+    dirty: [bool; MAX_PLACEMENTS],
     ids: Vec<i64>,
     previous_count: usize,
     retained_valid:bool,
@@ -334,6 +335,7 @@ impl Renderer {
             bytes: 0,
             tick: 0,
             sprites,
+            dirty: [true; MAX_PLACEMENTS],
             ids,
             previous_count: 0,
             retained_valid:false,
@@ -456,8 +458,9 @@ impl Renderer {
         {
             return None;
         }
+        let reuse = self.retained_valid && width == self.width && height == self.height;
         self.retained_valid=false;
-        self.sprites.clear();
+        self.sprites.truncate(count);
         for i in 0..count {
             let at = i * SPRITE_BYTES;
             let id = i64::from_le_bytes(bytes[at..at + 8].try_into().ok()?);
@@ -495,7 +498,12 @@ impl Renderer {
             }
             self.tick = self.tick.wrapping_add(1);
             self.textures.get_mut(&id)?.last = self.tick;
-            self.sprites.push(s);
+            self.dirty[i] = !reuse || self.sprites.get(i) != Some(&s);
+            if let Some(old) = self.sprites.get_mut(i) {
+                *old = s;
+            } else {
+                self.sprites.push(s);
+            }
         }
         let result=self.render_sprites(width,height,count);
         self.retained_valid=result.is_some();
@@ -503,16 +511,22 @@ impl Renderer {
     }
     /// Accepted same-topology translation frame. Validate every pose and
     /// resident texture before touching retained sprites or clearing GL.
-    fn draw_poses(&mut self,width:i32,height:i32,bytes:&[u8],count:usize)->Option<i32>{
+    fn draw_poses(&mut self,width:i32,height:i32,bytes:&[u8],count:usize,markers:usize)->Option<i32>{
+        if markers > count { return None; }
+        let read = |i: usize| {
+            let slot = if i < markers { i } else { MAX_PLACEMENTS - 1 - (i - markers) };
+            sprite_pose(bytes, slot, MAX_PLACEMENTS)
+        };
         if !self.current()||!self.retained_valid||width!=self.width||height!=self.height||
             count!=self.sprites.len()||count>MAX_PLACEMENTS||bytes.len()!=MAX_PLACEMENTS*8{return None;}
         for i in 0..count{
-            sprite_pose(bytes,i,count)?;
+            read(i)?;
             if !self.textures.contains_key(&self.sprites[i].id){return None;}
         }
         self.retained_valid=false;
         for i in 0..count{
-            let (x,y)=sprite_pose(bytes,i,count)?;
+            let (x,y)=read(i)?;
+            self.dirty[i] = self.sprites[i].x != x || self.sprites[i].y != y;
             self.sprites[i].x=x;self.sprites[i].y=y;
             self.tick=self.tick.wrapping_add(1);
             self.textures.get_mut(&self.sprites[i].id)?.last=self.tick;
@@ -531,6 +545,9 @@ impl Renderer {
         let mut dirty_first = usize::MAX;
         let mut dirty_last = 0usize;
         for i in 0..count {
+            // A stationary retained tower row needs no vertex regeneration.
+            // All sprites still draw in painter order after the surface clear.
+            if !topology_changed && !self.dirty[i] { continue; }
             let s = self.sprites[i];
             let angle = s.angle.to_radians();
             let (c, sn) = if s.angle == 0.0 {
@@ -901,7 +918,13 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDraw(
 }
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDrawPoses(
-    mut env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,width:jint,height:jint,poses:JByteBuffer<'_>,count:jint
+    env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,width:jint,height:jint,poses:JByteBuffer<'_>,count:jint
+)->jint{
+    Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDrawLanes(env,_class,id,width,height,poses,count,count)
+}
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDrawLanes(
+    mut env:JNIEnv<'_>,_class:JClass<'_>,id:jlong,width:jint,height:jint,poses:JByteBuffer<'_>,count:jint,markers:jint
 )->jint{
     let mut probe=crate::a3_boundary_metrics::Scope::new(crate::a3_boundary_metrics::Op::HudPose);
     catch_unwind(AssertUnwindSafe(||->Option<i32>{
@@ -910,7 +933,7 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlDrawPo
         let (ptr,len)=check_id(&mut env,&poses,MAX_PLACEMENTS*8)?;
         // SAFETY: private direct pose frame, consumed synchronously on exact EGL owner.
         let mut owners=probe.lock(owners()).ok()?;
-        let result=owners.get_mut(&id)?.draw_poses(width,height,unsafe{slice::from_raw_parts(ptr.cast_const(),len)},n)?;
+        let result=owners.get_mut(&id)?.draw_poses(width,height,unsafe{slice::from_raw_parts(ptr.cast_const(),len)},n,usize::try_from(markers).ok()?)?;
         probe.direct_read(n*8);probe.accept();Some(result)
     })).ok().flatten().unwrap_or(-1)
 }
