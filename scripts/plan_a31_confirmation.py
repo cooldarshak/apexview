@@ -51,7 +51,7 @@ def meter_window(record, arm, root):
     calibration=json.loads(artifact(root,source["calibration"],source["calibrationSha256"]).read_text())
     meter=calibration["meterTag"]
     if (not isinstance(meter,str) or not meter.strip() or meter!=data["meterTag"] or
-        data["clock"]!="BOOTTIME" or data["scope"]!="WHOLE_DEVICE" or
+        data["clock"] not in ("BOOTTIME","METER_MONOTONIC") or data["scope"]!="WHOLE_DEVICE" or
         any(data[k]!=arm[k] for k in ("appSourceSha","apkSha256","physicalDeviceTag","bootEpochTag",
                                      "scopeSha256","arm","cell","pair"))):
         raise ValueError("Meter or workload changed")
@@ -63,21 +63,48 @@ def meter_window(record, arm, root):
     rows=data["readings"]
     times=[r["monotonicNs"] for r in rows]
     energy=[r["milliJoules"] for r in rows]
-    if (len(rows)<2 or times[0]!=arm["startMonotonicNs"] or times[-1]!=arm["endMonotonicNs"] or
-        not all(type(t) is int for t in times) or not all(number(j) for j in energy) or
+    start,end=arm["startMonotonicNs"],arm["endMonotonicNs"]
+    if (len(rows)<2 or type(start) is not int or type(end) is not int or not 0<=start<end or
+        not all(type(t) is int and t>=0 for t in times) or not all(number(j) for j in energy) or
         any(a>=b for a,b in zip(times,times[1:])) or any(a>b for a,b in zip(energy,energy[1:]))):
         raise ValueError("Invalid meter interval or reset")
-    total=(energy[-1]-energy[0])*reference/measured
-    if not number(total) or not total:
+    if data["clock"]=="BOOTTIME":
+        if times[0]!=start or times[-1]!=end:
+            raise ValueError("Meter endpoints differ from arm")
+        low=high=energy[-1]-energy[0]
+        spans=[0,0]
+    else:
+        # A hardware reading is sampled between two device BOOTTIME stamps.
+        # Do not assume clock rate, latency or linear power between readings.
+        ranges=[(r.get("bootBeforeNs"),r.get("bootAfterNs")) for r in rows]
+        if (any(type(a) is not int or type(b) is not int or not 0<=a<=b for a,b in ranges)
+                or any(a[1]>=b[0] for a,b in zip(ranges,ranges[1:]))):
+            raise ValueError("Ambiguous device clock samples")
+        def bracket(boundary):
+            before=next((i for i in reversed(range(len(rows))) if ranges[i][1]<=boundary),None)
+            after=next((i for i in range(len(rows)) if ranges[i][0]>=boundary),None)
+            if before is None or after is None:
+                raise ValueError("External clock does not bracket the arm")
+            return before,after,ranges[after][1]-ranges[before][0]
+        a,b,left=bracket(start)
+        c,d,right=bracket(end)
+        if b>=c:
+            raise ValueError("Missing interior meter interval")
+        low,high=energy[c]-energy[b],energy[d]-energy[a]
+        spans=[left,right]
+    low,high=low*reference/measured,high*reference/measured
+    if not number(low) or not number(high) or not high:
         raise ValueError("No observed discharge")
-    return dict(milliJoules=total,calibration=source["calibrationSha256"],points=len(rows))
+    return dict(milliJoules=low if low==high else None,calibration=source["calibrationSha256"],
+                points=len(rows),clock=data["clock"],endpointSpansNs=spans,milliJoulesBounds=[low,high])
 
 
 def paired_metrics(control, candidate, meters=(None,None)):
     """Require observed stable conditions and matching independent captures."""
     controls = []
     if len(meters)!=2 or (any(meters) and
-        (not all(meters) or meters[0]["calibration"]!=meters[1]["calibration"])):
+        (not all(meters) or meters[0]["calibration"]!=meters[1]["calibration"] or
+         meters[0].get("clock")!=meters[1].get("clock"))):
         return {"reason":"POWER_SOURCE_MISMATCH"}
     for record,meter in zip((control,candidate),meters):
         rows = record.get("samples", [])
@@ -105,7 +132,7 @@ def paired_metrics(control, candidate, meters=(None,None)):
         energy_mj = (joules[0] - joules[-1])*0.0036 if discharge else None
         if meter:
             energy_mj=meter["milliJoules"]
-            discharge=True
+            discharge=energy_mj is not None
         frames = [r.get("renderedFrames") for r in rows]
         rendered = frames[-1] - frames[0] if all(type(f) is int and f >= 0 for f in frames) and all(
             b >= a for a, b in zip(frames, frames[1:])) else None
@@ -128,7 +155,12 @@ def paired_metrics(control, candidate, meters=(None,None)):
         return {"reason": "THERMAL_DRIFT"}
     if not a["cpuPct"] or not b["cpuPct"]:
         return {"reason": "EMPTY_CPU"}
-    return {"control": a, "candidate": b,
+    bounds=None
+    if all(m and "milliJoulesBounds" in m for m in meters):
+        base_range,test_range=(m["milliJoulesBounds"] for m in meters)
+        bounds=[(test_range[0]-base_range[1])*1000/a["wallMs"],
+                (test_range[1]-base_range[0])*1000/a["wallMs"]]
+    return {"control": a, "candidate": b, "powerDeltaBoundsMw":bounds,
             "cpuPoints": b["cpuPct"] - a["cpuPct"],
             "cpuRelativePct": 100*(b["cpuPct"]/a["cpuPct"]-1),
             "peakPssRelativePct": 100*(b["peakPssMiB"]/a["peakPssMiB"]-1),
@@ -207,12 +239,13 @@ def endurance_window(record, duration_ms, meter=None):
     energy=(values[0]-values[-1])*0.0036 if discharge else None
     if meter:
         energy=meter["milliJoules"]
-        discharge=True
+        discharge=energy is not None
     frames=counts[-1]-counts[0] if fps else None
     temp=[s.get("batteryTemperatureDeciC") for s in samples]
     have_temp=all(number(v) for v in temp)
     return dict(durationMs=duration_ms, observedSamples=len(samples),
                 meterCalibration=meter["calibration"] if meter else None,
+                meterClock=meter.get("clock") if meter else None, externalPower=meter,
                 maxSamplingIntervalMs=max(b-a for a,b in zip(times,times[1:])),
                 firstSevereSampleMs=severe, thermalCoverage=measured,
                 initialThermal=levels[0], peakThermal=max(levels) if measured else None,
@@ -264,7 +297,7 @@ def endurance(seal, checked, indexed, root):
                      for r,m in windows):
             item["comparison"]="THERMAL_CADENCE_OR_OWNER_UNVERIFIED"
         elif ([s["elapsedMs"] for s in windows[0][0]["samples"]]!=[s["elapsedMs"] for s in windows[1][0]["samples"]]
-              or any(windows[0][1][k]!=windows[1][1][k] for k in ("initialThermal","initialBatteryC","meterCalibration"))):
+              or any(windows[0][1][k]!=windows[1][1][k] for k in ("initialThermal","initialBatteryC","meterCalibration","meterClock"))):
             item["comparison"]="UNMATCHED_START_OR_SAMPLING"
         else:
             a,b=[m for _,m in windows]

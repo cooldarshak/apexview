@@ -98,6 +98,30 @@ class Confirmation(unittest.TestCase):
             for change in (dict(physicalDeviceTag="other"),dict(startMonotonicNs=11)):
                 with self.assertRaises(ValueError):
                     meter_window(a,dict(arm,**change),root)
+            data.update(clock="METER_MONOTONIC",readings=[
+                dict(monotonicNs=1000+i,milliJoules=e,bootBeforeNs=t-1,bootAfterNs=t+1)
+                for i,(t,e) in enumerate(((5,100),(13,109),(120000000000,108100),(120000000020,108109)))])
+            def read():
+                raw.write_text(json.dumps(data))
+                arm["artifacts"][raw.name]=digest(raw)
+                return meter_window(a,arm,root)
+            bounded=read()
+            self.assertIsNone(bounded["milliJoules"])
+            self.assertEqual([119990,120010],bounded["milliJoulesBounds"])
+            both=paired_metrics(a,a,(bounded,bounded))
+            self.assertIsNone(both["powerDeltaMw"])
+            self.assertAlmostEqual(-1/6,both["powerDeltaBoundsMw"][0])
+            self.assertAlmostEqual(1/6,both["powerDeltaBoundsMw"][1])
+            self.assertIsNone(endurance_window(a,120000,bounded)["joulesPerMinute"])
+            self.assertEqual("POWER_SOURCE_MISMATCH",paired_metrics(a,a,(m,bounded))["reason"])
+            for index,key,value in ((0,"bootAfterNs",11),(2,"bootBeforeNs",9),
+                                    (1,"monotonicNs",1000),(3,"bootAfterNs",None)):
+                old=data["readings"][index][key]
+                data["readings"][index][key]=value
+                with self.assertRaises(ValueError):
+                    read()
+                data["readings"][index][key]=old
+            read()
             cal.write_text("{}")
             with self.assertRaises(ValueError):
                 meter_window(a,arm,root)
