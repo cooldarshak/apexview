@@ -92,11 +92,18 @@ public final class PilotLauncherActivity extends Activity {
         status.setText("Exporting benchmark ZIP...");
         new Thread(()->{
             String message;
-            try(OutputStream out=getContentResolver().openOutputStream(data.getData())){
+            try {
+                OutputStream out=getContentResolver().openOutputStream(data.getData());
                 if(out==null)throw new java.io.IOException("Cannot open export");
-                PilotExport.write(getFilesDir(),out);
-                message="Benchmark ZIP exported";
-            }catch(Exception error){message="Export failed: "+error.getClass().getSimpleName();}
+                byte[] expected=PilotExport.publish(getFilesDir(),out);
+                try(InputStream in=getContentResolver().openInputStream(data.getData())){
+                    message=in==null?"ZIP written. Verification unavailable.":
+                        PilotExport.matches(in,expected)?"Benchmark ZIP exported and verified.":
+                        "ZIP verification failed. Your private report is still saved.";
+                } catch(java.io.IOException | SecurityException blocked) {
+                    message="ZIP written. Verification unavailable.";
+                }
+            }catch(Exception error){message="Export failed ("+error.getClass().getSimpleName()+").";}
             String resultMessage=message;
             runOnUiThread(()->{
                 if(isDestroyed())return;

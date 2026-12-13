@@ -34,6 +34,26 @@ final class PilotExport {
             }
         }
     }
+    private static java.security.MessageDigest digest() {
+        try { return java.security.MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+
+    // ZipOutputStream.close writes the central directory. Hash that as well,
+    // then reopen the exact user-selected destination to confirm it survived.
+    static byte[] publish(File files,OutputStream output)throws IOException {
+        java.security.MessageDigest hash=digest();
+        write(files,new java.security.DigestOutputStream(output,hash));
+        return hash.digest();
+    }
+
+    static boolean matches(InputStream input,byte[] expected)throws IOException {
+        java.security.MessageDigest hash=digest();
+        byte[] block=new byte[8192];
+        for(int count;(count=input.read(block))!=-1;) hash.update(block,0,count);
+        return java.security.MessageDigest.isEqual(hash.digest(),expected);
+    }
+
     static void write(File files,OutputStream output)throws IOException {
         try(ZipOutputStream zip=new ZipOutputStream(output)){
             File directory=new File(files,"pilot-run");

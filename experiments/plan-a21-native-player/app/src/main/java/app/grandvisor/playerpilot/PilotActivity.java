@@ -270,14 +270,18 @@ public final class PilotActivity extends Activity {
         } finally {
             try {
                 report.put("arms",results);
-                journal.snapshot(report);
+                try {
+                    journal.snapshot(report);
+                    if(!forceRetire)journal.stage("SURFACE_RELEASE",10_000);
+                } finally { output.release(); }
                 if(forceRetire){journal.abort("CAMPAIGN_FAILED_RETIRE_WORKER");android.os.Process.killProcess(android.os.Process.myPid());return;}
-                journal.stage("SURFACE_RELEASE",10_000);
-                output.release();
+                report.put("surfaceReleased",true);
+                journal.stage("REPORT_PUBLICATION",10_000);
                 journal.complete(report);
-                String json=report.toString(2);
-                try(FileOutputStream file=openFileOutput("player-pilot.json",MODE_PRIVATE)) { file.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
-                Log.i(TAG,json);
+                // This compatibility copy is separate from the verified journal.
+                try(FileOutputStream file=openFileOutput("player-pilot.json",MODE_PRIVATE)) {
+                    file.write(report.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch(java.io.IOException ignored) { Log.w(TAG,"Pilot compatibility copy unavailable"); }
                 main.post(() -> {
                     if(destroyed)return;
                     setResult(RESULT_OK,new android.content.Intent().putExtra("benchmarkResult",report.optString("result")));
@@ -330,7 +334,10 @@ public final class PilotActivity extends Activity {
                     counters.ensureUpdated();
                     return counters.renderedOutputBufferCount;
                 }));
-        } finally { journal.stage("MEDIA3_RELEASE",10_000); onMain(() -> { player.release(); return null; }); }
+        } finally {
+            try { journal.stage("MEDIA3_RELEASE",10_000); }
+            finally { onMain(() -> { player.release(); return null; }); }
+        }
     }
     private int thermal() {
         android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
