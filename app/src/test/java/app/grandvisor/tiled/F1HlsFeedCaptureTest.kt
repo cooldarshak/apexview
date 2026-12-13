@@ -1045,6 +1045,37 @@ seg.m4s
         }
     }
 
+    @Test fun initialCameraProbeRetiresAnOvertakenReadAndUsesTheNextBoundary() = runBlocking<Unit> {
+        val net = Network(archiveSwitchInputs(groupCount = 3))
+        val playbackMs = java.util.concurrent.atomic.AtomicLong(0)
+        val oldReadClosed = java.util.concurrent.atomic.AtomicBoolean(false)
+        net.beforeOpen = { spec ->
+            when (spec.uri.toString()) {
+                "https://media.test/f0/s1.m4s" -> {
+                    playbackMs.set(1_700L)
+                    try {
+                        check(java.util.concurrent.CountDownLatch(1).await(8, java.util.concurrent.TimeUnit.SECONDS)) {
+                            "An overtaken camera probe kept reading"
+                        }
+                    } finally { oldReadClosed.set(true) }
+                }
+                "https://media.test/f0/s2.m4s" -> assertTrue(oldReadClosed.get())
+            }
+        }
+        val capture = F1HlsFeedCapture(net.factory)
+        try {
+            capture.prepareVod(feeds(2),0,"channel-0",commentary="en",
+                startupClock = { ArchiveStartupClock(playbackMs.get(),1f,true,upcomingCameraChange=true) }).use { session ->
+                assertTrue(oldReadClosed.get())
+                assertTrue(session.tryRetainCachedHandoffAt(4_000L))
+                assertFalse(session.hasPreparedSeek(2_000L))
+                assertEquals(2_000L,session.nextPickerMediaWindow(1_500L,1f)?.positionMs)
+                assertEquals(4_000L,session.nextPickerMediaWindow(1_500L,1.5f)?.positionMs)
+            }
+            assertFalse(net.requested.any { it.endsWith("s0.m4s") })
+        } finally { capture.reset() }
+    }
+
     @Test fun committedCameraChangesReplaceQueuedSamplesAtActualArchiveSizes() = runBlocking<Unit> {
         val files = archiveSwitchInputs()
         val path = listOf(1,3,4,3,1,8,4,4,8,1,7,8,5,1)

@@ -1,9 +1,10 @@
 package app.grandvisor.tiled
 
-import kotlinx.coroutines.CoroutineStart
+import java.io.IOException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Preparation never owns the running decoder. Each successive unclaimed
@@ -66,7 +67,7 @@ internal object ArchiveCameraChange {
     /** The first group can finish after the admissible point has passed.
      * Never repeat a failed group or transfer a stale lease to the renderer. */
     suspend fun <T : Any> prepare(
-        next: () -> ArchiveVideoSplice.Spec<T>?,
+        next: suspend () -> ArchiveVideoSplice.Spec<T>?,
         speed: Float,
         current: () -> Unit,
         load: suspend (ArchiveVideoSplice.Spec<T>) -> Boolean,
@@ -105,9 +106,19 @@ internal object ArchiveCameraChange {
     }
 
     private suspend fun <T : Any> loadWhileAdmissible(spec: ArchiveVideoSplice.Spec<T>,
-        next: () -> ArchiveVideoSplice.Spec<T>?, current: () -> Unit,
+        next: suspend () -> ArchiveVideoSplice.Spec<T>?, current: () -> Unit,
         load: suspend (ArchiveVideoSplice.Spec<T>) -> Boolean): Boolean? = coroutineScope {
-        val work = async(start = CoroutineStart.UNDISPATCHED) { load(spec) }
+        // Start separately even when preparation already runs on the I/O
+        // dispatcher. The clock watcher must run while the producer reads.
+        val work = async {
+            try {
+                load(spec)
+            } catch (failure: IOException) {
+                // Interrupted readers may translate cancellation into an I/O error.
+                ensureActive()
+                throw failure
+            }
+        }
         while (!work.isCompleted) {
             val ready = withTimeoutOrNull(50L) { work.await() }
             if (ready != null) return@coroutineScope ready

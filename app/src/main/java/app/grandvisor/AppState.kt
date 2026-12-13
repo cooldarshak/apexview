@@ -4804,7 +4804,7 @@ class AppState(
         val position = castFramePositionMs
         val upcoming = owner.archiveVideoGraph?.takeIf {
             it.adaptiveVideoEligible || it.selectedHeight == height && it.reservedAtlasSlots?.let { slots -> pickedCount(sheet) in 2..slots } == true
-        }?.nextPickerMediaWindow(owner.player.currentPosition)
+        }?.nextPickerMediaWindow(owner.player.currentPosition, owner.player.playbackParameters.speed)
         result("SCHEDULED height=$height positionMs=$position")
         pickerWarmupCandidate = candidate
         pickerWarmupAttempts++
@@ -6011,7 +6011,8 @@ class AppState(
                         val warmConsumption = consumePromotedPickerMetadata(contentId,sourcePlan.feeds,probePositionMs,preferredHeight,captureHeights)
                         validateSelection()
                         val capturePosition = warmConsumption?.upcoming?.takeIf { window ->
-                            previousVideoGraph?.nextPickerMediaWindow(host.feed.player.currentPosition) == window
+                            val player = host.feed.player
+                            previousVideoGraph?.nextPickerMediaWindow(player.currentPosition, player.playbackParameters.speed) == window
                         }?.positionMs ?: probePositionMs
                         val session = try {
                             capture.prepareVod(sourcePlan.feeds, capturePosition, programmeClockFeed.sourceStream.profileLabel,

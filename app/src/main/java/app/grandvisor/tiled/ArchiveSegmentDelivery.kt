@@ -56,12 +56,18 @@ internal class ArchiveSegmentDelivery(
             null
         }
 
-    fun obtainLease(number: Int, current: () -> Boolean = { true }): ArchiveFragmentLease =
-        obtainInternal(number, true, ::readLease, current, null) { it.close() }
+    /** Preflight proves availability without manufacturing a second media payload. */
+    fun prove(number: Int) {
+        obtainInternal(number, true, { if (contains(it)) Unit else null })
+    }
+
+    fun obtainLease(number: Int, loaderOwnsRetry: Boolean = false,
+                    current: () -> Boolean = { true }): ArchiveFragmentLease =
+        obtainInternal(number, true, ::readLease, current, loaderOwnsRetry = loaderOwnsRetry) { it.close() }
 
     private fun <T : Any> obtainInternal(number: Int, foreground: Boolean, acquire: (Int) -> T?,
                                           current: () -> Boolean = { true }, owner: app.grandvisor.OptionalGroupReceipt? = null,
-                                          discard: (T) -> Unit = {}): T {
+                                          loaderOwnsRetry: Boolean = false, discard: (T) -> Unit = {}): T {
         val generation=generationOf()
         fun currentGeneration()=current()&&generationOf()==generation
         fun checkCurrent() { if (!currentGeneration()) throw ArchiveWarmupCancelledException() }
@@ -111,6 +117,8 @@ internal class ArchiveSegmentDelivery(
                 onCancelledWarmupRecovery(number)
                 continue
             } catch (error: ArchiveVodMediaException) {
+                // The installed Media3 loader already owns group retry and backoff.
+                if (loaderOwnsRetry) throw error
                 // Replay the complete independently validated fragment only once.
                 // Never retry cancellation, TLS/HTTP authorization or protocol failure.
                 val eligible = ArchiveSegmentNetworkRecovery.eligible(error)

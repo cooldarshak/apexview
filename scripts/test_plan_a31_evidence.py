@@ -483,6 +483,18 @@ class CameraLatencies(unittest.TestCase):
         trace["cameraPreparation"].insert(0,dict(outcome="BOUNDARY_MOVED"))
         self.assertEqual(1,groups()["CHANGE_4_TO_1_HIT_AFTER_RETRY"]["missedBoundaries"])
 
+    def test_startup_probe_cannot_count_as_a_ready_at_tap_cache_hit(self):
+        trace = dict(id=10,cameraStartupPreparation=[dict(outcome="BOUNDARY_MOVED", elapsedUs=800000),
+                                                      dict(outcome="READY", elapsedUs=300000)],
+                     cameraPreparation=[dict(outcome="READY", retainedCacheHit=True, elapsedUs=20000)])
+        action = dict(action="A22_CONTINUITY_0_TO_4",result="READY",before=dict(feedCount=1),
+                      after=dict(feedCount=4,latestFeedSelection=trace))
+        row = screen.latency_groups(dict(actions=[action]))["groups"]["CHANGE_1_TO_4_HIT_AFTER_PROBE"]
+        self.assertEqual(2000,row["appearanceTargetMs"])
+        self.assertEqual(1,row["startupMissedBoundaries"])
+        self.assertEqual(1100,row["startupProbeMs"]["median"])
+        self.assertEqual(20,row["handoffPreparationMs"]["median"])
+
     def test_failed_change_still_belongs_to_requested_feed_count(self):
         report = dict(actions=[dict(action="A22_CONTINUITY_2_TO_8",result="FAILED",
                                   before={"feedCount":4},after={"feedCount":4})])

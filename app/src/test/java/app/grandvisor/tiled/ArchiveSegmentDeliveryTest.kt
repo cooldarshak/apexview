@@ -320,6 +320,26 @@ class ArchiveSegmentDeliveryTest {
         assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("tls",true,javax.net.ssl.SSLException("untrusted"))))
         assertFalse(ArchiveSegmentNetworkRecovery.eligible(ArchiveVodMediaException("invalid",false,java.net.SocketTimeoutException())))
     }
+    @Test fun validatedPreflightAndInstalledLoaderUseTheirOwnNetworkRetryAuthority() {
+        val cache = BoundedArchiveFragmentCache(3,64)
+        var attempts = 0
+        val delivery = ArchiveSegmentDelivery(cache,Any(),ArchiveSegmentSingleFlight(),{}, { number ->
+            if (++attempts % 2 == 1) throw ArchiveVodMediaException("timeout",true,java.net.SocketTimeoutException())
+            cache.put(number,ByteArray(8){1})
+        })
+
+        delivery.prove(1)
+        assertEquals(2, attempts)
+        assertEquals(1L, delivery.lookupTotals()["FOREGROUND_MISS"])
+        assertEquals(0L, delivery.lookupTotals()["WARMUP_MISS"])
+        assertEquals(1L, delivery.lookupTotals()["RECOVERY_ATTEMPTED"])
+
+        assertThrows(ArchiveVodMediaException::class.java) { delivery.obtainLease(2,loaderOwnsRetry = true) }
+        assertEquals(3, attempts)
+        delivery.obtainLease(2,loaderOwnsRetry = true).use { assertEquals(8,it.size) }
+        assertEquals(4, attempts)
+        assertEquals(1L, delivery.lookupTotals()["RECOVERY_ATTEMPTED"])
+    }
     @Test fun expiredGroupCannotEnterEvenAnIdleLane() {
         val admission=ArchiveWorkAdmission(4)
         try{assertThrows(ArchiveVodMediaException::class.java){admission.run(0L){error("Expired idle group ran")}}}

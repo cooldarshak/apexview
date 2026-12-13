@@ -9,6 +9,9 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.Future
@@ -885,11 +888,43 @@ internal class HevcArchiveVodSession(
 
     /** A fixed probe proves composition. It is never required to catch another player's clock. */
     fun prepare(positionMs: Long,clock:ArchiveStartupClock?=null) {
-        startupSourceClock=clock?.let{it to System.nanoTime()}
-        try{prepareInternal(positionMs)}finally{startupSourceClock=null}
+        prepareProbe(positionMs, clock, cameraGroup = null)
     }
 
-    private fun prepareInternal(positionMs: Long) {
+    private fun prepareProbe(positionMs: Long, clock: ArchiveStartupClock?, cameraGroup: Int?) {
+        startupSourceClock=clock?.let{it to System.nanoTime()}
+        try{prepareInternal(positionMs, cameraGroup)}finally{startupSourceClock=null}
+    }
+
+    /** The initial format proof must obey the same admissible window as the later handoff. */
+    internal suspend fun prepareMovingCamera(clock: ArchiveStartupClock, observeClock: suspend () -> ArchiveStartupClock) {
+        require(clock.upcomingCameraChange && adaptiveVideoEligible)
+        var currentClock = clock
+        var probeStartedNs = 0L
+        val prepared = ArchiveCameraChange.prepare(
+            next = {
+                currentClock = observeClock()
+                if (!currentClock.upcomingCameraChange || currentClock.speed != clock.speed)
+                    throw CancellationException("Camera probe clock changed")
+                nextSplice(this, currentClock.positionMs, emptySet(), clock.speed)
+            },
+            speed = clock.speed,
+            current = { checkOpen() },
+            load = { spec ->
+                if (actionTrace != null) probeStartedNs = System.nanoTime()
+                val sample = currentClock
+                runInterruptible(Dispatchers.IO) { prepareProbe(sample.positionMs, sample, spec.group) }
+                true
+            },
+        ) { outcome, group, budget ->
+            if (probeStartedNs > 0L) actionTrace?.recordStartupCameraGroup(group,probeStartedNs,System.nanoTime(),budget,outcome)
+            android.util.Log.i("GrandVisorSingleDecoder",
+                "CAMERA_STARTUP_PROBE group=$group result=$outcome budgetMs=$budget")
+        }
+        if (prepared == null) throw IOException("No independent camera group could be prepared in time")
+    }
+
+    private fun prepareInternal(positionMs: Long, cameraGroup: Int?) {
         val started = System.nanoTime()
         startupTimeline.begin(productionEpoch,android.os.SystemClock.elapsedRealtime())
         startupStage("PREPARE_ENTER")
@@ -899,11 +934,7 @@ internal class HevcArchiveVodSession(
             if (track.encrypted) throw ProtectedArchiveBackendRequired()
             require(track.hevcConfiguration != null) { "Archive input is not HEVC CMAF" }
         }
-        val clock = startupSourceClock?.first
-        val probe = if (clock != null && clock.upcomingCameraChange && adaptiveVideoEligible)
-            unopenedVideoGroup(clock.positionMs, clock.speed)
-                ?: throw IOException("No further independent camera group in this replay")
-        else segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
+        val probe = cameraGroup ?: segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         actionProbe = probe to productionEpoch
         val coldNativeRequested = nativeClear.requested
         // Prepare and verify the manifest without borrowing a full extra CMAF copy.
@@ -928,7 +959,7 @@ internal class HevcArchiveVodSession(
                     startupSourceClock?.first?.advancing==true -> "PARENT_WAIT_MOVING_HANDOFF"
                     else -> "PARENT_WAIT_STATIONARY_CLOCK_UNAVAILABLE"
                 })
-                delivery.obtain(probe, copyForCaller = false)
+                delivery.prove(probe)
             }
         } catch (error: ArchiveVodMediaException) {
             // A rejected trial may retry the exact existing geometry once,
@@ -941,7 +972,7 @@ internal class HevcArchiveVodSession(
             nativeClear.invalidateForSeek()
             fillerDiagnosticAttempted = false
             android.util.Log.w("GrandVisorSingleDecoder","ARCHIVE_COMPACT_TRIAL_REJECTED retry=BASELINE_BEFORE_PUBLICATION")
-            delivery.obtain(probe, copyForCaller = false)
+            delivery.prove(probe)
         }
         startupStage(if(prefixPrepared)"PROGRESSIVE_PREFIX_READY" else "COMPLETE_PARENT_READY")
         val mediaReadyMs = (System.nanoTime() - started) / 1_000_000L
@@ -1094,8 +1125,8 @@ internal class HevcArchiveVodSession(
         return number.takeIf { group.startUs - positionUs in 1..7_000_000 }
     }
 
-    internal fun nextPickerMediaWindow(positionMs: Long): F1HlsFeedCapture.PickerMediaWindow? {
-        val group = groups[unopenedVideoGroup(positionMs) ?: return null]
+    internal fun nextPickerMediaWindow(positionMs: Long, speed: Float): F1HlsFeedCapture.PickerMediaWindow? {
+        val group = groups[unopenedVideoGroup(positionMs, speed) ?: return null]
         if (group.partIndex != null) return null
         val clock = sourceInputs.singleOrNull { it.label == clockLabel }?.playlist ?: return null
         if (!clock.hasProgramDateTime) return null
@@ -1194,7 +1225,7 @@ internal class HevcArchiveVodSession(
                 throw failure
             }
         }
-        return requestSegment(number, { delivery.obtainLease(number) { !closed && productionEpoch == epoch } },
+        return requestSegment(number, { delivery.obtainLease(number, loaderOwnsRetry = true) { !closed && productionEpoch == epoch } },
             { it.close() }, epoch)
     }
 

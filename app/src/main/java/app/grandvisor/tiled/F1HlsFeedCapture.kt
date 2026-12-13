@@ -455,7 +455,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     val observedClock=startupClock?.invoke()
                     val probePosition=observedClock?.positionMs?:positionMs
                     val probeStartedMs = android.os.SystemClock.elapsedRealtime()
-                    runInterruptible(Dispatchers.IO) { preparedSession.prepare(probePosition,observedClock) }
+                    if (observedClock?.upcomingCameraChange == true && preparedSession.adaptiveVideoEligible) {
+                        preparedSession.prepareMovingCamera(observedClock, startupClock)
+                    } else runInterruptible(Dispatchers.IO) { preparedSession.prepare(probePosition,observedClock) }
                     val probeReadyMs = android.os.SystemClock.elapsedRealtime()
                     // Optional catch-up shares the existing bounded prefetch lane
                     // and overlaps remaining sidecar work; it never blocks preflight.

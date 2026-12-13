@@ -236,23 +236,30 @@ def latency_groups(report):
             trace = {}
         seen.add(serial)
         attempts = trace.get("cameraPreparation") or []
+        startup_probes = trace.get("cameraStartupPreparation") or []
         last = attempts[-1] if attempts else {}
         cache = "UNKNOWN"
         if last.get("outcome") == "READY":
             if last.get("retainedCacheHit") is True:
-                cache = "EXACT_CACHE_HIT" if len(attempts) == 1 else "HIT_AFTER_RETRY"
+                cache = ("HIT_AFTER_RETRY" if len(attempts) > 1 else
+                         "HIT_AFTER_PROBE" if startup_probes else "EXACT_CACHE_HIT")
             elif last.get("retainedCacheHit") is False:
                 cache = "LOAD_REQUIRED"
         kind = "REPLACE" if replacement else "CHANGE"
         key = f"{kind}_{old}_TO_{new}_{cache}"
         entry = groups.setdefault(key,dict(attempts=0,ready=0,feedback=[],appearance=[],gaps=[],
             pickerFragmentConsumers=0,over100ms=0,missingMotion=0,rearms=0,missedBoundaries=0,
+            startupMissedBoundaries=0,startupProbeMs=[],handoffPreparationMs=[],
             appearanceTargetMs=500 if cache == "EXACT_CACHE_HIT" else
                 1500 if replacement else {(1,4):2000,(1,8):2500,(4,8):2500}.get((old,new))))
         entry["attempts"] += 1
         entry["ready"] += row.get("result") == "READY"
         entry["rearms"] += sum(a.get("unclaimedRearm") is True for a in attempts)
         entry["missedBoundaries"] += sum(a.get("outcome") == "BOUNDARY_MOVED" for a in attempts)
+        entry["startupMissedBoundaries"] += sum(a.get("outcome") == "BOUNDARY_MOVED" for a in startup_probes)
+        for name, phases in (("startupProbeMs", startup_probes), ("handoffPreparationMs", attempts)):
+            if phases and all(number(a.get("elapsedUs")) for a in phases):
+                entry[name].append(sum(a["elapsedUs"] for a in phases) / 1000.0)
         entry["pickerFragmentConsumers"] += (trace.get("warmedMetadataConsumption") or {}).get("fragments",0) > 0
         callback, gap = trace.get("nextUiFrameCallbackMs"), trace.get("longestObservedEglGapWithinInteractionMs")
         if number(callback):
@@ -271,7 +278,7 @@ def latency_groups(report):
         else:
             entry["missingMotion"] += 1
     for entry in groups.values():
-        for metric in ("feedback","appearance","gaps"):
+        for metric in ("feedback","appearance","gaps","startupProbeMs","handoffPreparationMs"):
             entry[metric] = intervals(entry[metric])
             entry[metric]["missing"] = entry["attempts"] - entry[metric]["n"]
     return {"network":(report.get("networkAtStart") or {}).get("transport"),
