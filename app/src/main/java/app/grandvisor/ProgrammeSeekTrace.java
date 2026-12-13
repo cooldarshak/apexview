@@ -82,7 +82,8 @@ final class ProgrammeSeekTrace {
     }
 
     synchronized void nativeReceipt(long[] values) {
-        if (values.length!=(combined?20:12) || values[0]!=0) { invalid=true; return; }
+        if (values.length!=(combined?22:13) || values[0]!=0 ||
+            values[values.length-1]!=1 || (combined && values[20]!=1)) { invalid=true; return; }
         step=2;
         System.arraycopy(values,combined?16:8,steps,0,4);
         if (combined) {

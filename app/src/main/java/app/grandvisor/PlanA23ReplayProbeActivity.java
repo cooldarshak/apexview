@@ -638,7 +638,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         r=nativeProgrammeAvV2(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,loopbackUrl,events.getAbsolutePath(),seekWindowUs);
                     }
                 }
-                if(r==null||r.length!=20||r[0]==-19||r[0]==-16||r[0]==-22)
+                if(r==null||r.length!=22||r[0]==-19||r[0]==-16||r[0]==-22)
                     throw new IOException("Native A/V retirement or receipt unconfirmed");
                 if(seek!=null)seek.nativeReceipt(r);
                 else System.arraycopy(r,12,cutReceipt,0,4);
@@ -648,8 +648,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     .put("sinkFramesPresented",r[6]).put("sampleRate",r[7]).put("channels",r[8]).put("sinkXruns",r[9])
                     .put("sinkUnderruns",r[9])
                     .put("firstSinkProgressMs",r[10]).put("ended",r[0]==0&&r[5]==r[6]&&r[9]>=0)
-                    .put("pcmSink",r[0]==0).put("videoDecoderInitializations",r[0]==0?1:0)
-                    .put("audioDecoderInitializations",r[0]==0?1:0).put("syncEvidence","AAUDIO_CLOCK_AND_VIDEO_RELEASE");
+                    .put("pcmSink",r[0]==0).put("videoDecoderInitializations",r[20])
+                    .put("audioDecoderInitializations",r[21]).put("syncEvidence","AAUDIO_CLOCK_AND_VIDEO_RELEASE");
             }else row=PlanA25ProgrammeAv.media3(this,surface,loopbackUrl==null?android.net.Uri.fromFile(programmeAv):android.net.Uri.parse(loopbackUrl),
                 videoCodec,audioCodec,observation.start,cutoverUs,cutReceipt,seek);
         }finally{current=null;}
@@ -789,15 +789,16 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     value=rebase?nativeProgrammeSeek(fd.getFd(),programmeNormalized.length(),codec,events.getAbsolutePath(),durationUs):
                         nativeProgrammeAudio(fd.getFd(),programmeNormalized.length(),codec,events.getAbsolutePath());
                 }
-                if(value==null||value.length!=(rebase?12:8)||value[0]==-19)
+                if(value==null||value.length!=(rebase?13:9)||value[0]==-19)
                     throw new IOException("Native programme retirement or receipt unconfirmed");
                 if(seek!=null)seek.nativeReceipt(value);
-                boolean played=value[0]==0&&value[1]>0&&value[2]==value[1]&&value[3]>0&&value[4]>0&&value[5]>=0&&value[6]>=0&&
+                boolean played=value[0]==0&&value[value.length-1]==1&&value[1]>0&&value[2]==value[1]&&value[3]>0&&value[4]>0&&value[5]>=0&&value[6]>=0&&
                     value[7]>=durationUs-100_000;
                 row=new JSONObject().put("result",played?"OBSERVED":"UNVERIFIED").put("nativeStatus",value[0])
                     .put("codecActual",value[0]==0?codec:JSONObject.NULL).put("sampleRate",value[3]).put("channels",value[4])
                     .put("sinkFramesWritten",value[1]).put("sinkFramesPresented",value[2]).put("sinkXruns",value[5])
                     .put("firstSinkProgressMs",value[6]).put("lastDecodedPtsUs",value[7])
+                    .put("audioDecoderInitializations",value[value.length-1])
                     .put("sinkEvidence","AAUDIO_MONOTONIC_TIMESTAMP");
             }else row=media3Programme(codec,durationUs,start,seek);
         }catch(PlaybackException error){
@@ -821,7 +822,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         class Evidence {
             String actual="";
             long advancing=-1, underruns;
-            int rate, channels;
+            int rate, channels, starts;
             boolean pcmSink;
             PlaybackException failure;
         }
@@ -862,7 +863,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             ExoPlayer p=new ExoPlayer.Builder(this,factory).build();
             try{
                 p.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener(){
-                    public void onAudioDecoderInitialized(EventTime t,String name,long at,long duration){evidence.actual=name;}
+                    public void onAudioDecoderInitialized(EventTime t,String name,long at,long duration){evidence.actual=name;evidence.starts++;}
                     public void onAudioInputFormatChanged(EventTime t,androidx.media3.common.Format format,
                         androidx.media3.exoplayer.DecoderReuseEvaluation reuse){
                         evidence.rate=format.sampleRate;
@@ -905,10 +906,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 if(evidence.failure!=null)return new JSONObject().put("result","UNVERIFIED")
                     .put("reason",evidence.failure.getErrorCodeName());
                 long position=player.getCurrentPosition();
-                boolean observed=finishedArm&&player.getPlaybackState()==Player.STATE_ENDED&&
+                boolean observed=finishedArm&&evidence.starts==1&&player.getPlaybackState()==Player.STATE_ENDED&&
                     position*1000L>=durationUs-100_000L&&evidence.advancing>=0&&evidence.pcmSink&&codec.equals(evidence.actual);
                 return new JSONObject().put("result",observed?"OBSERVED":"UNVERIFIED")
                     .put("reason",finishedArm?JSONObject.NULL:"PROGRAMME_PLAYBACK_TIMEOUT")
+                    .put("audioDecoderInitializations",evidence.starts)
                     .put("codecActual",evidence.actual).put("sampleRate",evidence.rate).put("channels",evidence.channels)
                     .put("firstSinkProgressMs",evidence.advancing).put("sinkUnderruns",evidence.underruns)
                     .put("endedPositionMs",position).put("sinkEvidence","MEDIA3_AUDIO_TRACK_POSITION_EVENT");
@@ -1242,7 +1244,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         long decoded;
         String actual;
         long firstRelease=-1;
-        int rowDecoderInitializations=rust?1:-1;
+        int rowDecoderInitializations=-1;
         long[] seekTiming={-1,-1};
         long[] seekPts={-1,-1};
         long[] cutReceipt={-1,-1,-1,-1};
@@ -1279,7 +1281,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         nativePlay(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath());
                     }
                 }
-                if(origin!=null&&nativeResult!=null&&nativeResult.length==(cutoverUs>=0?8:4)&&nativeResult[0]!=0){
+                if(origin!=null&&nativeResult!=null&&nativeResult.length==(cutoverUs>=0?9:5)&&nativeResult[0]!=0){
                     long code=nativeResult[0];
                     String reason=code==-3?"RUST_HTTP_EXTRACTOR_OPEN_FAILED":code==-33?"RUST_HTTP_TRACK_COUNT_MISMATCH":
                         code==-27?"RUST_HTTP_RANGE_READ_FAILED":code==-32?"RUST_HTTP_FIXTURE_INCOMPLETE":"RUST_HTTP_PLAYBACK_ARM_FAILED";
@@ -1292,14 +1294,15 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         .put("nativeStatus",nativeResult[0]).put("reason","REQUESTED_CODEC_OR_FORMAT_UNAVAILABLE");
                     return origin==null?failure:transportEvidence(failure,origin);
                 }
-                if((resize!=null||rapid!=null)&&nativeResult!=null&&nativeResult.length==8&&nativeResult[0]!=0){
+                if((resize!=null||rapid!=null)&&nativeResult!=null&&nativeResult.length==9&&nativeResult[0]!=0){
                     if(nativeResult[0]==-16 || nativeResult[0]==-22)throw new IOException("Decoder retirement unconfirmed");
                     return new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
                         .put("nativeStatus",nativeResult[0]).put("reason",rapid!=null?"RAPID_SEEK_UNAVAILABLE":"ADAPTIVE_DECODE_UNAVAILABLE");
                 }
-                if(nativeResult==null||nativeResult.length!=(seek||cutoverUs>=0||resize!=null?8:4)||nativeResult[0]!=0)
+                if(nativeResult==null||nativeResult.length!=(seek||cutoverUs>=0||resize!=null?9:5)||nativeResult[0]!=0)
                     throw new IOException("Rust decoder failed "+java.util.Arrays.toString(nativeResult));
                 decoded=nativeResult[2];actual=codec;firstRelease=nativeResult[1];
+                rowDecoderInitializations=Math.toIntExact(nativeResult[nativeResult.length-1]);
                 if(resize!=null)System.arraycopy(nativeResult,4,widths,0,4);
                 if(cutoverUs>=0)System.arraycopy(nativeResult,4,cutReceipt,0,4);
                 if(seek){
@@ -1332,25 +1335,19 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("thermalStart",armThermal).put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged)
             .put("pssBeforeKiB",pssBefore).put("pssAfterKiB",android.os.Debug.getPss()).put("nativeFirstReleaseRequestMs",firstRelease);
         if(origin!=null)row.put("httpSource",rust?rustSource:"MEDIA3_HTTP");
-        boolean observed=codec.equals(actual)&&observation.first>=0;
-        if(moving){
-            row.put("decoderInitializations",rowDecoderInitializations);
-            if(rowDecoderInitializations!=1) {
-                row.put("reason","HTTP_DECODER_REINITIALIZED_OR_MISSING");
-                observed=false;
-            }
-        }
+        row.put("decoderInitializations",rowDecoderInitializations);
+        boolean observed=codec.equals(actual)&&observation.first>=0&&rowDecoderInitializations==1;
+        if(rowDecoderInitializations!=1)
+            row.put("reason",moving?"HTTP_DECODER_REINITIALIZED_OR_MISSING":"DECODER_REINITIALIZED_OR_MISSING");
         if(resize!=null){
             boolean reached=PlanA25PlayerComparison.continuousResize(widths,resize[0],resize[1],rowDecoderInitializations);
-            row.put("decoderInitializations",rowDecoderInitializations).put("outputWidthRuns",widths[3])
+            row.put("outputWidthRuns",widths[3])
                 .put("firstThreeOutputWidths",new JSONArray(java.util.Arrays.copyOf(widths,3)));
             if(!reached)row.put("reason","CONTINUOUS_OUTPUT_SIZES_OR_DECODER_UNVERIFIED");
             observed &= reached;
         }
         if(seek){
             JSONArray steps=new JSONArray();
-            row.put("decoderInitializations",rowDecoderInitializations);
-            observed &= rowDecoderInitializations==1;
             if(rapid!=null)row.put("supersededTargetUs",rapid.obsolete());
             long[] targets=rapid!=null?rapid.targets():PlanA25PlayerComparison.seekTargets(sampleDurationUs);
             long[] triggers=rapid!=null?rapid.triggers():PlanA25PlayerComparison.seekTriggers(sampleDurationUs);
@@ -1369,7 +1366,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }else observed&=decoded>=count*9/10&&observation.frames>=count*9/10;
         if(cutoverUs>=0){
             observed&=rowDecoderInitializations==1&&PlanA25PlayerComparison.cutoverObserved(cutoverUs,cutReceipt);
-            row.put("decoderInitializations",rowDecoderInitializations).put("lastOldCameraPtsUs",cutReceipt[0])
+            row.put("lastOldCameraPtsUs",cutReceipt[0])
                 .put("firstNewCameraPtsUs",cutReceipt[1]).put("releaseRequestGapUs",cutReceipt[2])
                 .put("firstNewCameraReleaseRequestMs",cutReceipt[3])
                 .put("cutoverEvidence","CODEC_RELEASE_REQUEST_NOT_PHYSICAL_PRESENTATION");

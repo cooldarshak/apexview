@@ -23,6 +23,8 @@ final class PlanA25PlayerComparison {
         if (old==null || !(old.optString("result").equals("INCOMPLETE") ||
                 old.optString("result").equals("IN_PROGRESS"))) return false;
         if (old.optInt("probeSchema")!=31 || now.optInt("probeSchema")!=31) return false;
+        if (!validRun(old.optString("token")) || !validRun(now.optString("token")) ||
+            old.optString("token").equals(now.optString("token")) || !(old.opt("rustFirst") instanceof Boolean)) return false;
         for (String key:new String[]{"sourceSha","apkSha256","sampleSha256","requestedCodec","device",
                 "feedCount","group","sampleFrames","sampleDurationUs","sourceIdentity"}) {
             if (old.isNull(key) || now.isNull(key)) return false;
@@ -37,6 +39,10 @@ final class PlanA25PlayerComparison {
             old.optString("sourceSha").matches("[0-9a-f]{40}");
     }
 
+    private static boolean validRun(String token) {
+        return token.matches("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}");
+    }
+
     static boolean reusableWarmPair(JSONObject first, JSONObject second, boolean rustFirst, int thermal) {
         if(first==null || second==null || thermal<0 || thermal>=3 ||
             !"WARM".equals(first.optString("cohort")) || !"WARM".equals(second.optString("cohort")) ||
@@ -44,6 +50,12 @@ final class PlanA25PlayerComparison {
             !second.optString("arm").equals(rustFirst?"MEDIA3":"RUST_NDK") ||
             first.optInt("thermalStart",-1)!=thermal || second.optInt("thermalStart",-1)!=thermal)
             return false;
+        if (first.optInt("decoderInitializations",-1)!=1 || second.optInt("decoderInitializations",-1)!=1)
+            return false;
+        if (first.has("originRun") || second.has("originRun")) {
+            if (!validRun(first.optString("originRun")) ||
+                !first.optString("originRun").equals(second.optString("originRun"))) return false;
+        }
         return rejection(rustFirst?second:first,rustFirst?first:second)==null;
     }
 

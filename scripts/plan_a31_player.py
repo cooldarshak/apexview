@@ -139,6 +139,9 @@ def compare(report, phase, prior=()):
         rows = arms[2*i:2*i+2]
         reason = evaluate(rows, pairs[i] if i < len(pairs) else {}, phase)
         resumed = any("originRun" in r for r in rows)
+        if (not reason and report.get("probeSchema")==31 and
+                any(type(r.get("decoderInitializations")) is not int or r["decoderInitializations"]!=1 for r in rows)):
+            reason="DECODER_STARTS_UNVERIFIED"
         if not reason and not phase and report.get("probeSchema")==31:
             rust_first=report.get("rustFirst")
             if type(rust_first) is not bool or (rows[0]["arm"]=="RUST_NDK") != (rust_first==(i%2==0)):
@@ -290,7 +293,8 @@ def audio_seek(section, combined=False):
         reason=evaluate(block,pair,"programmeSeek")
         if reason is None:
             for r in block:
-                if (r.get("codecActual")!=section.get("requestedCodec") or
+                if (type(r.get("audioDecoderInitializations")) is not int or r["audioDecoderInitializations"]!=1 or
+                    r.get("codecActual")!=section.get("requestedCodec") or
                     r.get("avRebased" if combined else "sinkRebased") is not True or len(r.get("seekSteps") or [])!=2 or
                     any(type(r.get(k)) is not int or r[k]<=0 or r[k]!=block[0].get(k)
                         for k in ("sampleRate","channels")) or not number(r.get("firstSinkProgressMs"))):
@@ -299,7 +303,7 @@ def audio_seek(section, combined=False):
                 if combined:
                     frames=section["frames"]
                     if (not r.get("audioCodecActual") or r["audioCodecActual"]!=section.get("requestedAudioCodec")
-                            or r.get("videoDecoderInitializations")!=1 or r.get("audioDecoderInitializations")!=1
+                            or type(r.get("videoDecoderInitializations")) is not int or r["videoDecoderInitializations"]!=1
                             or r.get("ended") is not True or r.get("pcmSink") is not True or r.get("sinkUnderruns")!=0
                             or not number(r.get("worstVideoToAudioSkewUs")) or r["worstVideoToAudioSkewUs"]>120_000
                             or any(not number(r.get(k)) or r[k]*10<frames*n for k,n in

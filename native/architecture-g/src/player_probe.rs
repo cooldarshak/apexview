@@ -320,7 +320,19 @@ mod android {
             }
         }
     }
-    struct Codec(Handle, bool);
+    struct Codec(Handle, bool, i64);
+    impl Codec {
+        // The count comes from successful NDK starts on this owned codec.
+        // Neither a seek flush nor an output-format change is a new start.
+        unsafe fn start(&mut self) -> bool {
+            if AMediaCodec_start(self.0) != 0 {
+                return false;
+            }
+            self.1 = true;
+            self.2 += 1;
+            true
+        }
+    }
     impl Drop for Codec {
         fn drop(&mut self) {
             unsafe {
@@ -402,7 +414,7 @@ mod android {
         mut script: Option<SeekScript>,
         cutover_us: Option<i64>,
         mut programme_clock: Option<&mut dyn FnMut(i64) -> Result<(), i64>>,
-    ) -> Result<[i64; 8], i64> {
+    ) -> Result<[i64; 9], i64> {
         let Input { fd, length, replay_sample, observe_resize, loopback } = input;
         let started = Instant::now();
         if fd < 0 || !(1..=if replay_sample {64_000_000} else {2_000_000}).contains(&length) {
@@ -443,7 +455,7 @@ mod android {
         if raw.is_null() {
             return Err(-7);
         }
-        let mut codec = Codec(raw, false);
+        let mut codec = Codec(raw, false, 0);
         // The Java arm filters the selected decoder by exact hardware name.
         // Verify the native created decoder rather than reporting the request
         // as observed; aliases with different returned names stay unqualified.
@@ -476,10 +488,9 @@ mod android {
             return Err(-8);
         }
         stage("NATIVE_CODEC_START");
-        if AMediaCodec_start(codec.0) != 0 {
+        if !codec.start() {
             return Err(-8);
         }
-        codec.1 = true;
         let mut input_done = false;
         let mut input_origin: Option<i64> = None;
         let mut frames = 0i64;
@@ -654,11 +665,12 @@ mod android {
                     if deleted != 0 {
                         return Err(-22);
                     }
+                    let starts = codec.2;
                     drop(codec);
                     if http.as_ref().is_some_and(|source| source.1.failed.load(Ordering::Acquire)) {
                         return Err(-32);
                     }
-                    let mut result = [0, first, frames, started.elapsed().as_millis() as i64, -1, -1, -1, -1];
+                    let mut result = [0, first, frames, started.elapsed().as_millis() as i64, -1, -1, -1, -1, starts];
                     if let Some(script) = script {
                         result[4..6].copy_from_slice(&script.elapsed_ms);
                         result[6..8].copy_from_slice(&script.first_pts_us);
@@ -787,8 +799,17 @@ mod android {
             unsafe { run(input, &window, &name, &stage, script, cutover_us, None) }
         }))
         .unwrap_or(Err(-21));
-        let values = result.unwrap_or_else(|code| [code, -1, 0, -1, -1, -1, -1, -1]);
-        let length = if extended { 8 } else { 4 };
+        let mut values = result.unwrap_or_else(|code| [code, -1, 0, -1, -1, -1, -1, -1, -1]);
+        // Keep the standalone synthetic Pilot ABI. All replay modes append
+        // the observed decoder starts after the existing payload.
+        let length = if matches!(mode, ProbeMode::Pilot) {
+            4
+        } else if extended {
+            9
+        } else {
+            values[4] = values[8];
+            5
+        };
         match env.new_long_array(length) {
             Ok(array) if env.set_long_array_region(&array, 0, &values[..length as usize]).is_ok() => array.into_raw(),
             _ => ptr::null_mut(),

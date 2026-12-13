@@ -4,7 +4,7 @@ from plan_a31_player import transition_pairs, audio_seek, audit, compare, evalua
 
 def pair():
     return [dict(arm=k, result="OBSERVED", elapsedMs=1000, processCpuMs=cpu,
-                 codecActual="hevc", thermalStart=1, thermalEnd=1, thermalChangedDuringArm=False)
+                 codecActual="hevc", decoderInitializations=1, audioDecoderInitializations=1, thermalStart=1, thermalEnd=1, thermalChangedDuringArm=False)
             for k,cpu in (("RUST_NDK",500),("MEDIA3",600))]
 
 
@@ -31,7 +31,8 @@ class Player(unittest.TestCase):
                         [dict(original,group=8)],[dict(original,sourceIdentity="e"*64)],
                         [dict(original,arms=pair()+warm[:1])]):
             self.assertFalse(compare(report,"",history)["verifiedEarlierPairs"])
-        for patch in (dict(processCpuMs=0),dict(originRun=None),dict(cohort="INITIAL_PAIR"),
+        for patch in (dict(decoderInitializations=True),dict(decoderInitializations=2),
+                      dict(processCpuMs=0),dict(originRun=None),dict(cohort="INITIAL_PAIR"),
                       dict(originRun=report["token"]),dict(codecActual="other")):
             bad=dict(report,arms=pair()+[dict(copied[0],**patch),copied[1]]+current)
             self.assertFalse(compare(bad,"",[original])["verifiedEarlierPairs"])

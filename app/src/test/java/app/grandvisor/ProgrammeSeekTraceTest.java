@@ -6,7 +6,7 @@ import org.junit.Test;
 public class ProgrammeSeekTraceTest {
     private ProgrammeSeekTrace textures(boolean ndk, int skip, boolean ambiguous) {
         ProgrammeSeekTrace trace=new ProgrammeSeekTrace(2_000_000,true);
-        trace.nativeReceipt(new long[]{0,0,0,0,0,0,0,0,0,0,0,0,35,45,1_100_000,400_000,1_100_001,38,400_011,58});
+        trace.nativeReceipt(new long[]{0,0,0,0,0,0,0,0,0,0,0,0,35,45,1_100_000,400_000,1_100_001,38,400_011,58,1,1});
         long[] pts={360_000,400_000,1_100_000,1_140_000,1_200_000,1_300_000,1_400_000,400_000,440_000};
         for(int i=0;i<pts.length;i++) {
             long time=9_000_000_000L+i*40_000_000L;
@@ -83,8 +83,20 @@ public class ProgrammeSeekTraceTest {
         assertFalse(n.complete());
     }
 
+    @Test public void rejectMissingAndRestartedNativeDecoderReceipts() {
+        for (int[] starts : new int[][]{{0,1},{1,0},{2,1},{1,2},{-1,-1}}) {
+            ProgrammeSeekTrace trace=new ProgrammeSeekTrace(2_000_000,true);
+            trace.nativeReceipt(new long[]{0,0,0,0,0,0,0,0,0,0,0,0,35,45,1_110_000,420_000,
+                1_100_001,38,400_011,58,starts[0],starts[1]});
+            assertFalse(trace.complete());
+        }
+        ProgrammeSeekTrace audio=new ProgrammeSeekTrace(2_000_000);
+        audio.nativeReceipt(new long[]{0,1,1,48000,2,0,1,1,1_100_000,40,400_000,22,2});
+        assertFalse(audio.complete());
+    }
+
     @Test public void nativeAvReceiptHasDistinctPcmAndPictureFields() throws Exception {
-        long[] r={0,0,0,0,0,0,0,0,0,0,0,0,35,45,1_110_000,420_000,1_100_001,38,400_011,58};
+        long[] r={0,0,0,0,0,0,0,0,0,0,0,0,35,45,1_110_000,420_000,1_100_001,38,400_011,58,1,1};
         ProgrammeSeekTrace n=new ProgrammeSeekTrace(2_000_000,true);
         n.nativeReceipt(r);
         assertTrue(n.complete());
@@ -128,7 +140,7 @@ public class ProgrammeSeekTraceTest {
         assertFalse(a.complete());
         assertFalse(ProgrammeSeekTrace.eligible(999_999));
         ProgrammeSeekTrace n=new ProgrammeSeekTrace(2_000_000);
-        long[] row={0,1,1,48000,2,0,1,1,1_100_000,40,400_000,-1};
+        long[] row={0,1,1,48000,2,0,1,1,1_100_000,40,400_000,-1,1};
         n.nativeReceipt(row);
         assertFalse(n.complete());
         row[11]=20;

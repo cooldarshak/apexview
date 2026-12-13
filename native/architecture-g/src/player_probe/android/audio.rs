@@ -131,7 +131,7 @@ impl Output {
 }
 
 unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&ProgrammeClock>,
-                 loopback: Option<HttpReader>, trace: &Timeline, mut seek:Option<&mut AudioSeek>) -> Result<[i64; 8], i64> {
+                 loopback: Option<HttpReader>, trace: &Timeline, mut seek:Option<&mut AudioSeek>) -> Result<[i64; 9], i64> {
     let (tracks, audio_index, max_bytes) = if programme.is_some() { (2, 1, 64_000_000) } else { (1, 0, 2_000_000) };
     if fd < 0 || !(1..=max_bytes).contains(&length) {
         return Err(-1);
@@ -164,7 +164,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     if raw.is_null() {
         return Err(-6);
     }
-    let mut codec = Codec(raw, false);
+    let mut codec = Codec(raw, false, 0);
     let mut actual = ptr::null_mut();
     if AMediaCodec_getName(codec.0, &mut actual) != 0 || actual.is_null() {
         return Err(-6);
@@ -172,11 +172,10 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     let same_codec = CStr::from_ptr(actual) == name;
     AMediaCodec_releaseName(codec.0, actual);
     if !same_codec || AMediaCodec_configure(codec.0, format.0, ptr::null_mut(), ptr::null_mut(), 0) != 0
-        || AMediaCodec_start(codec.0) != 0
+        || !codec.start()
     {
         return Err(-7);
     }
-    codec.1 = true;
 
     let mut prior_xruns = 0i64;
     let mut input_ended = false;
@@ -435,7 +434,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             if http.as_ref().is_some_and(|source| source.1.failed.load(Ordering::Acquire)) { return Err(-27); }
             if seek.as_deref().is_some_and(|s| !s.complete() || xruns<0) { return Err(-44); }
             return Ok([0, written, played, i64::from(rate), i64::from(channels),
-                prior_xruns+i64::from(xruns), first_progress, last_decoded_pts]);
+                prior_xruns+i64::from(xruns), first_progress, last_decoded_pts, codec.2]);
         }
     }
     Err(-18)
@@ -451,10 +450,10 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         let name = CString::new(name).map_err(|_| -20i64)?;
         unsafe { decode(fd, length, &name, None, None, &trace, None) }
     })).unwrap_or(Err(-21));
-    let values = result.unwrap_or_else(|code| [code, 0, 0, 0, 0, -1, -1, -1]);
+    let values = result.unwrap_or_else(|code| [code, 0, 0, 0, 0, -1, -1, -1, -1]);
     trace.record("AAC", &format!("STATUS {}",values[0]));
     if let Ok(path) = env.get_string(&log_path) { trace.flush(&String::from(path)); }
-    match env.new_long_array(8) {
+    match env.new_long_array(values.len() as jint) {
         Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
         _ => ptr::null_mut(),
     }
@@ -465,22 +464,22 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
     mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, codec: JString, log_path: JString, duration: jlong,
 ) -> jlongArray {
     let trace = Timeline::new();
-    let mut values = [-1i64;12];
+    let mut values = [-1i64;13];
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let name: String = env.get_string(&codec).map_err(|_| -20i64)?.into();
         let name = CString::new(name).map_err(|_| -20i64)?;
         let mut seek=AudioSeek::new(duration)?;
         let receipt=unsafe { decode(fd,length,&name,None,None,&trace,Some(&mut seek)) };
-        values[8..].copy_from_slice(&seek.receipt);
+        values[8..12].copy_from_slice(&seek.receipt);
         receipt
     })).unwrap_or(Err(-21));
     match result {
-        Ok(row)=>values[..8].copy_from_slice(&row),
+        Ok(row)=>{ values[..8].copy_from_slice(&row[..8]); values[12]=row[8]; },
         Err(code)=>values[0]=code,
     }
-    trace.record("AAC",&format!("REBASE status={} steps={:?}",values[0],&values[8..]));
+    trace.record("AAC",&format!("REBASE status={} steps={:?}",values[0],&values[8..12]));
     if let Ok(path) = env.get_string(&log_path) { trace.flush(&String::from(path)); }
-    match env.new_long_array(12) {
+    match env.new_long_array(values.len() as jint) {
         Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
         _=>ptr::null_mut(),
     }
@@ -573,9 +572,9 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         let audio = audio?;
         let pcm=seek.map_or([-1;4],|probe|probe.receipt);
         Ok([0, video[1], video[2], observed, worst_skew, audio[1], audio[2], audio[3],
-            audio[4], audio[5], audio[6], audio[7], video[4], video[5], video[6], video[7],pcm[0],pcm[1],pcm[2],pcm[3]])
+            audio[4], audio[5], audio[6], audio[7], video[4], video[5], video[6], video[7],pcm[0],pcm[1],pcm[2],pcm[3],video[8],audio[8]])
     })).unwrap_or(Err(-21));
-    let values = result.unwrap_or_else(|code| [code, -1, 0, 0, -1, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]);
+    let values = result.unwrap_or_else(|code| [code, -1, 0, 0, -1, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]);
     if let Ok(path) = env.get_string(&log_path) { trace.flush(&String::from(path)); }
     match env.new_long_array(values.len() as jint) {
         Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
