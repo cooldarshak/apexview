@@ -1139,8 +1139,12 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     val scene=LocalPlanJScene.current?.takeIf{role=="track"||role=="edge"||role=="tower"||role=="track-full-raw"||role=="edge-full-raw"||role=="tower-full-raw"}
     val vector=scene?.vector
     val panel=if(role.startsWith("tower"))"tower" else "map"
-    val replayHud = LocalReplayHud.current && vector != null && mode == OverlayRendererMode.GLES &&
-        !vector.raw && !vector.atlas && !vector.instancing && !vector.damage && !vector.swappy
+    val replayHud = ordinaryHudEligible(LocalReplayHud.current,mode,
+        vector?.raw ?: OverlayAtlasExperiment.rawSurface,
+        vector?.atlas ?: OverlayAtlasExperiment.requested,
+        vector?.instancing ?: OverlayAtlasExperiment.instancing,
+        vector?.damage ?: OverlayAtlasExperiment.damage,
+        vector?.swappy ?: OverlayAtlasExperiment.swappy)
     val nativeHudForPanel = replayHud || if (panel == "tower") vector?.nativeRetainedTowerCandidate == true
         else vector?.nativeRetainedHudCandidate == true
     val rawReason=LocalPlanJRawReason.current
@@ -1246,7 +1250,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
         }
         return
     }
-    var glFailed by remember(mode) { mutableStateOf(false) }
+    var glFailed by remember(mode,nativeHudForPanel,role) { mutableStateOf(false) }
     var rawFailed by remember(mode) { mutableStateOf(false) }
     if (mode==OverlayRendererMode.GLES && OverlayAtlasExperiment.rawSurface && !rawFailed) {
         AndroidView(factory={ OverlayRawMarkerView(it,role) {
@@ -1254,8 +1258,10 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
         } },
             modifier=modifier,update={it.onPresentationChanged=onRawPresented;it.update(source)})
     } else if (mode == OverlayRendererMode.GLES && !glFailed) {
-        AndroidView(factory = { OverlayGlMarkerView(it, role) { glFailed = true } },
-            modifier = modifier, update = { it.update(source) })
+        androidx.compose.runtime.key(role,nativeHudForPanel) {
+            AndroidView(factory = { OverlayGlMarkerView(it, role, nativeHudRequested=nativeHudForPanel) { glFailed = true } },
+                modifier = modifier, onRelease = { it.release() }, update = { it.update(source) })
+        }
     } else {
         AndroidView(factory = { OverlayNativeMarkerView(it, role, !plain, onNativeFailure) },
             modifier = modifier, update = { it.update(source) })

@@ -22,6 +22,23 @@ internal object PlanIHudTrace {
 fun main(){
     val projection=floatArrayOf(0f,1f,2f,10f,20f,-5f,30f)
     val roster=(1..32).map{it.toString()}
+    for((number,index) in listOf("1" to 1,"2" to 0,"2" to 32)){
+        val rejected=NativeMapPoseCandidate(projection,roster)
+        check(rejected.nativeOwner>0)
+        val first=OverlayDrawCar("1").apply{sourceIndex=0}
+        val second=OverlayDrawCar(number).apply{sourceIndex=index}
+        val inputs=listOf(first,second)
+        var fallbacks=0
+        val ref=dispatchMapPose(
+            fused={ if(rejected.drawFused(inputs,FloatArray(66)){_,_,_->error("invalid marker placed")})inputs else null },
+            sample={ listOf(first) },
+            packet={ rejected.draw(it,100,0,1f){_,_,_->error("failed owner reused")} },
+            reference={ fallbacks++ })
+        check(fallbacks==1 && ref==listOf(first) && rejected.nativeOwner==0L)
+        rejected.close()
+        rejected.close()
+    }
+    println("A31_MAP_FUSED_REJECTION_PASS duplicateDriver=ZERO duplicateSource=ZERO referenceConsumers=1")
     val aliasOwner=app.grandvisor.tiled.NativeHotPath.createRetainedMapPose(projection)
     check(aliasOwner>0L)
     val shared=java.nio.ByteBuffer.allocateDirect(32*12).order(java.nio.ByteOrder.LITTLE_ENDIAN)

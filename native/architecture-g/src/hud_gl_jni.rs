@@ -182,7 +182,6 @@ struct Renderer {
     sprites: Vec<Sprite>,
     validated_poses: Vec<(f32, f32)>,
     dirty: [bool; MAX_PLACEMENTS],
-    ids: Vec<i64>,
     previous_count: usize,
     retained_valid:bool,
     vertices: Vec<[f32; VERTEX_FLOATS]>,
@@ -225,9 +224,6 @@ impl Renderer {
         let mut vertices = Vec::new();
         vertices.try_reserve_exact(MAX_PLACEMENTS).ok()?;
         vertices.resize(MAX_PLACEMENTS, [0.0; VERTEX_FLOATS]);
-        let mut ids = Vec::new();
-        ids.try_reserve_exact(MAX_PLACEMENTS).ok()?;
-        ids.resize(MAX_PLACEMENTS, 0);
         let mut sprites = Vec::new();
         sprites.try_reserve_exact(MAX_PLACEMENTS).ok()?;
         let mut range = [0i32; 2];
@@ -338,7 +334,6 @@ impl Renderer {
             sprites,
             validated_poses: Vec::new(),
             dirty: [true; MAX_PLACEMENTS],
-            ids,
             previous_count: 0,
             retained_valid:false,
             vertices,
@@ -508,6 +503,7 @@ impl Renderer {
             }
         }
         let result=self.render_sprites(width,height,count);
+        if result.is_none() { self.previous_count = 0; }
         self.retained_valid=result.is_some();
         result
     }
@@ -537,16 +533,14 @@ impl Renderer {
             self.textures.get_mut(&self.sprites[i].id)?.last=self.tick;
         }
         let result=self.render_sprites(width,height,count);
+        if result.is_none() { self.previous_count = 0; }
         self.retained_valid=result.is_some();
         result
     }
     fn render_sprites(&mut self,width:i32,height:i32,count:usize)->Option<i32>{
-        let topology_changed = count != self.previous_count
-            || self
-                .sprites
-                .iter()
-                .enumerate()
-                .any(|(i, s)| self.ids[i] != s.id);
+        // Texture identity is resolved from sprites when binding each batch.
+        // Replacing one glyph does not invalidate any unrelated vertex data.
+        let topology_changed = count != self.previous_count;
         let mut dirty_first = usize::MAX;
         let mut dirty_last = 0usize;
         for i in 0..count {
@@ -596,7 +590,6 @@ impl Renderer {
                 dirty_first = dirty_first.min(i);
                 dirty_last = i;
                 self.vertices[i] = v;
-                self.ids[i] = s.id;
             }
         }
         if topology_changed {
@@ -689,7 +682,6 @@ impl Renderer {
         self.previous_count = 0;
         self.retained_valid=false;self.sprites.clear();
         self.validated_poses = Vec::new();
-        self.ids.fill(0);
         self.vertices.fill([0.0; VERTEX_FLOATS]);
         true
     }
@@ -1008,7 +1000,6 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeHotPath_nativeHudGlMemory
             words[2]=words[2].checked_add(renderer.bytes as i64)?;
             let cpu=renderer.sprites.capacity().checked_mul(std::mem::size_of::<Sprite>())?
                 .checked_add(renderer.validated_poses.capacity().checked_mul(std::mem::size_of::<(f32,f32)>())?)?
-                .checked_add(renderer.ids.capacity().checked_mul(std::mem::size_of::<i64>())?)?
                 .checked_add(renderer.vertices.capacity().checked_mul(std::mem::size_of::<[f32;VERTEX_FLOATS]>())?)?;
             words[3]=words[3].checked_add(i64::try_from(cpu).ok()?)?;
             words[4]=words[4].checked_add((MAX_PLACEMENTS*VERTEX_BYTES) as i64)?;

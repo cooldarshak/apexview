@@ -82,6 +82,10 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
             present:(OverlayMotionCar,Float,Float)->Unit):Boolean {
         if(closed||owner==0L||nativeFailed||cars.size>MAX_DRIVERS)return false
         qualityControl=false
+        // Validate the entire roster before the first placement. A duplicate
+        // point cannot be undone once handed to the sprite lanes.
+        var emittedSlots=0
+        var emittedSources=0
         for(car in cars){
             val slot=slots[car.number]?:return unavailable("ROSTER")
             val source=car.sourceIndex
@@ -90,7 +94,13 @@ internal class NativeMapPoseCandidate(projection: FloatArray, roster: Collection
                 !projectedBySource[at+1].isFinite())return unavailable("FUSED_OUTPUT")
             // Slot is checked even though output is source-indexed; this keeps
             // roster replacement and timing-order changes fail-closed.
-            if(slot !in 0 until MAX_DRIVERS)return unavailable("ROSTER_SLOT")
+            if(slot !in 0 until MAX_DRIVERS || source !in 0 until MAX_DRIVERS)return unavailable("ROSTER_SLOT")
+            val driverBit=1 shl slot
+            val sourceBit=1 shl source
+            if((emittedSlots and driverBit)!=0 || (emittedSources and sourceBit)!=0)
+                return unavailable("DUPLICATE_FUSED_MARKER")
+            emittedSlots=emittedSlots or driverBit
+            emittedSources=emittedSources or sourceBit
         }
         for(car in cars){val at=car.sourceIndex*2;present(car,projectedBySource[at],projectedBySource[at+1])}
         successfulFrames++

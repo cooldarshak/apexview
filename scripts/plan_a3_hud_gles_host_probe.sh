@@ -115,6 +115,59 @@ public final class Probe {
             check(NativeHotPath.destroyHudGl(owner));owner=0;
             check(Arrays.equals(NativeHotPath.hudGlMemorySnapshot(),new long[5]));
             System.out.println("A3_HUD_MEMORY_HOST_JNI_PASS resident_texture_bytes=EXACT VBO_LOGICAL=196608 trim=ZERO_TEXTURES retirement=ZERO_OWNERS");
+            // A solo map and combined map/tower use the same retained renderer.
+            // Repeated assets are legal. An unchanged frame must leave the VBO alone.
+            for(int n : new int[]{2,4}){
+                long handle=NativeHotPath.createHudGl(64,64);check(handle>0);
+                try{
+                    int[] redGlyph=new int[16],greenGlyph=new int[16];
+                    Arrays.fill(redGlyph,0xffff0000);Arrays.fill(greenGlyph,0xff00ff00);
+                    check(NativeHotPath.hudGlUploadTexture(handle,1,4,4,redGlyph));
+                    check(NativeHotPath.hudGlUploadTexture(handle,2,4,4,greenGlyph));
+                    for(int i=0;i<n;i++){
+                        int b=i*52;
+                        packet.putLong(b,1);packet.putInt(b+8,4);packet.putInt(b+12,4);
+                        packet.putFloat(b+16,8+i*8);packet.putFloat(b+20,8);
+                        packet.putFloat(b+24,1);packet.putFloat(b+28,1);packet.putFloat(b+32,0);
+                        packet.putFloat(b+36,10);packet.putFloat(b+40,0);
+                        packet.putFloat(b+44,64);packet.putFloat(b+48,64);
+                    }
+                    check(NativeHotPath.hudGlDraw(handle,64,64,packet,n)==1);
+                    byte[] base=image();
+                    for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+                        int off=((63-y)*64+x)*4;
+                        boolean painted=y>=8&&y<12&&x>=10&&x<8+8*n&&x%8<4;
+                        check((base[off]&255)==(painted?255:0)&&(base[off+3]&255)==(painted?255:0));
+                    }
+                    long[] m=new long[5];
+                    check(NativeHotPath.hudGlMetrics(handle,m)&&m[2]==192*n&&m[3]==2&&m[4]==1);
+                    check(NativeHotPath.hudGlDraw(handle,64,64,packet,n)==1);
+                    check(Arrays.equals(base,image()));
+                    check(NativeHotPath.hudGlMetrics(handle,m)&&m[2]==192*n&&m[3]==2&&m[4]==1);
+                    // Same-sized glyph change should only rebind the texture.
+                    packet.putLong(52,2);
+                    int batches=n==2?2:3;
+                    check(NativeHotPath.hudGlDraw(handle,64,64,packet,n)==batches);
+                    byte[] replaced=image();
+                    int cell=((63-9)*64+17)*4;
+                    check((replaced[cell+1]&255)==255&&replaced[cell]==0);
+                    check(NativeHotPath.hudGlMetrics(handle,m)&&m[2]==192*n&&m[3]==2);
+                    packet.putFloat(52+16,18);
+                    check(NativeHotPath.hudGlDraw(handle,64,64,packet,n)==batches);
+                    byte[] changed=image();
+                    check(changed[cell+3]==0&&(changed[cell+9]&255)==255);
+                    check(NativeHotPath.hudGlMetrics(handle,m)&&m[2]==192*(n+1)&&m[3]==2);
+                    packet.putFloat(52+44,9);
+                    check(NativeHotPath.hudGlDraw(handle,64,64,packet,n)==-1);
+                    check(Arrays.equals(changed,image()));
+                    packet.putFloat(52+44,64);
+                    check(NativeHotPath.hudGlDraw(handle,64,64,packet,n)==batches);
+                    check(Arrays.equals(changed,image()));
+                }finally{check(NativeHotPath.destroyHudGl(handle));}
+                check(!NativeHotPath.destroyHudGl(handle));
+                check(Arrays.equals(NativeHotPath.hudGlMemorySnapshot(),new long[5]));
+            }
+            System.out.println("A31_SOLO_COMBINED_GLES_PASS clipping=EXACT repeatedGlyph=REUSED changedGeometryBytes=192 invalid=REJECTED retirement=ONCE");
             int full=2+4*10,poseAt=2+5*10,upload=2+6*10;
             check(receipt[full+1]==6&&receipt[full+2]==0&&receipt[full+4]==7*52);
             check(receipt[poseAt+1]==2&&receipt[poseAt+2]==0&&receipt[poseAt+4]==24);

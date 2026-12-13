@@ -56,6 +56,52 @@ class OverlaySpriteRendererAndroidTest {
         OverlayRasterOwnership.trimIdle()
     }
 
+    @Test fun ordinarySoloAndCombinedConsumeEachFrameOnceAndRetire() {
+        val task=FutureTask {
+            OverlayGlSprites(null,64,64).use {
+                val baseline=checkNotNull(app.grandvisor.tiled.NativeHotPath.hudGlMemorySnapshot())
+                for (role in listOf("map","tower","combined")) {
+                    val asset=sprite()
+                    val slots=OverlayPoseSlots(true)
+                    val topology=OverlaySpriteTopology.Frames()
+                    val renderer=NativeRetainedHudGl(64,64,role)
+                    val audit=PlanA2ActivationEvidence.begin()
+                    try {
+                        repeat(4) { step ->
+                            if(step==3)renderer.trimHidden()
+                            val frame=checkNotNull(slots.capture(topology,step.toLong(),64,64){_,marks,labels->
+                                marks.place(asset,step.toFloat(),0f)
+                                labels.place(asset,20f,20f)
+                                if(role=="combined")labels.place(asset,40f,40f)
+                            })
+                            try {
+                                OverlayRasterFrame.acquire(frame).use { retained ->
+                                    assertEquals(1,renderer.draw(frame,retained))
+                                    assertEquals(if(step==0 || step==3)1 else 0,renderer.lastUploads)
+                                }
+                            } finally { OverlaySpriteTopology.release(frame.sprites) }
+                        }
+                        fun count(m:PlanA2ActivationEvidence.Metric)=audit.metrics.get(m.ordinal)
+                        assertEquals(4L,count(PlanA2ActivationEvidence.Metric.HUD_DRAW_JNI_CALLS))
+                        assertEquals(2L,count(PlanA2ActivationEvidence.Metric.HUD_DESCRIPTOR_PACKS))
+                        assertEquals(2L,count(PlanA2ActivationEvidence.Metric.HUD_LEASED_POSITION_FRAMES))
+                        assertEquals(2L,count(PlanA2ActivationEvidence.Metric.HUD_PRESENCE_JNI_CALLS))
+                        assertEquals(0L,count(PlanA2ActivationEvidence.Metric.HUD_TEXTURE_CONVERSIONS))
+                    } finally {
+                        PlanA2ActivationEvidence.end(audit)
+                        renderer.close()
+                        renderer.close()
+                        slots.clearIdle()
+                        OverlayRasterOwnership.trimIdle()
+                    }
+                    assertArrayEquals(baseline,app.grandvisor.tiled.NativeHotPath.hudGlMemorySnapshot())
+                }
+            }
+        }
+        val thread=Thread(task,"OrdinaryRetainedOverlay").apply{start()}
+        try{task.get(45,TimeUnit.SECONDS)}finally{thread.join(1000)}
+    }
+
     @Test fun rustRetainedPosePacketMatchesCompleteDrawAndRejectsInvalidOrRetiredState(){
         val task=FutureTask {
             OverlayGlSprites(null,64,64).use {

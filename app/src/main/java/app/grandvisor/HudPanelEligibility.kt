@@ -15,3 +15,9 @@ internal fun hudPanelMode(mode:OverlayRendererMode,opacity:Float,interactive:Boo
     return if(hudRawIneligibility(opacity,interactive)==HudRawIneligibility.NONE)mode
         else OverlayRendererMode.COMPOSE
 }
+
+/** Ordinary GLES can run with or without a Plan J profile. Other
+ * experiments own their renderer exclusively while active. */
+internal fun ordinaryHudEligible(replay:Boolean,mode:OverlayRendererMode,raw:Boolean,atlas:Boolean,
+    instancing:Boolean,damage:Boolean,swappy:Boolean):Boolean =
+    replay && mode==OverlayRendererMode.GLES && !raw && !atlas && !instancing && !damage && !swappy
