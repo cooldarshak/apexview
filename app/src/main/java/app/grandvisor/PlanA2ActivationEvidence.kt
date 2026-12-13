@@ -161,8 +161,7 @@ internal object PlanA2ActivationEvidence {
         try { return work() } finally { android.os.Trace.endSection() }
     }
 
-    internal fun renderTracing():Boolean = active.get()!=null &&
-        android.os.Build.VERSION.SDK_INT>=29 && android.os.Trace.isEnabled()
+    internal fun renderTracing():Boolean = active.get()!=null && android.os.Trace.isEnabled()
 
     fun end(session:Session) { active.compareAndSet(session,null) }
 }
