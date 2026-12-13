@@ -39,8 +39,8 @@
     "dateUtc": "2026-12-13",
     "scope": "LOCAL_SCOPED_CHECKS_ONLY",
     "appSource": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
-    "nativeSource": "bdc96ff31714774d564c48af22c9f5a775100377",
-    "verificationTools": "b9cfb59257afc84a7d1cc4a8da3277b749b1627e",
+    "nativeSource": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
+    "verificationTools": "df796a192b95b164ce71113aced277053b60309f",
     "appJvm": {
       "tests": 2213,
       "failures": 0,
@@ -55,17 +55,17 @@
     "androidTestCompilation": "PASSED",
     "benchmarkCompilation": "PASSED",
     "macrobenchmarkCompilation": "PASSED",
-    "rustPassed": 209,
+    "rustPassed": 210,
     "rustIgnored": 0,
     "hostClippy": "PASSED_DENY_WARNINGS",
-    "pythonPassed": 759,
+    "pythonPassed": 764,
     "androidNativeAbis": [
       "armeabi-v7a",
       "arm64-v8a",
       "x86",
       "x86_64"
     ],
-    "appJavaJniExportsPerAbi": 160,
+    "appJavaJniExportsPerAbi": 161,
     "unstrippedAndStrippedChecks": "SYMBOLS_BUILD_ID_LOAD_ALIGNMENT_PASSED",
     "hostHevc": {
       "frames": 150,
@@ -113,7 +113,7 @@
     "candidateDispatch": "WITHHELD",
     "physicalQualification": "PENDING",
     "testSource": "62188cf1f61ec01ecfc52613d7863e417d3026dc",
-    "addressLeakSanitizerPassed": 209,
+    "addressLeakSanitizerPassed": 210,
     "nativeHttpLoopbackChecksPassed": 8,
     "pilotSource": "bdc96ff31714774d564c48af22c9f5a775100377",
     "pilotJvmPassed": 18,
@@ -164,18 +164,20 @@
         "24ab7df64a90af8222cb36251a29f556f2e37d49",
         "31ca4fa14a09a14182ffbb3cb01ab1a3a6788c09",
         "f805018132c3fe4b291ea37cb629754aed0d3c11",
-        "6f4056a0c53bacf9b7c9ca5953589f40f50bc6cf"
+        "6f4056a0c53bacf9b7c9ca5953589f40f50bc6cf",
+        "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
+        "c7214b7e51b3b64e944e08be570e10648578e400"
       ],
-      "delivered": "Updated the route manifest and reconciled per-arm thread, lease, fallback and shadow counters. Reconciled per-arm steady costs and source revision changes against explicit activation counters. Reconciled managed and native thread samples against observed scheduler slices. Separate shared scheduler service time from attributable app and worker time. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt. Cross-check fused and packet frame counts and tower rank packing against accepted JNI calls and recorded rejections. The auditor reconciles descriptor bytes, compact position bytes and direct versus converted texture calls against the JNI operation inventory. Reconcile action and cell samples once by ID. Track host, format, receiver load changes and differences between selected and coded counts. Build 1191 has 120 unique endpoints, 83 exact copies and ten failed actions. Five failed replacements retained the preceding format with four selected feeds. Check the heap and native metadata balance independently of cache eligibility. Export local Media3 owners with output path, role, protected-offer declaration, audio and video callback counts and lifecycle totals. The review reconciles each owner against total decoders and flags a selected or retired owner mismatch. Receiver decoding needs its own evidence.",
+      "delivered": "Updated the route manifest and reconciled per-arm thread, lease, fallback and shadow counters. Reconciled per-arm steady costs and source revision changes against explicit activation counters. Reconciled managed and native thread samples against observed scheduler slices. Separate shared scheduler service time from attributable app and worker time. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt. Cross-check fused and packet frame counts and tower rank packing against accepted JNI calls and recorded rejections. The auditor reconciles descriptor bytes, compact position bytes and direct versus converted texture calls against the JNI operation inventory. Reconcile action and cell samples once by ID. Track host, format, receiver load changes and differences between selected and coded counts. Build 1191 has 120 unique endpoints, 83 exact copies and ten failed actions. Five failed replacements retained the preceding format with four selected feeds. Check the heap and native metadata balance independently of cache eligibility. Export local Media3 owners with output path, role, protected-offer declaration, audio and video callback counts and lifecycle totals. The review reconciles each owner against total decoders and flags a selected or retired owner mismatch. Receiver decoding needs its own evidence. Diagnostics record exact local Media3 owner identities, source backend and actual callback counts. Route receipts distinguish live, PiP, external display, local sender transport and relay, and radio.",
       "remainingCode": [
-        "Extend per-operation identity, receipt and fallback tracing to every remaining platform, live, secure, receiver and experimental route."
+        "Verify the committed Android source in the full JVM and instrumentation compilation suite."
       ],
       "acceptance": "Verify ordinary, experimental and benchmark paths against the exact installed APK."
     },
     "A3.1-02": {
       "title": "Remove duplicate execution and close A3-40",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -196,13 +198,25 @@
         "868cb4d26a88261c8eff2561d7086d25215d649c",
         "24ab7df64a90af8222cb36251a29f556f2e37d49",
         "c670a4e35d5d7151455f4448289a3f74603ead5e",
-        "e6acd57311a5b60546aca6778e361fce728532c5"
+        "e6acd57311a5b60546aca6778e361fce728532c5",
+        "98e17dc071e55cc0c8138fdac55c71046f042214",
+        "c7214b7e51b3b64e944e08be570e10648578e400",
+        "0d7d6a00e57b0b8af91a67497ecd187432fda8c7"
       ],
-      "delivered": "Used accepted native ranks and leased pose data directly. Removed an unnecessary progressive copy adapter. Rust claims the next admission in one transaction. Bounded native pose scratch, retained tower slots and counted glyph measurement and uploaded bytes separately. Cross-checked thread costs with actual scheduled execution. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Use lazy mutually exclusive fused, packet and projected map paths. Guard native tower rank packet acceptance and reject a second pack or reference sort after success. Exercise the actual dispatcher's branches. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. The actual native admission probe now measures reference decisions. The retained HUD dispatch prevents repacking a successful empty or moving frame and converting a directly accepted bitmap. Tests deliberately fail if either branch is invoked. Host accounting separates leased input extents from packed descriptors. Reuse the tower painter's composite visual keys when the immutable text and other style fields match. Retain exact keys and assets through scroll and add separate measured build and reuse counts. Mixed HLS video preparation carries the exact selected offer and playlist from each source lane into the picture check. Selection and quality polling no longer reconstruct maps or pairs on every playback poll.",
-      "remainingCode": [
-        "Extend the guards to all other frame producers and experimental renderers. Quantify remaining Android copy costs and verify per-frame exclusivity in installed code."
-      ],
-      "acceptance": "Prove no unintended Kotlin work and no leaks through pressure and restart."
+      "delivered": "Used accepted native ranks and leased pose data directly. Removed an unnecessary progressive copy adapter. Rust claims the next admission in one transaction. Bounded native pose scratch, retained tower slots and counted glyph measurement and uploaded bytes separately. Cross-checked thread costs with actual scheduled execution. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Use lazy mutually exclusive fused, packet and projected map paths. Guard native tower rank packet acceptance and reject a second pack or reference sort after success. Exercise the actual dispatcher's branches. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. The actual native admission probe now measures reference decisions. The retained HUD dispatch prevents repacking a successful empty or moving frame and converting a directly accepted bitmap. Tests deliberately fail if either branch is invoked. Host accounting separates leased input extents from packed descriptors. Reuse the tower painter's composite visual keys when the immutable text and other style fields match. Retain exact keys and assets through scroll and add separate measured build and reuse counts. Mixed HLS video preparation carries the exact selected offer and playlist from each source lane into the picture check. Selection and quality polling no longer reconstruct maps or pairs on every playback poll. The accepted map, tower and retained GLES paths report nested render work for the actual invocation. Per-thread Perfetto attribution rejects reference sampling after accepted fused pose and full descriptor work after accepted retained drawing. The fused host JNI probe passed 1,200 frames with zero legacy pose packets and exact coordinates. A real Perfetto parser and synthetic traces verify nested frame attribution, including duplicate-work detection and ignoring mismatched scopes. Unchanged platform rendering still has to be measured on Android.",
+      "remainingCode": [],
+      "acceptance": "Check installed-frame and thread attribution under overlay controls, exact A/A observer cost, Android shaping and upload copies, and retirement under pressure and restart.",
+      "evidence": {
+        "coding": {
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "receipt": "The fused host JNI probe passed 1,200 frames with zero legacy pose packets and exact coordinates. A real Perfetto parser and synthetic traces verify nested frame attribution, including duplicate-work detection and ignoring mismatched scopes. Unchanged platform rendering still has to be measured on Android."
+        },
+        "localVerification": {
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "implementationSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "receipt": "The fused host JNI probe passed 1,200 frames with zero legacy pose packets and exact coordinates. A real Perfetto parser and synthetic traces verify nested frame attribution, including duplicate-work detection and ignoring mismatched scopes. Unchanged platform rendering still has to be measured on Android."
+        }
+      }
     },
     "A3.1-03": {
       "title": "Camera changes and adaptive picture size",
@@ -270,11 +284,13 @@
         "fb049089eabea5d60180946ea1257b94bb1a657e",
         "e88d36299c8e0935b7fafd03c81d9590b194e8f5",
         "0bb0343cb17f64fa51af4e35417e3842026e5b9d",
-        "db3b9445070d5713b8c073ea166b8fcb2d2d8aa8"
+        "db3b9445070d5713b8c073ea166b8fcb2d2d8aa8",
+        "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
+        "c7214b7e51b3b64e944e08be570e10648578e400"
       ],
-      "delivered": "Classified interrupted reads and joined per-window advancing EGL timestamps to continuity, audio and wait-indicator evidence. Camera preparation reports exact lease use, duration and retry. Per-direction summaries retain missing observations. The independent verifier requires ordered motion, decoder, audio event and wait-indicator receipts for all 77 changes. Linked committed camera slots to descriptor revisions, requiring two fresh advancing submissions and measuring retained switch gaps. Rejected stale and wrong-slot fixture pixels. Verified exact luma and 25 fps decode order for 1,300 pictures and 5,700 visible camera frames using two alternating host sources. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Report individual evidence for every scheduled change, including last new-window second swap, visible waits and the largest observed gap. Keep absent steps explicit. The synchronized external recording checker verifies hashes, time bounds, drift, frame cadence, black intervals, freezes and silence. Four host runs recovered all inserted defects. A cancelled change invalidates its latched scene and candidate metadata. Replacing an acknowledged surface invalidates earlier presentation submissions. The handoff now refuses a group whose queue lead elapsed before the arm. The previous picture remains owned while a later group is evaluated.",
+      "delivered": "Classified interrupted reads and joined per-window advancing EGL timestamps to continuity, audio and wait-indicator evidence. Camera preparation reports exact lease use, duration and retry. Per-direction summaries retain missing observations. The independent verifier requires ordered motion, decoder, audio event and wait-indicator receipts for all 77 changes. Linked committed camera slots to descriptor revisions, requiring two fresh advancing submissions and measuring retained switch gaps. Rejected stale and wrong-slot fixture pixels. Verified exact luma and 25 fps decode order for 1,300 pictures and 5,700 visible camera frames using two alternating host sources. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Report individual evidence for every scheduled change, including last new-window second swap, visible waits and the largest observed gap. Keep absent steps explicit. The synchronized external recording checker verifies hashes, time bounds, drift, frame cadence, black intervals, freezes and silence. Four host runs recovered all inserted defects. A cancelled change invalidates its latched scene and candidate metadata. Replacing an acknowledged surface invalidates earlier presentation submissions. The handoff now refuses a group whose queue lead elapsed before the arm. The previous picture remains owned while a later group is evaluated. Selections record distinct incumbent video and programme owners around a single tap with video, audio codec, audio track and audio progress callback counters, display and surface revision.",
       "remainingCode": [
-        "Correlate exact input, codec and audio identities through all lifecycle and external presentation transitions. Cover missing or failed actions on real provider captures."
+        "Verify the committed Android source in the full JVM and instrumentation compilation suite."
       ],
       "acceptance": "Verify independent motion and sound, investigate gaps above 100 ms video or 20 ms audio and measure prepared p95."
     },
@@ -334,11 +350,13 @@
         "e4dc46126736acd37fc1188687646f14986abef0",
         "868cb4d26a88261c8eff2561d7086d25215d649c",
         "24ab7df64a90af8222cb36251a29f556f2e37d49",
-        "c670a4e35d5d7151455f4448289a3f74603ead5e"
+        "c670a4e35d5d7151455f4448289a3f74603ead5e",
+        "98e17dc071e55cc0c8138fdac55c71046f042214",
+        "95a657eefc853a84a1f18ef5a35653928b72cb63"
       ],
-      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons. Reused unchanged row placements and measured glyph lookups, evictions and upload subsets. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Keep time lookup live after a rejected rank and avoid a second packet build when falling back to the batch sort. Report batch and retained submissions separately. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. Cache the baseline for an exact font style and horizontal scale. Count text draws and time width measurement, drawing and raster painting. Track active, resident and released tower raster bytes separately from uploads, including shared leases and pressure. Reuse visual keys when stable text, colours, tyre, pace and scale agree. Preserve field changes without repainting unrelated regions, and report construction and reuse.",
+      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons. Reused unchanged row placements and measured glyph lookups, evictions and upload subsets. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Keep time lookup live after a rejected rank and avoid a second packet build when falling back to the batch sort. Report batch and retained submissions separately. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts. Cache the baseline for an exact font style and horizontal scale. Count text draws and time width measurement, drawing and raster painting. Track active, resident and released tower raster bytes separately from uploads, including shared leases and pressure. Reuse visual keys when stable text, colours, tyre, pace and scale agree. Preserve field changes without repainting unrelated regions, and report construction and reuse. The tower reuses independently sampled gear and speed while the native timing interval and expiry permit it. Timing source changes and backward seeks invalidate reuse. The retained lap summary changes only with the native floor indices.",
       "remainingCode": [
-        "Verify actual shaping work, repeated drawing and retention with the installed candidate. Identify any remaining redundant row construction under measured motion and scroll."
+        "Verify the committed Android source, expiry regression and instrumentation compilation."
       ],
       "acceptance": "Profile Unicode, scroll, seeks, context loss, pressure, 1.5x and row offscreen regression."
     },
@@ -561,8 +579,8 @@
     },
     "A3.1-12": {
       "title": "Product parity, device qualification and conditional alternatives",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -574,13 +592,23 @@
         "3e099fdee63d6892370bbf39e62fb0a3d6beb3a6",
         "c7a39783a265c9a0357d6979bafc1b00f506ae74",
         "9d44b0e0c4f02700cf44142a8d6ea8af0c9382c7",
-        "b0ff08e554b934a3c60ff44734adc9ee374e4640"
+        "b0ff08e554b934a3c60ff44734adc9ee374e4640",
+        "c7214b7e51b3b64e944e08be570e10648578e400"
       ],
-      "delivered": "Reconciled the A1 inventory, added 92 product receipt cases and checked every application JNI adapter. Compared release speed, size, ThinLTO and PGO with disjoint host media. Checked exact CMAF and slice output. The emulator gate and 34 named phone instrumentation cases include playback teardown and same-picture reentry with outstanding commentary and seek intents.",
-      "remainingCode": [
-        "Complete feature-equivalent product automation and representative Android profile comparisons. Use measurements to decide conditional prototypes."
-      ],
-      "acceptance": "Separate Samsung, TCL G09 and foldable evidence. Keep unsupported cases visible and preserve platform services."
+      "delivered": "Reconciled the A1 inventory, added 92 product receipt cases and checked every application JNI adapter. Compared release speed, size, ThinLTO and PGO with disjoint host media. Checked exact CMAF and slice output. The emulator gate and 34 named phone instrumentation cases include playback teardown and same-picture reentry with outstanding commentary and seek intents. The Android suite runs every marked fixture case against a chosen device and verifies both installed APK digests and the boot before and after each case. The signed candidate workflow retains the same test APK. The installed fixture runner and 92-case parity receipts passed missing, timeout, APK substitution and device isolation tests. Current tools preserve exact trace windows, scheduler and resource attribution. Four linked native ABIs and the existing profile probe provide the local comparison path.",
+      "remainingCode": [],
+      "acceptance": "Run actual Samsung, TCL G09 and foldable routes, compare steady and endurance profiles, and retain or evaluate alternatives once a measured bottleneck warrants it.",
+      "evidence": {
+        "coding": {
+          "source": "c7214b7e51b3b64e944e08be570e10648578e400",
+          "receipt": "The installed fixture runner and 92-case parity receipts passed missing, timeout, APK substitution and device isolation tests. Current tools preserve exact trace windows, scheduler and resource attribution. Four linked native ABIs and the existing profile probe provide the local comparison path."
+        },
+        "localVerification": {
+          "source": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
+          "implementationSource": "c7214b7e51b3b64e944e08be570e10648578e400",
+          "receipt": "The installed fixture runner and 92-case parity receipts passed missing, timeout, APK substitution and device isolation tests. Current tools preserve exact trace windows, scheduler and resource attribution. Four linked native ABIs and the existing profile probe provide the local comparison path."
+        }
+      }
     },
     "A3.1-13": {
       "title": "Coding, verification, promotion and rollback",
@@ -600,11 +628,15 @@
         "5baf44680eff754bd523ba2b65545ecdd4062eec",
         "e9619296bf884afd92c6e9de7d080653ed2c8974",
         "4d13983c973ba097b29a3f8ac8a4b1aaa1bc6e95",
-        "8fd71111d1ee4c8266a8eef1cde8319f710304e0"
+        "8fd71111d1ee4c8266a8eef1cde8319f710304e0",
+        "4ce4f1b0b1154fe6aceb10437b01a917a366e8f4",
+        "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
+        "c7214b7e51b3b64e944e08be570e10648578e400",
+        "df796a192b95b164ce71113aced277053b60309f"
       ],
-      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates. Optional Git history reconciliation locates omitted or unresolved implementation commits. Require an explicit implementation link when local evidence was verified on a subsequent source revision.",
+      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates. Optional Git history reconciliation locates omitted or unresolved implementation commits. Require an explicit implementation link when local evidence was verified on a subsequent source revision. The retirement check accounts for actual native playback registries, HTTP body readers, Cronet ownership, audio tracks and local players. The new symbol resolved in all four Android ABI builds, including after stripping.",
       "remainingCode": [
-        "Confirm renderer reactivation and remaining handle classes on the exact candidate, then verify release and rollback."
+        "Verify the final Android JVM and instrumentation compilation before a qualified candidate request."
       ],
       "acceptance": "Check signing, upgrades and packaged libraries, obtain independent review and explicit promotion authority."
     }

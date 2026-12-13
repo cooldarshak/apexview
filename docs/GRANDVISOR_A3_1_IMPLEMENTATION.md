@@ -61,6 +61,17 @@ python3 -B scripts/plan_a31_parity.py --receipts "$parity" --source "$source_sha
 * Use the same `overlayBaseSha256` in the metrics for matched overlay-off and overlay-on arms. Hash the same device, boot, replay, channels, anchor, cadence, resolution, network, display, brightness, power state and workload settings excluding the overlay factor and implementation. Mismatched data receives no incremental comparison. The script subtracts each implementation's own overlay-off CPU before comparing increments. A/A noise, balanced AB/BA and confidence intervals remain mandatory.
 * Running the parity tool alone lists 92 cases additional to the inherited physical campaign. Each subsequent JSON receipt in the ordered list contains case, appSourceSha, apkSha256, physicalDeviceTag, outcome, artifact and sha256. Store each distinct raw capture relative to the receipt file. Use OBSERVED, FAILED, UNAVAILABLE or CANCELLED and give a reason for each non-observation. A later failure reopens a case. No tool can grant independent physical acceptance or promote a route.
 
+### Running the Android fixtures together
+
+The phone-candidate workflow publishes the application APK, the matching test APK and `candidate.json` together. Run this command after installing both APKs on a selected test device.
+
+```sh
+python3 scripts/plan_a31_parity.py --run-installed-fixtures candidate.json \
+  --serial "$ANDROID_SERIAL" --source "$CANDIDATE_SOURCE_SHA" --output private-fixtures
+```
+
+The command runs the named tests automatically and preserves a log per case. Check `summary.json` for completed cases, device or package replacement, and tests still pending. Use the on-device GrandVisor campaign for real replay, provider and performance measurements. The fixture suite uses marked and synthetic inputs.
+
 ### Reading sampled playback routes
 
 Use `plan_a31_ownership.py` on either the full campaign ZIP or a real-route observation JSON. For a manual observation use `sampledRoutes.windows`. The latter has no sealed campaign identity. In a campaign use `sampledRoutes.actions` for the before and after snapshots. Exact embedded copies count once. Conflicting IDs are listed separately. The report separates observed metadata balances from missing readings, Cast sender observations from receiver activity, and decoder counts from presentation evidence.
