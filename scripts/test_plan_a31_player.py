@@ -1,5 +1,5 @@
 import unittest
-from plan_a31_player import audit, compare, evaluate, faults
+from plan_a31_player import audio_seek, audit, compare, evaluate, faults
 
 
 def pair():
@@ -12,6 +12,26 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_two_audio_only_pairs_require_the_correct_first_pcm_and_presented_frames(self):
+        arms=pair()+pair()[::-1]
+        for a in arms:
+            a.update(codecActual="aac",sinkRebased=True,sampleRate=48000,channels=2,firstSinkProgressMs=100,
+                     nativeStatus=0,sinkXruns=0,sinkUnderruns=0,sinkFramesWritten=1600,
+                     sinkFramesPresented=1600,endedPositionMs=2000,
+                     seekSteps=[dict(targetUs=t,obsoleteUs=1700000,firstAcceptedPcmPtsUs=t,
+                                     dispatchToSinkProgressMs=40) for t in (1100000,400000)])
+        report=dict(seekScope="CLEAR_LOCAL_AUDIO_ONLY",sha256="d"*64,durationUs=2000000,requestedCodec="aac",
+                    seekMatched=True,seekPairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")],seekArms=arms)
+        self.assertTrue(audio_seek(report)["matched"])
+        self.assertFalse(audio_seek(dict(report,seekPairs=[MATCH]*2))["matched"])
+        for row,k,v in ((arms[1],"sinkUnderruns",1),(arms[3],"sinkFramesPresented",0),
+                        (arms[2]["seekSteps"][1],"firstAcceptedPcmPtsUs",1700000),
+                        (arms[0]["seekSteps"][0],"dispatchToSinkProgressMs",1001)):
+            original=row[k]
+            row[k]=v
+            self.assertFalse(audio_seek(report)["matched"])
+            row[k]=original
+
     def test_warm_only_and_signed_delta(self):
         result = compare(dict(arms=pair()+pair(), pairs=[MATCH]*2),"")
         self.assertAlmostEqual(-10,result["medianRustMinusMedia3Points"])

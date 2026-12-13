@@ -20,6 +20,8 @@ import androidx.media3.common.Player;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import org.json.JSONObject;
@@ -44,6 +46,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static native boolean nativeHigherRendition(long estimateBps,long demandBps,boolean alreadyHigh);
     private static native long[] nativeAdaptive(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeReplayCutover(int fd,long length,Surface surface,String codec,String logPath,long cutoverUs);
+    private static native long[] nativeProgrammeSeek(int fd,long length,String codec,String logPath,long durationUs);
     private static native long[] nativeProgrammeAudio(int fd,long length,String codec,String logPath);
     private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs,String loopbackUrl,String logPath);
     private long sampleDurationUs;
@@ -316,14 +319,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 }
             }else report.put("secondSample",new JSONObject().put("availability","NO_CACHED_NEIGHBOUR"));
             report.put("playerCapabilityGaps",new JSONArray().put("PLAYER_OWNED_LIVE_PROVIDER_ABR")
-                .put("DRM").put("CAST"));
+                .put("SYNCHRONIZED_AV_RAPID_SEEK").put("DRM").put("CAST"));
             report.put("productionRouteCoverage",new JSONObject()
                 .put("clearAdaptiveReplay",adaptive.optString("result"))
                 .put("liveProviderAdaptivePlayback","PRODUCTION_PROVIDER_RUNTIME_UNAVAILABLE")
                 .put("protectedPlayback","MEDIA3_SECURE_CODEC_AND_LICENCE_PATH_ONLY")
                 .put("cast","PRODUCTION_RECEIVER_PATH_ONLY")
                 .put("promotionEligible",false));
-            boolean qualified=seekRows.length()==4&&"MATCHED_PROGRAMME_AUDIO_SCREEN".equals(programme.optString("result"))&&
+            boolean qualified=seekRows.length()==4&&programme.optBoolean("seekMatched")&&"MATCHED_PROGRAMME_AUDIO_SCREEN".equals(programme.optString("result"))&&
                 "MATCHED_CAMERA_CUTOVER_SCREEN".equals(cutover.optString("result"))&&
                 "MATCHED_PROGRAMME_AV_SCREEN".equals(sync.optString("result"))&&
                 "MATCHED_FORCED_RENDITION_SCREEN".equals(report.getJSONObject("renditionChange").optString("result"))&&
@@ -652,7 +655,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             boolean rust=order[i];
             phase("Programme audio arm "+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),22000);
             checkpoint(report);
-            arms.put(programmeArm(rust,codec,sample.durationUs()));
+            arms.put(programmeArm(rust,codec,sample.durationUs(),false));
             if(i%2==1){
                 JSONObject first=arms.getJSONObject(i-1);
                 JSONObject second=arms.getJSONObject(i);
@@ -667,10 +670,40 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
         summary.put("result",qualified?"MATCHED_PROGRAMME_AUDIO_SCREEN":"UNVERIFIED_PROGRAMME_AUDIO_PAIRS");
         checkpoint(report);
+        // Preserve uninterrupted controls. The rebase probe is a separate
+        // balanced crossover, including two superseded requests per arm.
+        JSONArray seeks=new JSONArray();
+        JSONArray matches=new JSONArray();
+        boolean eligible=ProgrammeSeekTrace.eligible(sample.durationUs());
+        summary.put("seekScope","CLEAR_LOCAL_AUDIO_ONLY").put("seekArms",seeks)
+            .put("seekPairs",matches).put("seekMatched",false)
+            .put("seekResult",eligible?"IN_PROGRESS":"DURATION_OUTSIDE_ONE_TO_SIX_SECONDS");
+        checkpoint(report);
+        if(eligible){
+            boolean matched=true;
+            for(int i=0;i<order.length;i++){
+                boolean rust=order[i];
+                phase("Programme audio seek "+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),22000);
+                checkpoint(report);
+                seeks.put(programmeArm(rust,codec,sample.durationUs(),true));
+                if(i%2==1){
+                    JSONObject first=seeks.getJSONObject(i-1),second=seeks.getJSONObject(i);
+                    String reason=PlanA25PlayerComparison.audioRejection(rust?first:second,rust?second:first);
+                    matched&=reason==null;
+                    matches.put(new JSONObject().put("firstEngine",first.getString("arm"))
+                        .put("status",reason==null?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
+                        .put("reason",reason==null?JSONObject.NULL:reason));
+                }
+                checkpoint(report);
+            }
+            summary.put("seekMatched",matched).put("seekResult",matched?"MATCHED_AUDIO_SEEK_SCREEN":"UNVERIFIED");
+            checkpoint(report);
+        }
         return summary;
     }
 
-    private JSONObject programmeArm(boolean rust,String codec,long durationUs)throws Exception{
+    private JSONObject programmeArm(boolean rust,String codec,long durationUs,boolean rebase)throws Exception{
+        ProgrammeSeekTrace seek=rebase?new ProgrammeSeekTrace(durationUs):null;
         if(finished.get())throw new InterruptedException("Comparison stopped");
         Thread.sleep(300);
         armThermal=thermal();
@@ -684,10 +717,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 long[] value;
                 try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
                     programmeNormalized,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    value=nativeProgrammeAudio(fd.getFd(),programmeNormalized.length(),codec,events.getAbsolutePath());
+                    value=rebase?nativeProgrammeSeek(fd.getFd(),programmeNormalized.length(),codec,events.getAbsolutePath(),durationUs):
+                        nativeProgrammeAudio(fd.getFd(),programmeNormalized.length(),codec,events.getAbsolutePath());
                 }
-                if(value==null||value.length!=8||value[0]==-19)
+                if(value==null||value.length!=(rebase?12:8)||value[0]==-19)
                     throw new IOException("Native programme retirement or receipt unconfirmed");
+                if(seek!=null)seek.nativeReceipt(value);
                 boolean played=value[0]==0&&value[1]>0&&value[2]==value[1]&&value[3]>0&&value[4]>0&&value[5]>=0&&value[6]>=0&&
                     value[7]>=durationUs-100_000;
                 row=new JSONObject().put("result",played?"OBSERVED":"UNVERIFIED").put("nativeStatus",value[0])
@@ -695,16 +730,24 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     .put("sinkFramesWritten",value[1]).put("sinkFramesPresented",value[2]).put("sinkXruns",value[5])
                     .put("firstSinkProgressMs",value[6]).put("lastDecodedPtsUs",value[7])
                     .put("sinkEvidence","AAUDIO_MONOTONIC_TIMESTAMP");
-            }else row=media3Programme(codec,durationUs,start);
+            }else row=media3Programme(codec,durationUs,start,seek);
         }catch(PlaybackException error){
             row=new JSONObject().put("result","UNVERIFIED").put("reason",error.getErrorCodeName());
         }finally{current=null;}
+        if(seek!=null){
+            row.put("seekSteps",seek.report()).put("sinkRebased",seek.complete())
+                .put("measuredFrameScope","LAST_SINK_EPOCH").put("underrunScope","ALL_EPOCHS");
+            if(!seek.complete()||row.optLong(rust?"sinkXruns":"sinkUnderruns",-1)!=0){
+                row.put("result","UNVERIFIED");
+                if(row.isNull("reason"))row.put("reason",seek.complete()?"SINK_UNDERRUN":"AUDIO_REBASE_UNVERIFIED");
+            }
+        }
         return row.put("arm",rust?"RUST_NDK":"MEDIA3").put("elapsedMs",SystemClock.elapsedRealtime()-start)
             .put("processCpuMs",android.os.Process.getElapsedCpuTime()-cpu).put("thermalStart",armThermal)
             .put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged);
     }
 
-    private JSONObject media3Programme(String codec,long durationUs,long startedAt)throws Exception{
+    private JSONObject media3Programme(String codec,long durationUs,long startedAt,ProgrammeSeekTrace seek)throws Exception{
         CountDownLatch ended=new CountDownLatch(1);
         class Evidence {
             String actual="";
@@ -715,7 +758,32 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
         Evidence evidence=new Evidence();
         ExoPlayer player=onMain(()->{
-            DefaultRenderersFactory factory=new DefaultRenderersFactory(this).setMediaCodecSelector((mime,secure,tunnel)->{
+            DefaultRenderersFactory factory=new DefaultRenderersFactory(this){
+                @Override protected AudioSink buildAudioSink(android.content.Context context,boolean floating,boolean params){
+                    AudioSink sink=super.buildAudioSink(context,floating,params);
+                    if(sink==null||seek==null)return sink;
+                    return new ForwardingAudioSink(sink){
+                        private long offset=androidx.media3.common.C.TIME_UNSET;
+                        @Override public void setOutputStreamOffsetUs(long us){
+                            super.setOutputStreamOffsetUs(us);
+                            offset=us;
+                        }
+                        @Override public void flush(){super.flush();seek.flush();}
+                        @Override public boolean handleBuffer(ByteBuffer bytes,long pts,int count)
+                            throws AudioSink.InitializationException,AudioSink.WriteException{
+                            int before=bytes.position();
+                            boolean accepted=super.handleBuffer(bytes,pts,count);
+                            if(bytes.position()>before)seek.accepted(PlanA25PlayerComparison.audioStreamUs(pts,offset));
+                            return accepted;
+                        }
+                        @Override public long getCurrentPositionUs(boolean ended){
+                            long clock=super.getCurrentPositionUs(ended);
+                            seek.position(PlanA25PlayerComparison.audioStreamUs(clock,offset),SystemClock.elapsedRealtime());
+                            return clock;
+                        }
+                    };
+                }
+            }.setMediaCodecSelector((mime,secure,tunnel)->{
                 if(secure||tunnel||!"audio/mp4a-latm".equals(mime))return java.util.Collections.emptyList();
                 ArrayList<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> matches=new ArrayList<>();
                 for(var info:MediaCodecSelector.DEFAULT.getDecoderInfos(mime,false,false))
@@ -751,7 +819,19 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }catch(RuntimeException error){p.release();throw error;}
         });
         try{
-            boolean finishedArm=ended.await(17,TimeUnit.SECONDS);
+            long stopAt=SystemClock.elapsedRealtime()+17_000;
+            while(seek!=null&&!seek.complete()&&SystemClock.elapsedRealtime()<stopAt&&!ended.await(15,TimeUnit.MILLISECONDS)){
+                if(finished.get())throw new InterruptedException("Audio seek comparison stopped");
+                onMain(()->{
+                    long target=seek.dispatch(SystemClock.elapsedRealtime());
+                    if(target>=0 && player.getPlaybackState()!=Player.STATE_ENDED){
+                        player.seekTo(seek.obsolete()/1000);
+                        player.seekTo(target/1000);
+                    }
+                    return null;
+                });
+            }
+            boolean finishedArm=ended.await(Math.max(0,stopAt-SystemClock.elapsedRealtime()),TimeUnit.MILLISECONDS);
             return onMain(()->{
                 if(evidence.failure!=null)return new JSONObject().put("result","UNVERIFIED")
                     .put("reason",evidence.failure.getErrorCodeName());

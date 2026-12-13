@@ -1,5 +1,6 @@
 //! A matched, bounded clear AAC arm for the isolated replay comparison.
 use super::*;
+use crate::audio_seek::AudioSeek;
 use crate::av_probe_clock::AudioClockSample;
 use crate::av_probe_trace::{SinkTrace, Timeline};
 use std::sync::{
@@ -128,7 +129,7 @@ impl Output {
 }
 
 unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&ProgrammeClock>,
-                 loopback: Option<HttpReader>, trace: &Timeline) -> Result<[i64; 8], i64> {
+                 loopback: Option<HttpReader>, trace: &Timeline, mut seek:Option<&mut AudioSeek>) -> Result<[i64; 8], i64> {
     let (tracks, audio_index, max_bytes) = if programme.is_some() { (2, 1, 64_000_000) } else { (1, 0, 2_000_000) };
     if fd < 0 || !(1..=max_bytes).contains(&length) {
         return Err(-1);
@@ -175,6 +176,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     }
     codec.1 = true;
 
+    let mut prior_xruns = 0i64;
     let mut input_ended = false;
     let mut output: Option<Output> = None;
     let mut channels = 0;
@@ -218,6 +220,34 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
         Some(frames)
     };
     while !cancelled() && Instant::now() < deadline {
+        if let (Some(probe),Some(sink)) = (seek.as_deref_mut(),output.as_ref()) {
+            let played=sink.timestamp().map(|p|p.0.min(written)).unwrap_or(0);
+            if let Some((obsolete,target))=probe.dispatch(played,rate,started.elapsed().as_millis() as i64) {
+                let runs=AAudioStream_getXRunCount(sink.0);
+                if runs<0 { return Err(-42); }
+                prior_xruns+=i64::from(runs);
+                // Close before repositioning. Neither queued audio nor an old
+                // timestamp can be accepted by the next playback generation.
+                if !output.take().ok_or(-19i64)?.stop_and_close() { return Err(-19); }
+                for pts in [obsolete,target] {
+                    if AMediaCodec_flush(codec.0)!=0 || AMediaExtractor_seekTo(extractor.0,pts,0)!=0 {
+                        return Err(-43);
+                    }
+                }
+                let sink=Output::open(rate,channels)?;
+                burst_frames=AAudioStream_getFramesPerBurst(sink.0).clamp(1,2048);
+                let desired=(rate/10).max(burst_frames*4);
+                lead_frames=AAudioStream_setBufferSizeInFrames(sink.0,desired).min(desired);
+                if lead_frames<=0 { return Err(-32); }
+                output=Some(sink);
+                written=0;
+                last_decoded_pts=-1;
+                first_decoded_pts=None;
+                input_ended=false;
+                sink_started=false;
+                trace.record("AAC",&format!("SEEK obsoleteUs={obsolete} targetUs={target}"));
+            }
+        }
         if !input_ended {
             let index = AMediaCodec_dequeueInputBuffer(codec.0, 2_000);
             if index >= 0 {
@@ -249,10 +279,11 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
         let index = AMediaCodec_dequeueOutputBuffer(codec.0, &mut info, 2_000);
         if index == -2 {
             let raw_format = AMediaCodec_getOutputFormat(codec.0);
-            if raw_format.is_null() || output.is_some() {
+            if raw_format.is_null() {
                 return Err(-9);
             }
             let pcm = Format(raw_format);
+            let prior_format=(rate,channels);
             let mut encoding = 2; // MediaFormat.ENCODING_PCM_16BIT is the default.
             AMediaFormat_getInt32(pcm.0, c"pcm-encoding".as_ptr(), &mut encoding);
             if encoding != 2 || !AMediaFormat_getInt32(pcm.0, c"sample-rate".as_ptr(), &mut rate)
@@ -260,6 +291,10 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                 || !(8_000..=48_000).contains(&rate) || !(1..=2).contains(&channels)
             {
                 return Err(-10);
+            }
+            if output.is_some() {
+                if seek.is_none() || prior_format!=(rate,channels) || written!=0 { return Err(-9); }
+                continue;
             }
             let sink = Output::open(rate, channels)?;
             burst_frames = AAudioStream_getFramesPerBurst(sink.0).clamp(1, 2048);
@@ -292,11 +327,21 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                 return Err(-14);
             }
             let frames = (bytes / frame_bytes) as i32;
-            let pts_origin = *first_decoded_pts.get_or_insert(info.pts);
+            let skip=match seek.as_deref() {
+                Some(probe) if first_decoded_pts.is_none() => probe.trim(info.pts,rate,frames)?,
+                _ => 0,
+            };
+            if skip==frames {
+                if AMediaCodec_releaseOutputBuffer(codec.0,index as usize,false)!=0 || info.flags&EOS!=0 {
+                    return Err(-41);
+                }
+                continue;
+            }
+            let pts_origin = *first_decoded_pts.get_or_insert(info.pts+i64::from(skip)*1_000_000/i64::from(rate));
             if programme.is_some() && (info.pts - pts_origin - written * 1_000_000 / i64::from(rate)).abs() > 60_000 {
                 return Err(-30);
             }
-            let mut consumed = 0;
+            let mut consumed = skip;
             while consumed < frames && !cancelled() && Instant::now() < deadline {
                 let prefill = !sink_started;
                 let result = AAudioStream_write(
@@ -317,8 +362,10 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                     start_sink(sink,written)?;
                     sink_started = true;
                 }
-                if publish(sink, pts_origin, rate, written).is_some_and(|count| count > 0) && first_progress < 0 {
-                    first_progress = started.elapsed().as_millis() as i64;
+                if publish(sink, pts_origin, rate, written).is_some_and(|count| count > 0) {
+                    let now=started.elapsed().as_millis() as i64;
+                    if first_progress < 0 { first_progress=now; }
+                    if let Some(probe)=seek.as_deref_mut() { probe.progressed(pts_origin,now)?; }
                 }
             }
             if consumed != frames || info.pts < last_decoded_pts {
@@ -371,8 +418,9 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                 return Err(-19);
             }
             if http.as_ref().is_some_and(|source| source.1.failed.load(Ordering::Acquire)) { return Err(-27); }
+            if seek.as_deref().is_some_and(|s| !s.complete() || xruns<0) { return Err(-44); }
             return Ok([0, written, played, i64::from(rate), i64::from(channels),
-                i64::from(xruns), first_progress, last_decoded_pts]);
+                prior_xruns+i64::from(xruns), first_progress, last_decoded_pts]);
         }
     }
     Err(-18)
@@ -386,7 +434,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let name: String = env.get_string(&codec).map_err(|_| -20i64)?.into();
         let name = CString::new(name).map_err(|_| -20i64)?;
-        unsafe { decode(fd, length, &name, None, None, &trace) }
+        unsafe { decode(fd, length, &name, None, None, &trace, None) }
     })).unwrap_or(Err(-21));
     let values = result.unwrap_or_else(|code| [code, 0, 0, 0, 0, -1, -1, -1]);
     trace.record("AAC", &format!("STATUS {}",values[0]));
@@ -394,6 +442,32 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
     match env.new_long_array(8) {
         Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
         _ => ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeSeek(
+    mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, codec: JString, log_path: JString, duration: jlong,
+) -> jlongArray {
+    let trace = Timeline::new();
+    let mut values = [-1i64;12];
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let name: String = env.get_string(&codec).map_err(|_| -20i64)?.into();
+        let name = CString::new(name).map_err(|_| -20i64)?;
+        let mut seek=AudioSeek::new(duration)?;
+        let receipt=unsafe { decode(fd,length,&name,None,None,&trace,Some(&mut seek)) };
+        values[8..].copy_from_slice(&seek.receipt);
+        receipt
+    })).unwrap_or(Err(-21));
+    match result {
+        Ok(row)=>values[..8].copy_from_slice(&row),
+        Err(code)=>values[0]=code,
+    }
+    trace.record("AAC",&format!("REBASE status={} steps={:?}",values[0],&values[8..]));
+    if let Ok(path) = env.get_string(&log_path) { trace.flush(&String::from(path)); }
+    match env.new_long_array(12) {
+        Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
+        _=>ptr::null_mut(),
     }
 }
 
@@ -426,7 +500,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         let (video, audio, observed, worst_skew) = std::thread::scope(|scope| {
             let audio_input = loopback.clone();
             let audio_task = scope.spawn(|| {
-                let result = unsafe { decode(fd, length, &audio, Some(&programme), audio_input, &trace) };
+                let result = unsafe { decode(fd, length, &audio, Some(&programme), audio_input, &trace, None) };
                 if result.is_err() { programme.failed.store(true, Ordering::Release); }
                 result
             });

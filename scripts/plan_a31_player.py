@@ -6,7 +6,7 @@ import json
 import re
 from statistics import median
 
-from plan_a31_evidence import read, number
+from plan_a31_evidence import read, number, intervals
 
 ENGINES = ("MEDIA3", "RUST_NDK")
 SCOPES = ("programmeAudio", "programmeAv", "cameraCutover", "renditionChange", "adaptiveRendition")
@@ -136,6 +136,59 @@ def faults(section):
     return result
 
 
+def audio_seek(section):
+    arms=section.get("seekArms") or []
+    pairs=section.get("seekPairs") or []
+    failures=[]
+    elapsed={k:[[],[]] for k in ENGINES}
+    duration=section.get("durationUs")
+    if (section.get("seekScope")!="CLEAR_LOCAL_AUDIO_ONLY" or not re.fullmatch(
+            r"[a-f0-9]{64}",section.get("sha256") or "") or type(duration) is not int or
+            not 1_000_000 <= duration <= 6_000_000):
+        return dict(scope="AUDIO_ONLY", matched=False, reason="MISSING_OR_UNSUPPORTED_CLIP")
+    if len(arms)!=4 or len(pairs)!=2 or {p.get("firstEngine") for p in pairs}!=set(ENGINES):
+        return dict(scope="AUDIO_ONLY", matched=False, reason="UNBALANCED_AUDIO_CROSSOVER")
+    ms=duration//1000
+    for i,pair in enumerate(pairs):
+        block=arms[2*i:2*i+2]
+        reason=evaluate(block,pair,"programmeSeek")
+        if reason is None:
+            for r in block:
+                if (r.get("codecActual")!=section.get("requestedCodec") or
+                    r.get("sinkRebased") is not True or len(r.get("seekSteps") or [])!=2 or
+                    any(type(r.get(k)) is not int or r[k]<=0 or r[k]!=block[0].get(k)
+                        for k in ("sampleRate","channels")) or not number(r.get("firstSinkProgressMs"))):
+                    reason="INCOMPLETE_SINK"
+                    break
+                if r["arm"]=="RUST_NDK":
+                    if (r.get("nativeStatus")!=0 or r.get("sinkXruns")!=0 or
+                        not number(r.get("sinkFramesWritten")) or not r["sinkFramesWritten"] or
+                        r.get("sinkFramesPresented")!=r["sinkFramesWritten"]):
+                        reason="NATIVE_SINK_UNVERIFIED"
+                        break
+                elif r.get("sinkUnderruns")!=0 or not number(r.get("endedPositionMs")) or r["endedPositionMs"]*1000<duration-100_000:
+                    reason="MEDIA3_SINK_UNVERIFIED"
+                    break
+                for s,percent in zip(r["seekSteps"],(55,20)):
+                    target=ms*percent//100*1000
+                    if (s.get("targetUs")!=target or s.get("obsoleteUs")!=ms*85//100*1000 or
+                        not number(s.get("dispatchToSinkProgressMs")) or
+                        s["dispatchToSinkProgressMs"]>r["elapsedMs"] or
+                        not number(s.get("firstAcceptedPcmPtsUs")) or abs(s["firstAcceptedPcmPtsUs"]-target)>40_000):
+                        reason="STALE_AUDIO_OR_CLOCK"
+                        break
+        if reason:
+            failures.append(dict(pair=i,reason=reason))
+            continue
+        for r in block:
+            for j,s in enumerate(r["seekSteps"]):
+                elapsed[r["arm"]][j].append(s["dispatchToSinkProgressMs"])
+    return dict(scope="AUDIO_ONLY", matched=not failures and section.get("seekMatched") is True,
+                rejected=failures, sinkProgressMs={k:dict(forward=intervals(a),backward=intervals(b))
+                                                for k,(a,b) in elapsed.items()},
+                synchronizedVideo="UNVERIFIED")
+
+
 def audit(report):
     if report.get("scope") != "AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP":
         raise ValueError("Expected the in-app clear replay comparison")
@@ -147,6 +200,7 @@ def audit(report):
                     ("","seek","rapidSeek","http","httpRecovery","httpStartup","httpMoving")} if identified else {},
                 secondary={p:(report.get(p) or {}).get("result","MISSING") for p in SCOPES},
                 continuousResize=((report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}).get("result","MISSING"),
+                programmeSeek=audio_seek(report.get("programmeAudio") or {}),
                 localAv=faults(av), streamedAv=faults(av.get("http") or {}),
                 missingCapabilities=report.get("playerCapabilityGaps"),
                 defaultPlayer="MEDIA3",promotion="NONE",physicalPresentation="UNVERIFIED")

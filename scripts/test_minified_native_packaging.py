@@ -24,7 +24,8 @@ class MinifiedNativePackagingTest(unittest.TestCase):
         symbols = required_jni_symbols()
         self.assertTrue({"Java_app_grandvisor_NativePlanRHttp_read",
                          "Java_app_grandvisor_tiled_NativeProgressiveDownload_finishOwned",
-                         "Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeRapidSeek"} <= symbols)
+                         "Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeRapidSeek",
+                         "Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeSeek"} <= symbols)
 
     def test_load_program_headers_for_phone_and_tv(self):
         from verify_minified_native_packaging import verify_load_segments

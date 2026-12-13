@@ -74,6 +74,9 @@ mod player_probe;
 #[path = "player_probe/queue.rs"]
 mod test_player_queue;
 #[cfg(any(test, all(target_os = "android", feature = "programme-audio-probe")))]
+#[path = "player_probe/audio_seek.rs"]
+mod audio_seek;
+#[cfg(any(test, all(target_os = "android", feature = "programme-audio-probe")))]
 #[path = "player_probe/adaptive.rs"]
 mod adaptive_replay;
 #[cfg(all(test, not(target_os = "android")))]
