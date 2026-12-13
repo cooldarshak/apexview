@@ -132,6 +132,7 @@ mod android {
             flags: u32,
         ) -> i32;
         fn AMediaCodec_dequeueOutputBuffer(h: Handle, info: *mut Info, timeout: i64) -> isize;
+        fn AMediaCodec_releaseOutputBufferAtTime(h: Handle, i: usize, timestamp_ns: i64) -> i32;
         fn AMediaCodec_releaseOutputBuffer(h: Handle, i: usize, render: bool) -> i32;
     }
     #[link(name = "android")]
@@ -595,7 +596,16 @@ mod android {
                     }
                     frames += 1;
                 }
-                if AMediaCodec_releaseOutputBuffer(codec.0, output as usize, render) != 0 {
+                // Seek probes target a TextureView. Supply the normalized media
+                // timestamp explicitly so the consumer can match the exact frame
+                // even on codecs that stamp boolean releases with system time.
+                let release = if render && script.is_some() {
+                    let stamp = info.pts.checked_mul(1_000).ok_or(-14i64)?;
+                    AMediaCodec_releaseOutputBufferAtTime(codec.0, output as usize, stamp)
+                } else {
+                    AMediaCodec_releaseOutputBuffer(codec.0, output as usize, render)
+                };
+                if release != 0 {
                     return Err(-15);
                 }
                 if render {

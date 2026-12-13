@@ -2,7 +2,7 @@ package app.grandvisor;
 
 /** Bounded evidence for the isolated two-seek replay script. Media3 supplies
  * the exact render timestamp through its frame metadata listener. NDK uses
- * the buffer PTS as the Surface timestamp on the boolean render path. A
+ * the buffer PTS as the Surface timestamp on timed releases. A
  * device using a different clock cannot qualify via estimated positions. */
 final class SeekTextureTrace {
     private static final int LIMIT=2048;
