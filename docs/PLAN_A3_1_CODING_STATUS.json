@@ -250,9 +250,9 @@
           "receipt": "Local operation and retirement receipts are joined to the playback snapshot. Google and GrandVisor Cast include fresh receiver-side samples bound to the exact load. The GrandVisor decoder receipt also carries the accepted clock epoch and receiver generation."
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "a29bb3055424e062b05474ea1c32aa8b97aa9130",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Local operation and retirement receipts are joined to the playback snapshot. Google and GrandVisor Cast include fresh receiver-side samples bound to the exact load. The GrandVisor decoder receipt also carries the accepted clock epoch and receiver generation. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Local operation and retirement receipts are joined to the playback snapshot. Google and GrandVisor Cast include fresh receiver-side samples bound to the exact load. The GrandVisor decoder receipt also carries the accepted clock epoch and receiver generation. Exact-source local regressions and independent host probes are recorded in the implementation handover."
         }
       }
     },
@@ -303,9 +303,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "dcd94f7728de8337611239ce237cbfba02d66237",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Two fresh JVMs with actual Rust JNI each passed 16 cycles, 176 platform effects and 464 receipts, including three rebound seek cases. Negative reference tests, injected exceptions and the full 2247 app and 803 Python tests passed."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Two fresh JVMs with actual Rust JNI each passed 16 cycles, 176 platform effects and 464 receipts, including three rebound seek cases. Negative reference tests, injected exceptions and the full 2247 app and 803 Python tests passed."
         }
       }
     },
@@ -354,9 +354,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#adaptive-queue-and-motion"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "46f71f0b83d2a923d100059f610ea55d3b49045d",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Eleven timing tests and four Media3 fixture integration cases passed, plus three camera pixel tests. On the half-speed fixture the admissible boundary advances by four wall seconds. One continuous host HEVC decode verified 13 changes, 1,300 pictures, 5,700 visible camera frames and 5,678 advancing pairs. Actual display latency and sound remain device requirements."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Eleven timing tests and four Media3 fixture integration cases passed, plus three camera pixel tests. On the half-speed fixture the admissible boundary advances by four wall seconds. One continuous host HEVC decode verified 13 changes, 1,300 pictures, 5,700 visible camera frames and 5,678 advancing pairs. Actual display latency and sound remain device requirements."
         }
       }
     },
@@ -408,9 +408,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#per-camera-output-checks"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "8a14715f296da62546346aeaa1b77e40310f79b1",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: At 8a14715f the 2244 app unit tests, Android debug lint, instrumented source and benchmark compilation, and 803 Python tests passed. FFmpeg isolated a black onboard while another region moved. Actual Perfetto SQL over generated FrameTimeline events caught a missing interval, a drop and missing tail and rejected mismatched surface generation."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: At 8a14715f the 2244 app unit tests, Android debug lint, instrumented source and benchmark compilation, and 803 Python tests passed. FFmpeg isolated a black onboard while another region moved. Actual Perfetto SQL over generated FrameTimeline events caught a missing interval, a drop and missing tail and rejected mismatched surface generation."
         }
       }
     },
@@ -448,9 +448,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "3264dc559dc56e84a555a1081518f6cdfba1794f",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Production JNI passed 1200 fused frames without a pose packet. Malformed fused frames emitted no markers and invoked one reference consumer. Mesa verified clipped pixels, reuse, invalid packet rejection and exact retirement. Android instrumentation compiled. Device checks remain separate."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Production JNI passed 1200 fused frames without a pose packet. Malformed fused frames emitted no markers and invoked one reference consumer. Mesa verified clipped pixels, reuse, invalid packet rejection and exact retirement. Android instrumentation compiled. Device checks remain separate."
         }
       }
     },
@@ -491,9 +491,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "3264dc559dc56e84a555a1081518f6cdfba1794f",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Actual Rust/Mesa EGL draw readback passed repeat, replacement, one-row movement, invalid clip and recovery, trim, eviction and zero final owners. 211 Rust tests and strict Clippy passed. All 161 JNI exports verified for four ABIs. The mandatory Android overlay test count is now 21."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Actual Rust/Mesa EGL draw readback passed repeat, replacement, one-row movement, invalid clip and recovery, trim, eviction and zero final owners. 211 Rust tests and strict Clippy passed. All 161 JNI exports verified for four ABIs. The mandatory Android overlay test count is now 21."
         }
       }
     },
@@ -532,9 +532,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#session-command-dispatch"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "963d2541780afc9ebd23cc8bfed91cfc62f14758",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 2,239 JVM tests passed without skips. 105 production wiring checks and the real Kotlin/Rust session probe passed. 16 cycles, 464 command receipts, 176 consumer calls, 48 deliberate reference fallbacks. Provider execution and hardware lifecycle stress remain pending."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: 2,239 JVM tests passed without skips. 105 production wiring checks and the real Kotlin/Rust session probe passed. 16 cycles, 464 command receipts, 176 consumer calls, 48 deliberate reference fallbacks. Provider execution and hardware lifecycle stress remain pending."
         }
       }
     },
@@ -581,9 +581,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#media-reader-delivery"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "7e24edbddaf389ffb6502ab7efa5d82221bde5cf",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 2,241 app JVM tests passed with no skips. 797 Python tests passed. A staged Kotlin trace read back by the offline tool credited only the second reader. Device codec consumption and provider reuse remain unqualified."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: 2,241 app JVM tests passed with no skips. 797 Python tests passed. A staged Kotlin trace read back by the offline tool credited only the second reader. Device codec consumption and provider reuse remain unqualified."
         }
       }
     },
@@ -646,9 +646,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
-          "receipt": "Matched schedule, clock, PCM drain, decoder, output and transport checks plus actual host loopback, demuxed sample and fault tests passed. Android decoder and acoustic parity are outstanding."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Matched schedule, clock, PCM drain, decoder, output and transport checks plus actual host loopback, demuxed sample and fault tests passed. Android decoder and acoustic parity are outstanding."
         }
       }
     },
@@ -699,20 +699,22 @@
         "b464d775db791e8516eaf5ed9ac3489866319b9f",
         "956927121379c7f9df00ff4a7236ffca38420eeb",
         "ea89ee1cfea5877494b064ab0f6c703d1e11fbec",
-        "c6be247aa84b6c1834a37c72d9d891f3c55ac2ca"
+        "c6be247aa84b6c1834a37c72d9d891f3c55ac2ca",
+        "5f82513deb9a19a864b4fb4e2f64ded18c2529af",
+        "1193fedc711ae811cd95e4c20abb073e0aff1172"
       ],
-      "delivered": "Added per-arm journal, safe resume, continuity and heat checks, ZIP readback, independent receipt, common results view and bounded Pilot import. Checked exact campaign order, geometry identities and both replacement directions offline. Tied publication time to the verified archive hash, APK and source. Injected denied storage, private write failure, publication failure, late completion and corrupted output. Recorded owned cleanup, catalogue callback, publication and notification by attempt. Added fresh matching camera evidence and checked every transient flag. Re-evaluate saved rows in actual order. Require matching geometry, graph, mixed rendition heights, raw actions, queue and timing evidence before skipping prior work. The standalone Pilot checks phase deadlines, output release, private journal and export readback. Robolectric covers synthetic interruptions, late phases, stale callbacks, partial writes and storage denial. Hold a kernel lease across the isolated comparison journal, export and teardown. Test read exclusion, owner process death, recovery and lifecycle races. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Keep an expired replay phase from being overwritten by a later arm. Cover private journal readback in the retirement interval. Match actions by round, keep missing entries open, and check earlier pair receipts against the original raw windows and exact predecessor chain. Keep aggregate time and scores separate from a fresh campaign. Resume revalidates prior phase observations, including quality change and restoration, across multiple interruptions. Extended playback counts observed motion rather than time spent preparing a replay. An independent deadline survives a blocked writer in both isolated workers. The app reads back the last interruption off the UI thread, preserving the last committed arm and a newer complete stage event. The host stalled each of 28 phase and terminal cases in separate child processes. The production benchmark runs each legacy profile in a separate suspend function. A skipped or unavailable provider returns through cleanup before the loop advances. Include UI dispatch delay in the benchmark budget. Record the start of each action atomically so an interrupted process preserves its latest stage without advancing the resume credit. Record actual temporary flags after stop and distinguish retirement of a session handle. Bound terminal storage waits against the tap-based budget. Keep one in-flight writer exclusive even if a platform storage call completes late. The checker verifies monotonic stage timing and rejects journal gaps. The one-click campaign includes the full test inventory, a tap-based budget, independently bound publication and cleanup, and durable recovery of whole results and last stage. The JVM and host checks exercise process interruption, delayed writes, deadline failures and mismatched resume/publication. Split executor and guarded persistent admission, compatible resume, logging restoration, button instrumentation and launch sequence audit cover the recorded failure. The executor retires ordinary archive and selection owners before snapshotting experiment flags. Admission journals carry a process identity. One-tap device automation compares installed APK, admission, persistent results, ZIP, catalogue and notification receipts. Simulated Android commands exercise admitted fresh and resumed runs, process replacement, refused taps and storage failure.",
+      "delivered": "Added per-arm journal, safe resume, continuity and heat checks, ZIP readback, independent receipt, common results view and bounded Pilot import. Checked exact campaign order, geometry identities and both replacement directions offline. Tied publication time to the verified archive hash, APK and source. Injected denied storage, private write failure, publication failure, late completion and corrupted output. Recorded owned cleanup, catalogue callback, publication and notification by attempt. Added fresh matching camera evidence and checked every transient flag. Re-evaluate saved rows in actual order. Require matching geometry, graph, mixed rendition heights, raw actions, queue and timing evidence before skipping prior work. The standalone Pilot checks phase deadlines, output release, private journal and export readback. Robolectric covers synthetic interruptions, late phases, stale callbacks, partial writes and storage denial. Hold a kernel lease across the isolated comparison journal, export and teardown. Test read exclusion, owner process death, recovery and lifecycle races. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Keep an expired replay phase from being overwritten by a later arm. Cover private journal readback in the retirement interval. Match actions by round, keep missing entries open, and check earlier pair receipts against the original raw windows and exact predecessor chain. Keep aggregate time and scores separate from a fresh campaign. Resume revalidates prior phase observations, including quality change and restoration, across multiple interruptions. Extended playback counts observed motion rather than time spent preparing a replay. An independent deadline survives a blocked writer in both isolated workers. The app reads back the last interruption off the UI thread, preserving the last committed arm and a newer complete stage event. The host stalled each of 28 phase and terminal cases in separate child processes. The production benchmark runs each legacy profile in a separate suspend function. A skipped or unavailable provider returns through cleanup before the loop advances. Include UI dispatch delay in the benchmark budget. Record the start of each action atomically so an interrupted process preserves its latest stage without advancing the resume credit. Record actual temporary flags after stop and distinguish retirement of a session handle. Bound terminal storage waits against the tap-based budget. Keep one in-flight writer exclusive even if a platform storage call completes late. The checker verifies monotonic stage timing and rejects journal gaps. The one-click campaign includes the full test inventory, a tap-based budget, independently bound publication and cleanup, and durable recovery of whole results and last stage. The JVM and host checks exercise process interruption, delayed writes, deadline failures and mismatched resume/publication. Split executor and guarded persistent admission, compatible resume, logging restoration, button instrumentation and launch sequence audit cover the recorded failure. The executor retires ordinary archive and selection owners before snapshotting experiment flags. Admission journals carry a process identity. One-tap device automation compares installed APK, admission, persistent results, ZIP, catalogue and notification receipts. Simulated Android commands exercise admitted fresh and resumed runs, process replacement, refused taps and storage failure. Build 1196 failed in accessibility lookup. The emulator test traverses visible virtual nodes for every click and response. Independent Compose tests exercised the real panel on SDK 33 and 34, preserving all seven distinct blocked receipts. A late checkpoint continuation enqueues persistence independently of toast creation on the main looper.",
       "remainingCode": [],
       "acceptance": "Observe both campaign controls responding during playback. Verify one fresh complete campaign within 1,200 seconds on a real replay. Check all 15 pairs, six continuity rounds, six HUD windows, 108 map placements and complete publication. Run separate cancellation, process death, pressure and compatible resume trials.",
       "evidence": {
         "coding": {
-          "source": "c6be247aa84b6c1834a37c72d9d891f3c55ac2ca",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#campaign-automation-after-build-1195"
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
-          "implementationSource": "c6be247aa84b6c1834a37c72d9d891f3c55ac2ca",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 2,236 JVM tests and 791 Python tests passed, including 13 publication tests and eight device-runner tests using simulated Android commands. Real device execution pending."
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "implementationSource": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: 2,236 JVM tests and 791 Python tests passed, including 13 publication tests and eight device-runner tests using simulated Android commands. Real device execution pending."
         }
       }
     },
@@ -765,9 +767,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#measurement-controls"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "e2aadd9ed00f0c51e70c03c69ddb7e276eafd4d1",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 795 Python tests passed including A3.1 cross-tool fault injection, app-shaped PSS, temperature, energy and process lifetime controls, and Perfetto SQL on host fixtures. No measured device improvement inferred."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: 795 Python tests passed including A3.1 cross-tool fault injection, app-shaped PSS, temperature, energy and process lifetime controls, and Perfetto SQL on host fixtures. No measured device improvement inferred."
         }
       }
     },
@@ -808,9 +810,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#thermal-policy-restart-and-publication"
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "82f01d41f4d679dfecfb5dc56dfd614a52328f28",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 2,238 JVM tests passed with no skips. Phone and television Robolectric configurations exercised the manifest receiver, preference reload, stale messages, live changes and checkpoint and ZIP readback. 795 Python tests passed including switch matrix. No hardware acceptance inferred."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: 2,238 JVM tests passed with no skips. Phone and television Robolectric configurations exercised the manifest receiver, preference reload, stale messages, live changes and checkpoint and ZIP readback. 795 Python tests passed including switch matrix. No hardware acceptance inferred."
         }
       }
     },
@@ -851,9 +853,9 @@
           "receipt": "Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed."
         },
         "localVerification": {
-          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
           "implementationSource": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. Exact-source local regressions and independent host probes are recorded in the implementation handover."
         }
       }
     }
@@ -1134,7 +1136,7 @@
     "presentationQuerySuccesses": 0
   },
   "codingCloseout": {
-    "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+    "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
     "coding": "COMPLETE",
     "localVerification": "PASSED",
     "packagedActivation": "PENDING",
@@ -1143,16 +1145,16 @@
     "independentReview": "PENDING",
     "defaultPlayer": "MEDIA3",
     "promotion": "NONE",
-    "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification",
+    "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair",
     "scope": "EXPANDED_AFTER_BUILD_1195"
   },
   "localEvidence": {
     "dateUtc": "2026-12-13",
-    "appSource": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+    "appSource": "1193fedc711ae811cd95e4c20abb073e0aff1172",
     "nativeSource": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
     "verificationTools": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
     "appJvm": {
-      "tests": 2249,
+      "tests": 2252,
       "failures": 0,
       "errors": 0,
       "skipped": 0
@@ -1169,6 +1171,19 @@
     "androidNativeAbis": 4,
     "unstrippedAndStrippedChecks": "PASSED",
     "pilotJvmPassed": 18,
-    "physicalQualification": "PENDING"
+    "physicalQualification": "PENDING",
+    "testSource": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+    "candidateDispatch": {
+      "build": 1196,
+      "source": "8b4b8eb3df5f5966064614b6b8f7706f77c697d4",
+      "run": 49153749889,
+      "attempt": 1,
+      "conclusion": "FAILURE",
+      "emulatorCases": 35,
+      "failed": 1,
+      "failedCase": "CampaignButtonsAndroidTest.fiveStartsAndTwoResumesExplainRefusalsWithoutPlayback",
+      "phoneCandidatePublished": false,
+      "postRepairDeviceCheck": "PENDING"
+    }
   }
 }
