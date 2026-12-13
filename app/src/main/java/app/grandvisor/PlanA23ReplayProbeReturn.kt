@@ -16,7 +16,43 @@ internal object PlanA23ReplayProbeReturn {
         val token=pending(context).getString("token",null) ?: return
         remember(context,null)
         if (!token.matches(Regex("[0-9a-f-]{36}"))) return
-        val report=runCatching{JSONObject(File(context.filesDir,"a23-last.json").readText())}.getOrNull()
+        val file = android.util.AtomicFile(File(context.filesDir,"a23-last.json"))
+        val report=runCatching{JSONObject(file.readFully().toString(Charsets.UTF_8))}.getOrNull()
+        if (report?.optString("token")==token && report.optString("result")=="IN_PROGRESS") {
+            val pid = report.optInt("workerPid",-1)
+            val started = report.optLong("startedUtcMs",-1)
+            val exit = if (pid>0 && started>0) runCatching {
+                context.getSystemService(android.app.ActivityManager::class.java)
+                    ?.getHistoricalProcessExitReasons(context.packageName,pid,4)
+                    ?.firstOrNull { it.processName == context.packageName+":a23_player_probe" && it.timestamp>=started }
+            }.getOrNull() else null
+            val cause = when(val reason = exit?.reason) {
+                android.app.ApplicationExitInfo.REASON_CRASH -> "WORKER_CRASH"
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "WORKER_NATIVE_CRASH"
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "WORKER_LOW_MEMORY"
+                android.app.ApplicationExitInfo.REASON_ANR -> "WORKER_ANR"
+                null -> "WORKER_RETURN_UNCONFIRMED"
+                else -> "WORKER_EXIT_$reason"
+            }
+            // Only a confirmed exit can finalize the worker's private file.
+            // A split-screen or background return may leave it alive.
+            if (exit == null) {
+                if (pid>0 && runCatching {
+                    context.getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses
+                        ?.any { it.pid==pid && it.processName==context.packageName+":a23_player_probe" }
+                }.getOrNull()==true) {
+                    remember(context,token)
+                    return
+                }
+            } else {
+                report.put("result","INCOMPLETE").put("reason",cause)
+                runCatching {
+                    val output = file.startWrite()
+                    try { output.write(report.toString().toByteArray());file.finishWrite(output) }
+                    catch (error:Exception) { file.failWrite(output);throw error }
+                }
+            }
+        }
         File(context.cacheDir,"a23-$token.fmp4").delete()
         File(context.cacheDir,"a23-$token.mp4").delete()
         File(context.cacheDir,"a23-$token-extra.fmp4").delete()
@@ -40,7 +76,14 @@ internal object PlanA23ReplayProbeReturn {
         return when(result){
             "COMPLETE_SCREEN_ONLY"->"Replay player A/B test complete"
             "COMPLETE_WITH_UNVERIFIED_PAIRS"->"Replay player A/B complete; some pairs unverified"
-            else->"Replay player A/B test failed or was interrupted"
+            else->when(report?.takeIf { it.optString("token")==token }?.optString("reason")) {
+                "USER_STOP" -> "Replay player A/B test stopped"
+                "WORKER_LOW_MEMORY" -> "Android stopped the replay test because memory was low"
+                "WORKER_NATIVE_CRASH","WORKER_CRASH" -> "Replay player test process crashed"
+                "WORKER_ANR","WATCHDOG_TIMEOUT" -> "Replay player test timed out"
+                "BACKGROUND_SURFACE_LOST" -> "Replay player test stopped in the background"
+                else -> "Replay player A/B test failed or was interrupted"
+            }
         }
     }
 }

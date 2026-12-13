@@ -56,7 +56,36 @@ internal object PlanA22Zip {
         if (!checkpointSaved) receipt.put("result","PARTIAL: private checkpoint unavailable")
         if(runCatching{write(terminalFile(context),receipt)}.isFailure)
             receipt.put("terminalReceiptSaved",false).put("result","PARTIAL: terminal receipt unavailable")
+        // The archive cannot include its own publication time. Make the
+        // durable endpoint available beside it without requiring a re-export.
+        if (exported) {
+            val published = runCatching { publishReceipt(context,run,receipt) }.isSuccess
+            receipt.put("publicReceiptSaved",published)
+            if (!published) receipt.put("result","PARTIAL: ZIP saved, timing receipt unavailable")
+            runCatching { write(terminalFile(context),receipt) }
+        }
         return receipt
+    }
+
+    private fun publishReceipt(context:Context,run:Long,receipt:JSONObject) {
+        val resolver = context.contentResolver
+        val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME,"GrandVisor-A22-$run-receipt.json")
+            put(MediaStore.MediaColumns.MIME_TYPE,"application/json")
+            put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Pitwall/Benchmark/PlanR/")
+            put(MediaStore.MediaColumns.IS_PENDING,1)
+        }))
+        try {
+            val data = receipt.toString().toByteArray(Charsets.UTF_8)
+            checkNotNull(resolver.openOutputStream(uri,"w")).use { it.write(data) }
+            checkNotNull(resolver.openInputStream(uri)).use {
+                check(verifyArchive(it,java.security.MessageDigest.getInstance("SHA-256").digest(data)))
+            }
+            check(resolver.update(uri,ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) },null,null)==1)
+        } catch (error:Exception) {
+            resolver.delete(uri,null,null)
+            throw error
+        }
     }
 
     private fun withTerminalReceipt(context:Context,report:JSONObject):JSONObject {

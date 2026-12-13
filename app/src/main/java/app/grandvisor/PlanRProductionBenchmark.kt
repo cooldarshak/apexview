@@ -1972,7 +1972,7 @@ internal object PlanRProductionBenchmark {
                         if (a22 == null) save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
                             .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
                             .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
-                            .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a22!=null)"-a22-$index" else if(a3)"-a3-$index" else "-a2-$index")
+                            .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a3)"-a3-$index" else "-a2-$index")
                         if(a22!=null){
                             val pair=a2Pairs.firstOrNull{row.optString("cell") in setOf(it.armId(false),it.armId(true))}
                             val stable=startingNetwork?.validated==true&&startingNetwork==PlanSProgressiveNetwork.observe(context)&&

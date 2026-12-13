@@ -43,16 +43,24 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
     private val resumedAtOffset = AtomicLong(-1)
     @Volatile private var active: Socket? = null
     val url: String = "http://127.0.0.1:${server.localPort}$route"
-    val servedBytes: Long get() = bytes.get()
+    // A reader can receive the last packet before the sending thread
+    // returns from write(). Publish completion and counters in one section.
+    // A blocked peer must never hold the diagnostic thread indefinitely.
+    private val delivery = java.util.concurrent.locks.ReentrantLock()
+    private inline fun snapshot(read: () -> Long): Long {
+        if (!delivery.tryLock(250, java.util.concurrent.TimeUnit.MILLISECONDS)) return -1L
+        return try { read() } finally { delivery.unlock() }
+    }
+    val servedBytes: Long get() = snapshot { bytes.get() }
     val gapInjected: Boolean get() = gap.get()
     val gapAtBytes: Long get() = stalledAtBytes.get()
     val requestCount: Int get() = requests.get()
     val failureCount: Int get() = faults.get()
     val faultOffset: Long get() = interruptionOffset.get()
     val firstResumeOffset: Long get() = resumedAtOffset.get()
-    val measuredBandwidthBps: Long get() {
+    val measuredBandwidthBps: Long get() = snapshot {
         val elapsed = transferNs.get()
-        return if (elapsed > 0L) pacedBytes.get() * 8_000_000_000L / elapsed else 0L
+        if (elapsed > 0L) pacedBytes.get() * 8_000_000_000L / elapsed else 0L
     }
     private val worker = thread(name = "a25-probe-origin", isDaemon = true) {
         while (!closed.get() && requests.get() < 96) {
@@ -166,12 +174,15 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                     if (remainingNs > 0L) java.util.concurrent.TimeUnit.NANOSECONDS.sleep(remainingNs)
                     if (closed.get()) return
                 }
-                output.write(buffer, 0, amount)
-                bytes.addAndGet(amount.toLong())
-                if (bandwidthBps > 0L) {
-                    transferNs.addAndGet(System.nanoTime() - burstStart)
-                    pacedBytes.addAndGet(amount.toLong())
-                }
+                delivery.lock()
+                try {
+                    output.write(buffer, 0, amount)
+                    bytes.addAndGet(amount.toLong())
+                    if (bandwidthBps > 0L) {
+                        transferNs.addAndGet(System.nanoTime() - burstStart)
+                        pacedBytes.addAndGet(amount.toLong())
+                    }
+                } finally { delivery.unlock() }
                 remaining -= amount
             }
         }

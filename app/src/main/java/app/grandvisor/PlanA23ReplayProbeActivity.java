@@ -82,6 +82,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     private synchronized void checkpoint(JSONObject report) throws Exception{
         if(finished.get())return;
+        report.put("lastStage",stage).put("checkpointElapsedMs",SystemClock.elapsedRealtime());
         snapshot=report.toString();
         android.util.AtomicFile file=new android.util.AtomicFile(reportFile);
         FileOutputStream out=file.startWrite();
@@ -141,6 +142,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         java.nio.charset.StandardCharsets.UTF_8));
             } catch (Exception ignored) { priorReport=null; }
             checkpoint(new JSONObject().put("probeSchema",31)
+                .put("workerPid",android.os.Process.myPid()).put("startedUtcMs",System.currentTimeMillis())
                 .put("sourceIdentity",getIntent().getStringExtra("sourceIdentity"))
                 .put("result","IN_PROGRESS").put("scope","AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP")
                 .put("token",token).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)
