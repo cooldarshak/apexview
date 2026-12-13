@@ -5,7 +5,7 @@ import sys
 import struct
 import zipfile
 import pathlib
-import re
+from verify_native_hot_path_symbols import application_required
 from prepare_hud_swappy_attribution import BLOBS, PREFIX, verify_blob
 
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
@@ -21,15 +21,33 @@ def verify_elf(data, abi, name):
 
 def required_jni_symbols():
     root=pathlib.Path(__file__).resolve().parents[1]/"app/src/main/java/app/grandvisor"
-    result=set()
-    for package,name in (("tiled","NativeHotPath"),("tiled","NativeStitchingEngine"),("","NativeSessionShadow"),("","NativePlanRHttp")):
-        source=(root/package/(name+".java")).read_text()
-        methods=re.findall(r"\bnative\s+\w+(?:\[\])?\s+(\w+)\s*\(",source)
-        if not methods or len(methods)!=len(set(methods)):
-            raise ValueError("Missing or overloaded JNI declarations: "+name)
-        prefix="Java_app_grandvisor_"+(package+"_" if package else "")
-        result.update(f"{prefix}{name}_{method}" for method in methods)
-    return result
+    return application_required(root)
+
+
+def verify_load_segments(data, abi):
+    # The loader maps PT_LOAD ranges, independent of zip or section alignment.
+    is64 = abi in ("arm64-v8a", "x86_64")
+    table = struct.unpack_from("<Q" if is64 else "<I", data, 32 if is64 else 28)[0]
+    size, count = struct.unpack_from("<HH", data, 54 if is64 else 42)
+    header = struct.Struct("<IIQQQQQQ" if is64 else "<IIIIIIII")
+    if size != header.size or table < (64 if is64 else 52) or table + count * size > len(data):
+        raise ValueError(f"Invalid {abi} ELF program header table")
+    minimum = 16384 if is64 else 4096
+    segments = 0
+    for i in range(count):
+        fields = header.unpack_from(data, table + i*size)
+        if fields[0] != 1:
+            continue
+        offset, virtual = fields[2:4] if is64 else fields[1:3]
+        file_size, mem_size = fields[5:7] if is64 else fields[4:6]
+        alignment = fields[7]
+        if (alignment < minimum or alignment & (alignment - 1) or (offset-virtual) % alignment
+                or file_size > mem_size or offset + file_size > len(data)):
+            raise ValueError(f"Misaligned or truncated {abi} ELF LOAD segment")
+        segments += 1
+    if not segments:
+        raise ValueError(f"No {abi} ELF LOAD segments")
+
 
 def inventory(path, require_symbols=False):
     with zipfile.ZipFile(path) as apk:
@@ -42,6 +60,7 @@ def inventory(path, require_symbols=False):
             content = apk.read(name)
             verify_elf(content, name.split("/")[1], name)
             if require_symbols:
+                verify_load_segments(content, name.split("/")[1])
                 missing=[symbol for symbol in required_jni_symbols() if symbol.encode()+b"\0" not in content]
                 if missing: raise ValueError(f"Missing JNI symbols in {name}: {sorted(missing)}")
             result[name.split("/")[1]] = {"sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
