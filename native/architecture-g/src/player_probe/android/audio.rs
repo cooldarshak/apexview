@@ -101,9 +101,8 @@ impl Output {
         AAudioStreamBuilder_setSampleRate(builder, rate);
         AAudioStreamBuilder_setChannelCount(builder, channels);
         AAudioStreamBuilder_setFormat(builder, PCM_I16);
-        if streaming {
-            AAudioStreamBuilder_setBufferCapacityInFrames(builder, pcm_lead_frames(rate, 2_048, true));
-        }
+        // A device default of two bursts can be smaller than the requested local lead.
+        AAudioStreamBuilder_setBufferCapacityInFrames(builder, pcm_lead_frames(rate, 2_048, streaming));
         let mut stream = ptr::null_mut();
         let result = AAudioStreamBuilder_openStream(builder, &mut stream);
         AAudioStreamBuilder_delete(builder);
@@ -409,18 +408,11 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             let sink = output.as_ref().ok_or(-17i64)?;
             if !sink_started { start_sink(sink,written,generation)?; }
             trace.record("AAC",&format!("EOS written={written} xruns={}",AAudioStream_getXRunCount(sink.0)));
-            // Keep the hardware fed through its timestamp reporting burst.
-            // Padding is outside the measured programme frame count.
-            // Some sinks report the last position more than two bursts late.
-            // Supply a bounded drain reserve and keep counting every xrun.
-            let tail_frames = (burst_frames * 4).max(lead_frames).max(rate / 8);
-            let silence = vec![0i16; (tail_frames * channels) as usize];
-            let mut padding = 0;
-            while padding < tail_frames && !cancelled() && Instant::now() < deadline {
-                let result = AAudioStream_write(sink.0, silence.as_ptr().cast(), tail_frames - padding, 20_000_000);
-                if result < 0 || result > tail_frames - padding { return Err(-15); }
-                padding += result;
-            }
+            // Keep the sink fed until its hardware timestamp crosses the last real frame.
+            // A fixed silent tail can drain before a delayed timestamp arrives. Padding
+            // never advances the programme clock and every xrun still counts.
+            let silence = vec![0i16; (burst_frames * channels) as usize];
+            let mut padding = 0i64;
             let mut played = 0;
             let drain_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
             let pts_origin = first_decoded_pts.ok_or(-17i64)?;
@@ -434,7 +426,13 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                         break;
                     }
                 }
-                std::thread::sleep(Duration::from_millis(5));
+                let result = AAudioStream_write(
+                    sink.0, silence.as_ptr().cast(), burst_frames, 5_000_000,
+                );
+                if result < 0 || result > burst_frames {
+                    return Err(-15);
+                }
+                padding += i64::from(result);
             }
             let xruns = AAudioStream_getXRunCount(sink.0);
             trace.record("AAC",&format!("DRAIN written={written} presented={played} padding={padding} xruns={xruns}"));

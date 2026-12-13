@@ -84,7 +84,7 @@ internal fun planA25AudioContinuity(before:JSONObject?,after:JSONObject?,sameOwn
     }
     result.put("deltas",JSONObject(deltas))
     return result.put("result",when {
-        deltas.filterKeys { it!="audioPositionStarts" }.values.any { it>0 } -> "AUDIO_DISRUPTION_EVENT_OBSERVED"
+        deltas.values.any { it>0 } -> "AUDIO_DISRUPTION_EVENT_OBSERVED"
         deltas.values.any { it<0 } || before.optInt("activeAudioTracks",-1)!=1 ||
             after.optInt("activeAudioTracks",-1)!=1 || before.optLong("audioPositionStarts",0)<1 -> "UNVERIFIED"
         else -> "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"

@@ -29,6 +29,8 @@ class PlanA22ContinuityEvidenceTest {
         val before=org.json.JSONObject().put("activeAudioTracks",1).put("audioEvents",1L)
             .put("audioTrackEvents",1L).put("audioUnderruns",0L).put("audioSinkErrors",0L)
             .put("audioPositionStarts",1L)
+        val restarted = org.json.JSONObject(before.toString()).put("audioPositionStarts", 2L)
+        assertEquals("AUDIO_DISRUPTION_EVENT_OBSERVED", planA25AudioContinuity(before,restarted,true,false).getString("result"))
         val recreated=org.json.JSONObject(before.toString()).put("audioTrackEvents",3L)
         assertEquals("NO_AUDIO_DISRUPTION_EVENT_OBSERVED",planA25AudioContinuity(before,before,true,false).getString("result"))
         assertEquals("AUDIO_DISRUPTION_EVENT_OBSERVED",planA25AudioContinuity(before,recreated,true,false).getString("result"))

@@ -237,6 +237,7 @@ internal object PlanA22ContinuityRunner {
                         lifecycleBefore.optLong("videoEvents") == lifecycleAfter.optLong("videoEvents") &&
                         lifecycleBefore.optLong("audioEvents") == lifecycleAfter.optLong("audioEvents") &&
                         lifecycleBefore.optLong("audioTrackEvents") == lifecycleAfter.optLong("audioTrackEvents") &&
+                        lifecycleBefore.optLong("audioPositionStarts",-1L) == lifecycleAfter.optLong("audioPositionStarts",-2L) &&
                         lifecycleBefore.optLong("audioUnderruns",-1L) == lifecycleAfter.optLong("audioUnderruns",-2L) &&
                         lifecycleBefore.optLong("audioSinkErrors",-1L) == lifecycleAfter.optLong("audioSinkErrors",-2L) &&
                         lifecycleAfter.optInt("activeAudioTracks") == 1 && after.optInt("localActiveVideoDecoders") == 1
