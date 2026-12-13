@@ -49,14 +49,16 @@ internal object BenchmarkSummary {
             pairs?.optJSONObject(it)?.optString("status") == "MATCHED_SCREEN_ONLY"
         }
         val expected = if (pilot) 6 else 5
+        val coverage = if (pilot) null else PlanA25PlayerComparison.coverage(report)
+        val complete = if (pilot) arms == expected*2 && matched.size == expected && pairs?.length() == expected
+            else PlanA25PlayerComparison.completeVideoCoverage(coverage) && report.optBoolean("surfaceReleased")
         val result = when (report.optString("reason")) {
             "USER_STOP" -> "Cancelled"
             "WATCHDOG_TIMEOUT", "WORKER_ANR" -> "Timed out"
             "WORKER_CRASH", "WORKER_NATIVE_CRASH" -> "Crashed"
             "WORKER_LOW_MEMORY" -> "Stopped by Android (low memory)"
             else -> when (report.optString("result")) {
-                "COMPLETE_SCREEN_ONLY" -> if (arms == expected*2 && matched.size == expected &&
-                    pairs?.length() == expected) "Screen complete" else "Inconsistent report"
+                "COMPLETE_SCREEN_ONLY" -> if (complete) "Screen complete" else "Inconsistent report"
                 "COMPLETE_WITH_UNVERIFIED_PAIRS", "INCOMPLETE_OR_UNQUALIFIED" -> "Partial results"
                 "IN_PROGRESS" -> "No final result recorded"
                 else -> "Interrupted or unavailable"
@@ -66,17 +68,25 @@ internal object BenchmarkSummary {
         val reason = report.label("reason")
         return buildString {
             append(result + elapsed(report.optLong("probeElapsedMs", -1)))
-            append("\nPrimary runs $arms/${expected*2} · matched pairs ${matched.size}/$expected")
-            matched.lastOrNull()?.let { append(" · last match #${it+1}") }
+            if (coverage == null) {
+                append("\nPrimary runs $arms/${expected*2} · matched pairs ${matched.size}/$expected")
+                matched.lastOrNull()?.let { append(" · last match #${it+1}") }
+            } else {
+                append("\nVideo pairs saved ${coverage.getInt("savedPairs")}/17 · matched ${coverage.getInt("matchedScoredPairs")}/16")
+                append("\nStartup counted separately · warm matches ${matched.count { it in 1..4 }}/4")
+                append("\nMissing ${coverage.getInt("missingPairs")} · unavailable ${coverage.getInt("unavailable")}")
+                append(" · failed or unverified ${coverage.getInt("failedOrUnverified")}")
+                if (!report.optBoolean("surfaceReleased")) append("\nOutput release unconfirmed")
+            }
             stage?.let { append("\nLast stage · $it") }
             reason?.let { append("\nReason · $it") }
             if (!pilot) {
-                for ((key,name) in listOf("seek" to "Seek", "http" to "Streaming pause",
+                for ((key,name) in listOf("seek" to "Seek", "rapidSeek" to "Rapid seek", "http" to "Streaming pause",
                     "httpRecovery" to "Reconnect", "httpStartup" to "Startup delay", "httpMoving" to "Mid-play delay")) {
                     val rows = report.optJSONArray(key+"Pairs")
                     val size = rows?.length() ?: 0
                     val passed = (0 until size).count { rows?.optJSONObject(it)?.optString("status") == "MATCHED_SCREEN_ONLY" }
-                    append("\n$name · " + if (size == 0) "No pairs" else "$passed/$size matched")
+                    append("\n$name · " + if (size == 0) "No pairs" else if (size > 2) "Unexpected pair count" else "$passed/2 matched")
                 }
                 for ((key,name) in listOf("cameraCutover" to "Camera switch", "programmeAudio" to "Audio",
                     "programmeAv" to "Audio and video", "renditionChange" to "Quality change",

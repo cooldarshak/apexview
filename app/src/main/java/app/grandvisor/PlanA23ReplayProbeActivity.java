@@ -408,8 +408,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 for(int i=0;i<transportPairs.length();i++)
                     qualified&=transportPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONObject coverage=PlanA25PlayerComparison.coverage(report);
-            qualified &= coverage.getInt("savedPairs")==17 && coverage.getInt("matchedScoredPairs")==16 &&
-                coverage.getInt("unexpectedPairs")==0;
+            qualified &= PlanA25PlayerComparison.completeVideoCoverage(coverage);
             report.put("principalVideoCoverage",coverage)
                 .put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
             phase("Retiring output",10000);

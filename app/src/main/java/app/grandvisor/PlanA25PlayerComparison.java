@@ -71,11 +71,25 @@ final class PlanA25PlayerComparison {
     // Five primary pairs (one startup pair reported separately) and six
     // two-pair phases. Empty or truncated arrays never constitute success.
     static JSONObject coverage(JSONObject report) throws org.json.JSONException {
-        int saved=0, matched=0, failed=0, unavailable=0, extra=0;
+        int saved=0, matched=0, failed=0, unavailable=0, extra=0, invalidArms=0;
         for (String key:new String[]{"pairs","seekPairs","rapidSeekPairs","httpPairs",
                 "httpRecoveryPairs","httpStartupPairs","httpMovingPairs"}) {
             org.json.JSONArray pairs=report.optJSONArray(key);
             int planned=key.equals("pairs")?5:2;
+            String armKey=key.equals("pairs")?"arms":key.substring(0,key.length()-5)+"Arms";
+            org.json.JSONArray arms=report.optJSONArray(armKey);
+            if (arms==null || arms.length()!=planned*2) invalidArms++;
+            else for (int i=0;i<planned;i++) {
+                JSONObject first=arms.optJSONObject(2*i), second=arms.optJSONObject(2*i+1);
+                JSONObject pair=pairs==null?null:pairs.optJSONObject(i);
+                if(first==null || second==null || pair==null ||
+                    !first.optString("arm").equals(pair.optString("firstEngine")) ||
+                    !(("MEDIA3".equals(first.optString("arm")) && "RUST_NDK".equals(second.optString("arm"))) ||
+                      ("RUST_NDK".equals(first.optString("arm")) && "MEDIA3".equals(second.optString("arm"))))) {
+                    invalidArms++;
+                    break;
+                }
+            }
             if (pairs==null) continue;
             extra+=Math.max(0,pairs.length()-planned);
             for(int index=0;index<Math.min(planned,pairs.length());index++) {
@@ -91,7 +105,13 @@ final class PlanA25PlayerComparison {
         return new JSONObject().put("plannedPairs",17).put("savedPairs",saved)
             .put("plannedScoredPairs",16).put("initialPairSeparate",true)
             .put("matchedScoredPairs",matched).put("failedOrUnverified",failed)
-            .put("unavailable",unavailable).put("missingPairs",17-saved).put("unexpectedPairs",extra);
+            .put("unavailable",unavailable).put("missingPairs",17-saved).put("unexpectedPairs",extra)
+            .put("invalidArmPhases",invalidArms);
+    }
+
+    static boolean completeVideoCoverage(JSONObject coverage) {
+        return coverage.optInt("savedPairs",-1)==17 && coverage.optInt("matchedScoredPairs",-1)==16 &&
+            coverage.optInt("unexpectedPairs",-1)==0 && coverage.optInt("invalidArmPhases",-1)==0;
     }
 
     static void observeWidth(long[] widths, int width) {

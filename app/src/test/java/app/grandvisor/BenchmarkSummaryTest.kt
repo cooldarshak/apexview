@@ -38,6 +38,33 @@ class BenchmarkSummaryTest {
         assertTrue(BenchmarkSummary.player(report.put("reason","USER_STOP")).contains("Cancelled"))
     }
 
+    @Test fun playerRequiresEveryScoredPairAndBothEnginesButSeparatesStartup() {
+        val report=JSONObject().put("result","COMPLETE_SCREEN_ONLY").put("surfaceReleased",true)
+        for (prefix in listOf("","seek","rapidSeek","http","httpRecovery","httpStartup","httpMoving")) {
+            val pairs=JSONArray()
+            val arms=JSONArray()
+            repeat(if (prefix.isEmpty()) 5 else 2) { index ->
+                val engines=if (index%2==0) listOf("MEDIA3","RUST_NDK") else listOf("RUST_NDK","MEDIA3")
+                engines.forEach { arms.put(JSONObject().put("arm",it)) }
+                pairs.put(JSONObject().put("firstEngine",engines.first()).put("status",
+                    if (prefix.isEmpty() && index==0) "INITIAL_PAIR" else "MATCHED_SCREEN_ONLY"))
+            }
+            report.put(if (prefix.isEmpty()) "pairs" else prefix+"Pairs",pairs)
+            report.put(if (prefix.isEmpty()) "arms" else prefix+"Arms",arms)
+        }
+        val complete=BenchmarkSummary.player(report)
+        assertTrue(complete.contains("Screen complete"))
+        assertTrue(complete.contains("17/17 · matched 16/16"))
+        assertTrue(complete.contains("Rapid seek · 2/2 matched"))
+        report.put("surfaceReleased",false)
+        assertTrue(BenchmarkSummary.player(report).contains("Inconsistent"))
+        report.put("surfaceReleased",true)
+        report.getJSONArray("rapidSeekArms").getJSONObject(0).put("arm","RUST_NDK")
+        assertTrue(BenchmarkSummary.player(report).contains("Inconsistent"))
+        report.getJSONArray("rapidSeekPairs").remove(1)
+        assertTrue(BenchmarkSummary.player(report).contains("Rapid seek · 1/2 matched"))
+    }
+
     private fun action() = JSONObject().put("action","A22_CONTINUITY_2_TO_1").put("result","READY")
         .put("motionEvidence",JSONObject().put("peakActiveVideoDecoders",1).put("ownerChanges",0)
             .put("eglWindowEvidence",JSONObject().put("result","ADVANCING_SUBMISSIONS")
