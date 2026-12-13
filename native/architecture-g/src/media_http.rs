@@ -203,6 +203,11 @@ pub(crate) fn metrics(mode:i32)->Option<[i64;11]>{
         m.accepted.load(Ordering::Relaxed) as i64,m.discarded.load(Ordering::Relaxed) as i64,
         m.retired.load(Ordering::Acquire) as i64,s.active.len() as i64])
 }
+pub(crate) fn active_counts() -> Option<[i64;2]> {
+    let registry = state().try_lock().ok()?;
+    Some([i64::from(registry.client.is_some()), registry.active.len() as i64])
+}
+
 pub(crate) fn retire(){if let Ok(mut s)=state().lock(){s.client=None;SLOT_READY.notify_all();}}
 fn decode_request(packet:&[u8])->Result<(Url,HeaderMap)>{
     if packet.len()>MAX_REQUEST{return Err(INVALID);}

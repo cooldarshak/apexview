@@ -89,6 +89,11 @@ struct Registry { next: i64, lanes: BTreeMap<i64, Lane> }
 #[derive(Default)]
 pub struct LaneChannel(Mutex<Registry>);
 impl LaneChannel {
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn active_count(&self) -> Option<i64> {
+        Some(self.0.try_lock().ok()?.lanes.len() as i64)
+    }
+
     pub fn open(&self, max_waiters: i32) -> Option<i64> {
         let max_waiters = usize::try_from(max_waiters).ok()?;
         if max_waiters > MAX_WAITERS { return None; }
@@ -180,6 +185,7 @@ mod tests {
     #[test]
     fn exact_registry_bound_retirement_and_zero_waiters() {
         let channel = LaneChannel::default();
+        assert_eq!(channel.active_count(),Some(0));
         assert_eq!(channel.open(-1), None);
         assert_eq!(channel.open(17), None);
         let handles: Vec<i64> = (0..MAX_LANES).map(|_| channel.open(0).unwrap()).collect();

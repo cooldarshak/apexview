@@ -109,6 +109,11 @@ struct Registry { next:i64,indices:std::collections::BTreeMap<i64,Index> }
 #[derive(Default)]
 pub struct MetadataIndexChannel(Mutex<Registry>);
 impl MetadataIndexChannel{
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn active_count(&self) -> Option<i64> {
+        Some(self.0.try_lock().ok()?.indices.len() as i64)
+    }
+
     pub fn open(&self)->Option<i64>{
         let mut r=self.0.try_lock().ok()?;
         if r.indices.len()>=8{return None;}
@@ -130,6 +135,19 @@ impl MetadataIndexChannel{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn counts_follow_exact_metadata_index_ownership() {
+        let channel = MetadataIndexChannel::default();
+        let old = channel.open().unwrap();
+        let current = channel.open().unwrap();
+        assert_eq!(channel.active_count(), Some(2));
+        assert!(channel.close(old));
+        assert!(!channel.close(old));
+        assert_eq!(channel.active_count(), Some(1));
+        assert!(channel.close(current));
+        assert_eq!(channel.active_count(), Some(0));
+    }
+
     #[test]
     fn owned_mutations_return_exact_evictions_expiry_and_preserve_other_kind(){
         let mut i=Index::default();

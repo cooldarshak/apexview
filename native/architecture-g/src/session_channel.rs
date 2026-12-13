@@ -113,6 +113,11 @@ impl SessionChannel {
         Ok(())
     }
 
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn active_count(&self) -> Option<i64> {
+        Some(self.0.try_lock().ok()?.sessions.len() as i64)
+    }
+
     pub fn close(&self, version: i32, handle: i64) -> Result<(), Error> {
         if version != VERSION || handle <= 0 {
             return Err(Error::Invalid);
@@ -134,6 +139,8 @@ mod tests {
     fn background_retire_is_exact_and_never_retires_replacement(){
         let channel=SessionChannel::default();
         let old=channel.open(VERSION).unwrap();
+        assert_eq!(channel.active_count(),Some(1));
+        assert_eq!({ let _guard=channel.0.lock().unwrap(); channel.active_count() },None);
         channel.close(VERSION,old).unwrap();
         let current=channel.open(VERSION).unwrap();
         assert_eq!(channel.retire_after_drain(VERSION,old),Ok(()));
@@ -141,6 +148,7 @@ mod tests {
         assert_eq!(channel.retire_after_drain(VERSION,i64::MAX),Err(Error::Missing));
         assert_eq!(channel.retire_after_drain(VERSION,current),Ok(()));
         assert_eq!(channel.command(VERSION,current,4,1,0),Err(Error::Missing));
+        assert_eq!(channel.active_count(),Some(0));
     }
 
     #[test]

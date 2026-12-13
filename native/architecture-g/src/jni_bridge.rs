@@ -660,6 +660,28 @@ pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeEng
         array.into_raw()
     })).unwrap_or(std::ptr::null_mut())
 }
+// None means a registry was busy or unavailable. Retrying happens off the viewer thread.
+fn playback_registry_counts() -> Option<[i64;9]> {
+    let [client, responses] = crate::media_http::active_counts()?;
+    let progressive = i64::from(progressive_registry().try_lock().ok()?.active.is_some());
+    let replay_indices = replay_indices().try_lock().ok()?.1.len() as i64;
+    Some([1, a2_session_channel().active_count()?, a2_scheduler_channel().active_count()?,
+          a2_metadata_index().active_count()?, a2_lane_channel().active_count()?,
+          client, responses, progressive, replay_indices])
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativePlaybackRegistrySnapshot(
+    env: JNIEnv<'_>, _class: JClass<'_>,
+) -> jni::sys::jlongArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let counts = playback_registry_counts()?;
+        let values = env.new_long_array(counts.len() as jint).ok()?;
+        env.set_long_array_region(&values, 0, &counts).ok()?;
+        Some(values.into_raw())
+    })).ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_tiled_NativeStitchingEngine_nativeFragmentMemorySnapshot(
     env: JNIEnv<'_>, _class: JClass<'_>,

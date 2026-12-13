@@ -35,6 +35,21 @@ class PlanA31RetirementTest {
         assertEquals("STILL_LIVE",result(empty.copy(cast=true),empty.copy(cast=true)))
     }
 
+    @Test fun zeroRequiresAllLiveRustRegistrationsAndCronetOwnersToRetire() {
+        fun result(registries:LongArray?,cronet:Int)=PlanA31Retirement.bindRegistries(
+            PlanA31Retirement.sample(engine,fragments,hud,0 to 0L,0),registries,cronet).getString("result")
+        val registry=LongArray(9).also{it[0]=1L}
+        assertEquals("ZERO_OBSERVED",result(registry,0))
+        assertEquals("UNVERIFIED",result(null,0))
+        assertEquals("UNVERIFIED",result(LongArray(9),0))
+        assertEquals("STILL_LIVE",result(registry,1))
+        for(i in 1 until registry.size){
+            registry[i]=1
+            assertEquals("STILL_LIVE",result(registry,0))
+            registry[i]=0
+        }
+    }
+
     @Test fun anyRemainingAllocationOrDecoderKeepsRetirementOpen() {
         for (array in listOf(engine,fragments,hud)) {
             val i=if(array===fragments) 1 else 0

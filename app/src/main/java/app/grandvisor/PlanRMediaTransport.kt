@@ -169,6 +169,7 @@ internal object PlanRMediaTransport {
         Executors.newFixedThreadPool(2){r->Thread(r,"PitwallPlanRQuic").apply{isDaemon=true}}
     }
     private val providerSlots=MediaProviderRetirementSlots()
+    internal fun unretiredCronetOwners() = providerSlots.activeOwners()
     private val retirementExecutor by lazy {
         Executors.newSingleThreadExecutor{r->Thread(r,"PitwallPlanRQuicRetire").apply{isDaemon=true}}
     }

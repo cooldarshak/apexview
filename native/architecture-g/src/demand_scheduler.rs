@@ -501,6 +501,11 @@ struct ShadowSession {
     retired_queued: std::collections::BTreeSet<u64>,
 }
 impl ShadowChannel {
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn active_count(&self) -> Option<i64> {
+        Some(self.0.try_lock().ok()?.sessions.len() as i64)
+    }
+
     pub fn open(&self, epoch: i64) -> Option<i64> {self.open_with_lanes(epoch,2)}
     pub fn open_with_lanes(&self, epoch: i64, workers:usize) -> Option<i64> {
         if epoch <= 0 { return None; }
@@ -589,6 +594,7 @@ mod shadow_tests {
         assert!(channel.finish(h,c,true));
         assert!(channel.close(h));
         assert!(!channel.start(h,c,10));
+        assert_eq!(channel.active_count(),Some(0));
     }
     #[test]
     fn metadata_exact_keys_and_lane_reserve() {

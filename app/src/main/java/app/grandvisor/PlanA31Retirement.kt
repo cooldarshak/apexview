@@ -64,6 +64,21 @@ internal object PlanA31Retirement {
         })
     }
 
+    internal fun bindRegistries(result:JSONObject,registries:LongArray?,cronet:Int):JSONObject {
+        val keys=listOf("selection","scheduler","metadataIndex","archiveLane","httpClient",
+            "httpResponses","progressiveDownload","replayIndices")
+        val valid=registries?.takeIf{it.size==keys.size+1 && it[0]==1L && it.all { n->n>=0L }}
+        val out=JSONObject().put("schema",1).put("cronet",cronet)
+        if(valid!=null) keys.forEachIndexed { index,key->out.put(key,valid[index+1]) }
+        result.put("playbackRegistries",out)
+        if(result.optString("result")=="ZERO_OBSERVED") result.put("result",when {
+            valid==null || cronet<0 -> "UNVERIFIED"
+            cronet!=0 || valid.drop(1).any{it!=0L} -> "STILL_LIVE"
+            else -> "ZERO_OBSERVED"
+        })
+        return result
+    }
+
     // A stuck vendor call must not hold the viewer, report or another worker.
     // Keep only one outstanding snapshot, with no Activity or player reference.
     private fun request(decoders:Int):CompletableDeferred<JSONObject?>? {
@@ -72,9 +87,11 @@ internal object PlanA31Retirement {
         try {
             Dispatchers.IO.dispatch(EmptyCoroutineContext,Runnable {
                 try {
-                    result.complete(sample(NativeStitchingEngine.engineMemorySnapshot(),
+                    val observed=sample(NativeStitchingEngine.engineMemorySnapshot(),
                         NativeStitchingEngine.fragmentMemorySnapshot(),NativeHotPath.hudGlMemorySnapshot(),
-                        Media3MemoryOwners.snapshot(),decoders))
+                        Media3MemoryOwners.snapshot(),decoders)
+                    result.complete(bindRegistries(observed,NativeStitchingEngine.playbackRegistrySnapshot(),
+                        PlanRMediaTransport.unretiredCronetOwners()))
                 } catch (_:Exception) { result.complete(null) }
                 catch (_:LinkageError) { result.complete(null) }
                 finally { pending.set(false) }

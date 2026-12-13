@@ -179,10 +179,16 @@ class PlanA2NativeSessionShadowAndroidTest {
     @Test fun shadowChannelChecksVersionAndOwnerGeneration() {
         val version=NativeSessionShadow.VERSION
         assertEquals(0L,NativeSessionShadow.nativeOpen(version+1))
+        assertTrue(app.grandvisor.tiled.NativeHotPath.available())
+        fun registrations()=checkNotNull(app.grandvisor.tiled.NativeStitchingEngine.playbackRegistrySnapshot())
+        val original=registrations()
+        assertEquals(9,original.size)
+        assertEquals(1L,original[0])
         val owner=NativeSessionShadow.nativeOpen(version)
         assertTrue(owner>0L)
         val out=LongArray(NativeSessionShadow.SNAPSHOT_WORDS)
         try {
+            assertArrayEquals(original.clone().also{it[1]++},registrations())
             fun command(op:Int,arg:Long,request:Long,expected:LongArray) {
                 assertEquals(1,NativeSessionShadow.nativeCommand(version,owner,op,arg,request,out))
                 assertArrayEquals(expected,out)
@@ -217,5 +223,6 @@ class PlanA2NativeSessionShadowAndroidTest {
         assertEquals(0,NativeSessionShadow.nativeClose(version,owner))
         assertEquals(1,NativeSessionShadow.nativeRetireAfterDrain(version,owner))
         assertEquals(0,NativeSessionShadow.nativeRetireAfterDrain(version,Long.MAX_VALUE))
+        assertArrayEquals(original,registrations())
     }
 }

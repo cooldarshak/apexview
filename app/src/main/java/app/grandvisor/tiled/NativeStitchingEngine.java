@@ -161,6 +161,12 @@ public final class NativeStitchingEngine implements AutoCloseable {
     private static native void nativeFragmentTrim();
     private static native long[] nativeFragmentMemorySnapshot();
     private static native long[] nativeEngineMemorySnapshot();
+    private static native long[] nativePlaybackRegistrySnapshot();
+    public static long[] playbackRegistrySnapshot() {
+        if (!libraryReady) return null;
+        try { return nativePlaybackRegistrySnapshot(); }
+        catch (LinkageError unavailable) { return null; }
+    }
     public static long[] engineMemorySnapshot() {
         if (!libraryReady) return null;
         try { return nativeEngineMemorySnapshot(); }
