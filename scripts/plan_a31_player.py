@@ -557,6 +557,84 @@ def check_coverage(report, phases, verified):
                 matchedButNotIndependentlyVerified=matched-verified)
 
 
+def streamed_seek(section):
+    remote=section.get("httpSeek")
+    if (not isinstance(remote,dict) or remote.get("scope")!="SAME_AV_FIXTURE_SUPERSEDED_HTTP_SEEKS"
+            or not isinstance(remote.get("sha256"),str) or remote.get("sha256")!=section.get("sha256") or remote.get("result")!="MATCHED_SCREEN_ONLY"):
+        return dict(matched=False,reason="NO_MATCHED_STREAMED_SEEK")
+    rows=remote.get("seekArms")
+    pairs=remote.get("seekPairs")
+    if (not isinstance(rows,list) or len(rows)!=4 or not isinstance(pairs,list) or len(pairs)!=2
+            or not all(isinstance(row,dict) for row in rows+pairs)):
+        return dict(matched=False,reason="STREAMED_SEEK_INCOMPLETE")
+    for row in rows:
+        if (row.get("sampleSha256")!=remote["sha256"] or row.get("httpOriginErrors")!=0
+                or row.get("httpPausePlacement")!="BEFORE_FIRST_TEXTURE"
+                or row.get("httpFaultMode")!="BEFORE_OUTPUT" or row.get("httpInterruptionReached") is not True
+                or row.get("httpInterruptionAtBytes")!=0 or row.get("httpTruncatedFileOffset")!=-1
+                or not number(row.get("httpFaultFileOffset"))
+                or any(type(row.get(k)) is not int or row[k]<=0 for k in ("httpBytes","httpRequests"))
+                or row.get("httpSource") not in ({"MEDIA3_HTTP"} if row.get("arm")=="MEDIA3" else
+                    {"RUST_CUSTOM_RANGE_SOURCE","RUST_SEEKABLE_HTTP_DESCRIPTOR"})):
+            return dict(matched=False,reason="STREAMED_SEEK_SOURCE_UNVERIFIED")
+    if len({row["httpFaultFileOffset"] for row in rows})!=1:
+        return dict(matched=False,reason="STREAMED_SEEK_OFFSET_MISMATCH")
+    # Recheck the common A/V timeline and sample identity from the parent.
+    summary=audio_seek(dict(section,seekArms=rows,seekPairs=pairs,seekMatched=remote.get("seekMatched")),True)
+    summary["scope"]="STREAMED_COMBINED_AV"
+    return summary
+
+
+def publication(report):
+    """Score a bounded replay schedule separately from live provider playback."""
+    trial=report.get("publication") or {}
+    def reject(reason):
+        return dict(matched=False,reason=reason,providerLiveAbr="UNVERIFIED")
+    if not isinstance(trial,dict) or trial.get("scope")!="CLEAR_REPLAY_CLOCKED_PUBLICATION":
+        return reject("NO_PUBLICATION_TRIAL")
+    rows,pairs=trial.get("arms"),trial.get("pairs")
+    if (trial.get("result")!="MATCHED_SCREEN_ONLY" or report.get("surfaceReleased") is not True
+            or not isinstance(rows,list) or len(rows)!=4 or not isinstance(pairs,list) or len(pairs)!=2
+            or not all(isinstance(x,dict) for x in rows+pairs)):
+        return reject("PUBLICATION_INCOMPLETE")
+    sha=trial.get("scheduleSha256")
+    span,size,frames=trial.get("durationUs"),trial.get("mediaBytes"),report.get("sampleFrames")
+    if (not isinstance(sha,str) or not re.fullmatch("[0-9a-f]{64}",sha)
+            or type(span) is not int or not 1_000_000<=span<=10_000_000 or span%250_000
+            or type(frames) is not int or not 2<=frames<=1200
+            or type(size) is not int or type(report.get("sampleBytes")) is not int
+            or not 0<size<=report["sampleBytes"]<=32_000_000
+            or not isinstance(trial.get("sampleSha256"),str) or trial.get("sampleSha256")!=report.get("sampleSha256")):
+        return reject("PUBLICATION_INPUT_UNVERIFIED")
+    if pairs[0].get("firstEngine")==pairs[1].get("firstEngine"):
+        return reject("PUBLICATION_ORDER_UNBALANCED")
+    for i,pair in enumerate(pairs):
+        reason=evaluate(rows[2*i:2*i+2],pair,"publication")
+        if reason:
+            return reject(reason)
+    for row in rows:
+        if (row.get("scheduleSha256")!=sha or trial["sampleSha256"]!=row.get("sampleSha256")
+                or row.get("decoderInitializations")!=1 or row.get("codecActual")!=report.get("requestedCodec")
+                or row.get("httpFaultMode")!="NONE" or row.get("httpOriginErrors")!=0
+                or row.get("httpSource") not in ({"MEDIA3_HTTP"} if row["arm"]=="MEDIA3" else
+                    {"RUST_CUSTOM_RANGE_SOURCE","RUST_SEEKABLE_HTTP_DESCRIPTOR"})):
+            return reject("PUBLICATION_ROUTE_UNVERIFIED")
+        if (any(type(row.get(k)) is not int or row[k]<0 for k in (
+                "firstWriteUs","lastWriteUs","publishedUs","motionUs","blockedUs","prefixBytes",
+                "waitsDuringMotion","httpRequests","httpBytes","decodedFrames","textureUpdates",
+                "firstTextureUpdateMs","maxTextureUpdateGapMs"))
+                or not row["firstWriteUs"]<=row["motionUs"]<span<=row["publishedUs"]<=row["lastWriteUs"]
+                or row["waitsDuringMotion"]<1 or not row["blockedUs"] or row["httpRequests"]<1
+                or row["prefixBytes"]!=size or row["httpBytes"]<size or row.get("outputAfterFinalRelease") is not True
+                or min(row["decodedFrames"],row["textureUpdates"])*10<frames*9):
+            return reject("PUBLICATION_OUTPUT_UNVERIFIED")
+    return dict(matched=True,scope=trial["scope"],providerLiveAbr="UNVERIFIED",
+                measurements={engine:[dict(firstTextureMs=r["firstTextureUpdateMs"],
+                        maxGapMs=r["maxTextureUpdateGapMs"],waitingUs=r["blockedUs"],
+                        processCpuPct=100*r["processCpuMs"]/r["elapsedMs"])
+                    for r in rows if r["arm"]==engine] for engine in ENGINES})
+
+
 def audit(report, prior=()):
     if report.get("scope") != "AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP":
         raise ValueError("Expected the in-app clear replay comparison")
@@ -584,6 +662,8 @@ def audit(report, prior=()):
                 localAv=faults(av), streamedAv=faults(av.get("http") or {}),
                 localAvPairs=programme_av_pairs(av) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 streamedAvPairs=programme_av_pairs(av,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
+                streamedCombinedSeek=streamed_seek(av) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
+                publicationScreen=publication(report) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 missingCapabilities=report.get("playerCapabilityGaps"),
                 defaultPlayer="MEDIA3",promotion="NONE",physicalPresentation="UNVERIFIED")
 

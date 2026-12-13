@@ -14,6 +14,43 @@ import org.robolectric.annotation.Config
 class ReplayBufferWindowTest {
     private val clip = File("src/androidTest/assets/single-feed-motion.mp4")
 
+    @Test fun clockedPublicationUsesActualOffsetsAndBlocksUntilMediaExists() {
+        val index=ReplayBufferWindow.inspect(clip,40)
+        val schedule=ReplayPublication(index)
+        assertEquals(64,schedule.scheduleSha256.length)
+        assertEquals(schedule.scheduleSha256,ReplayPublication(index).scheduleSha256)
+        assertTrue(schedule.durationUs>=2_000_000L)
+        PlanA25LoopbackOrigin(clip,false,0,PlanA25LoopbackOrigin.FaultMode.NONE).use { server ->
+            server.publication=schedule
+            val connection=java.net.URL(server.url).openConnection()
+            connection.readTimeout=7000
+            connection.getInputStream().use { input ->
+                val head=ByteArray(7000)
+                java.io.DataInputStream(input).readFully(head)
+                assertFalse(schedule.afterFinalRelease(System.nanoTime()))
+                server.outputAdvanced()
+                assertArrayEquals(clip.readBytes(),head+input.readBytes())
+                assertTrue(schedule.afterFinalRelease(System.nanoTime()))
+            }
+        }
+        val receipt=schedule.receipt()
+        assertEquals(schedule.mediaBytes,receipt[0])
+        assertTrue(receipt[1]>0 && receipt[2]>0 && receipt[3] in 0 until schedule.durationUs)
+        assertTrue(receipt[4]>=schedule.durationUs)
+    }
+
+    @Test fun clockedPrefixExcludesReplaysAndHoles() {
+        val index=ReplayBufferWindow.inspect(clip,40)
+        val schedule=ReplayPublication(index)
+        schedule.delivered(index.start()+100,250)
+        schedule.delivered(index.start()+100,250)
+        assertEquals(0L,schedule.receipt()[0])
+        schedule.delivered(index.start(),100)
+        assertEquals(350L,schedule.receipt()[0])
+        index.ends()[1]=index.ends()[0]
+        assertThrows(IllegalArgumentException::class.java){ReplayPublication(index)}
+    }
+
     @Test fun sampleEndsMatchDemuxedPacketsAndKeepDecodeOrder() {
         val index = ReplayBufferWindow.inspect(clip, 40)
         assertEquals(1323L, index.start())

@@ -1,5 +1,5 @@
 import unittest
-from plan_a31_player import transition_pairs, audio_seek, audit, compare, evaluate, faults, programme_av_pairs
+from plan_a31_player import streamed_seek, transition_pairs, audio_seek, audit, compare, evaluate, faults, programme_av_pairs
 
 
 def pair():
@@ -12,6 +12,31 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_publication_requires_real_motion_on_both_orders_and_exact_bytes(self):
+        rows=pair()+pair()[::-1]
+        for row in rows:
+            row.update(sampleSha256="c"*64,scheduleSha256="d"*64,firstWriteUs=10,lastWriteUs=3000200,
+                publishedUs=3000200,motionUs=450000,blockedUs=2500000,prefixBytes=50000,waitsDuringMotion=5,
+                httpRequests=2,httpBytes=51000,decodedFrames=40,textureUpdates=39,firstTextureUpdateMs=400,
+                maxTextureUpdateGapMs=80,httpFaultMode="NONE",httpOriginErrors=0,outputAfterFinalRelease=True,
+                elapsedMs=4500,httpSource="MEDIA3_HTTP" if row["arm"]=="MEDIA3" else "RUST_SEEKABLE_HTTP_DESCRIPTOR")
+        trial=dict(scope="CLEAR_REPLAY_CLOCKED_PUBLICATION",result="MATCHED_SCREEN_ONLY",arms=rows,
+            pairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")],scheduleSha256="d"*64,durationUs=3000000,
+            mediaBytes=50000,sampleSha256="c"*64)
+        report=dict(scope="AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP",publication=trial,sourceSha="a"*40,
+            sampleFrames=40,sampleBytes=51000,requestedCodec="hevc",apkSha256="b"*64,sampleSha256="c"*64,surfaceReleased=True)
+        self.assertTrue(audit(report)["publicationScreen"]["matched"])
+        self.assertEqual("UNVERIFIED",audit(report)["publicationScreen"]["providerLiveAbr"])
+        for key,bad in (("prefixBytes",49999),("motionUs",3000000),("waitsDuringMotion",0),
+                        ("outputAfterFinalRelease",False),("scheduleSha256","e"*64),("decoderInitializations",2),
+                        ("httpSource","MEDIA3_HTTP"),("textureUpdates",30)):
+            old=rows[0][key]
+            rows[0][key]=bad
+            self.assertFalse(audit(report)["publicationScreen"]["matched"],key)
+            rows[0][key]=old
+        trial["pairs"]=[MATCH,MATCH]
+        self.assertFalse(audit(report)["publicationScreen"]["matched"])
+
     def test_saved_does_not_imply_verified_or_released(self):
         report = dict(scope="AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP",sourceSha="a"*40,
                       apkSha256="b"*64,sampleSha256="c"*64,arms=[{}, {}, {}])
@@ -131,6 +156,19 @@ class Player(unittest.TestCase):
                     seekMatched=True,seekPairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")],seekArms=arms)
         self.assertTrue(audio_seek(report,True)["matched"])
         self.assertFalse(audio_seek(report)["matched"])
+        remote=[dict(row,sampleSha256=report["sha256"],httpOriginErrors=0,httpPausePlacement="BEFORE_FIRST_TEXTURE",
+            httpFaultMode="BEFORE_OUTPUT",httpInterruptionReached=True,httpInterruptionAtBytes=0,
+            httpTruncatedFileOffset=-1,httpFaultFileOffset=0,httpBytes=60000,httpRequests=2,
+            httpSource="MEDIA3_HTTP" if row["arm"]=="MEDIA3" else "RUST_CUSTOM_RANGE_SOURCE") for row in arms]
+        report["httpSeek"]=dict(scope="SAME_AV_FIXTURE_SUPERSEDED_HTTP_SEEKS",sha256=report["sha256"],
+            result="MATCHED_SCREEN_ONLY",seekMatched=True,seekPairs=report["seekPairs"],seekArms=remote)
+        self.assertTrue(streamed_seek(report)["matched"])
+        for field,bad in (("sinkXruns",1),("httpFaultFileOffset",2),("httpRequests",0),("httpSource","LOCAL"),
+                          ("sampleSha256","b"*64),("httpPausePlacement","DURING_TEXTURE_OUTPUT"),("seekTextureResult","STALE")):
+            old=remote[0][field]
+            remote[0][field]=bad
+            self.assertFalse(streamed_seek(report)["matched"],field)
+            remote[0][field]=old
         for row,k,v in ((arms[1],"sinkUnderruns",1),(arms[3],"sinkFramesPresented",0),
                         (arms[2]["seekSteps"][1],"firstVideoPtsUs",1700000),
                         (arms[0],"seekTextureResult","SEEK_FIRST_SUBMISSION_NOT_LATCHED"),

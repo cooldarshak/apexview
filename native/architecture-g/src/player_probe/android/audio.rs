@@ -525,11 +525,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         if window.is_null() { return Err(-20); }
         let window = Window(window);
         let programme = ProgrammeClock { streaming: streaming != 0, ..Default::default() };
-        let mut seek=match seek_duration {
-            0 => None,
-            2_000_000..=6_000_000 if cutover.is_none() && loopback.is_none() => Some(AudioSeek::new(seek_duration)?),
-            _ => return Err(-40),
-        };
+        let mut seek=AudioSeek::programme(seek_duration,cutover.is_some(),loopback.is_some(),programme.streaming)?;
         let script=seek.as_ref().map(|probe|SeekScript{
             cue:Some(programme.cue.clone()),applied:0,pending:None,elapsed_ms:[-1;2],first_pts_us:[-1;2],
             steps:probe.av_steps().map(|[trigger_us,obsolete,target_us]|SeekStep{

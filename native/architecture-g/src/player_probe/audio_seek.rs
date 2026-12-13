@@ -7,6 +7,24 @@ pub(crate) struct AudioSeek {
 }
 
 impl AudioSeek {
+    /// Both extractors share either the local descriptor, the seekable HTTP
+    /// descriptor or a private range reader. No cutover during a seek trial.
+    pub fn programme(
+        duration_us: i64,
+        cutover: bool,
+        range_reader: bool,
+        streaming: bool,
+    ) -> Result<Option<Self>, i64> {
+        if duration_us == 0 {
+            return Ok(None);
+        }
+        if cutover || (range_reader && !streaming) || !(2_000_000..=6_000_000).contains(&duration_us) {
+            return Err(-40);
+        }
+        Self::new(duration_us).map(Some)
+    }
+
+
     pub fn new(duration_us: i64) -> Result<Self, i64> {
         if !(1_000_000..=6_000_000).contains(&duration_us) {
             return Err(-40);
@@ -111,6 +129,22 @@ impl AudioSeek {
 #[cfg(test)]
 mod tests {
     use super::AudioSeek;
+
+    #[test]
+    fn range_and_descriptor_sources_use_identical_superseded_av_targets() {
+        for duration in [2_000_000, 3_999_999, 6_000_000] {
+            let local = AudioSeek::programme(duration, false, false, false).unwrap().unwrap();
+            for range in [true, false] {
+                let remote = AudioSeek::programme(duration, false, range, true).unwrap().unwrap();
+                assert_eq!(local.av_steps(), remote.av_steps());
+                assert!(AudioSeek::programme(duration, true, range, true).is_err());
+            }
+        }
+        assert!(AudioSeek::programme(2_000_000, false, true, false).is_err());
+        assert!(AudioSeek::programme(1_999_999, false, true, true).is_err());
+        assert!(AudioSeek::programme(6_000_001, false, true, true).is_err());
+        assert!(AudioSeek::programme(0, true, true, true).unwrap().is_none());
+    }
 
     #[test]
     fn av_rebase_cannot_advance_without_video_or_use_stale_pcm() {

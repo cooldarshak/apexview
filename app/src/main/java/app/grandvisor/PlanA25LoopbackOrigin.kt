@@ -26,7 +26,12 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
         private set
     @Volatile var faultQueue:LongArray?=null
         private set
-    fun outputAdvanced() { advancing.set(true) }
+    @Volatile var publication: ReplayPublication?=null
+        set(value) {
+            require(value==null || (value.size==size.toLong() && bandwidthBps==0L && faultMode==FaultMode.NONE))
+            field=value
+        }
+    fun outputAdvanced() { advancing.set(true); publication?.motion() }
     init { require(bandwidthBps >= 0L && (!disconnectOnce || faultMode == FaultMode.BYTE)) }
     private val size = file.length().also { require(it in 1..ReplayProbeWindow.SEQUENCE_BYTES) }.toInt()
     private val route = "/${UUID.randomUUID()}.mp4"
@@ -172,7 +177,8 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                     Thread.sleep(600)
                 }
                 val beforeFault = if (faultMode != FaultMode.BYTE || gap.get() || filePosition >= midpoint) Long.MAX_VALUE else midpoint - filePosition
-                val amount = minOf(buffer.size.toLong(), remaining.toLong(), beforeFault).toInt()
+                val limit = minOf(buffer.size.toLong(), remaining.toLong(), beforeFault).toInt()
+                val amount = publication?.permitted(filePosition,limit) ?: limit
                 val burstStart = System.nanoTime()
                 source.readFully(buffer, 0, amount)
                 if (bandwidthBps > 0L) {
@@ -185,6 +191,7 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                 delivery.lock()
                 try {
                     output.write(buffer, 0, amount)
+                    publication?.delivered(filePosition,amount)
                     bytes.addAndGet(amount.toLong())
                     if (bandwidthBps > 0L) {
                         transferNs.addAndGet(System.nanoTime() - burstStart)

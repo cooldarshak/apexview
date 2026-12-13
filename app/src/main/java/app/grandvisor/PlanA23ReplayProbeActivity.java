@@ -353,6 +353,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             runRenditionPhase(report,surface,codec,count,rustFirst);
             JSONObject adaptive=runAdaptivePhase(report,surface,codec,!rustFirst);
             if(!report.has("rapidSeekArms"))runIndependentRapidSeek(report,surface,codec,count,rustFirst);
+            boolean clocked=publicationPhase(report,surface,codec,count,!rustFirst);
             if(extraRaw.isFile()){
                 phase("Preparing second cached replay sample",20000);
                 JSONObject extra=new JSONObject();
@@ -382,10 +383,15 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     }
                 }
             }else report.put("secondSample",new JSONObject().put("availability","NO_CACHED_NEIGHBOUR"));
-            report.put("playerCapabilityGaps",new JSONArray().put("PLAYER_OWNED_LIVE_PROVIDER_ABR")
-                .put("SYNCHRONIZED_AV_RAPID_SEEK").put("DRM").put("CAST"));
+            JSONObject remoteSeek=sync.optJSONObject("httpSeek");
+            boolean superseded=sync.optBoolean("seekMatched") && remoteSeek!=null && remoteSeek.optBoolean("seekMatched");
+            JSONArray gaps=new JSONArray().put("PLAYER_OWNED_LIVE_PROVIDER_ABR").put("DRM").put("CAST");
+            if(!superseded)gaps.put("SYNCHRONIZED_AV_RAPID_SEEK");
+            report.put("playerCapabilityGaps",gaps);
             report.put("productionRouteCoverage",new JSONObject()
                 .put("clearAdaptiveReplay",adaptive.optString("result"))
+                .put("clockedPublication",clocked?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
+                .put("synchronizedRapidAvSeek",superseded?"MATCHED_LOCAL_AND_HTTP_SCREEN_ONLY":"UNVERIFIED")
                 .put("liveProviderAdaptivePlayback","PRODUCTION_PROVIDER_RUNTIME_UNAVAILABLE")
                 .put("protectedPlayback","MEDIA3_SECURE_CODEC_AND_LICENCE_PATH_ONLY")
                 .put("cast","PRODUCTION_RECEIVER_PATH_ONLY")
@@ -404,6 +410,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     qualified&=transportPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONObject coverage=PlanA25PlayerComparison.coverage(report);
             qualified &= PlanA25PlayerComparison.completeVideoCoverage(coverage);
+            qualified &= clocked;
             report.put("principalVideoCoverage",coverage)
                 .put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
             phase("Retiring output",10000);
@@ -601,8 +608,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         boolean rebased=eligible&&programmeAvPairs(report,surface,videoCodec,audioCodec,rustFirst,sample.frames(),-1,
             seeks,seekPairs,false,windowUs);
         summary.put("seekMatched",rebased);
+        JSONArray remoteArms=new JSONArray(),remotePairs=new JSONArray();
+        JSONObject remote=new JSONObject().put("scope","SAME_AV_FIXTURE_SUPERSEDED_HTTP_SEEKS")
+            .put("sha256",summary.getString("sha256")).put("seekArms",remoteArms).put("seekPairs",remotePairs)
+            .put("result",eligible?"IN_PROGRESS":"UNAVAILABLE");
+        summary.put("httpSeek",remote);
+        boolean remoteMatch=eligible && programmeAvPairs(report,surface,videoCodec,audioCodec,!rustFirst,
+            sample.frames(),-1,remoteArms,remotePairs,true,windowUs) && sha(programmeAv).equals(remote.getString("sha256"));
+        remote.put("seekMatched",remoteMatch);
+        if(eligible)remote.put("result",remoteMatch?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
         programmeAv.delete();
-        summary.put("result",matched&&streamed&&rebased?"MATCHED_PROGRAMME_AV_SCREEN":"UNVERIFIED_PROGRAMME_AV_PAIRS");
+        summary.put("result",matched&&streamed&&rebased&&remoteMatch?"MATCHED_PROGRAMME_AV_SCREEN":"UNVERIFIED_PROGRAMME_AV_PAIRS");
         summary.put("cameraCutoverWithProgramme",cutoverUs<0?"UNAVAILABLE":matched?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
         checkpoint(report);
         return summary;
@@ -620,8 +636,18 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             phase((seekWindowUs>0?"Synchronized A/V seek arm ":streaming?"HTTP programme A/V arm ":"Synchronized programme A/V arm ")+(i+1)+"/"+order.length,35000);
             checkpoint(report);
             boolean rust=order[i];
-            try(PlanA25LoopbackOrigin origin=streaming?new PlanA25LoopbackOrigin(programmeAv,false):null){
-                arms.put(programmeAvArm(surface,videoCodec,audioCodec,rust,frames,cutoverUs,origin,seekWindowUs));
+            boolean remoteSeek=streaming&&seekWindowUs>0;
+            try(PlanA25LoopbackOrigin origin=streaming?new PlanA25LoopbackOrigin(programmeAv,false,0,
+                remoteSeek?PlanA25LoopbackOrigin.FaultMode.BEFORE_OUTPUT:PlanA25LoopbackOrigin.FaultMode.BYTE):null){
+                JSONObject row=programmeAvArm(surface,videoCodec,audioCodec,rust,frames,cutoverUs,origin,seekWindowUs);
+                if(remoteSeek){
+                    row.put("sampleSha256",report.getJSONObject("programmeAv").getString("sha256"));
+                    if(!"BEFORE_FIRST_TEXTURE".equals(row.optString("httpPausePlacement")) ||
+                        !row.optBoolean("httpInterruptionReached") || row.optLong("httpInterruptionAtBytes",-1)!=0 ||
+                        row.optLong("httpBytes")<=0 || row.optLong("httpOriginErrors",-1)!=0)
+                        row.put("result","UNVERIFIED").put("reason","STREAMED_SEEK_STARTUP_UNVERIFIED");
+                }
+                arms.put(row);
             }
             if(i%2==1){
                 JSONObject first=arms.getJSONObject(i-1), second=arms.getJSONObject(i);
@@ -1484,7 +1510,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 row.put("httpPausePlacement", placement);
             }
             if (origin.getFailureCount()!=0) { observed=false; row.put("reason","HTTP_ORIGIN_FAILURE"); }
-            if(origin.getFaultMode()==PlanA25LoopbackOrigin.FaultMode.NONE){
+            if(origin.getPublication()!=null){
+                boolean advanced=origin.getPublication().afterFinalRelease(observation.lastTextureNs);
+                row.put("outputAfterFinalRelease",advanced);
+                observed &= advanced && origin.getRequestCount()>0 && origin.getServedBytes()>=origin.getPublication().getMediaBytes()
+                    && decoded*10>=count*9 && observation.frames*10>=count*9;
+            }else if(origin.getFaultMode()==PlanA25LoopbackOrigin.FaultMode.NONE){
                 observed&=origin.getMeasuredBandwidthBps()>0&&origin.getServedBytes()>=input.length()&&origin.getFailureCount()==0;
             }else if(!origin.getGapInjected()||origin.getServedBytes()<=origin.getGapAtBytes()){
                 observed=false;
@@ -1519,6 +1550,57 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("httpOriginErrors",origin.getFailureCount()).put("httpInterruptionReached",origin.getGapInjected())
             .put("httpFaultFileOffset",origin.getGapFileOffset()).put("httpInterruptionAtBytes",origin.getGapAtBytes()).put("httpTruncatedFileOffset",origin.getFaultOffset())
             .put("httpFirstRequestCoveringTruncationOffset",origin.getFirstResumeOffset());
+    }
+
+    private boolean publicationPhase(JSONObject report,Surface surface,String codec,int count,boolean rustFirst)throws Exception{
+        phase("Indexing release times for live-edge comparison",15000);
+        JSONArray arms=new JSONArray();
+        JSONObject trial=new JSONObject().put("scope","CLEAR_REPLAY_CLOCKED_PUBLICATION")
+            .put("providerLiveAbr","UNAVAILABLE").put("result","IN_PROGRESS").put("arms",arms);
+        report.put("publication",trial);
+        ReplayBufferWindow.Index index;
+        try {
+            index=ReplayBufferWindow.inspect(normalized,count);
+            ReplayPublication schedule=new ReplayPublication(index);
+            trial.put("scheduleSha256",schedule.getScheduleSha256()).put("durationUs",schedule.getDurationUs())
+                .put("mediaBytes",schedule.getMediaBytes()).put("sampleSha256",report.getString("sampleSha256"));
+        } catch(IOException|RuntimeException invalid){
+            trial.put("result","UNAVAILABLE").put("reason","NO_BOUNDED_PUBLICATION_INDEX");
+            checkpoint(report);
+            return false;
+        }
+        boolean[] order=PlanA25PlayerComparison.order(rustFirst,2);
+        for(int i=0;i<order.length;i++){
+            phase("Clocked publication "+(i+1)+"/"+order.length+" "+(order[i]?"Rust NDK":"Media3"),35000);
+            trial.put("activeArm",i+1);
+            checkpoint(report);
+            ReplayPublication schedule=new ReplayPublication(index);
+            // No artificial disconnect in this trial. The independent byte and
+            // motion fault arms keep their original controls.
+            JSONObject row;
+            try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(normalized,false,0,PlanA25LoopbackOrigin.FaultMode.NONE)){
+                origin.setPublication(schedule);
+                row=runArm(surface,codec,order[i],count,false,origin);
+            }
+            long[] r=schedule.receipt();
+            row.put("scheduleSha256",schedule.getScheduleSha256()).put("sampleSha256",report.getString("sampleSha256"))
+                .put("prefixBytes",r[0]).put("blockedUs",r[1]).put("waitsDuringMotion",r[2])
+                .put("motionUs",r[3]).put("publishedUs",r[4]).put("firstWriteUs",r[5]).put("lastWriteUs",r[6]);
+            if(r[0]!=schedule.getMediaBytes() || r[1]<=0 || r[2]<1 || r[3]<0 || r[3]>=schedule.getDurationUs()
+                || r[4]<schedule.getDurationUs() || r[5]<0 || r[5]>r[3] || r[6]<r[4] ||
+                !trial.getString("scheduleSha256").equals(schedule.getScheduleSha256()))
+                row.put("result","UNVERIFIED").put("publicationReason","RELEASE_DURING_OUTPUT_UNVERIFIED");
+            arms.put(row);
+            trial.put("pairs",pairedRows(arms,false,false));
+            checkpoint(report);
+        }
+        JSONArray pairs=trial.getJSONArray("pairs");
+        boolean matched=pairs.length()==2;
+        for(int i=0;i<pairs.length();i++)matched&="MATCHED_SCREEN_ONLY".equals(pairs.getJSONObject(i).optString("status"));
+        matched&=sha(normalized).equals(report.getString("sampleSha256"));
+        trial.put("result",matched?"MATCHED_SCREEN_ONLY":"UNVERIFIED").remove("activeArm");
+        checkpoint(report);
+        return matched;
     }
 
     private JSONArray pairedRows(JSONArray rows,boolean seek,boolean initialPair)throws Exception{
