@@ -21,16 +21,20 @@ The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) dist
 
 The replay comparison automatically adds two audio-only pairs in opposite engine order when the normalized clear AAC sample is 1–6 seconds long. Each arm dispatches an obsolete 85% target immediately followed by a seek to 55%, then a second burst ending at 20%. It records the first accepted PCM timestamp and elapsed time to sink progress for both directions. The private comparison has a separate budget from the 20-minute campaign. In `plan_a31_player.py` read `programmeSeek` separately from `rapidSeek`. Rejected arms and unavailable clips remain visible. This test cannot establish simultaneous picture and sound, live-provider behavior or a reason to change the production player.
 
+The same comparison now exercises joint HEVC and AAC seeks on an authorized local A/V clip covering at least two seconds. The seek window is the first six seconds or the clip duration, whichever is shorter. At 20% and 70% of that window the player supersedes an 85% request with the 55% and 20% targets. Each engine runs first once. A Rust video request advances the audio generation, discards queued old PCM and invalidates old clock samples. Media3 must report a sink flush, fresh PCM and video metadata. The checker reads `combinedSeek` and rejects missing epochs, stale timestamps, extra decoder starts, incomplete native drain, excessive skew and unmatched clips. These are internal submission and sink measurements. They do not prove that the correct picture was visible or the corresponding sound audible.
+
+The joint seek comparison now checks the first submitted picture against a texture update on each engine's clock. Media3 supplies the release timestamp through its metadata callback. Rust uses the buffer presentation timestamp on the NDK boolean release path. Both directions need the matching first picture and a second advancing update. The report separates the gap between texture updates from the time to submit the first picture and the time to fresh PCM sink progress. Missing, dropped or ambiguous updates keep the comparison unverified. External observation is still needed to establish what reached the display and speakers.
+
 ## Reading the results
 
 Open **Settings → Diagnostics → View benchmark results** or **Layout → Diagnostics → View benchmark results**. The dialog shows the latest saved app campaign and player comparison. Open the standalone Player Pilot ZIP there to read its synthetic results separately. Importing it cannot modify the real replay journal or authorize resume. The result is read locally. Under **Media3 and Rust NDK**, use **Export saved comparison ZIP** for the latest terminal comparison. It will refuse a stale selection or an active worker. A recovered interrupted report keeps its original reason. A failed storage write does not require a new replay run when the private report is intact.
 
-The first fresh export uses the existing Download/Pitwall/Benchmark/PlanR directory. Keep the JSON receipt next to its ZIP. The receipt records elapsed time through public ZIP publication. Receipt publication, toast and physical return to the catalogue need separate checks. A missing public receipt leaves timing unconfirmed. Use the original ZIP and its separate JSON receipt. The offline verifier compares the SHA-256 of the entire ZIP against the receipt and also requires matching run, source revision and APK. A later export or a report from a previous version cannot independently prove first publication time. The private journal supports another export.
+The fresh export uses Download/Pitwall/Benchmark/PlanR. Keep the original ZIP, its `-receipt.json` file and its `-completion.json` file. The first file records time through ZIP publication. The completion file records the catalogue callback and the toast request. It does not include the time to publish itself. A missing receipt leaves its stage unconfirmed. The internal screen can confirm a frame callback, while physical playback and the visible notification still need independent observation.
 
 * A **saved pair** is a whole app-recorded comparison. Reviewers can still exclude a pair for incomplete evidence, heat or an observed fallback. A screen with 14 steady comparisons and one timeline transition has covered all 15 pairs. The transition has separate CPU milliseconds and latency.
 * A **continuity round** checks the ordered changes, replacement and restoration. Missing motion, changes in owner, extra decoders, wait indicators, unverified audio callbacks or gaps above 100 ms leave the round partial. The EGL correlation records advancing timestamps on a submitted atlas. Identifying moving camera content in each tile needs an independent recording.
 * On a full eight-feed run the offline checker verifies 77 ordered add, remove, replace and restore changes over six rounds, including the longer first round. A missing action, second decoder, stalled submission, audio event or wait indicator leaves continuity unverified. Additional seek and quality actions retain their own results.
-* The in-app map diagnostic records 108 cases on one active canvas with four angles. The host placement test separately checks 108 combinations of two canvas shapes, two angles, three scales and nine positions. It restores the serialized panel and checks the circuit and controls on offset canvases. Both sets remain distinct from real activity rotation, physical dragging, D-pad use and restarting the app.
+* The in-app diagnostic still checks 108 positions on the active canvas with four angles. It also checks 108 positions across two simulated canvas orientations using the loaded circuit. These additional checks reopen the serialized panel in memory and measure the visible circuit against the target within one pixel. They leave the playback surface attached. The host test includes offset canvases and control placement. Real activity recreation, physical dragging and D-pad operation still need a device.
 * **No final result recorded** identifies an interrupted or still-active journal. A confirmed Android worker exit can identify a crash, memory pressure or timeout. Missing exit evidence stays unclassified.
 * Use **Run remaining benchmark tests** on a compatible installation to recover missed work. A fresh full campaign is necessary for the 20-minute claim. Existing Diagnostics entry points run the sequence automatically.
 
@@ -61,6 +65,7 @@ python3 -B scripts/plan_a31_parity.py --receipts "$parity" --source "$source_sha
 
 * `observerCalibration` in a metrics file names `report`, `reportSha256` and six `witnesses`. Supply the A/A lean and detailed windows before the workload, matched by boot, phone or TV, thermal state, overlay choices and playback settings. Missing calibration prevents a calibrated result.
 * For a Perfetto capture, put the file and its SHA-256 in the existing arm artifact list. In `schedulerTrace` include `file`, `clock` set to `BOOTTIME` and `mainPid`. Set `trace_processor` to the local Perfetto trace processor executable. The query counts short-lived app workers and keeps shared services separate. Omit the option when traces are unavailable. The all-process result then remains unverified.
+* Use [the steady-arm Perfetto configuration](../scripts/fixtures/a31_steady_arm.pbtxt) with a private file destination for each 60–120 second arm. Start the recording before the measured interval. It stops after 150 seconds or 256 MiB. Keep the trace private because the system process tree contains unrelated names. The checker clips scheduling to the sealed BOOTTIME interval, reports audio, codec, extraction, compositor and other media services separately, and counts the app plus its own workers. Service CPU remains system-wide. An unsupported kernel event, a first limit reading after the arm starts, or different CPU coverage leaves the stable-limit comparison unverified. A CPU policy ceiling change alone cannot identify a thermal cause.
 * For each endurance capture, retain a hash-bound `-a31-metrics.json` file with the matching receipt metadata including `appSourceSha`. Keep cumulative rendered frames and the same time, thermal, battery and power fields as the steady windows. Record interrupted trials. A severe reading is reported at its first sampled time. Missing or plugged-in energy readings cannot establish a discharge benefit. The slowest interval is a sampled average, so individual pauses still need frame traces.
 * The two historic identifiers `TCL_55C655` and `TCL_G09` denote the model and device name of the same target TV. Check the physical device tag in both reports. Another TV, an emulator or a phone cannot qualify it.
 
@@ -68,13 +73,45 @@ python3 -B scripts/plan_a31_parity.py --receipts "$parity" --source "$source_sha
 
 Use a calibrated external power meter for the whole device when a battery counter is absent. Put the meter file in the arm's sealed artifact list. Add `externalPower` to the corresponding metrics with `file`, `calibration` and `calibrationSha256`. The calibration file must identify the meter and reference using `meterTag` and `referenceTag`. Record `meterMilliJoules` and `referenceMilliJoules` for the same calibration interval. The meter file must identify the same meter and match the source, APK, device, boot, workload, arm, cell and pair. Use `scope` of `WHOLE_DEVICE` and aligned `BOOTTIME` as the `clock`. Each element of `readings` contains `monotonicNs` and cumulative `milliJoules`. The first and last readings must span the exact capture. Keep clock alignment and reference calibration evidence available for independent review.
 
+For meters with their own clock, use `METER_MONOTONIC`. Add `bootBeforeNs` and `bootAfterNs` to every reading, measured on the device immediately before and after taking it. Capture at least one reading wholly outside each endpoint and at least two inside. The device clock brackets must be ordered without overlap. The smallest possible discharge uses the two interior readings nearest the endpoints. The largest uses the surrounding readings. The checker reports these limits and the possible change in power. A window with different lower and upper bounds supplies no point estimate to the energy comparison.
+
 The checker scales the measured energy difference by the reference-to-meter ratio. It rejects resets and mixed meter calibrations. A TV result measures total wall energy including the screen. It cannot isolate app power or establish phone battery life.
+
+## Resume and publication
+
+The scheduler rechecks actual actions, their order, advancing output windows, the 1080p and 540p transition, rapid seek and audio evidence for a continuity round. It verifies the six HUD windows and their playback and CPU intervals, all map positions, lock state and restoration before skipping those phases. It refreshes route and quality evidence when saving phase progress. Results from another APK remain separate. Completing remaining work cannot establish a fresh 1,200-second run.
+
+The standalone Pilot retains an in-progress record through surface release. A stage timeout cannot be extended by entering another stage late. The private atomic file must survive a complete readback before the worker can report completion. After manual ZIP export, the launcher rereads the chosen file and checks SHA-256. An unavailable reader leaves export unverified. The private report remains available.
 
 ## Post-claim recovery
 
 An unclaimed request can be cancelled without releasing the incumbent. A decoder that already took new bytes changes the safe recovery options. On failed publication, the current capture must still own the graph and the candidate must match the claimed source. Retire that mapping, reject late timestamps and seek reuse, invalidate its atlas, and retain the leases until graph close. Restore through the existing authorized recovery path and report an interruption. A stale callback cannot retire a successor. Deferred descriptor restoration, obsolete capture cancellation and actual decoder recovery need device fault injection.
 
-## Local verification on 13 December 2026
+## Local transport checks
+
+Run `bash scripts/plan_a3_media_http_host_probe.sh` with Node.js, OpenSSL and the project Rust toolchain. A short-lived TLS server binds only to loopback and reports an opaque connection identity for HTTP/1.1 and HTTP/2. The test checks a second byte range on the same socket, an ignored range, interrupting a wait for headers and a stalled body, a selected read during that stall, a rejected destination and repeated close. At idle, accepted application chunks must equal bytes delivered plus unread bytes discarded. The counter excludes transport buffers and stays inconclusive while requests are active. Provider traffic, QUIC and Cronet on Android need separate evidence.
+
+### Retained cameras and wait indicators
+
+The automatic continuity trials wait up to 125 ms for an existing frame before measuring the selection. Each trial records the last matched swap before dispatch, subsequent incumbent progress and the first two target submissions for each retained tile. A camera replacement must retain three of four feeds. A change of count must retain the smaller count. Missing identity, a frozen old picture, stale timestamps, missing wait-indicator channels and a gap over 100 ms prevent a clean result. This applies to new rows and to evidence reused during resume. It cannot prove actual display or sound.
+
+### Overlay work
+
+The map measures its fused, packet and reference routes separately. An accepted fused frame also handles an empty roster. It bypasses both the second sample and the reference projection. Labels use one shared raster per driver and opacity style within the scene. The tower reuses still-resident rows after another row evicts a cell and translates sprites and clips together during scrolling. If retained native sorting rejects a packet, the batch fallback can consume the same ranks. A rejected sort closes its own state and preserves the independent time index. Per-frame guards and aggregate counters cover these operations. Other routes still need direct attribution.
+
+## Latest local verification on 13 December 2026
+
+| Scope | Result | What remains |
+| --- | --- | --- |
+| App through `e9619296` | 2,185 JVM tests passed with zero skips. Lint reported zero errors, 233 warnings and 10 hints. Android test sources and app and macrobenchmark variants compiled. The suite exposed a cancellation race when interruption beat IO dispatch. The picker now retires that call and releases the reservation even in that order. | Installed app, provider, live decoder and surface lifecycle. |
+| Rust through `8380137e` | 207 tests passed normally and with address and leak checks. Strict Clippy passed. 160 required app JNI names resolved before and after stripping on all four ABIs. Build IDs and LOAD alignment passed. Removing the programme seek export caused verification to fail as expected. | Packaged candidate, upgrades and rollback. |
+| Tools through `e4dc4612` | 725 Python tests and three receiver suites passed. The standalone Pilot passed 17 JVM tests in verify-only mode. The HEVC matrix below produced 1,300 decoded pictures and 5,700 matching camera windows across 13 changes with exact 25 fps decode timestamps. | These host results cannot establish display continuity or a performance benefit on Android. |
+
+Run `bash scripts/plan_a2_native_http_delivery_probe.sh` with Hypercorn 0.17.3 and HTTP/3 support. The local TLS endpoint uses a temporary certificate. JNI delivered 4 MiB per protocol and passed six header and body interruption cases across HTTP/1.1, HTTP/2 and HTTP/3. Run `bash scripts/plan_a2_map_pose_host_probe.sh` and `bash scripts/plan_a2_session_shadow_host_probe.sh` for the native dispatch and session checks. The map completed 1,200 fused frames with zero Kotlin pose packets. Rejected tower sorting reused its packet. The session probe compares 4,000 demand and 4,000 foreground worker decisions and checks stale callbacks.
+
+Run `python3 scripts/plan_a31_status.py` for counts across all 13 checkpoints. A partial checkpoint earns no closure credit. Test pass rates are independent of coding and device acceptance.
+
+## Earlier local verification on 13 December 2026
 
 | Check | Local observation | Limit |
 | --- | --- | --- |
@@ -96,15 +133,19 @@ Use the project Android SDK, NDK, JDK and Rust toolchains, the same authorized l
 gradle --offline --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
   testDebugUnitTest :app:lintDebug :app:compileDebugAndroidTestKotlin :app:compileBenchmarkKotlin \
   :macrobenchmark:compileDebugKotlin :macrobenchmark:compileBenchmarkKotlin --continue
-python3 -B scripts/plan_a26_adaptive_hevc_probe.py "$GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR" --sources "$GRANDVISOR_HEVC_TILE_FIXTURE_DIR"
+python3 -B scripts/plan_a26_adaptive_hevc_probe.py "$GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR" --sources "$GRANDVISOR_HEVC_TILE_FIXTURE_DIR" --matrix
 bash scripts/plan_a2_native_profile_probe.sh --media
 python3 -B -m unittest discover -s scripts -p 'test_*.py'
 for test in tools/test_*receiver.mjs; do node "$test" || exit 1; done
 (cd experiments/plan-a21-native-player && bash verify-and-package.sh --verify-only)
 ```
 
+The camera matrix needs `F1HlsFeedCaptureTest` with both tile fixtures and output directory configured. Each consecutive pair in 1 → 3 → 4 → 3 → 1 → 8 → 4 → 4 → 8 → 1 → 7 → 8 → 5 → 1 starts with a fresh queue. The 4 → 4 case replaces the fourth source without changing its slot. The host probe concatenates the output groups for one HEVC decode, checks the decode timestamps within each pair and compares each visible window with the independently decoded sources. Padded pixels exist only in the inspection buffer. The submitted bitstream must have the expected width on every picture.
+
+For long finite commands on Linux, prefix the command with `python3 scripts/run_scoped_test.py`. It reaps orphaned descendants throughout execution. Avoid using it for processes intended to run as persistent servers. For a scheduler integration check with Perfetto installed, run `python3 scripts/plan_a31_perfetto_probe.py "$trace_processor"`. With Perfetto Python 0.59.1 and Trace Processor v59.1 the fixture includes a main process, an app worker, an unrelated package and a shared service. These synthetic timings must never be reported as phone or TV results.
+
 ### What still prevents closure
 
 * **Production ownership and duplication** remain open for untraced calls, per-frame reference work, map labels and geometry, tower dirty text and uploads, layout effects and recovery, and byte lifetimes across transport and cache boundaries.
-* **Playback and tests** require actual sample consumption, uninterrupted audio and captions, exact buffering at matched network faults, stale texture checks, rapid seek audio, lifecycle and terminal fault coverage. The automatic campaign and the isolated player comparison have separate budgets. Passing the checker on a fixture does not show that a real 1,200-second run succeeded.
+* **Playback and tests** require actual sample consumption, uninterrupted audio and captions, exact buffering at matched network faults, on-device confirmation of the implemented post-seek texture checks for combined audio and video, lifecycle and terminal fault coverage. The automatic campaign and the isolated player comparison have separate budgets. Passing the checker on a fixture does not show that a real 1,200-second run succeeded.
 * **Physical proof** requires the installed candidate, observed owners, externally synchronized picture and sound, balanced resource trials with calibrated observer cost, sustained energy and thermal traces, parity and rollback on the actual devices. Independent review and any production change remain separate decisions.

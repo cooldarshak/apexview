@@ -38,34 +38,34 @@
   "localEvidence": {
     "dateUtc": "2026-12-13",
     "scope": "LOCAL_SCOPED_CHECKS_ONLY",
-    "appSource": "0ea61ef3fcf18c3254ea377041adb058dec7351a",
-    "nativeSource": "bc9308050e7508622b8090a6cca51907c3bc25d2",
-    "verificationTools": "4f26a435f0d176d29aa12567051cb7bd8b3c91b7",
+    "appSource": "e9619296bf884afd92c6e9de7d080653ed2c8974",
+    "nativeSource": "8380137ec6737d13b0afcccdc665acad83675daf",
+    "verificationTools": "e4dc46126736acd37fc1188687646f14986abef0",
     "appJvm": {
-      "tests": 2149,
+      "tests": 2185,
       "failures": 0,
       "errors": 0,
       "skipped": 0
     },
     "androidLint": {
       "errors": 0,
-      "warnings": 234,
+      "warnings": 233,
       "hints": 10
     },
     "androidTestCompilation": "PASSED",
     "benchmarkCompilation": "PASSED",
     "macrobenchmarkCompilation": "PASSED",
-    "rustPassed": 200,
+    "rustPassed": 207,
     "rustIgnored": 0,
     "hostClippy": "PASSED_DENY_WARNINGS",
-    "pythonPassed": 700,
+    "pythonPassed": 725,
     "androidNativeAbis": [
       "armeabi-v7a",
       "arm64-v8a",
       "x86",
       "x86_64"
     ],
-    "appJavaJniExportsPerAbi": 157,
+    "appJavaJniExportsPerAbi": 160,
     "unstrippedAndStrippedChecks": "SYMBOLS_BUILD_ID_LOAD_ALIGNMENT_PASSED",
     "hostHevc": {
       "frames": 150,
@@ -74,11 +74,60 @@
         512,
         256
       ],
-      "retainedLuma": "EXACT"
+      "height": 128,
+      "retainedLuma": "EXACT",
+      "scope": "HOST_HEVC_DECODE_ONLY",
+      "adaptiveCameraFrames": 200,
+      "fixedControlCameraFrames": {
+        "2": 150,
+        "4": 250,
+        "8": 450
+      },
+      "cameraReferences": "TWO_ALTERNATING_SOURCES",
+      "adaptiveMatrix": {
+        "path": [
+          1,
+          3,
+          4,
+          3,
+          1,
+          8,
+          4,
+          4,
+          8,
+          1,
+          7,
+          8,
+          5,
+          1
+        ],
+        "independentChanges": 13,
+        "decodedPictures": 1300,
+        "cameraFrames": 5700,
+        "replacementPictures": 50,
+        "dts": "EXACT_25_FPS",
+        "luma": "EXACT"
+      }
     },
     "pilot": "VERIFY_ONLY_PASSED",
     "candidateDispatch": "WITHHELD",
-    "physicalQualification": "PENDING"
+    "physicalQualification": "PENDING",
+    "testSource": "e9619296bf884afd92c6e9de7d080653ed2c8974",
+    "addressLeakSanitizerPassed": 207,
+    "nativeHttpLoopbackChecksPassed": 8,
+    "pilotSource": "815d580d0b19226e34d7b4581b98f46df0bc9930",
+    "pilotJvmPassed": 17,
+    "transportDeliveryBytesEach": 4194304,
+    "transportPreemptionChecksPassed": 6,
+    "httpProtocols": [
+      "http/1.1",
+      "h2",
+      "h3"
+    ],
+    "android12Audit": {
+      "filesScanned": 1186,
+      "reviewedProductionGuards": 20
+    }
   },
   "checkpoints": {
     "A3.1-01": {
@@ -93,9 +142,13 @@
       "commits": [
         "9eb840de479c96257bb7f3fecd7b790045125a33",
         "66e642fec72700ee71455acd46e3360e82422cbb",
-        "20cf013f2cf0be879569301d6f1d00d72e708fdf"
+        "20cf013f2cf0be879569301d6f1d00d72e708fdf",
+        "b8888548533d7cd18ecb17b67e23caa5c3cae61c",
+        "e757d08af95edf8f15595407881f3609f95b72dc",
+        "97bd23a46c169a76371141bf2a73cd442b40b7c3",
+        "0d3d91afba40e3eeef1a1af8da75c7676c2931c8"
       ],
-      "delivered": "Updated the route manifest and reconciled per-arm thread, lease, fallback and shadow counters. Reconciled per-arm steady costs and source revision changes against explicit activation counters.",
+      "delivered": "Updated the route manifest and reconciled per-arm thread, lease, fallback and shadow counters. Reconciled per-arm steady costs and source revision changes against explicit activation counters. Reconciled managed and native thread samples against observed scheduler slices. Separate shared scheduler service time from attributable app and worker time. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt. Cross-check fused and packet frame counts and tower rank packing against accepted JNI calls and recorded rejections.",
       "remainingCode": [
         "Extend per-operation identity, receipt and fallback tracing to every remaining platform, live, secure, receiver and experimental route."
       ],
@@ -115,11 +168,16 @@
         "27f6f64219ac5520baa3c9b56134689fd2880aa5",
         "cff9f874e119f9ec30071edfd81aadb224a618a0",
         "66e642fec72700ee71455acd46e3360e82422cbb",
-        "57815a68e35bd4ea80eadfb6f38db7fb51e915eb"
+        "57815a68e35bd4ea80eadfb6f38db7fb51e915eb",
+        "b8888548533d7cd18ecb17b67e23caa5c3cae61c",
+        "b24225645eb0abbac3bf24f6119cbfbcef9e31ad",
+        "0d3d91afba40e3eeef1a1af8da75c7676c2931c8",
+        "512e1837086096f8dd45eeacc0fed5ebb53e4c13",
+        "e4dc46126736acd37fc1188687646f14986abef0"
       ],
-      "delivered": "Used accepted native ranks and leased pose data directly. Removed an unnecessary progressive copy adapter. Rust claims the next admission in one transaction. Bounded native pose scratch, retained tower slots and counted glyph measurement and uploaded bytes separately.",
+      "delivered": "Used accepted native ranks and leased pose data directly. Removed an unnecessary progressive copy adapter. Rust claims the next admission in one transaction. Bounded native pose scratch, retained tower slots and counted glyph measurement and uploaded bytes separately. Cross-checked thread costs with actual scheduled execution. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Use lazy mutually exclusive fused, packet and projected map paths. Guard native tower rank packet acceptance and reject a second pack or reference sort after success. Exercise the actual dispatcher's branches. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts.",
       "remainingCode": [
-        "Complete frame-specific reference guards and measure the remaining copy, allocation, lifetime and lock costs."
+        "Close per-frame proof of descriptor, reducer, admission and texture exclusivity for remaining routes and quantify outstanding boundary costs."
       ],
       "acceptance": "Prove no unintended Kotlin work and no leaks through pressure and restart."
     },
@@ -139,11 +197,16 @@
         "27f46f10d59ba0547d125cc5674a5894335f263a",
         "ee5a7de8a841c9b52eb8ac9af0d977456eec4667",
         "119a0f390d8e68de39cc509d55985d677605ce35",
-        "0821b2bee2d13ceeb1ef551e206eb8fccd213fe6"
+        "0821b2bee2d13ceeb1ef551e206eb8fccd213fe6",
+        "3c18a0dd9b57ac7a57567d8f67074cbd4b48205f",
+        "10956a37c86e87b1a54620bc0c88d7f5aac92ea0",
+        "c258460f9b25057bfeda76bdc2a16ded5017b321",
+        "2b7436abb7fe1350a0817d36af870e6a5f836519",
+        "1617760af19f3fe464a7370b7c19232a8fc52e30"
       ],
-      "delivered": "Prepared advancing groups, separated pinned and inherited heights, classified refusals, bounded queue rearm and recorded cache reuse. A failed decoder claim fences further output and enters the owner-scoped recovery path. Cancelled obsolete picker OkHttp calls on blocked reads and before dispatch. Tracked warm fragment transfer by epoch and lane through verified group publication. Compared added and retained cameras against independent inputs.",
+      "delivered": "Prepared advancing groups, separated pinned and inherited heights, classified refusals, bounded queue rearm and recorded cache reuse. A failed decoder claim fences further output and enters the owner-scoped recovery path. Cancelled obsolete picker OkHttp calls on blocked reads and before dispatch. Tracked warm fragment transfer by epoch and lane through verified group publication. Compared added and retained cameras against independent inputs. Verified 13 independent host HEVC camera changes. Interrupted real pending TLS headers and reads in the Rust provider while a selected range completed. A cancelled picker read retires its speculative calls even when thread interruption precedes the cancellation worker. Delayed-dispatch and blocked-body regressions passed 20 runs. Exercise cancellation with Media3 and synthetic Cronet callbacks, and real Rust JNI over local HTTP/1.1, HTTP/2 and HTTP/3 with optional requests stalled before and after the first byte.",
       "remainingCode": [
-        "Finish preemption for non-OkHttp transports and lifecycle fault injection for deferred recovery. Verify actual decoder consumption."
+        "Exercise provider-backed Cronet on Android, inject lifecycle failures around the decoder claim and verify physical decoder consumption during recovery."
       ],
       "acceptance": "Observe actual decoded dimensions, retained audio, captions, 1/4/8, 5 to 1, 3 to 4 to 3 and exact 1080 plus 540 transitions."
     },
@@ -165,9 +228,12 @@
         "fe6a956105701c4018bf15172c707ed01076f15b",
         "119a0f390d8e68de39cc509d55985d677605ce35",
         "602e2ec4b3c957c270664c6945a25e2ba5fe2513",
-        "0821b2bee2d13ceeb1ef551e206eb8fccd213fe6"
+        "0821b2bee2d13ceeb1ef551e206eb8fccd213fe6",
+        "3c18a0dd9b57ac7a57567d8f67074cbd4b48205f",
+        "275aca4c7e22291f1f5b8687702b205c7cc7ee05",
+        "fb049089eabea5d60180946ea1257b94bb1a657e"
       ],
-      "delivered": "Classified interrupted reads and joined per-window advancing EGL timestamps to continuity, audio and wait-indicator evidence. Camera preparation reports exact lease use, duration and retry. Per-direction summaries retain missing observations. The independent verifier requires ordered motion, decoder, audio event and wait-indicator receipts for all 77 changes. Linked committed camera slots to descriptor revisions, requiring two fresh advancing submissions and measuring retained switch gaps. Rejected stale and wrong-slot fixture pixels.",
+      "delivered": "Classified interrupted reads and joined per-window advancing EGL timestamps to continuity, audio and wait-indicator evidence. Camera preparation reports exact lease use, duration and retry. Per-direction summaries retain missing observations. The independent verifier requires ordered motion, decoder, audio event and wait-indicator receipts for all 77 changes. Linked committed camera slots to descriptor revisions, requiring two fresh advancing submissions and measuring retained switch gaps. Rejected stale and wrong-slot fixture pixels. Verified exact luma and 25 fps decode order for 1,300 pictures and 5,700 visible camera frames using two alternating host sources. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Report individual evidence for every scheduled change, including last new-window second swap, visible waits and the largest observed gap. Keep absent steps explicit.",
       "remainingCode": [
         "Correlate exact input, codec and audio identities through all lifecycle and external presentation transitions. Cover missing or failed actions on real provider captures."
       ],
@@ -188,11 +254,14 @@
         "9f9a518195f81634af50f8cd4f8d1451616cb4e9",
         "fe6a956105701c4018bf15172c707ed01076f15b",
         "4f26a435f0d176d29aa12567051cb7bd8b3c91b7",
-        "57815a68e35bd4ea80eadfb6f38db7fb51e915eb"
+        "57815a68e35bd4ea80eadfb6f38db7fb51e915eb",
+        "e4d238401d4d043e6c1b74cefa3cdf8b21511328",
+        "0d3d91afba40e3eeef1a1af8da75c7676c2931c8",
+        "e4dc46126736acd37fc1188687646f14986abef0"
       ],
-      "delivered": "Reused retained geometry, passed XY positions from leased buffers and compared incremental CPU against overlay-off controls. Exercised all 108 simulated placement and restoration cases across both canvas shapes and checked uniqueness of the separate 108 in-app cases. Validated bounded pose scratch retirement and leased map updates without a second placement buffer.",
+      "delivered": "Reused retained geometry, passed XY positions from leased buffers and compared incremental CPU against overlay-off controls. Exercised all 108 simulated placement and restoration cases across both canvas shapes and checked uniqueness of the separate 108 in-app cases. Validated bounded pose scratch retirement and leased map updates without a second placement buffer. Restore the loaded track on 108 simulated portrait and landscape settings in addition to the active canvas exercise. Check visible bounds and locking after in-memory layout restore. Share one label allocation per driver, style and dimming state across marker variants. Release on the last eviction, with separate creation, reuse and eviction metrics. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts.",
       "remainingCode": [
-        "Measure and relocate any remaining beneficial per-frame projection, collision and label work. Verify every gesture, position and saved layout on device."
+        "Measure the residual map cost and label fidelity on the same physical workload. Move remaining work only where measurements justify it."
       ],
       "acceptance": "Prove touch and remote positioning, persistence and all 108 cases. Measure incremental CPU reduction of at least 25%."
     },
@@ -210,9 +279,12 @@
         "1b9d6c940b094db4f8167ce62821dfdc1402a679",
         "4f26a435f0d176d29aa12567051cb7bd8b3c91b7",
         "57815a68e35bd4ea80eadfb6f38db7fb51e915eb",
-        "a409693bb3b3377f26f671fe14b4006bc2a9bb4a"
+        "a409693bb3b3377f26f671fe14b4006bc2a9bb4a",
+        "b24225645eb0abbac3bf24f6119cbfbcef9e31ad",
+        "0d3d91afba40e3eeef1a1af8da75c7676c2931c8",
+        "e4dc46126736acd37fc1188687646f14986abef0"
       ],
-      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons. Reused unchanged row placements and measured glyph lookups, evictions and upload subsets.",
+      "delivered": "Reused stationary vertex geometry and accepted tower rank ordering. Added separate tower and combined CPU comparisons. Reused unchanged row placements and measured glyph lookups, evictions and upload subsets. Reuse live tower cells on vertical movement and after unrelated eviction. Track repositioning and newly created asset bytes separately. Keep time lookup live after a rejected rank and avoid a second packet build when falling back to the batch sort. Report batch and retained submissions separately. Through actual JNI, 1,200 fused frames issued zero Kotlin pose packets and a rejected tower packet was reused without a second pack. Guards failed on second sorting attempts.",
       "remainingCode": [
         "Complete dirty-cell shaping, transfer and lifetime attribution. Remove further redundant row work where verified."
       ],
@@ -231,11 +303,13 @@
         "27f6f64219ac5520baa3c9b56134689fd2880aa5",
         "5f8997db73dabdaa537b37313658caa22f5ea40a",
         "bc7eb774fa5d97bb12c341deef507589cfb225ca",
-        "3ef43e8930c5f336bbb321e0ddc2e5908ff98803"
+        "3ef43e8930c5f336bbb321e0ddc2e5908ff98803",
+        "8380137ec6737d13b0afcccdc665acad83675daf",
+        "97bd23a46c169a76371141bf2a73cd442b40b7c3"
       ],
-      "delivered": "Bound quality, speed, audio and decoder decisions to the Rust selection session. Added atomic archive claims. Bound layout and single-use restore commands to the active native session. Exercised native recovery ordering on owned transport trials.",
+      "delivered": "Bound quality, speed, audio and decoder decisions to the Rust selection session. Added atomic archive claims. Bound layout and single-use restore commands to the active native session. Exercised native recovery ordering on owned transport trials. The live Rust command owner now validates each delayed quality and commentary effect once, with independent issued serials and rejection of stale, duplicate and superseded effects. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt.",
       "remainingCode": [
-        "Finish stale platform-effect acknowledgements and unify remaining eligible scheduling and recovery routes."
+        "Finish cancellation, teardown and remaining eligible scheduling and recovery routes. Verify the full callback population on device."
       ],
       "acceptance": "Prove bounded queues and fair foreground work during rapid selection, seek, cancellation and restart."
     },
@@ -253,11 +327,15 @@
         "27f6f64219ac5520baa3c9b56134689fd2880aa5",
         "ee5a7de8a841c9b52eb8ac9af0d977456eec4667",
         "119a0f390d8e68de39cc509d55985d677605ce35",
-        "3ef43e8930c5f336bbb321e0ddc2e5908ff98803"
+        "3ef43e8930c5f336bbb321e0ddc2e5908ff98803",
+        "10956a37c86e87b1a54620bc0c88d7f5aac92ea0",
+        "c258460f9b25057bfeda76bdc2a16ded5017b321",
+        "2b7436abb7fe1350a0817d36af870e6a5f836519",
+        "1617760af19f3fe464a7370b7c19232a8fc52e30"
       ],
-      "delivered": "Removed raw manifest copies from parsed-only hits and exercised native admission and delivery probes. Scoped cancellation to the exact speculative OkHttp read and distinguished cancellation from network failure. Associated consumed picker data with verified group output. Native outage admission passed cancellation and queue handoff over JNI.",
+      "delivered": "Removed raw manifest copies from parsed-only hits and exercised native admission and delivery probes. Scoped cancellation to the exact speculative OkHttp read and distinguished cancellation from network failure. Associated consumed picker data with verified group output. Native outage admission passed cancellation and queue handoff over JNI. Account for discarded unread chunks on retirement and verify same-socket reuse, cancellation, failed destination and selected progress on local TLS HTTP/1.1 and HTTP/2. A cancelled picker read retires its speculative calls even when thread interruption precedes the cancellation worker. Delayed-dispatch and blocked-body regressions passed 20 runs. Verify 4 MiB per protocol and all six cancellation cases, keeping selected traffic live over local TCP and QUIC.",
       "remainingCode": [
-        "Close remaining media-preparation, HTTP provider, revalidation and byte-retirement accounting. Demonstrate positive provider reuse."
+        "Verify provider freshness and final byte ownership under real load and Android network changes, including device QUIC."
       ],
       "acceptance": "Verify authorization, exact expiry, cache hits, pressure, protocol and cancellation on provider routes."
     },
@@ -282,11 +360,17 @@
         "47fdcf3010a7da7ed67ee540403482f0bf3e4d89",
         "51faa2d5d78e81e4771323134f41059f6e4f6400",
         "20cf013f2cf0be879569301d6f1d00d72e708fdf",
-        "5aaf03518a248cf0bd2d0aeeeb4591e32664e78c"
+        "5aaf03518a248cf0bd2d0aeeeb4591e32664e78c",
+        "550264ad07e0eaff02d3d384473e48205ccb2a6c",
+        "2c36424490971c3993583c249416d7366c238289",
+        "0970541a19e67b052ed81e769a67c74849e2d4cd",
+        "5e81f35dba02c9ddea1c450f061341aa305bc449",
+        "92cbe1de01688516aee47427d6157e1ade73d0d2",
+        "e786b5355de625023e72d8a742a14e3d5881754a"
       ],
-      "delivered": "Repaired final sample duration, resize and camera capture, added fault phases, warm-pair recovery, worker exit reporting, PCM prefill, audio and video traces, and replay audit. Added two balanced rapid seek pairs on the three-group resize fixture. Checked the first submitted PTS and decoder count. Bound ZIP retry to the saved terminal comparison and verified output before publication. Compared decoder queue time at the moving HTTP fault. Checked stale texture timing and added isolated AAC seek probes on both engines.",
+      "delivered": "Repaired final sample duration, resize and camera capture, added fault phases, warm-pair recovery, worker exit reporting, PCM prefill, audio and video traces, and replay audit. Added two balanced rapid seek pairs on the three-group resize fixture. Checked the first submitted PTS and decoder count. Bound ZIP retry to the saved terminal comparison and verified output before publication. Compared decoder queue time at the moving HTTP fault. Checked stale texture timing and added isolated AAC seek probes on both engines. Added two balanced local combined HEVC/AAC pairs with shared seek epochs, fresh sink and first submitted picture receipts, and an independent report checker. Hold a kernel lease across the isolated comparison journal, export and teardown. Test read exclusion, owner process death, recovery and lifecycle races. Keep an expired replay phase from being overwritten by a later arm. Cover private journal readback in the retirement interval. Match combined seek submissions to exact target textures and require subsequent motion in each direction. Re-evaluate camera release gaps, single decoder width runs and opposite-order comparisons independently.",
       "remainingCode": [
-        "Finish simultaneous audio and video rapid seek rebasing, compare upstream buffered spans and diagnose real provider, adaptive playback and streamed A/V failures."
+        "Compare upstream buffered spans, diagnose real provider and adaptive A/V failures, and verify synchronized on-screen and acoustic recovery."
       ],
       "acceptance": "Require new matched real camera, AAC, seek, resize, streaming and endurance results. Retain Media3."
     },
@@ -311,9 +395,14 @@
         "20cf013f2cf0be879569301d6f1d00d72e708fdf",
         "886650eebd6f4e37343767e5aaf46cce32dd1a2e",
         "e8a3d5dab4a81140afa10ae6559c9e727f3a4e02",
-        "602e2ec4b3c957c270664c6945a25e2ba5fe2513"
+        "602e2ec4b3c957c270664c6945a25e2ba5fe2513",
+        "e4d238401d4d043e6c1b74cefa3cdf8b21511328",
+        "815d580d0b19226e34d7b4581b98f46df0bc9930",
+        "0970541a19e67b052ed81e769a67c74849e2d4cd",
+        "275aca4c7e22291f1f5b8687702b205c7cc7ee05",
+        "5e81f35dba02c9ddea1c450f061341aa305bc449"
       ],
-      "delivered": "Added per-arm journal, safe resume, continuity and heat checks, ZIP readback, independent receipt, common results view and bounded Pilot import. Checked exact campaign order, geometry identities and both replacement directions offline. Tied publication time to the verified archive hash, APK and source. Injected denied storage, private write failure, publication failure, late completion and corrupted output. Recorded owned cleanup, catalogue callback, publication and notification by attempt. Added fresh matching camera evidence and checked every transient flag.",
+      "delivered": "Added per-arm journal, safe resume, continuity and heat checks, ZIP readback, independent receipt, common results view and bounded Pilot import. Checked exact campaign order, geometry identities and both replacement directions offline. Tied publication time to the verified archive hash, APK and source. Injected denied storage, private write failure, publication failure, late completion and corrupted output. Recorded owned cleanup, catalogue callback, publication and notification by attempt. Added fresh matching camera evidence and checked every transient flag. Re-evaluate saved rows in actual order. Require matching geometry, graph, mixed rendition heights, raw actions, queue and timing evidence before skipping prior work. The standalone Pilot checks phase deadlines, output release, private journal and export readback. Robolectric covers synthetic interruptions, late phases, stale callbacks, partial writes and storage denial. Hold a kernel lease across the isolated comparison journal, export and teardown. Test read exclusion, owner process death, recovery and lifecycle races. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Keep an expired replay phase from being overwritten by a later arm. Cover private journal readback in the retirement interval.",
       "remainingCode": [
         "Complete interruption and watchdog injection at each worker and terminal phase including the external Pilot. Confirm the full and remaining campaigns with observed timings."
       ],
@@ -337,11 +426,14 @@
         "4f26a435f0d176d29aa12567051cb7bd8b3c91b7",
         "8c3f1681172c0c447d94f1337265b0725da9dc4e",
         "ff4b3b4dc6dbc3a2088459ff96fd4849294a7d2d",
-        "3985300e0d9b07700ab9d48f9e15b58c5f3a4023"
+        "3985300e0d9b07700ab9d48f9e15b58c5f3a4023",
+        "b8888548533d7cd18ecb17b67e23caa5c3cae61c",
+        "e757d08af95edf8f15595407881f3609f95b72dc",
+        "323a15ffecd6f0d6d4048cbca36b3913b35d338f"
       ],
-      "delivered": "Added matched campaign and device analysis, confidence intervals, incremental overlay and energy measurements. Separated the warmup from endpoint inventory and counted same-UID process lifetimes, CPU ticks and sampled PSS. Flat energy counters remain unavailable. Verified overlay deltas from raw CPU and wall time against six matched windows, separately from observer calibration. Bound A/A calibration to a witnessed workload, queried scheduled short-lived workers and summarized endurance frame, energy and severe-thermal observations. Added paired calibrated external energy measurements for TVs.",
+      "delivered": "Added matched campaign and device analysis, confidence intervals, incremental overlay and energy measurements. Separated the warmup from endpoint inventory and counted same-UID process lifetimes, CPU ticks and sampled PSS. Flat energy counters remain unavailable. Verified overlay deltas from raw CPU and wall time against six matched windows, separately from observer calibration. Bound A/A calibration to a witnessed workload, queried scheduled short-lived workers and summarized endurance frame, energy and severe-thermal observations. Added paired calibrated external energy measurements for TVs. Exercise scheduler tables and reject mismatched thread attribution in the host trace probe. Account for CPU policy ceiling drops and report shared process time separately. The synthetic trace uses real Perfetto SQL and a 150-second bounded configuration. Shared services cannot be billed to the app. Bound energy and signed power differences from actual device-clock brackets around an external meter. Reject resets, overlaps and mismatched time sources. No inferred energy when uncertain.",
       "remainingCode": [
-        "Exercise device tracing and close remaining shared-service attribution, external clock alignment and throttling coverage."
+        "Collect real device clock and power captures. Verify sustained throttling and isolate shared services where the platform supports it."
       ],
       "acceptance": "Collect balanced 60 to 120 second comparisons, independent power and endurance evidence for both devices."
     },
@@ -382,11 +474,13 @@
         "c7a39783a265c9a0357d6979bafc1b00f506ae74",
         "816fdd62d597346dcfd9909cdc0c25d5368aa2fe",
         "e8a3d5dab4a81140afa10ae6559c9e727f3a4e02",
-        "5baf44680eff754bd523ba2b65545ecdd4062eec"
+        "5baf44680eff754bd523ba2b65545ecdd4062eec",
+        "e9619296bf884afd92c6e9de7d080653ed2c8974",
+        "4d13983c973ba097b29a3f8ac8a4b1aaa1bc6e95"
       ],
-      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs.",
+      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates.",
       "remainingCode": [
-        "Verify runtime reactivation and handle retirement during rollback, complete release checks on the exact authorized artifact and reconcile remaining evidence."
+        "Confirm renderer reactivation and remaining handle classes on the exact candidate, then verify release and rollback."
       ],
       "acceptance": "Check signing, upgrades and packaged libraries, obtain independent review and explicit promotion authority."
     }
