@@ -40,7 +40,7 @@
     "scope": "EXACT_APP_LOCAL_REGRESSION_AND_NATIVE_TOOL_RECEIPTS",
     "appSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
     "nativeSource": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
-    "verificationTools": "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf",
+    "verificationTools": "c96357cb262726939b30f9eae788d67a99f1d5ba",
     "appJvm": {
       "tests": 2216,
       "failures": 0,
@@ -58,7 +58,7 @@
     "rustPassed": 210,
     "rustIgnored": 0,
     "hostClippy": "PASSED_DENY_WARNINGS",
-    "pythonPassed": 764,
+    "pythonPassed": 765,
     "androidNativeAbis": [
       "armeabi-v7a",
       "arm64-v8a",
@@ -110,7 +110,7 @@
       }
     },
     "pilot": "VERIFY_ONLY_PASSED",
-    "candidateDispatch": "BUILD_1192_FAILED_EMULATOR_ASSERTIONS",
+    "candidateDispatch": "BUILD_1193_FAILED_STALE_PACKAGING_ASSERTION",
     "physicalQualification": "PENDING",
     "testSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
     "addressLeakSanitizerPassed": 210,
@@ -154,7 +154,8 @@
       "compilation": "PASSED",
       "hostLane": "TWO_ATOMIC_GRANTS_ZERO_LEGACY_OPERATIONS",
       "hostHttpLoopbackChecksPassed": 8,
-      "emulatorRerun": "PENDING"
+      "emulatorRerun": "PASSED_BUILD_1193",
+      "emulatorCasesPassed": 34
     },
     "candidateRun": {
       "build": 1192,
@@ -167,7 +168,26 @@
       "emulatorCasesPassed": 32,
       "emulatorCasesFailed": 2,
       "correctionSource": "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf",
-      "freshCandidate": "PENDING"
+      "freshCandidate": "BUILD_1193_EMULATOR_PASSED_PACKAGE_WITHHELD"
+    },
+    "replacementCandidate": {
+      "build": 1193,
+      "id": 49102771277,
+      "source": "e149daec0397e3bbe2f4467db9a7f9256f14e954",
+      "emulatorCasesPassed": 34,
+      "emulatorCasesFailed": 0,
+      "outcome": "FAILED",
+      "publication": "WITHHELD",
+      "failure": "PACKAGING_VERIFIER_EXPECTED_RETIRED_NATIVE_PROGRAMME_AV",
+      "correctionSource": "245eb2d5c6537f5fd8b7895017843c306a48fe70"
+    },
+    "packagingVerifierRegression": {
+      "source": "245eb2d5c6537f5fd8b7895017843c306a48fe70",
+      "jniExports": 161,
+      "abis": 4,
+      "signedFixture": "PASSED",
+      "staleVerifierRejectedFixture": true,
+      "missingCurrentExportRejected": true
     }
   },
   "checkpoints": {
@@ -691,9 +711,11 @@
         "c7214b7e51b3b64e944e08be570e10648578e400",
         "df796a192b95b164ce71113aced277053b60309f",
         "3e78be16833b2175ee4a319ce7ae0bb1da7f3123",
-        "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf"
+        "aaee50cec4e047783bc211fdcb2c97e4ac63e9cf",
+        "245eb2d5c6537f5fd8b7895017843c306a48fe70",
+        "c96357cb262726939b30f9eae788d67a99f1d5ba"
       ],
-      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates. Optional Git history reconciliation locates omitted or unresolved implementation commits. Require an explicit implementation link when local evidence was verified on a subsequent source revision. The retirement check accounts for actual native playback registries, HTTP body readers, Cronet ownership, audio tracks and local players. The new symbol resolved in all four Android ABI builds, including after stripping. Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. The ledger regression now exercises synthetic missing, stale and mixed-package evidence independently of the real checkpoint state. Two outdated emulator assertions prevented Build 1192 candidate publication. The corrected Android instrumentation sources compiled, the matching host JNI and HTTP checks passed, and a fresh candidate run remains pending.",
+      "delivered": "Added reconciliation of all inherited IDs, separate device evidence and local symbol checks with negative controls. Reconciled all 157 app Java bindings with the full and stripped native exports across four ABIs. Tested LOAD alignment and negative samples. Replaced a leaking shell process substitution in the instrumentation gate. A controlled run left 69 orphan tr processes before this fix and zero afterwards. Rejected mixed APK/source reviews, phone/TV substitution and incomplete request rollback. Collected orphaned test descendants while the command runs. Measure registered video, Media3 allocator, engine, fragment and native HUD extents after stop. Track separate coding and acceptance percentages and reject consolidated coverage across different candidates. Optional Git history reconciliation locates omitted or unresolved implementation commits. Require an explicit implementation link when local evidence was verified on a subsequent source revision. The retirement check accounts for actual native playback registries, HTTP body readers, Cronet ownership, audio tracks and local players. The new symbol resolved in all four Android ABI builds, including after stripping. Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. The ledger regression now exercises synthetic missing, stale and mixed-package evidence independently of the real checkpoint state. Two outdated emulator assertions prevented Build 1192 candidate publication. The corrected Android instrumentation sources compiled, the matching host JNI and HTTP checks passed, and a fresh candidate run remains pending. Build 1193 passed all 34 emulator tests, including the corrected HTTP and FIFO cases. Its packaging verifier still required the retired nativeProgrammeAv export after all 161 current declarations passed. The verifier now uses those declarations for both stripped and unstripped libraries. The signed local fixture passed all four ABIs and still failed when nativeProgrammeAvV2 was removed. The pre-emulator host contract now rejects separate hard-coded playback JNI names and verifies the current V2 export.",
       "remainingCode": [],
       "acceptance": "Verify signed package installation and upgrade, renderer reactivation and resource release from an installed matching candidate. Independent review and any production promotion require separate approval.",
       "evidence": {

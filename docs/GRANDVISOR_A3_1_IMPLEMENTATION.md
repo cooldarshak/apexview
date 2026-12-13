@@ -199,7 +199,9 @@ The signed app and test harness assembled from `fdedca69`. Four of five jobs pas
 | Native HTTP precheck in the Android TLS test | Validate the current eleven metrics and require no delivered or discarded bytes or retained slots after the failed opens. The previous assertion expected seven metrics. |
 | Native archive FIFO instrumentation | Require both queued work items to receive one atomic Rust grant each. Reject the older poll and separate-claim sequence and continue checking cancellation and retirement. |
 
-The corrected instrumentation compiled. The real host JNI archive-lane test and eight Rust HTTP loopback checks passed. The corrected Android emulator suite and all physical acceptance checks are pending.
+The corrected instrumentation compiled. The real host JNI archive-lane test and eight Rust HTTP loopback checks passed. Build 1193 then passed all 34 emulator tests, including the two corrected cases. [Build 1193](https://github.com/cooldarshak/apexview/actions/runs/49102771277)
+
+Build 1193 stopped before publication because the APK verifier still required the retired `nativeProgrammeAv` export. The verifier in `245eb2d5` now checks the current Java declarations against both symbol tables on all four ABIs. The old verifier rejected the signed local fixture at the same point. The corrected verifier accepted it and rejected a fixture missing `nativeProgrammeAvV2`. Physical acceptance remains pending.
 
 ## Earlier local verification on 13 December 2026
 
