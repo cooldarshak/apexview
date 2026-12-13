@@ -28,7 +28,7 @@ internal class NativeSelectionShadowObserver private constructor(
         val result = try {
             NativeSessionShadow.nativeSessionControl(NativeSessionShadow.VERSION,handle,epoch-baseEpoch,serial,op,a,b,flags)
         } catch (_: Exception) { 0 } catch (_: LinkageError) { 0 }
-        safeReport("A31_SESSION_CONTROL trace=$trace epoch=$epoch sequence=$serial op=$op wire=$result")
+        safeReport("A31_SESSION_CONTROL trace=$trace epoch=$epoch sequence=$serial op=$op first=$a second=$b flags=$flags wire=$result")
         return result
     }
     private var sequence=0
@@ -175,20 +175,20 @@ internal class NativeSelectionShadowObserver private constructor(
         val released=try { NativeSessionShadow.nativeClose(NativeSessionShadow.VERSION,handle)==1 }
         catch(_:Exception){false}
         catch(_:LinkageError){false}
-        if(released)safeReport("A2_SELECTION_SHADOW trace=$trace events=$sequence close=CONFIRMED")
+        if(released)safeReport("A2_SELECTION_SHADOW trace=$trace events=$sequence controls=$controlSequence close=CONFIRMED")
         else {
             // A short contended native registry must not leak capacity or
             // block a playback control on the main looper. Hold only this
             // exact scalar handle until the background close completes.
             try{
-                safeReport("A2_SELECTION_SHADOW trace=$trace events=$sequence close=DEFERRED")
+                safeReport("A2_SELECTION_SHADOW trace=$trace events=$sequence controls=$controlSequence close=DEFERRED")
                 retirements.execute {
                     val done=try{NativeSessionShadow.nativeRetireAfterDrain(NativeSessionShadow.VERSION,handle)==1}
                         catch(_:Exception){false}catch(_:LinkageError){false}
-                    safeReport("A2_SELECTION_SHADOW trace=$trace events=$sequence close=${if(done)"CONFIRMED" else "UNCONFIRMED"} reason=DEFERRED_DRAIN")
+                    safeReport("A2_SELECTION_SHADOW trace=$trace events=$sequence controls=$controlSequence close=${if(done)"CONFIRMED" else "UNCONFIRMED"} reason=DEFERRED_DRAIN")
                 }
             }catch(_:java.util.concurrent.RejectedExecutionException){
-                safeReport("A2_SELECTION_SHADOW trace=$trace events=$sequence close=UNCONFIRMED reason=RETIREMENT_CAPACITY")
+                safeReport("A2_SELECTION_SHADOW trace=$trace events=$sequence controls=$controlSequence close=UNCONFIRMED reason=RETIREMENT_CAPACITY")
             }
         }
     }

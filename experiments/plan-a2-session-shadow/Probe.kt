@@ -4,14 +4,15 @@ import java.io.File
 import kotlin.random.Random
 
 private fun replay(lines:Sequence<String>):Int {
-    data class Trace(val handle:Long,var seq:Int=0,var closed:Boolean=false)
+    data class Trace(val handle:Long,var seq:Int=0,var closed:Boolean=false,
+                     var baseEpoch:Long?=null,var controls:Long=0)
     val traces=mutableMapOf<Long,Trace>()
     var controls=0
     val version=NativeSessionShadow.VERSION
     try {
         for(line in lines) {
             if("A2_SHADOW_TRACE" in line && "UNQUALIFIED" in line)error("truncated trace")
-            val kind=listOf("A2_SELECTION_SHADOW","A3_SESSION","A2_SEEK_SHADOW","A3_SEEK","A2_CONTROL_SHADOW","A3_CONTROL").firstOrNull{"$it " in line}?:continue
+            val kind=listOf("A31_SESSION_CONTROL","A2_SELECTION_SHADOW","A3_SESSION","A2_SEEK_SHADOW","A3_SEEK","A2_CONTROL_SHADOW","A3_CONTROL").firstOrNull{"$it " in line}?:continue
             val fields=line.substringAfter(kind).trim().split(' ').mapNotNull{
                 val p=it.split('=',limit=2);if(p.size==2)p[0] to p[1] else null
             }.toMap()
@@ -23,10 +24,26 @@ private fun replay(lines:Sequence<String>):Int {
                 controls++;continue
             }
             val id=fields.getValue("trace").toLong()
+            if (kind=="A31_SESSION_CONTROL") {
+                val trace=traces.getValue(id)
+                val epoch=fields.getValue("epoch").toLong()
+                val base=checkNotNull(trace.baseEpoch)
+                val serial=fields.getValue("sequence").toLong()
+                check(!trace.closed && epoch>=base && serial==trace.controls+1)
+                fun n(key:String)=fields.getValue(key).toInt()
+                val wire=NativeSessionShadow.nativeSessionControl(version,trace.handle,epoch-base,serial,
+                    n("op"),n("first"),n("second"),n("flags"))
+                check(wire in 1..4 && wire==n("wire")){"session replay differs at trace=$id serial=$serial"}
+                trace.controls=serial
+                controls++
+                continue
+            }
             val close=fields["close"]
             if(close!=null){
                 val trace=traces.getValue(id)
                 check(!trace.closed&&fields.getValue("events").toInt()==trace.seq)
+                if (trace.controls>0L || "controls" in fields)
+                    check(trace.controls==fields.getValue("controls").toLong()){"truncated control stream"}
                 if(close=="DEFERRED")continue
                 check(close=="CONFIRMED")
                 check(NativeSessionShadow.nativeClose(version,trace.handle)==1)
@@ -38,6 +55,10 @@ private fun replay(lines:Sequence<String>):Int {
                 Trace(NativeSessionShadow.nativeOpen(version).also{check(it>0)})
             }
             check(!trace.closed&&fields.getValue("seq").toInt()==++trace.seq)
+            if(trace.seq==1 && fields["authority"]=="CANDIDATE") {
+                check(kind=="A2_SELECTION_SHADOW" && fields["op"]=="4")
+                trace.baseEpoch=fields.getValue("epoch").toLong().also { check(it>=0) }
+            }
             val expected=fields.getValue(if(kind=="A3_SESSION"||kind=="A3_SEEK")"state" else "expected").split(',').map(String::toLong).toLongArray()
             check(fields["verdict"]==when(kind){"A3_SESSION"->"AUTHORITATIVE";"A3_SEEK"->"RESULT";else->"MATCH"})
             val out=LongArray(expected.size)
@@ -433,6 +454,16 @@ fun main(args:Array<String>) {
     check(candidateLines.any{"authority=CANDIDATE" in it})
     check(candidateLines.any{"A3_SESSION" in it&&"verdict=AUTHORITATIVE" in it&&"state=" in it})
     check(replay(candidateLines.asSequence())>=10)
+    val receiptIndex=candidateLines.indexOfFirst { "A31_SESSION_CONTROL " in it && " op=9 " in it && " wire=1" in it }
+    val finalControl=candidateLines.indexOfLast { "A31_SESSION_CONTROL " in it }
+    check(receiptIndex>=0 && finalControl>receiptIndex)
+    for (broken in listOf(
+        candidateLines.filterIndexed { i,_ -> i!=receiptIndex },
+        candidateLines.filterIndexed { i,_ -> i!=finalControl },
+        candidateLines.mapIndexed { i,line -> if(i==receiptIndex)line.replace("wire=1","wire=3") else line },
+        candidateLines.mapIndexed { i,line -> if(i==receiptIndex)line.replace(Regex("flags=[0-9-]+"),"flags=0") else line }
+    )) check(runCatching { replay(broken.asSequence()) }.isFailure)
+    println("A31_SESSION_ACK_REPLAY_HOST_JNI_PASS dropped=REJECTED tail=REJECTED stale=REJECTED substituted=REJECTED")
     // Exhaust the bounded transcript while operating a candidate. Its exact
     // owner retires and ordinary selection intent still commits once.
     val limited=SelectionTransitionCoordinator<Any,String>()
