@@ -25,7 +25,10 @@ def evaluate(rows, pair, phase):
            or not number(r.get("processCpuMs")) for r in rows):
         return "INCOMPLETE_COUNTERS"
     states = [r.get(k) for r in rows for k in ("thermalStart","thermalEnd")]
-    if (any(type(t) is not int or t not in (0,1,2) for t in states) or len(set(states)) != 1
+    policies = {r.get("thermalPlaybackAdaptation") is not False for r in rows}
+    if len(policies) != 1:
+        return "THERMAL_POLICY_MISMATCH"
+    if True in policies and (any(type(t) is not int or t not in (0,1,2) for t in states) or len(set(states)) != 1
             or any(r.get("thermalChangedDuringArm") is not False for r in rows)):
         return "THERMAL_MISMATCH_OR_UNKNOWN"
     if phase in ("seek", "rapidSeek"):

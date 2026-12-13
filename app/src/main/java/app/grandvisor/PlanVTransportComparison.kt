@@ -130,7 +130,7 @@ internal object PlanVTransportComparison {
         app.settings.commentary,app.mutedAll,app.settings.platform,app.settings.softwareDrm,app.settings.nativeRustStitching,
         app.settings.clearSceneSurfaceExperiment,app.settings.independentTextureLatch,
         app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
-        app.settings.thermalPlaybackAdaptation,app.settings.planJSelection.canonicalized().id,
+        app.settings.planJSelection.canonicalized().id,
         app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,app.rustArchiveLaneCandidateEnabled,
         app.settings.descriptorOnlyClearTrial,app.playbackSpeed
     ).joinToString("|")
@@ -176,7 +176,7 @@ internal object PlanVTransportComparison {
         }
         val thermalAtStart=power?.currentThermalStatus ?: -1
         val fingerprint=PlanVTransportSchedule.digest(listOf(BuildConfig.SOURCE_SHA,Build.FINGERPRINT,inputs,network.transport,
-            cm?.activeNetwork?.networkHandle,proxy.checkpointIdentity(),if(config.quick)"QUICK_THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,config.campaign,config.bodyIdentity,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
+            cm?.activeNetwork?.networkHandle,proxy.checkpointIdentity(),if(config.quick || !app.settings.thermalPlaybackAdaptation)"THERMAL_TRACKED_PER_CELL" else thermalAtStart,if(config.bothPipelines)config.pipelines else config.pipeline,config.arms,config.blocks,config.campaign,config.bodyIdentity,if(config.failedOnly)"FIVE_RETRY_V1" else "FULL").joinToString("|").toByteArray())
         val prefs=context.getSharedPreferences("plan-v-media-transport",Context.MODE_PRIVATE)
         val savedKey="checkpoint-$fingerprint"
         withContext(Dispatchers.IO) {
@@ -239,7 +239,10 @@ internal object PlanVTransportComparison {
                 if(!network.validated || PlanSProgressiveNetwork.observe(context)!=network ||
                     DefaultNetworkEpoch.snapshot().generation!=networkEpoch)return Issue("NETWORK_CHANGED",true)
                 if(TransportProxyScope.observe(cm)!=proxy)return Issue("PROXY_CHANGED",true)
-                PlanVTransportRunPolicy.thermalStop(thermalAtStart,observeThermal(),config.quick)?.let{return Issue(it,true)}
+                val thermalNow = observeThermal()
+                if (app.settings.thermalPlaybackAdaptation) {
+                    PlanVTransportRunPolicy.thermalStop(thermalAtStart,thermalNow,config.quick)?.let{return Issue(it,true)}
+                }
             }
             return null
         }
@@ -468,7 +471,7 @@ internal object PlanVTransportComparison {
                 finally {
                     attempt.seal()
                     val cellThermalEnd=observeThermal()
-                    summary.put("thermalStart",cellThermalStart).put("thermalEnd",cellThermalEnd)
+                    summary.put("thermalPlaybackAdaptation",app.settings.thermalPlaybackAdaptation).put("thermalStart",cellThermalStart).put("thermalEnd",cellThermalEnd)
                         .put("thermalMax",cellThermalMax).put("thermalChanged",cellThermalChanged)
                     PlanRProduction.reset()
                     withContext(NonCancellable+Dispatchers.IO){
@@ -520,7 +523,7 @@ internal object PlanVTransportComparison {
                     if(!ownsPlayback || !stillOwnsPlayback() || configuration(app)!=inputs)return false
                     return PlanVTransportRunPolicy.mayRestore(true,true,true,
                         PlanSProgressiveNetwork.observe(context)==network && DefaultNetworkEpoch.snapshot().generation==networkEpoch &&
-                            TransportProxyScope.observe(cm)==proxy,power?.currentThermalStatus ?: -1,PowerManager.THERMAL_STATUS_SEVERE,
+                            TransportProxyScope.observe(cm)==proxy,app.playbackThermalStatus,PowerManager.THERMAL_STATUS_SEVERE,
                         withinDeadline=time()<hardDeadline)
                 }
                 val waitUntil=minOf(time()+20_000,hardDeadline)

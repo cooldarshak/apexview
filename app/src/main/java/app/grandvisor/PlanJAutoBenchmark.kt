@@ -387,7 +387,7 @@ internal object PlanJAutoBenchmark {
                 }
                 val level=battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 if(!app.isTv&&level!=null&&level in 0..15)throw Stop("Battery at or below 15%")
-                if((power?.currentThermalStatus?:0)>=PowerManager.THERMAL_STATUS_CRITICAL)throw Stop("Device thermal status critical")
+                if(app.settings.thermalPlaybackAdaptation && (power?.currentThermalStatus?:0)>=PowerManager.THERMAL_STATUS_CRITICAL)throw Stop("Device thermal status critical")
             }
         }
         suspend fun await(limitMs:Long,description:String,checkLayout:Boolean=true,predicate:()->Boolean){

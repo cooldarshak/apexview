@@ -14,6 +14,17 @@ class PlanA25PlayerComparisonTest {
         .put("elapsedMs", 2000)
         .put("processCpuMs", 800)
 
+    @Test fun offPreservesActualHeatWithoutExcludingOtherwiseValidPairs() {
+        for (status in -1..6) {
+            val a = arm(status).put("thermalPlaybackAdaptation", false)
+            val b = arm(6).put("thermalPlaybackAdaptation", false).put("thermalChangedDuringArm", true)
+            assertNull(PlanA25PlayerComparison.rejection(a, b))
+            assertEquals(status, a.getInt("thermalStart"))
+            assertEquals("INVALID_TIMER", PlanA25PlayerComparison.rejection(a, b.put("elapsedMs", 0)))
+            assertNotNull(PlanA25PlayerComparison.rejection(arm(status), arm(6)))
+        }
+    }
+
     @Test fun seekTexturesMustFollowTargetsAndAdvanceOnTheExactEngineClock() {
         fun verify(ndk:Boolean,frames:List<Long>,wrongClock:Boolean=false):String? {
             val trace=SeekTextureTrace()

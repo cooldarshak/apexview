@@ -12,6 +12,18 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_temperature_override_preserves_other_evidence_checks(self):
+        for status in range(-1, 7):
+            rows = pair()
+            rows[0].update(thermalStart=status, thermalEnd=6, thermalChangedDuringArm=True)
+            self.assertEqual("THERMAL_MISMATCH_OR_UNKNOWN", evaluate(rows, MATCH, "primary"))
+            for row in rows:
+                row["thermalPlaybackAdaptation"] = False
+            self.assertIsNone(evaluate(rows, MATCH, "primary"))
+            rows[0]["processCpuMs"] = -1
+            self.assertEqual("INCOMPLETE_COUNTERS", evaluate(rows, MATCH, "primary"))
+
+
     def test_reused_primary_never_changes_current_cpu_or_uses_another_original(self):
         token="aaaaaaaa-0000-0000-0000-000000000001"
         common=dict(probeSchema=31,sourceSha="a"*40,sampleSha256="b"*64,apkSha256="c"*64,

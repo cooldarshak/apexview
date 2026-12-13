@@ -138,6 +138,9 @@ internal object PlanVOverlayComparison {
             if(frame.has("sourceRenditions"))routes+=route(frame)
         }
         val system=row.optJSONArray("systemSamples")
+        val unrestricted = system != null && system.length() > 0 && (0 until system.length()).all {
+            system.optJSONObject(it)?.opt("thermalPlaybackAdaptation") == false
+        }
         val thermal=mutableSetOf<Int>()
         val display=mutableSetOf<String?>()
         if(system!=null)for(i in 0 until system.length()){
@@ -166,14 +169,15 @@ internal object PlanVOverlayComparison {
             abs(advanced-wall*speed)>maxOf(500.0,wall*speed*.02) -> "CLOCK_OR_BUFFERING_MISMATCH"
             startOffset==null || abs(startOffset)>500 -> "UNMATCHED_REPLAY_START"
             routes.size!=1 || null in routes || display.size!=1 || null in display -> "UNVERIFIED_OUTPUT_OR_RENDITION"
-            thermal.size!=1 || thermal.single() !in 0..3 -> "UNMATCHED_THERMAL"
+            !unrestricted && (thermal.size!=1 || thermal.single() !in 0..3) -> "UNMATCHED_THERMAL"
             row.has("rendererArm")&&!row.optBoolean("rendererVerified") -> "RENDERER_FALLBACK_OR_UNVERIFIED"
             row.optString("geometryVerdict")!="PASS" -> "UNVERIFIED_GEOMETRY"
             row.optBoolean("map") && !mapEvidence || row.optBoolean("tower") && !towerEvidence -> "UNVERIFIED_OVERLAY_WORK"
             else -> "QUALIFIED_INTERNAL"
         }
         return out.put("routeEvidence",routes.singleOrNull() ?: JSONObject.NULL)
-            .put("displayEvidence",display.singleOrNull() ?: JSONObject.NULL).put("thermal",thermal.singleOrNull() ?: JSONObject.NULL)
+            .put("displayEvidence",display.singleOrNull() ?: JSONObject.NULL).put("thermal",if (unrestricted) "OFF" else thermal.singleOrNull() ?: JSONObject.NULL)
+            .put("observedThermalStatuses",JSONArray(thermal.toList()))
             .put("mapWorkObserved",mapEvidence).put("towerWorkObserved",towerEvidence)
             .put("startOffsetMs",startOffset ?: JSONObject.NULL).put("qualification",reason)
             .put("cpuPercentOneCore",if(wall>0 && cpu>=0)cpu*100.0/wall else JSONObject.NULL)

@@ -112,7 +112,8 @@ def arm(row):
         "result": row.get("result"), "cpuMs": cpu, "wallMs": wall,
         "cpuPct": round(100 * cpu / wall, 3) if number(cpu) and number(wall) and wall else None,
         "peakPssMiB": max(pss) / 1024 if pss and all(number(v) and v for v in pss) else None,
-        "thermal": states, "deviceDischargeMWh": (energy[0] - energy[-1]) / 1e6 if power else None,
+        "thermal": states, "adjusts": not samples or any(s.get("thermalPlaybackAdaptation") is not False for s in samples),
+        "deviceDischargeMWh": (energy[0] - energy[-1]) / 1e6 if power else None,
         "processInventory": process_inventory(samples),
         "inventoryMs": duration, "batteryRiseC": rise,
         "inventoryDeviceJoulesPerMinute": (energy[0]-energy[-1])*216/duration if power and duration else None,
@@ -192,7 +193,9 @@ def pair_report(report, name):
         result["reason"] = "RAW_WORKLOAD_OR_DISPLAY_MISMATCH"
     elif any(v["fallback"] for v in (control, candidate)):
         result["reason"] = "FALLBACK_OBSERVED"
-    elif (any(len(v["thermal"]) < 2 for v in (control, candidate)) or
+    elif control["adjusts"] != candidate["adjusts"]:
+        result["reason"] = "THERMAL_POLICY_MISMATCH"
+    elif control["adjusts"] and (any(len(v["thermal"]) < 2 for v in (control, candidate)) or
           len(set(control["thermal"] + candidate["thermal"])) != 1 or
           control["thermal"][0] not in (0, 1, 2)):
         result["reason"] = "THERMAL_STRESS_DRIFT_OR_UNKNOWN"
@@ -315,9 +318,9 @@ def hud_costs(report):
                 row.get("tower") is not (key not in ("HUD_OFF","MAP_ONLY")) or
                 any(row.get(k) is None or row[k] != reference.get(k) for k in workload)):
             return reject("WORKLOAD_MISMATCH")
-        if len(metrics["thermal"]) < 2 or not all(type(t) is int and 0 <= t < 3 for t in metrics["thermal"]):
+        if metrics["adjusts"] and (len(metrics["thermal"]) < 2 or not all(type(t) is int and 0 <= t < 3 for t in metrics["thermal"])):
             return reject("THERMAL_STRESS_OR_UNKNOWN")
-        observed_thermal.update(metrics["thermal"])
+        observed_thermal.update(metrics["thermal"] if metrics["adjusts"] else ["OFF"])
         for endpoint in ("start","end"):
             actual = row.get(endpoint) or {}
             if (actual.get("localActiveVideoDecoders") != 1 or

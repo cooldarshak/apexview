@@ -44,11 +44,20 @@ final class PlanA25PlayerComparison {
     }
 
     static boolean reusableWarmPair(JSONObject first, JSONObject second, boolean rustFirst, int thermal) {
-        if(first==null || second==null || thermal<0 || thermal>=3 ||
+        return reusableWarmPair(first, second, rustFirst, thermal, true);
+    }
+
+    private static boolean adjusts(JSONObject row) {
+        return !Boolean.FALSE.equals(row.opt("thermalPlaybackAdaptation"));
+    }
+
+    static boolean reusableWarmPair(JSONObject first, JSONObject second, boolean rustFirst, int thermal, boolean enabled) {
+        if(first==null || second==null || adjusts(first)!=enabled || adjusts(second)!=enabled ||
+            enabled && (thermal<0 || thermal>=3) ||
             !"WARM".equals(first.optString("cohort")) || !"WARM".equals(second.optString("cohort")) ||
             !first.optString("arm").equals(rustFirst?"RUST_NDK":"MEDIA3") ||
             !second.optString("arm").equals(rustFirst?"MEDIA3":"RUST_NDK") ||
-            first.optInt("thermalStart",-1)!=thermal || second.optInt("thermalStart",-1)!=thermal)
+            enabled && (first.optInt("thermalStart",-1)!=thermal || second.optInt("thermalStart",-1)!=thermal))
             return false;
         if (first.optInt("decoderInitializations",-1)!=1 || second.optInt("decoderInitializations",-1)!=1)
             return false;
@@ -128,6 +137,19 @@ final class PlanA25PlayerComparison {
             return "HTTP_ORIGIN_FAILURE";
         String codec = media.optString("codecActual");
         if (codec.isEmpty() || !codec.equals(rust.optString("codecActual"))) return "CODEC_MISMATCH";
+        if (adjusts(media) != adjusts(rust)) return "THERMAL_POLICY_MISMATCH";
+        if (adjusts(media)) {
+            String reason = thermalRejection(media, rust);
+            if (reason != null) return reason;
+        }
+        if (media.optLong("elapsedMs") <= 0 || rust.optLong("elapsedMs") <= 0
+            || media.optLong("processCpuMs", -1) < 0 || rust.optLong("processCpuMs", -1) < 0) {
+            return "INVALID_TIMER";
+        }
+        return null;
+    }
+
+    private static String thermalRejection(JSONObject media, JSONObject rust) {
         int initial = media.optInt("thermalStart", -1);
         if (initial < 0 || rust.optInt("thermalStart", -1) < 0) return "THERMAL_UNAVAILABLE";
         if (initial >= 3 || rust.optInt("thermalStart", -1) >= 3) return "THERMAL_STRESS_ONLY";
@@ -135,10 +157,6 @@ final class PlanA25PlayerComparison {
             || initial != rust.optInt("thermalEnd", -1)
             || media.optBoolean("thermalChangedDuringArm") || rust.optBoolean("thermalChangedDuringArm")) {
             return "THERMAL_MISMATCH_OR_DRIFT";
-        }
-        if (media.optLong("elapsedMs") <= 0 || rust.optLong("elapsedMs") <= 0
-            || media.optLong("processCpuMs", -1) < 0 || rust.optLong("processCpuMs", -1) < 0) {
-            return "INVALID_TIMER";
         }
         return null;
     }

@@ -41,7 +41,7 @@ def calibrate(record, arm, cell, root):
         raise ValueError("observer scope mismatch or stale calibration")
     overlay=cell["overlays"]
     expected=(cell["feeds"], cell["speed"], overlay in ("MAP","BOTH"), overlay in ("TOWER","BOTH"),
-              record["samples"][0]["thermalStatus"])
+              "OFF" if all(s.get("thermalPlaybackAdaptation") is False for s in record["samples"]) else record["samples"][0]["thermalStatus"])
     for row in report["cells"]:
         if tuple(row.get(k) for k in ("feeds","playbackSpeed","map","tower","thermal")) != expected:
             raise ValueError("observer workload mismatch")
@@ -144,7 +144,8 @@ def paired_metrics(control, candidate, meters=(None,None)):
         times = [r["elapsedMs"] for r in rows]
         if times[0] != 0 or times[-1] < 60000 or any(b <= a for a, b in zip(times, times[1:])):
             return {"reason": "INVALID_WINDOW"}
-        if not all(type(r.get("thermalStatus")) is int and 0 <= r["thermalStatus"] < 3 for r in rows):
+        adjusts = any(r.get("thermalPlaybackAdaptation") is not False for r in rows)
+        if adjusts and not all(type(r.get("thermalStatus")) is int and 0 <= r["thermalStatus"] < 3 for r in rows):
             return {"reason": "THERMAL_STRESS_OR_UNKNOWN"}
         if any(not number(r.get("processCpuMs")) or not number(r.get("pssKiB")) or not r["pssKiB"]
                for r in rows):
@@ -178,12 +179,14 @@ def paired_metrics(control, candidate, meters=(None,None)):
                              medianPssMiB=median(r["pssKiB"] for r in rows)/1024,
                              peakPssMiB=max(r["pssKiB"] for r in rows)/1024,
                              meanDeviceMw=energy_mj*1000/times[-1] if discharge else None,
-                             thermal=[r["thermalStatus"] for r in rows], noise=noise))
+                             thermal=[r.get("thermalStatus") for r in rows], adjusts=adjusts, noise=noise))
     a, b = controls
     sample_skew = paired_sampling(control, candidate)
     if sample_skew is None:
         return {"reason": "SAMPLING_MISMATCH"}
-    if len(set(a["thermal"] + b["thermal"])) != 1:
+    if a["adjusts"] != b["adjusts"]:
+        return {"reason": "THERMAL_POLICY_MISMATCH"}
+    if a["adjusts"] and len(set(a["thermal"] + b["thermal"])) != 1:
         return {"reason": "THERMAL_DRIFT"}
     if not a["cpuPct"] or not b["cpuPct"]:
         return {"reason": "EMPTY_CPU"}
@@ -194,7 +197,8 @@ def paired_metrics(control, candidate, meters=(None,None)):
                   1000*(test_range[1]/b["wallMs"] - base_range[0]/a["wallMs"])]
     power_delta = (None if None in (a["meanDeviceMw"], b["meanDeviceMw"])
                    else b["meanDeviceMw"] - a["meanDeviceMw"])
-    return {"control": a, "candidate": b, "powerDeltaBoundsMw":bounds,
+    return {"thermalContext": "MATCHED" if len(set(a["thermal"] + b["thermal"])) == 1 and all(type(t) is int and 0<=t<=6 for t in a["thermal"]+b["thermal"]) else "MIXED_OR_UNKNOWN",
+            "control": a, "candidate": b, "powerDeltaBoundsMw":bounds,
             "sampleClockMaxSkewMs":sample_skew,
             "powerDeltaUpperMw":bounds[1] if bounds is not None else power_delta,
             "cpuPoints": b["cpuPct"] - a["cpuPct"],
@@ -225,7 +229,7 @@ def overlay_contrasts(valid, cells):
     off = {}
     def key(cell, trial):
         return (cell["device"], cell["network"], cell["speed"], cell["feeds"],
-                trial["pair"], trial["workload"], trial["boot"], trial["control"]["thermal"][0])
+                trial["pair"], trial["workload"], trial["boot"], trial["control"]["thermal"][0] if trial["control"].get("adjusts", True) else "OFF")
     for name, trials in valid.items():
         if cells[name]["overlays"] == "OFF":
             for trial in trials:
@@ -304,6 +308,7 @@ def endurance_window(record, duration_ms, meter=None):
     temp=[battery_temperature(s) for s in samples]
     have_temp=all(number(v) for v in temp)
     return dict(durationMs=duration_ms, observedSamples=len(samples),
+                adjusts=any(s.get("thermalPlaybackAdaptation") is not False for s in samples),
                 meterCalibration=meter["calibration"] if meter else None,
                 meterClock=meter.get("clock") if meter else None, externalPower=meter,
                 maxSamplingIntervalMs=max(b-a for a,b in zip(times,times[1:])),
@@ -349,15 +354,18 @@ def endurance(seal, checked, indexed, root):
                 windows.append((record,measured))
             except (ValueError,KeyError,TypeError,OSError):
                 item[arm["arm"]]=dict(reason="MISSING_OR_INVALID_ENDURANCE_METRICS")
-        if any(m["firstSevereSampleMs"] is not None for _,m in windows):
+        unrestricted=len(windows)==2 and all(not m["adjusts"] for _,m in windows)
+        if not unrestricted and any(m["firstSevereSampleMs"] is not None for _,m in windows):
             item["comparison"]="THERMAL_STRESS_ONLY"
         elif pair["status"]!="RAW_CAPTURE_PAIR_READY_FOR_INDEPENDENT_REVIEW" or len(windows)!=2:
             item["comparison"]="PARTIAL_OR_FAILED"
-        elif not all(m["thermalCoverage"] and m["frames"] and r.get("actualOwnerVerified") is True
+        elif len({m["adjusts"] for _,m in windows}) != 1:
+            item["comparison"]="THERMAL_POLICY_MISMATCH"
+        elif not all((unrestricted or m["thermalCoverage"]) and m["frames"] and r.get("actualOwnerVerified") is True
                      for r,m in windows):
             item["comparison"]="THERMAL_CADENCE_OR_OWNER_UNVERIFIED"
         elif (paired_sampling(windows[0][0], windows[1][0]) is None
-              or any(windows[0][1][k]!=windows[1][1][k] for k in ("initialThermal","initialBatteryC","meterCalibration","meterClock"))):
+              or any(windows[0][1][k]!=windows[1][1][k] for k in (("meterCalibration","meterClock") if unrestricted else ("initialThermal","initialBatteryC","meterCalibration","meterClock")))):
             item["comparison"]="UNMATCHED_START_OR_SAMPLING"
         else:
             a,b=[m for _,m in windows]

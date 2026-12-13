@@ -415,14 +415,17 @@ internal object PlanA2AutomaticRunner {
             }
             val samples=row.optJSONArray("systemSamples")?:return null
             val thermal=(0 until samples.length()).map{samples.optJSONObject(it)?.optInt("thermalStatus",-1)}
-            if(thermal.distinct().size!=1||(thermal.firstOrNull()?:-1) !in 0..2)return null
+            val unrestricted = samples.length() > 0 && (0 until samples.length()).all {
+                samples.optJSONObject(it)?.opt("thermalPlaybackAdaptation") == false
+            }
+            if (!unrestricted && (thermal.distinct().size!=1||(thermal.firstOrNull()?:-1) !in 0..2)) return null
             val display=(0 until samples.length()).map{idx->
                 val d=samples.optJSONObject(idx)?.optJSONObject("deviceEvidence")
                 d?.takeIf{it.optString("displayEvidenceScope")=="ATTACHED_VIDEO_OUTPUT"&&it.optDouble("displayRefreshHz")>0}
                     ?.let{listOf(it.optInt("displayId"),it.optInt("displayModeId"),it.optDouble("displayRefreshHz")).joinToString("|")}
             }
             if(display.distinct().size!=1||display.firstOrNull()==null)return null
-            return listOf(first,thermal.first(),display.first(),row.optLong("targetMeasurementStartMs")).joinToString("|")
+            return listOf(first,if (unrestricted) "OFF" else thermal.first(),display.first(),row.optLong("targetMeasurementStartMs")).joinToString("|")
         }
         fun displayMismatch(row:JSONObject?):String? {
             val samples=row?.optJSONArray("systemSamples")?:return "MISSING_SYSTEM_SAMPLES"
@@ -474,7 +477,7 @@ internal object PlanA2AutomaticRunner {
             fun thermalStates(row:JSONObject):Set<Int> {
                 val samples=row.optJSONArray("systemSamples")?:return emptySet()
                 return (0 until samples.length()).mapNotNull{
-                    samples.optJSONObject(it)?.optInt("thermalStatus",-1)
+                    samples.optJSONObject(it)?.takeUnless { sample -> sample.opt("thermalPlaybackAdaptation") == false }?.optInt("thermalStatus",-1)
                 }.toSet()
             }
             val qualificationReason=when {
@@ -485,7 +488,7 @@ internal object PlanA2AutomaticRunner {
                 !identityVerified->"ARTIFACT_IDENTITY_UNVERIFIED"
                 displayMismatch(a)!=null||displayMismatch(b)!=null->"DISPLAY_SCOPE_UNVERIFIED"
                 (thermalStates(a)+thermalStates(b)).any { it >= 3 }->"THERMAL_STRESS_ONLY"
-                thermalStates(a).size!=1||thermalStates(a)!=thermalStates(b)->"THERMAL_SCOPE_UNMATCHED"
+                thermalStates(a).size>1||thermalStates(a)!=thermalStates(b)->"THERMAL_SCOPE_UNMATCHED"
                 aScope==null||bScope==null||aScope!=bScope->"PLAYBACK_WINDOW_SCOPE_UNMATCHED"
                 timelinePair && proof=="SOURCE_TIMELINE_FALLBACK_OBSERVED"->"SOURCE_TIMELINE_PREFLIGHT_FELL_BACK"
                 pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD &&

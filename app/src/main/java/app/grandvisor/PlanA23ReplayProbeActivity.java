@@ -65,6 +65,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     private final long probeStartedMs = SystemClock.elapsedRealtime();
     private volatile Observation current;
+    private boolean thermalAdaptation;
     private volatile int armThermal;
     private volatile boolean thermalChanged;
     private android.os.PowerManager power;
@@ -148,6 +149,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        thermalAdaptation = getIntent().getBooleanExtra("thermalPlaybackAdaptation", true);
         String token=getIntent().getStringExtra("token");
         String codec=getIntent().getStringExtra("codec");
         if(token==null||!token.matches("[0-9a-f-]{36}")||codec==null||codec.isEmpty()){finish();return;}
@@ -190,7 +192,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     priorReport=new JSONObject(new String(new android.util.AtomicFile(reportFile).readFully(),
                         java.nio.charset.StandardCharsets.UTF_8));
             } catch (Exception ignored) { priorReport=null; }
-            checkpoint(new JSONObject().put("probeSchema",31)
+            checkpoint(new JSONObject().put("probeSchema",31).put("thermalPlaybackAdaptation",thermalAdaptation)
                 .put("workerPid",android.os.Process.myPid()).put("startedUtcMs",System.currentTimeMillis())
                 .put("sourceIdentity",getIntent().getStringExtra("sourceIdentity"))
                 .put("result","IN_PROGRESS").put("scope","AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP")
@@ -293,7 +295,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             for(int i=0;i<order.length;i++){
                 boolean rust=order[i];
                 if (i>=2 && i%2==0 && priorArms!=null &&
-                    PlanA25PlayerComparison.reusableWarmPair(priorArms.optJSONObject(i),priorArms.optJSONObject(i+1),rust,thermal())) {
+                    PlanA25PlayerComparison.reusableWarmPair(priorArms.optJSONObject(i),priorArms.optJSONObject(i+1),rust,thermal(),thermalAdaptation)) {
                     for (int j=i;j<=i+1;j++) {
                         JSONObject prior=priorArms.getJSONObject(j);
                         if (!prior.has("originRun")) prior.put("originRun",priorReport.optString("token"));
@@ -698,7 +700,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("processCpuPercent",100.0*cpuMs/Math.max(1,elapsed))
             .put("textureUpdates",observation.frames).put("firstTextureUpdateMs",observation.first)
             .put("maxTextureUpdateGapMs",observation.maxTextureUpdateGapMs)
-            .put("thermalStart",armThermal).put("thermalEnd",thermal())
+            .put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",armThermal).put("thermalEnd",thermal())
             .put("thermalChangedDuringArm",thermalChanged);
     }
 
@@ -834,7 +836,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }
         }
         return row.put("arm",rust?"RUST_NDK":"MEDIA3").put("elapsedMs",SystemClock.elapsedRealtime()-start)
-            .put("processCpuMs",android.os.Process.getElapsedCpuTime()-cpu).put("thermalStart",armThermal)
+            .put("processCpuMs",android.os.Process.getElapsedCpuTime()-cpu).put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",armThermal)
             .put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged);
     }
 
@@ -1020,7 +1022,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 .put("pictureGapMs",valid?gap:JSONObject.NULL).put("codecActual",initial.optString("codecActual"))
                 .put("elapsedMs",initial.optLong("elapsedMs")+alternate.optLong("elapsedMs"))
                 .put("processCpuMs",initial.optLong("processCpuMs")+alternate.optLong("processCpuMs"))
-                .put("thermalStart",initial.optInt("thermalStart",-1)).put("thermalEnd",alternate.optInt("thermalEnd",-1))
+                .put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",initial.optInt("thermalStart",-1)).put("thermalEnd",alternate.optInt("thermalEnd",-1))
                 .put("thermalChangedDuringArm",initial.optBoolean("thermalChangedDuringArm")||alternate.optBoolean("thermalChangedDuringArm"));
             if(i%2==1){
                 JSONObject first=rows.getJSONObject(i-1),second=rows.getJSONObject(i);
@@ -1114,7 +1116,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 checkpoint(report);
             }
             arm.put("result",valid?"OBSERVED":"UNVERIFIED").put("codecActual",codec).put("elapsedMs",elapsed)
-                .put("processCpuMs",cpu).put("thermalStart",thermalFirst).put("thermalEnd",thermal()).put("thermalChangedDuringArm",drift);
+                .put("processCpuMs",cpu).put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",thermalFirst).put("thermalEnd",thermal()).put("thermalChangedDuringArm",drift);
             if(i%2==1){
                 JSONObject first=arms.getJSONObject(i-1),second=arms.getJSONObject(i);
                 String reason=PlanA25PlayerComparison.rejection(rust?first:second,rust?second:first);
@@ -1413,7 +1415,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("elapsedMs",elapsed).put("processCpuMs",cpuMs)
             .put("maxTextureUpdateGapMs",observation.maxTextureUpdateGapMs)
             .put("processCpuPercent",100.0*cpuMs/Math.max(1,elapsed))
-            .put("thermalStart",armThermal).put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged)
+            .put("thermalPlaybackAdaptation",thermalAdaptation).put("thermalStart",armThermal).put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged)
             .put("pssBeforeKiB",pssBefore).put("pssAfterKiB",android.os.Debug.getPss()).put("nativeFirstReleaseRequestMs",firstRelease);
         if(origin!=null)row.put("httpSource",rust?rustSource:"MEDIA3_HTTP");
         row.put("decoderInitializations",rowDecoderInitializations);
