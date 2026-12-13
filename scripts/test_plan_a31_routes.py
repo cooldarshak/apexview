@@ -32,6 +32,19 @@ class Routes(unittest.TestCase):
         self.assertEqual([], result["actions"])
         self.assertEqual([], route_audit(dict(actions=[item, item]))["actions"])
 
+    def test_same_count_and_generation_do_not_hide_a_failed_replacement(self):
+        def change(n, action, fmt, result):
+            return dict(actionId=f"5:{n}", action=action, result=result, before=frame(),
+                        after=frame(installedAtlasCodecFormatId=fmt))
+        report = route_audit(dict(actions=[
+            change(1, "A22_REPLACE_1", "new", "READY"),
+            change(2, "A22_RESTORE_AFTER_REPLACE_1", "group", "FAILED"),
+            change(3, "A22_REPLACE_2", None, "FAILED")]))
+        self.assertEqual({"CHANGED":1,"UNCHANGED":1,"UNOBSERVED":1},report["replacementFormats"])
+        self.assertEqual(["INSTALLED_FORMAT_CHANGED"], report["actions"][0]["changes"])
+        self.assertEqual({"READY":1, "FAILED":2}, report["actionOutcomes"])
+        self.assertEqual("UNVERIFIED",report["visualContinuity"])
+
     def test_direct_multiview_is_different_from_intentional_multiple(self):
         direct = frame(route="DIRECT_REPLAY")
         self.assertIn("MULTIVIEW_ON_DIRECT_ROUTE", snapshot(direct)["findings"])

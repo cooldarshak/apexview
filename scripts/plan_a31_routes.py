@@ -93,7 +93,8 @@ def transitions(before, after):
     """Compare endpoints only. A host can legitimately be replaced during an action."""
     fields = (("hostGeneration", "HOST_CHANGED"), ("seekDispatch", "SEEK_CHANGED"),
               ("installedAtlasGeneration", "ATLAS_CHANGED"), ("receiverLoadId", "RECEIVER_LOAD_CHANGED"),
-              ("feedCount", "SELECTION_SIZE_CHANGED"), ("route", "ROUTE_CHANGED"))
+              ("feedCount", "SELECTION_SIZE_CHANGED"), ("route", "ROUTE_CHANGED"),
+              ("installedAtlasCodecFormatId", "INSTALLED_FORMAT_CHANGED"))
     result = [label for name, label in fields if name in before and name in after and before[name] != after[name]]
     host = before.get("hostGeneration")
     if natural(host) and host == after.get("hostGeneration") and before.get("route") == after.get("route"):
@@ -138,6 +139,7 @@ def route_audit(report):
     nested = [a for cell in report.get("cells", []) for a in cell.get("actions", [])]
     top = report.get("actions", [])
     actions, seen, conflicts = [], {}, set()
+    replacements = Counter()
     duplicates = 0
     invalid = Counter()
     for i, item in enumerate(top + nested):
@@ -159,11 +161,25 @@ def route_audit(report):
             continue
         before, after = item.get("before"), item.get("after")
         changes = transitions(before, after) if isinstance(before, dict) and isinstance(after, dict) else []
-        actions.append(dict(id=key, action=item.get("action"), result=item.get("result"), before=snapshot(before),
+        # A replacement can keep both count and generation constant, even
+        # when it succeeds. Compare the format identity, keeping the action's
+        # own outcome separate from any inference about visible content.
+        label = item.get("action")
+        replacement = None
+        if isinstance(label, str) and re.fullmatch(r"A22_(?:RESTORE_AFTER_)?REPLACE_[0-9]+", label):
+            pair = [s.get("installedAtlasCodecFormatId") for s in (before, after) if isinstance(s, dict)]
+            replacement = "UNOBSERVED"
+            if len(pair) == 2 and all(isinstance(f, str) and f.strip() for f in pair):
+                replacement = "CHANGED" if pair[0] != pair[1] else "UNCHANGED"
+            replacements[replacement] += 1
+        actions.append(dict(id=key, action=label, result=item.get("result"), before=snapshot(before),
+                            replacementFormat=replacement,
                             after=snapshot(after), changes=changes))
     after = [a["after"] for a in actions]
     return dict(scope="SAMPLED_ROUTE_ENDPOINTS_ONLY", actions=actions, windows=windows,
                 copiesIgnored=duplicates, conflicts=sorted(conflicts), invalid=invalid,
+                replacementFormats=replacements,
+                actionOutcomes=Counter(a["result"] if isinstance(a["result"],str) else "UNKNOWN" for a in actions),
                 endpointRoutes=Counter(a["route"] for a in after),
                 endpointFindings=Counter(k for a in after for k in a["findings"]),
                 metadataEndpoints=sum(a.get("metadataBytes") is not None for a in after),
