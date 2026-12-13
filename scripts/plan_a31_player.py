@@ -509,6 +509,40 @@ def audio_seek(section, combined=False):
                     section.get("seekMatched") is True else "UNVERIFIED")
 
 
+def check_coverage(report, phases, verified):
+    """Independently count serialized pair records, raw arms and qualified results."""
+    saved = matched = failed = unavailable = extra = missing_arms = 0
+    for phase in phases:
+        limit = 2 if phase else 5
+        pairs = report.get(phase+"Pairs" if phase else "pairs") or []
+        arms = report.get(phase+"Arms" if phase else "arms") or []
+        extra += max(0,len(pairs)-limit)
+        for index, row in enumerate(pairs[:limit]):
+            if not isinstance(row,dict):
+                continue
+            saved += 1
+            if len(arms) < 2*(index+1):
+                missing_arms += 1
+            if not phase and not index:
+                continue
+            if row.get("status") == "MATCHED_SCREEN_ONLY":
+                matched += 1
+            elif "UNAVAILABLE" in str(row.get("reason")):
+                unavailable += 1
+            else:
+                failed += 1
+    counts = dict(plannedPairs=17, savedPairs=saved, plannedScoredPairs=16, initialPairSeparate=True,
+                  matchedScoredPairs=matched,failedOrUnverified=failed,unavailable=unavailable,
+                  missingPairs=17-saved, unexpectedPairs=extra)
+    claims = report.get("principalVideoCoverage")
+    different = [k for k,v in counts.items() if not isinstance(claims,dict) or
+                 type(claims.get(k)) != type(v) or claims[k] != v]
+    return dict(serialized=counts, pairsWithoutBothArms=missing_arms,
+                counterCheck="NOT_EXPORTED" if claims is None else "MISMATCH" if different else "MATCH",
+                inconsistentFields=different if claims is not None else [],
+                matchedButNotIndependentlyVerified=matched-verified)
+
+
 def audit(report, prior=()):
     if report.get("scope") != "AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP":
         raise ValueError("Expected the in-app clear replay comparison")
@@ -522,6 +556,7 @@ def audit(report, prior=()):
     earlier = sum(len(c["verifiedEarlierPairs"]) for c in comparisons.values())
     return dict(result=report.get("result","MISSING"), reason=report.get("reason"), stage=report.get("lastStage"),
                 identified=identified, comparisons=comparisons,
+                coverageReconciliation=check_coverage(report,phases,current+earlier),
                 principalVideoCoverage=dict(plannedPairs=17,initialPairSeparate=True,plannedScoredPairs=16,
                     savedPairs=saved,missingPairs=17-saved,verifiedThisRun=current,verifiedPrior=earlier,
                     unresolvedScoredPairs=16-current-earlier,
@@ -530,7 +565,7 @@ def audit(report, prior=()):
                 resizeScreen=transition_pairs(report,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 secondary={p:(report.get(p) or {}).get("result","MISSING") for p in SCOPES},
                 continuousResize=((report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}).get("result","MISSING"),
-                programmeSeek=audio_seek(report.get("programmeAudio") or {}),
+                programmeSeek=audio_seek(report.get("programmeAudio") or {}) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 combinedSeek=audio_seek(av,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 localAv=faults(av), streamedAv=faults(av.get("http") or {}),
                 localAvPairs=programme_av_pairs(av) if identified else dict(matched=False,reason="MISSING_IDENTITY"),

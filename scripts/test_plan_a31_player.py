@@ -20,6 +20,19 @@ class Player(unittest.TestCase):
         self.assertEqual(16,stats["unresolvedScoredPairs"])
         self.assertFalse(stats["released"])
 
+    def test_counter_reconciliation_does_not_turn_pairs_without_arms_into_results(self):
+        report = dict(scope="AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP",pairs=[MATCH,MATCH],
+                      seekPairs=[dict(reason="SEEK_UNAVAILABLE"),dict(reason="TIMEOUT")])
+        result = audit(report)["coverageReconciliation"]
+        self.assertEqual("NOT_EXPORTED",result["counterCheck"])
+        self.assertEqual(4,result["pairsWithoutBothArms"])
+        self.assertEqual(1,result["matchedButNotIndependentlyVerified"])
+        report["principalVideoCoverage"]=result["serialized"]
+        self.assertEqual("MATCH",audit(report)["coverageReconciliation"]["counterCheck"])
+        report["principalVideoCoverage"]["matchedScoredPairs"]=True
+        self.assertEqual(["matchedScoredPairs"],audit(report)["coverageReconciliation"]["inconsistentFields"])
+        self.assertFalse(audit(report)["programmeSeek"]["matched"])
+
     def test_temperature_override_preserves_other_evidence_checks(self):
         for status in range(-1, 7):
             rows = pair()
