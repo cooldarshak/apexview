@@ -1012,23 +1012,29 @@ internal class HevcArchiveVodSession(
         HevcArchiveDecoderCapability.supportsExactClearAtlas(codec, codedWidth, codedHeight,
             frameRate * speed, sourceTiles.first().sps)
 
-    internal fun adaptiveTimelineMatches(next: HevcArchiveVodSession, programme: String): Boolean {
-        val primary = audioUris[programme] ?: return false
-        if (!adaptiveVideoEligible || !next.adaptiveVideoEligible || closed || next.closed ||
-            owners.get() != 1 || next.owners.get() != 1 ||
-            archiveStartTimeMs != next.archiveStartTimeMs || frameRate != next.frameRate ||
-            primary != next.audioUris[programme] || primary !in stableAudioUris || primary !in next.stableAudioUris ||
-            captionSources[programme] != next.captionSources[programme] ||
-            groups.size != next.groups.size || next.preparedStaticManifest() == null) return false
+    internal fun adaptiveTimelineMatches(next: HevcArchiveVodSession, programme: String): Boolean =
+        adaptiveTimelineBlock(next, programme) == null
+
+    internal fun adaptiveTimelineBlock(next: HevcArchiveVodSession, programme: String): ArchiveCameraChange.Block? {
+        if (!adaptiveVideoEligible || !next.adaptiveVideoEligible) return ArchiveCameraChange.Block.ROUTE
+        if (closed || next.closed || owners.get() != 1 || next.owners.get() != 1) return ArchiveCameraChange.Block.OWNER
+        val primary = audioUris[programme] ?: return ArchiveCameraChange.Block.AUDIO
+        if (primary != next.audioUris[programme] || primary !in stableAudioUris || primary !in next.stableAudioUris)
+            return ArchiveCameraChange.Block.AUDIO
+        if (captionSources[programme] != next.captionSources[programme]) return ArchiveCameraChange.Block.CAPTIONS
+        if (archiveStartTimeMs != next.archiveStartTimeMs || frameRate != next.frameRate ||
+            groups.size != next.groups.size) return ArchiveCameraChange.Block.CLOCK
+        if (next.preparedStaticManifest() == null) return ArchiveCameraChange.Block.PROVIDER
         val before = sourceTiles.first().sps
         val after = next.sourceTiles.first().sps
         if (before.bitDepthLuma != after.bitDepthLuma || before.bitDepthChroma != after.bitDepthChroma ||
             before.chromaFormatIdc != after.chromaFormatIdc ||
-            before.profileTierLevel.profileIdc != after.profileTierLevel.profileIdc) return false
+            before.profileTierLevel.profileIdc != after.profileTierLevel.profileIdc) return ArchiveCameraChange.Block.FORMAT
         // Each extractor applies its own presentation offset and timescale.
-        return groups.indices.all { i ->
-            groups[i].startUs == next.groups[i].startUs && groups[i].durationUs == next.groups[i].durationUs
-        }
+        if (groups.indices.any { i ->
+            groups[i].startUs != next.groups[i].startUs || groups[i].durationUs != next.groups[i].durationUs
+        }) return ArchiveCameraChange.Block.CLOCK
+        return null
     }
 
     internal val localVideoSplice = ArchiveVideoSplice<HevcArchiveVodSession>()

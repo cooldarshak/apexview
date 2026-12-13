@@ -40,6 +40,12 @@ class ArchiveCameraChangeTest {
         } catch (_: CancellationException) { assertTrue(cancelled) }
     }
 
+    @Test fun outputWaitTracksMediaDistanceAtSlowSpeedWithABound() {
+        assertEquals(13_520L,ArchiveCameraChange.outputBudgetMs(15_760_000L,10_000L,0.5f))
+        assertEquals(8_000L,ArchiveCameraChange.outputBudgetMs(15_760_000L,10_000L,1f))
+        assertEquals(18_000L,ArchiveCameraChange.outputBudgetMs(15_760_000L,0L,0.25f))
+    }
+
     @Test fun leadAndBudgetsRespectSpeedAndBounds() {
         assertEquals(525_000L, ArchiveCameraChange.queueLeadUs(1.5f))
         assertEquals(3840L, ArchiveCameraChange.preparationMs(5_760_000L, 1.5f))

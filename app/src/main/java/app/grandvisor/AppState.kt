@@ -1,5 +1,7 @@
 package app.grandvisor
 
+import app.grandvisor.tiled.ArchiveCameraChange.Block as CameraBlock
+
 import app.grandvisor.tiled.NativeStitchingSelection
 
 import androidx.media3.common.C
@@ -5510,9 +5512,16 @@ class AppState(
         previous: InstalledSceneBinding,
         programme: String,
         current: () -> Unit,
+        block: (CameraBlock) -> Unit,
     ): app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>? {
-        if (host.installedArchiveProgrammeLabel != programme || host.observedAudioDecoderCount != 1 ||
-            !host.player.isPlaying || installedAtlasFor(host) !== previous.atlas || host.archiveVideoGraph !== graph) return null
+        if (host.installedArchiveProgrammeLabel != programme || host.observedAudioDecoderCount != 1) {
+            block(CameraBlock.AUDIO)
+            return null
+        }
+        if (!host.player.isPlaying || installedAtlasFor(host) !== previous.atlas || host.archiveVideoGraph !== graph) {
+            block(CameraBlock.OWNER)
+            return null
+        }
         val before = incumbent.sourceLabels
         val after = candidate.sourceLabels
         val adaptive = graph.adaptiveVideoEligible
@@ -5520,12 +5529,20 @@ class AppState(
             if (adaptive) before[it] in after else before[it] == after.getOrNull(it)
         }.toSet()
         if (before == after || before.indexOf(programme) !in retained ||
-            before.intersect(after.toSet()).size != retained.size) return null
-        val compatible = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            if (adaptive) graph.adaptiveTimelineMatches(candidate, programme)
-            else graph.spliceCompatible(candidate, programme)
+            before.intersect(after.toSet()).size != retained.size) {
+            block(CameraBlock.SELECTION)
+            return null
         }
-        if (!compatible) return null
+        val refusal = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (adaptive) graph.adaptiveTimelineBlock(candidate, programme)
+            else if (!graph.spliceCompatible(candidate, programme)) CameraBlock.FORMAT else null
+        }
+        if (refusal != null) {
+            block(refusal)
+            return null
+        }
+        block(CameraBlock.BOUNDARY)
+        var readFailed = false
         val speed = host.player.playbackParameters.speed
         return app.grandvisor.tiled.ArchiveCameraChange.prepare(
             next = { graph.nextSplice(candidate, host.player.currentPosition, retained, speed) },
@@ -5545,12 +5562,19 @@ class AppState(
                     } else candidate.startupStage("FINAL_FRAGMENT_READY")
                     candidate.hasRetainedHandoffAt(exactPosition)
                 } catch (error: IOException) {
+                    readFailed = true
                     android.util.Log.w("GrandVisorSingleDecoder",
                         "CAMERA_HANDOFF group=${spec.group} load=${error.javaClass.simpleName}")
                     false
                 }
             },
             report = { result, group, budget ->
+                block(when (result) {
+                    "TIMEOUT", "BOUNDARY_MOVED" -> CameraBlock.DEADLINE
+                    "LEASE_MISSING" -> if (readFailed) CameraBlock.PROVIDER else CameraBlock.LEASE
+                    "READY" -> CameraBlock.QUEUE
+                    else -> CameraBlock.BOUNDARY
+                })
                 android.util.Log.i("GrandVisorSingleDecoder",
                     "CAMERA_HANDOFF group=$group result=$result budgetMs=$budget")
             },
@@ -5745,6 +5769,7 @@ class AppState(
         val reservedHeight = previousVideoGraph?.selectedHeight.takeIf { reservedReplacement }
         var videoSplice:app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>?=null
         var videoSpliceReady=false
+        var cameraBlock = CameraBlock.ROUTE
         fun compatibleHostHandoff(session: app.grandvisor.tiled.HevcArchiveVodSession, splice: Boolean = false): Boolean =
             replacingActiveScene && previousScene != null &&
             host.feed.archiveSceneSession === previousScene && compactTrialBaseline == null &&
@@ -6031,7 +6056,10 @@ class AppState(
                                 }
                                 var boundary = requireNotNull(spec)
                                 var rearmed = false
-                                val deadline = android.os.SystemClock.elapsedRealtime() + 8_000L
+                                val allowance = app.grandvisor.tiled.ArchiveCameraChange.outputBudgetMs(
+                                    boundary.startUs, host.feed.player.currentPosition.coerceAtLeast(0L),
+                                    host.feed.player.playbackParameters.speed)
+                                val deadline = android.os.SystemClock.elapsedRealtime() + allowance
                                 while (commonSubmitted == true && compatibleHostHandoff(session, true) &&
                                     host.feed.beginArchiveVideoSplice(previousVideoGraph, boundary, canvasW, canvasH,
                                         selected.mapIndexed { slot, tile ->
@@ -6040,6 +6068,7 @@ class AppState(
                                     // The graph owns the candidate until the first submitted boundary
                                     // frame, or until its original source is retired.
                                     transferred=true
+                                    cameraBlock = CameraBlock.SUBMISSION
                                     try {
                                         session.startupStage("COMPATIBLE_VIDEO_SPLICE_ARMED")
                                         val ready=kotlinx.coroutines.withTimeoutOrNull(deadline - android.os.SystemClock.elapsedRealtime()){
@@ -6068,7 +6097,7 @@ class AppState(
                                     if (!boundary.adaptive || rearmed || previousScene == null ||
                                         deadline - android.os.SystemClock.elapsedRealtime() < 2_500L) break
                                     val retry = prepareArchiveVideoSplice(host.feed, previousVideoGraph, previousScene,
-                                        session, previousBinding, requireNotNull(preparedProgramme), ::validateSelection) ?: break
+                                        session, previousBinding, requireNotNull(preparedProgramme), ::validateSelection) { cameraBlock = it } ?: break
                                     if (retry.group <= boundary.group) break
                                     session.startupStage("ADAPTIVE_UNREAD_BOUNDARY_REARMED")
                                     boundary = retry
@@ -6078,8 +6107,12 @@ class AppState(
                                 if(videoSplicePreview===preview)videoSplicePreview=null
                             }
                         }
-                        if (preserveProgramme || reservedReplacement)
-                            throw IOException("Camera change unavailable on the current decoder or replay timeline")
+                        if (preserveProgramme || reservedReplacement) {
+                            android.util.Log.w("GrandVisorSingleDecoder",
+                                "CAMERA_HANDOFF refused=$cameraBlock coded=${session.codedWidth}x${session.codedHeight} " +
+                                    "display=${session.width}x${session.height} sources=${session.actualSourceDimensions.values}")
+                            throw IOException(cameraBlock.detail)
+                        }
                         if (!castingActive && !castPlaybackHandedOff && !bakedQualityReplacement) {
                             val fixedStart = reservedStartupPositionMs ?: diagnosticAnchorMs
                             if(fixedStart!=null){
@@ -6379,7 +6412,11 @@ class AppState(
                             playing && (!isTv || reservedReplacement || previousVideoGraph.adaptiveVideoEligible) && !inPip && !arranging && !handPlaced && !laptopActive &&
                             (layoutMode in listOf(LayoutMode.GRID, LayoutMode.FEATURED) || (reservedReplacement || previousVideoGraph.adaptiveVideoEligible) && layoutMode==LayoutMode.TV) &&
                             compatibleHostHandoff(session, true)) {
-                            videoSplice=prepareArchiveVideoSplice(host.feed,previousVideoGraph,previousScene,session,previousBinding,programme,::validateSelection)
+                            videoSplice=prepareArchiveVideoSplice(host.feed,previousVideoGraph,previousScene,session,
+                                previousBinding,programme,::validateSelection) { cameraBlock = it }
+                        } else if (previousVideoGraph?.adaptiveVideoEligible == true &&
+                            !host.feed.adaptiveDecoderFits(session)) {
+                            cameraBlock = CameraBlock.CAPACITY
                         }
                         // Preserve the benchmark control. Ordinary compatible playback can prepare
                         // the exact replacement source while the incumbent is still advancing.

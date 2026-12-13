@@ -5,6 +5,31 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Preparation never owns the running decoder. Each successive unclaimed
  * boundary gets an independent, bounded chance to obtain an exact lease. */
 internal object ArchiveCameraChange {
+    enum class Block(val detail: String) {
+        ROUTE("This playback mode cannot switch cameras in place"),
+        OWNER("The active playback session changed"),
+        AUDIO("The programme audio track changed"),
+        CAPTIONS("The caption track changed"),
+        CLOCK("The cameras have different replay timing"),
+        FORMAT("The camera formats do not match"),
+        CAPACITY("This layout exceeds the current decoder configuration"),
+        SELECTION("The programme or selected cameras changed"),
+        BOUNDARY("No future independent camera group is available"),
+        PROVIDER("The next camera group could not be read"),
+        LEASE("The next camera group was not retained"),
+        DEADLINE("The next camera group arrived too late"),
+        QUEUE("The decoder already queued the camera change"),
+        SUBMISSION("The decoder did not confirm the camera change")
+    }
+
+    /** Slow playback can put the next admissible boundary over eight seconds
+     * away. Wait for the actual media distance, with a bounded output margin. */
+    fun outputBudgetMs(startUs: Long, nowMs: Long, speed: Float): Long {
+        require(speed.isFinite() && speed > 0 && startUs >= 0 && nowMs >= 0)
+        val mediaMs = (startUs / 1000 - nowMs).coerceAtLeast(0L)
+        return (mediaMs / speed.toDouble() + 2_000).toLong().coerceIn(8_000,18_000)
+    }
+
     const val QUEUE_LEAD_MS = 350L
     const val MAX_PREPARATIONS = 2
 
