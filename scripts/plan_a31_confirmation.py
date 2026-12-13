@@ -14,6 +14,19 @@ from plan_a31_evidence import number
 from plan_a2_review_overlay_pairs import artifact, review as review_aa
 
 
+# Detailed playback observes on a 250 ms cadence. Compare actual timestamps
+# without requiring two Android threads to wake at the same tick.
+SAMPLE_CLOCK_TOLERANCE_MS = 250
+
+
+def paired_sampling(first, second):
+    a, b = ([s["elapsedMs"] for s in record["samples"]] for record in (first, second))
+    if len(a) != len(b):
+        return None
+    skew = max(abs(x-y) for x, y in zip(a,b))
+    return skew if skew <= SAMPLE_CLOCK_TOLERANCE_MS else None
+
+
 def calibrate(record, arm, cell, root):
     """Resolve independently witnessed lean/detail captures in the same scope."""
     calibration = record.get("observerCalibration")
@@ -149,7 +162,8 @@ def paired_metrics(control, candidate, meters=(None,None)):
                              meanDeviceMw=energy_mj*1000/times[-1] if discharge else None,
                              thermal=[r["thermalStatus"] for r in rows], noise=noise))
     a, b = controls
-    if [s["elapsedMs"] for s in control["samples"]] != [s["elapsedMs"] for s in candidate["samples"]]:
+    sample_skew = paired_sampling(control, candidate)
+    if sample_skew is None:
         return {"reason": "SAMPLING_MISMATCH"}
     if len(set(a["thermal"] + b["thermal"])) != 1:
         return {"reason": "THERMAL_DRIFT"}
@@ -158,16 +172,19 @@ def paired_metrics(control, candidate, meters=(None,None)):
     bounds=None
     if all(m and "milliJoulesBounds" in m for m in meters):
         base_range,test_range=(m["milliJoulesBounds"] for m in meters)
-        bounds=[(test_range[0]-base_range[1])*1000/a["wallMs"],
-                (test_range[1]-base_range[0])*1000/a["wallMs"]]
+        bounds = [1000*(test_range[0]/b["wallMs"] - base_range[1]/a["wallMs"]),
+                  1000*(test_range[1]/b["wallMs"] - base_range[0]/a["wallMs"])]
+    power_delta = (None if None in (a["meanDeviceMw"], b["meanDeviceMw"])
+                   else b["meanDeviceMw"] - a["meanDeviceMw"])
     return {"control": a, "candidate": b, "powerDeltaBoundsMw":bounds,
+            "sampleClockMaxSkewMs":sample_skew,
+            "powerDeltaUpperMw":bounds[1] if bounds is not None else power_delta,
             "cpuPoints": b["cpuPct"] - a["cpuPct"],
             "cpuRelativePct": 100*(b["cpuPct"]/a["cpuPct"]-1),
             "peakPssRelativePct": 100*(b["peakPssMiB"]/a["peakPssMiB"]-1),
             "batteryRiseDeltaC": None if None in (a["batteryRiseC"], b["batteryRiseC"])
                                  else b["batteryRiseC"] - a["batteryRiseC"],
-            "powerDeltaMw": None if None in (a["meanDeviceMw"], b["meanDeviceMw"])
-                            else b["meanDeviceMw"]-a["meanDeviceMw"]}
+            "powerDeltaMw": power_delta}
 
 
 def estimate(rows, key):
@@ -321,7 +338,7 @@ def endurance(seal, checked, indexed, root):
         elif not all(m["thermalCoverage"] and m["frames"] and r.get("actualOwnerVerified") is True
                      for r,m in windows):
             item["comparison"]="THERMAL_CADENCE_OR_OWNER_UNVERIFIED"
-        elif ([s["elapsedMs"] for s in windows[0][0]["samples"]]!=[s["elapsedMs"] for s in windows[1][0]["samples"]]
+        elif (paired_sampling(windows[0][0], windows[1][0]) is None
               or any(windows[0][1][k]!=windows[1][1][k] for k in ("initialThermal","initialBatteryC","meterCalibration","meterClock"))):
             item["comparison"]="UNMATCHED_START_OR_SAMPLING"
         else:
@@ -407,13 +424,15 @@ def analyze(seal, receipts, root, processor=None):
     rows = {}
     for cell, trials in valid.items():
         stats = {key: estimate(trials, key) for key in
-                 ("cpuPoints", "cpuRelativePct", "peakPssRelativePct", "powerDeltaMw", "batteryRiseDeltaC")}
+                 ("cpuPoints", "cpuRelativePct", "peakPssRelativePct", "powerDeltaMw",
+                  "powerDeltaUpperMw", "batteryRiseDeltaC")}
         noise = max(max(r["control"]["noise"], r["candidate"]["noise"]) for r in trials)
-        cpu_clear = all("bootstrap95" in stats[k] for k in stats if k != "batteryRiseDeltaC") and (
+        required = ("cpuPoints", "cpuRelativePct", "peakPssRelativePct", "powerDeltaUpperMw")
+        cpu_clear = all("bootstrap95" in stats[k] for k in required) and (
             stats["cpuPoints"]["bootstrap95"][1] < -noise and
             stats["cpuRelativePct"]["bootstrap95"][1] <= -10 and
             stats["peakPssRelativePct"]["bootstrap95"][1] <= 5 and
-            stats["powerDeltaMw"]["bootstrap95"][1] <= 0)
+            stats["powerDeltaUpperMw"]["bootstrap95"][1] <= 0)
         all_app_clear=False
         if processor is not None:
             stats["allAppCpuPoints"]=estimate(trials,"allAppCpuPoints")

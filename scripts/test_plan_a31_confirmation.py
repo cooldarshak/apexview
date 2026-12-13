@@ -193,6 +193,22 @@ class Confirmation(unittest.TestCase):
             b["samples"][1][key] = value
             self.assertEqual(reason, paired_metrics(a, b)["reason"])
 
+    def test_sample_jitter_uses_each_real_denominator_and_bounds_power(self):
+        a, b = capture(60000), capture(48000)
+        b["samples"][1]["elapsedMs"] += 46
+        b["samples"][2]["elapsedMs"] += 200
+        meter = dict(clock="METER_MONOTONIC", calibration="fixture",
+                     milliJoules=None, milliJoulesBounds=[117000, 123000])
+        candidate = dict(meter, milliJoulesBounds=[99000, 105000])
+        r = paired_metrics(a,b,(meter,candidate))
+        self.assertEqual(200,r["sampleClockMaxSkewMs"])
+        self.assertEqual(120200,r["candidate"]["wallMs"])
+        self.assertAlmostEqual(9600000/120200,r["candidate"]["cpuPct"])
+        self.assertIsNone(r["powerDeltaMw"])
+        self.assertAlmostEqual(1000*(105000/120200-117000/120000),r["powerDeltaUpperMw"])
+        b["samples"][2]["elapsedMs"] += 100
+        self.assertEqual("SAMPLING_MISMATCH",paired_metrics(a,b)["reason"])
+
     def test_both_orders_needed_and_bootstrap_repeatable(self):
         rows = [dict(order=order, x=delta) for order in ("AB","BA") for delta in (-10,-11,-12)]
         self.assertNotIn("median", estimate(rows[:-1], "x"))
