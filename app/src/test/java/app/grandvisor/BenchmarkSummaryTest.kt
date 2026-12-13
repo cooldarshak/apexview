@@ -41,7 +41,9 @@ class BenchmarkSummaryTest {
     private fun action() = JSONObject().put("action","A22_CONTINUITY_2_TO_1").put("result","READY")
         .put("motionEvidence",JSONObject().put("peakActiveVideoDecoders",1).put("ownerChanges",0)
             .put("eglWindowEvidence",JSONObject().put("result","ADVANCING_SUBMISSIONS")
+            .put("sourceRevision",2).put("expectedRevision",2)
             .put("windows",JSONArray().put(JSONObject().put("tile",7).put("firstSwapUs",20)
+                .put("source",0).put("expectedSource",0).put("firstPtsUs",100).put("secondPtsUs",130)
                 .put("secondSwapUs",50).put("submittedFrames",2).put("maxAdvancingGapUs",30)))))
         .put("programmeAudioContinuity",JSONObject().put("result","NO_AUDIO_DISRUPTION_EVENT_OBSERVED"))
         .put("uiVisibilityDurationMs",JSONObject())
@@ -55,6 +57,9 @@ class BenchmarkSummaryTest {
             action().put("uiVisibilityDurationMs",JSONObject().put("BUFFERING_RING",1)),
             action().put("programmeAudioContinuity",JSONObject().put("result","UNVERIFIED")),
             action().also { it.getJSONObject("motionEvidence").put("peakActiveVideoDecoders",2) },
+            action().also { it.getJSONObject("motionEvidence").getJSONObject("eglWindowEvidence").put("expectedRevision",3) },
+            action().also { it.getJSONObject("motionEvidence").getJSONObject("eglWindowEvidence")
+                .getJSONArray("windows").getJSONObject(0).put("expectedSource",1) },
             action().also { it.getJSONObject("motionEvidence").getJSONObject("eglWindowEvidence")
                 .getJSONArray("windows").getJSONObject(0).put("maxAdvancingGapUs",101000) })) {
             assertEquals("PARTIAL_CONTINUITY_EVIDENCE",verdict(row))

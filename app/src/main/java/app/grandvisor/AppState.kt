@@ -377,6 +377,23 @@ class AppState(
             binding.tiles.source(it.id,it.sourceLabel)==window.source }
     }
 
+    /** Resolve only against the committed selection. No names, tokens or URLs leave this method. */
+    internal fun benchmarkSourceTarget(host: FeedPlayer?, requested: List<Channel>):
+        app.grandvisor.scene.SelectionSwapEvidence.Target? {
+        val atlas = host?.installedArchiveAtlas ?: return null
+        if (!isInstalledClearSceneOwner(host,atlas) || tiles.size != requested.size ||
+            tiles.map { it.channel }.toSet() != requested.toSet()) return null
+        val binding = bindingFor(atlas) ?: return null
+        val slots = tiles.associate { tile ->
+            val label = tile.feed.sourceStream.profileLabel
+            val index = binding.tiles.source(tile.id,label) ?: return null
+            if (binding.presentation[tile.id]?.channel != tile.channel ||
+                atlas.sourceLabels.getOrNull(index) != label) return null
+            tile.id to index
+        }
+        return app.grandvisor.scene.SelectionSwapEvidence.Target(atlas.sourceRevision,slots)
+    }
+
     internal fun selectionMatchesInstalledAtlas(atlas: app.grandvisor.scene.InstalledAtlasDescriptor): Boolean {
         val binding = bindingFor(atlas) ?: return false
         return tiles.all { binding.tiles.source(it.id, it.feed.sourceStream.profileLabel) != null }

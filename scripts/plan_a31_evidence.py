@@ -387,8 +387,15 @@ def audit(report, *, archive_sha256=None):
                 or (action.get("programmeAudioContinuity") or {}).get("result") != "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"
                 or not isinstance(ui, dict) or any(not number(v) or v for v in ui.values())
                 or evidence.get("result") != "ADVANCING_SUBMISSIONS"
+                or type(evidence.get("sourceRevision")) is not int or evidence["sourceRevision"] <= 0
+                or evidence["sourceRevision"] != evidence.get("expectedRevision")
                 or len(rows) != count or len({r.get("tile") for r in rows}) != count
+                or len({r.get("source") for r in rows}) != count
                 or not all(type(r.get("tile")) is int and number(r.get("submittedFrames"))
+                           and type(r.get("source")) is int and r["source"] >= 0 and r["source"] == r.get("expectedSource")
+                           and number(r.get("firstPtsUs")) and number(r.get("secondPtsUs")) and r["secondPtsUs"]>r["firstPtsUs"]
+                           and ("retainedSwitchGapUs" not in r or (r.get("retainedPtsAdvanced") is True and
+                                number(r["retainedSwitchGapUs"]) and 0 < r["retainedSwitchGapUs"] <= 100_000))
                            and r["submittedFrames"] >= 2 and number(r.get("firstSwapUs"))
                            and number(r.get("secondSwapUs")) and r["secondSwapUs"] > r["firstSwapUs"]
                            and number(r.get("maxAdvancingGapUs")) and

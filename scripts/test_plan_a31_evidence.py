@@ -166,13 +166,20 @@ class Audit(unittest.TestCase):
         actions = [dict(result="READY", action=name,uiVisibilityDurationMs={},
                         programmeAudioContinuity=dict(result="NO_AUDIO_DISRUPTION_EVENT_OBSERVED"),
                         motionEvidence=dict(peakActiveVideoDecoders=1,ownerChanges=0,
-                            eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS",windows=[
-                                dict(tile=j,firstSwapUs=30,secondSwapUs=34,maxAdvancingGapUs=4,submittedFrames=2)
+                            eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS",sourceRevision=1,expectedRevision=1,windows=[
+                                dict(tile=j,source=j,expectedSource=j,firstPtsUs=100,secondPtsUs=104,firstSwapUs=30,secondSwapUs=34,maxAdvancingGapUs=4,submittedFrames=2)
                                 for j in range(n)]))) for i in range(6) for name,n in screen.changes(i)]
         self.assertEqual(77,len(actions))
         def passed(rows):
             return screen.audit(dict(actions=rows))["gates"]["advancingWindows"]
         self.assertTrue(passed(actions))
+        window=actions[1]["motionEvidence"]["eglWindowEvidence"]["windows"][0]
+        for k,v in (("expectedSource",99),("secondPtsUs",100),("retainedSwitchGapUs",5)):
+            saved=window.copy()
+            window[k]=v
+            self.assertFalse(passed(actions))
+            window.clear()
+            window.update(saved)
         self.assertFalse(passed(actions[1:]))
         self.assertFalse(passed(actions+actions[-1:]))
         actions[0]["uiVisibilityDurationMs"]["BUFFERING_RING"]=1

@@ -40,9 +40,16 @@ internal object PlanA31Continuity {
             val tiles = egl?.optJSONArray("windows")
             val windows = (0 until (tiles?.length() ?: 0)).mapNotNull { tiles?.optJSONObject(it) }
             if (egl?.optString("result") != "ADVANCING_SUBMISSIONS" || windows.size != count ||
+                egl.optLong("sourceRevision",-1) <= 0 ||
+                egl.optLong("sourceRevision") != egl.optLong("expectedRevision",-1) ||
                 windows.map { it.optInt("tile",-1) }.toSet().size != count ||
+                windows.map { it.optInt("source",-1) }.toSet().size != count ||
                 windows.any { !it.has("tile") || it.optInt("submittedFrames") < 2 ||
-                    it.optLong("firstSwapUs",-1) < 0 || it.optLong("secondSwapUs",-1) < it.optLong("firstSwapUs") })
+                    it.optInt("source",-1)<0 || it.optInt("source")!=it.optInt("expectedSource",-1) ||
+                    it.optLong("firstPtsUs",-1)<0 || it.optLong("secondPtsUs",-1)<=it.optLong("firstPtsUs") ||
+                    (it.has("retainedSwitchGapUs") && (!it.optBoolean("retainedPtsAdvanced") || it.optLong("retainedSwitchGapUs")<=0)) ||
+                    it.optLong("firstSwapUs",-1) < 0 || it.optLong("secondSwapUs",-1) <= it.optLong("firstSwapUs") ||
+                    it.optLong("maxAdvancingGapUs",-1)+1 < it.optLong("secondSwapUs")-it.optLong("firstSwapUs") })
                 issue(name,"WINDOW_MOTION_UNVERIFIED")
             if (windows.any { it.optLong("maxAdvancingGapUs") > 100_000L }) issue(name,"VIDEO_GAP_OVER_100_MS")
             if (row.optJSONObject("programmeAudioContinuity")?.optString("result") !=

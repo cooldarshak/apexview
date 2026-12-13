@@ -5,11 +5,41 @@ import org.junit.Test
 
 class SelectionSwapEvidenceTest {
     private val scene = VideoScene(1f,1f,8,4,2,
-        listOf(VideoWindow(7,0,0f,0f,1f,1f,0f),VideoWindow(8,1,0f,0f,1f,1f,1f)),atlasGeneration=3)
+        listOf(VideoWindow(7,0,0f,0f,1f,1f,0f),VideoWindow(8,1,0f,0f,1f,1f,1f)),atlasGeneration=3,sourceRevision=1)
+
+    @Test fun sameDecoderAndSameSlotRequireTwoFreshSubmissionsAfterReplacement() {
+        val probe = SelectionSwapEvidence(1000)
+        val target = SelectionSwapEvidence.Target(2,mapOf(7 to 0,8 to 1))
+        fun submit(model:VideoScene,n:Long) {
+            val time=n*20_000_000
+            probe.observe(model,4,time+100,SceneCodecTimestampCorrelation.FrameIdentity(1,time,n*20_000,time-10))
+        }
+        submit(scene,1)
+        submit(scene,2)
+        assertFalse(probe.advanced(target))
+        val next=scene.copy(sourceRevision=2)
+        submit(next,3)
+        assertFalse(probe.advanced(target))
+        submit(next,4)
+        assertTrue(probe.advanced(target))
+        assertFalse(probe.advanced(target.copy(slots=mapOf(7 to 1,8 to 0))))
+        val rows=probe.report(target,mapOf(7 to 7)).getJSONArray("windows")
+        assertEquals(20_000,rows.getJSONObject(0).getLong("retainedSwitchGapUs"))
+        assertEquals(60_000,rows.getJSONObject(1).getLong("firstPtsUs"))
+        val smaller=next.copy(windows=listOf(next.windows.first()))
+        val projected=target.copy(slots=mapOf(7 to 0))
+        assertFalse(probe.advanced(projected))
+        submit(smaller,5)
+        assertFalse(probe.advanced(projected))
+        submit(smaller,6)
+        assertTrue(probe.advanced(projected))
+        submit(scene,7)
+        assertFalse(probe.advanced(projected))
+    }
 
     @Test fun staleRepeatedAndForeignFramesCannotProveVideo() {
         val probe = SelectionSwapEvidence(1000)
-        val ids = setOf(7,8)
+        val ids = SelectionSwapEvidence.Target(1,mapOf(7 to 0,8 to 1))
         fun submit(epoch:Long, time:Long, pts:Long) {
             probe.observe(scene,epoch,time+100, SceneCodecTimestampCorrelation.FrameIdentity(1,time,pts,time-10))
         }
@@ -19,8 +49,8 @@ class SelectionSwapEvidenceTest {
         assertFalse(probe.advanced(ids))
         submit(4,4000,40)
         assertTrue(probe.advanced(ids))
-        assertFalse(probe.advanced(ids + 9))
-        val row = probe.report(ids,setOf(7)).getJSONArray("windows").getJSONObject(1)
+        assertFalse(probe.advanced(ids.copy(slots=ids.slots + (9 to 2))))
+        val row = probe.report(ids,mapOf(7 to 7)).getJSONArray("windows").getJSONObject(1)
         assertFalse(row.getBoolean("retained"))
         assertEquals(1L,row.getLong("firstSwapUs"))
         assertEquals(3L,row.getLong("secondSwapUs"))

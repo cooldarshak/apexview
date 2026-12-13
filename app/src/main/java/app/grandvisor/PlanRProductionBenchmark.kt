@@ -1347,7 +1347,7 @@ internal object PlanRProductionBenchmark {
                 val startedNs=System.nanoTime()
                 val correlation = priorOwner?.sceneCodecCorrelation?.takeIf { a22 != null }
                 val swaps = correlation?.let { SelectionSwapEvidence(startedNs) }
-                val retained = if (swaps == null) emptySet() else app.tiles.map { it.id }.toSet()
+                val previous = if (swaps == null) emptyMap() else app.tiles.associate { it.channel to it.id }
                 correlation?.selectionEvidence = swaps
                 val motion=PlanA22MotionProbe(started)
                 motion.sample(started,priorOwner,priorFrames,priorOwner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
@@ -1391,9 +1391,8 @@ internal object PlanRProductionBenchmark {
                         }
                     }
                     if (swaps != null && explicitActionFailure == null && app.benchmarkPlaybackOwner === priorOwner) {
-                        val ids = app.tiles.map { it.id }.toSet()
                         val until = SystemClock.elapsedRealtime() + 250L
-                        while (!swaps.advanced(ids) && SystemClock.elapsedRealtime() < until) {
+                        while (!swaps.advanced(app.benchmarkSourceTarget(priorOwner,channels)) && SystemClock.elapsedRealtime() < until) {
                             guard()
                             delay(16L)
                         }
@@ -1402,7 +1401,8 @@ internal object PlanRProductionBenchmark {
                     if (correlation?.selectionEvidence === swaps) correlation?.selectionEvidence = null
                     motionEvidence=motion.json(SystemClock.elapsedRealtime()).also { evidence ->
                         if (swaps != null) evidence.put("eglWindowEvidence",
-                            swaps.report(app.tiles.map { it.id }.toSet(),retained))
+                            swaps.report(app.benchmarkSourceTarget(priorOwner,channels),
+                                app.tiles.associate { it.id to previous[it.channel] }))
                     }
                 }
                 if(explicitActionFailure==null) {
