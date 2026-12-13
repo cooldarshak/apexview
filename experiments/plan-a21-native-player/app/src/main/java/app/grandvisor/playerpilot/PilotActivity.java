@@ -37,7 +37,28 @@ import org.json.JSONObject;
 public final class PilotActivity extends Activity {
 
     private static native long[] nativePlay(int fd, long length, Surface surface, String codec, String logPath);
-    private PilotJournal journal;
+    private static final java.util.concurrent.atomic.AtomicBoolean activeWorker=new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile PilotJournal journal;
+    private final app.grandvisor.probe.WorkerFailsafe failsafe=new app.grandvisor.probe.WorkerFailsafe(
+        SystemClock::elapsedRealtime,()->journal==null?0L:journal.deadline,()->android.os.Process.killProcess(android.os.Process.myPid()));
+    // Only the activity thread admits a new owner or starts interruption.
+    // A retiring process retains ownership until it actually exits.
+    private boolean retiring;
+    private void releaseWorker() {
+        if(retiring)return;
+        retiring=true;
+        failsafe.close();
+        activeWorker.set(false);
+    }
+    private void interruptWorker(String reason) {
+        if(retiring)return;
+        retiring=true;
+        failsafe.terminal(3000);
+        new Thread(()->{
+            journal.abort(reason);
+            android.os.Process.killProcess(android.os.Process.myPid());
+        },"pilot-interrupt").start();
+    }
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean destroyed;
     private boolean started;
@@ -60,6 +81,8 @@ public final class PilotActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(!activeWorker.compareAndSet(false,true)){finish();return;}
+        failsafe.start();
         boolean resumeRequested=getIntent().getBooleanExtra("resume",false);
         JSONObject previous=null, identity=null;
         try {
@@ -69,7 +92,7 @@ public final class PilotActivity extends Activity {
                 if(old.isDirectory())previous=new PilotJournal(this).readPrevious();
                 if(!PilotResume.eligible(previous,identity)){
                     android.widget.Toast.makeText(this,"Cannot resume previous report. Run new benchmark.",android.widget.Toast.LENGTH_LONG).show();
-                    finish();return;
+                    releaseWorker();finish();return;
                 }
             }
             PilotArchive.rotate(getFilesDir());
@@ -80,9 +103,10 @@ public final class PilotActivity extends Activity {
             journal.snapshot(identity);
             journal.stage("WAITING_FOR_SURFACE",15_000);
         }catch(Exception failure){
+            failsafe.terminal(3000);
             if(journal!=null)journal.abort("SETUP_FAILED: "+failure.getClass().getSimpleName());
             android.widget.Toast.makeText(this,"Pilot setup failed: "+failure.getClass().getSimpleName(),android.widget.Toast.LENGTH_LONG).show();
-            finish();return;
+            releaseWorker();finish();return;
         }
         final JSONObject prior=previous;
         final JSONObject initialIdentity=identity;
@@ -113,7 +137,7 @@ public final class PilotActivity extends Activity {
         android.widget.Button stop=new android.widget.Button(this);
         stop.setText("Stop benchmark");
         stop.setOnClickListener(v->{
-            if(!journal.finished){journal.abort("USER_STOP");android.os.Process.killProcess(android.os.Process.myPid());}
+            if(!journal.finished)interruptWorker("USER_STOP");
             else finish();
         });
         chrome.addView(stop,new android.widget.LinearLayout.LayoutParams(-2,-2));
@@ -130,6 +154,7 @@ public final class PilotActivity extends Activity {
             @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture,int w,int h) {}
             @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
                 destroyed = true;
+                if(!journal.finished)interruptWorker("SURFACE_DESTROYED");
                 return true;
             }
             @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
@@ -278,14 +303,16 @@ public final class PilotActivity extends Activity {
                 report.put("surfaceReleased",true);
                 journal.stage("REPORT_PUBLICATION",10_000);
                 journal.complete(report);
+                failsafe.terminal(10_000);
                 // This compatibility copy is separate from the verified journal.
                 try(FileOutputStream file=openFileOutput("player-pilot.json",MODE_PRIVATE)) {
                     file.write(report.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 } catch(java.io.IOException ignored) { Log.w(TAG,"Pilot compatibility copy unavailable"); }
                 main.post(() -> {
-                    if(destroyed)return;
-                    setResult(RESULT_OK,new android.content.Intent().putExtra("benchmarkResult",report.optString("result")));
-                    finish();
+                    try {
+                        if(!destroyed)setResult(RESULT_OK,new android.content.Intent().putExtra("benchmarkResult",report.optString("result")));
+                        finish();
+                    } finally { releaseWorker(); }
                 });
             } catch (Exception failure) { Log.e(TAG,"Report failure",failure); journal.abort("REPORT_FAILURE"); android.os.Process.killProcess(android.os.Process.myPid()); }
         }
@@ -350,7 +377,7 @@ public final class PilotActivity extends Activity {
     }
     @Override public void onDestroy() {
         destroyed=true;
-        if(journal!=null&&!journal.finished){journal.abort("PLAYBACK_ACTIVITY_DESTROYED");android.os.Process.killProcess(android.os.Process.myPid());}
+        if(journal!=null&&!journal.finished)interruptWorker("PLAYBACK_ACTIVITY_DESTROYED");
         super.onDestroy();
     }
 }

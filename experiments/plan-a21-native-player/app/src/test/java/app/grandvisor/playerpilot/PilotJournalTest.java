@@ -49,6 +49,50 @@ public class PilotJournalTest {
         }
     }
 
+    @Test public void blockedAndroidCommitCannotHoldTheIndependentWorkerGuard() throws Exception {
+        File dir=temp.newFolder();
+        java.util.concurrent.CountDownLatch blocked=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+        AtomicBoolean delay=new AtomicBoolean(false);
+        PilotJournal journal=new PilotJournal(dir,(file,bytes)->{
+            if(delay.get()){
+                blocked.countDown();
+                try { release.await(10,java.util.concurrent.TimeUnit.SECONDS); }
+                catch(InterruptedException e){ throw new IOException(e); }
+                throw new IOException("injected stalled report");
+            }
+            PilotJournal.save(file,bytes);
+        });
+        journal.stage("REPORT_PUBLICATION",10000);
+        java.util.concurrent.atomic.AtomicLong now=new java.util.concurrent.atomic.AtomicLong(journal.deadline-1);
+        java.util.concurrent.CountDownLatch retired=new java.util.concurrent.CountDownLatch(1);
+        app.grandvisor.probe.WorkerFailsafe guard=new app.grandvisor.probe.WorkerFailsafe(
+            now::get,()->journal.deadline,retired::countDown);
+        delay.set(true);
+        JSONObject finalReport=result().put("surfaceReleased",true);
+        java.util.concurrent.FutureTask<Void> commit=new java.util.concurrent.FutureTask<>(()->{
+            journal.complete(finalReport);
+            return null;
+        });
+        new Thread(commit,"pilot-stalled-commit").start();
+        try {
+            assertTrue(blocked.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            now.set(journal.deadline+3000);
+            guard.start();
+            assertTrue(retired.await(3,java.util.concurrent.TimeUnit.SECONDS));
+            assertFalse(commit.isDone());
+            JSONObject saved=new PilotJournal(dir,PilotJournal::save).readPrevious();
+            assertEquals("IN_PROGRESS",saved.getString("result"));
+            assertEquals("REPORT_PUBLICATION",saved.getString("lastStage"));
+        } finally {
+            release.countDown();
+            guard.close();
+        }
+        java.util.concurrent.ExecutionException error=assertThrows(java.util.concurrent.ExecutionException.class,
+            ()->commit.get(3,java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(error.getCause() instanceof IllegalStateException);
+    }
+
     @Test public void timeoutWinsEvenBeforeWatchdogThreadPolls() throws Exception {
         PilotJournal journal=new PilotJournal(temp.newFolder(),PilotJournal::save);
         journal.stage("MEDIA3_DECODE",1000);

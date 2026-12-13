@@ -22,6 +22,8 @@ android {
         buildConfigField("String","SOURCE_SHA","\""+sourceSha.get()+"\"")
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
     }
+    // Share only the pure Java deadline guard with the isolated replay worker.
+    sourceSets.getByName("main").java.srcDir("../../../app/src/main/java/app/grandvisor/probe")
     sourceSets.getByName("main").assets.srcDir("../../../app/src/androidTest/assets")
     sourceSets.getByName("main").jniLibs.srcDir("../native/out")
 }

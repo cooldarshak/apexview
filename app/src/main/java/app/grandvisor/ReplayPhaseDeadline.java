@@ -3,7 +3,8 @@ package app.grandvisor;
 /** One monotonic deadline for the active phase, including journal readback.
  * The worker and watchdog must see the same stage after a timeout. */
 final class ReplayPhaseDeadline {
-    private long deadline = Long.MAX_VALUE;
+    private volatile long deadline = Long.MAX_VALUE;
+    long deadlineMs() { return deadline; }
     private String stage = "SETUP";
 
     synchronized boolean enter(String name, long now, long budget) {

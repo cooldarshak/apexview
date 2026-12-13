@@ -53,8 +53,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final AtomicBoolean finished=new AtomicBoolean();
     private final ReplayPhaseDeadline phases=new ReplayPhaseDeadline();
+    private final app.grandvisor.probe.WorkerFailsafe failsafe=new app.grandvisor.probe.WorkerFailsafe(
+        SystemClock::elapsedRealtime,phases::deadlineMs,()->android.os.Process.killProcess(android.os.Process.myPid()));
     private ReplayWorkerLease workerLease;
     private void releaseJournal() {
+        failsafe.close();
         ReplayWorkerLease lease=workerLease;
         workerLease=null;
         if (lease!=null) try { lease.close(); }
@@ -99,6 +102,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         requireActivePhase();
         if(workerLease==null)throw new IOException("Replay journal retired");
         report.put("workerJournalLease",true).put("lastStage",phases.stage())
+            .put("checkpointElapsedMs",SystemClock.elapsedRealtime())
             .put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
         String next=report.toString();
         persist(next);
@@ -178,6 +182,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         try{
             workerLease=ReplayWorkerLease.acquire(getFilesDir());
             if(workerLease==null){finish();return;}
+            failsafe.start();
+            phases.enter("SETUP",SystemClock.elapsedRealtime(),20_000);
             try {
                 if (reportFile.isFile() && reportFile.length()<4_000_000)
                     priorReport=new JSONObject(new String(new android.util.AtomicFile(reportFile).readFully(),
@@ -191,7 +197,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 .put("requestedCodec",codec).put("feedCount",getIntent().getIntExtra("feedCount",-1))
                 .put("replayPositionMs",getIntent().getLongExtra("replayPositionMs",-1)).put("group",getIntent().getIntExtra("group",-1))
                 .put("physicalPresentation","UNVERIFIED").put("promotion","NONE"));
-        }catch(Exception e){releaseJournal();raw.delete();finish();return;}
+        }catch(Exception e){
+            if(!finished.get()){releaseJournal();raw.delete();finish();}
+            return;
+        }
         power=getSystemService(android.os.PowerManager.class);
         if(power!=null){
             thermalListener=value->{if(current!=null&&value!=armThermal)thermalChanged=true;};
@@ -375,13 +384,15 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             phase("Retiring output",10000);
             surface.release();
             report.put("surfaceReleased",true);
-            if(complete(report)){cleanup();
-                new Thread(()->{SystemClock.sleep(10_000);if(!isFinishing())android.os.Process.killProcess(android.os.Process.myPid());},"a23-export-watchdog").start();
+            if(complete(report)){
+                failsafe.terminal(10_000);
+                cleanup();
                 exportReport();
-                releaseJournal();
                 main.post(()->{
-                finish();
-            });}
+                    try { finish(); }
+                    finally { releaseJournal(); }
+                });
+            }
         }catch(Throwable error){abort(error.getClass().getSimpleName()+": "+String.valueOf(error.getMessage()));}
     }
     private int prepareCameraCutover(long boundaryUs)throws Exception{
@@ -1555,23 +1566,24 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         try(InputStream in=new FileInputStream(file)){byte[] b=new byte[65536];for(int n;(n=in.read(b))!=-1;)d.update(b,0,n);}
         StringBuilder out=new StringBuilder();for(byte b:d.digest())out.append(String.format(java.util.Locale.ROOT,"%02x",b&255));return out.toString();
     }
-    private synchronized void abort(String reason){
+    private void abort(String reason){
         if(!finished.compareAndSet(false,true))return;
+        failsafe.terminal(3000);
+        // A user stop, a surface callback or the watchdog must never wait
+        // for a codec worker blocked in an AtomicFile write.
+        new Thread(()->saveInterruption(reason),"a31-interrupted-export").start();
+    }
+    private synchronized void saveInterruption(String reason){
         try{
             JSONObject partial=new JSONObject(snapshot).put("result","INCOMPLETE").put("reason",reason).put("lastStage",phases.stage())
                 .put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
             persist(partial.toString());
         }catch(Exception failure){android.util.Log.e("PitwallPlayerProbe","Interrupted checkpoint unavailable",failure);}
         cleanup();
-        new Thread(()->{SystemClock.sleep(3000);android.os.Process.killProcess(android.os.Process.myPid());},"a23-hard-stop").start();
-        // Stop and surface-loss callbacks can run on the UI thread. Keep
-        // public storage and the full ZIP readback on the isolated worker.
-        new Thread(()->{
-            exportReport();
-            // Retain the lease until the blocked playback thread and all file
-            // owners have been retired by process exit.
-            android.os.Process.killProcess(android.os.Process.myPid());
-        },"a31-interrupted-export").start();
+        exportReport();
+        // Keep the lease until the blocked playback thread and every file
+        // owner have been retired by process exit.
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
     private void cleanup(){
         for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,
