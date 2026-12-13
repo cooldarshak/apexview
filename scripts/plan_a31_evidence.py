@@ -316,6 +316,27 @@ def changes(index):
             yield f"A22_RESTORE_AFTER_REPLACE_{index}", 4
 
 
+TRANSIENT_FLAGS = {"selectionShadow","selectionCandidate","schedulerShadow","metadataIndex",
+                   "nativeLane","descriptorOnly","mapPose","sourceTimeline"}
+
+
+def rollback(report):
+    original = report.get("originalTransientFlags")
+    final = report.get("finalTransientFlags")
+    valid = all(isinstance(f,dict) and set(f)==TRANSIENT_FLAGS and all(
+        type(x) is bool for x in f.values()) and not (f["selectionShadow"] and f["selectionCandidate"])
+        for f in (original,final))
+    # Restore requests establish preference state only. The physical campaign
+    # still has to show a new control frame with the previous owner.
+    return dict(flags=valid and original==final and report.get("transientFlagsRestored") is True,
+                changed=sorted(k for k in TRANSIENT_FLAGS if original[k]!=final[k]) if valid else None,
+                renderer=report.get("rendererRequestRestored") is True and
+                    report.get("rendererLeaseRetired") is True,
+                terminalStop=report.get("terminalDisposition")=="OWNED_REPLAY_STOPPED" and
+                    report.get("terminalViewerSelectionCleared") is True,
+                activation="UNVERIFIED")
+
+
 def terminal_actions(report, receipt):
     """A published ZIP cannot contain proof of its own later notification."""
     stages = ("cleanupStartedMs","cleanupFinishedMs","catalogueFrameMs",
@@ -397,8 +418,10 @@ def audit(report, *, archive_sha256=None):
             number(receipt.get("elapsedThroughZipPublicationMs")) and receipt["elapsedThroughZipPublicationMs"] <= 1200000,
         "stopped": report.get("terminalViewerSelectionCleared") is True,
     }
+    restored=rollback(report)
+    gates["rollbackRequests"] = all(restored[k] for k in ("flags","renderer","terminalStop"))
     gates["cleanupReturnAndNotification"] = gates["publication"] and terminal_actions(report,receipt)
-    return {"run": report.get("run"), "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
+    return {"run": report.get("run"), "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "transitionScreens": transitions,

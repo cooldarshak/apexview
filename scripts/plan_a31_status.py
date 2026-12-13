@@ -74,10 +74,30 @@ def reconcile(data, docs=DOCS):
             else:
                 require(state in {"PENDING", "OPEN", "PARTIAL", "PARTIAL_REPAIR", "REPAIR_ONLY_PASSED",
                                   "AUDIT_STARTED", "FAILED", "SCOPED_CHECKS_PASSED"}, f"invalid {axis} for {key}")
+        # A candidate can be checked in stages. Never combine device, package
+        # or review receipts from different binaries to close a checkpoint.
+        proof = row.get("evidence", {})
+        if row["phone"] == row["tv"] == "PASSED":
+            require(proof["phone"]["device"].strip().casefold() != proof["tv"]["device"].strip().casefold(),
+                    f"same device used for phone and TV {key}")
+        if row["independentReview"] == "PASSED":
+            review = proof["independentReview"]
+            require(row["packagedActivation"] == "PASSED" and all(
+                review.get(k) == proof["packagedActivation"][k] for k in ("source", "apkSha256")),
+                f"review of different package {key}")
+        if row["localVerification"] == row["packagedActivation"] == "PASSED":
+            require(proof["localVerification"]["source"] == proof["packagedActivation"]["source"],
+                    f"local verification of different source {key}")
         if row["promotion"] != "NONE":
             require(all(key in completed[a] for a in AXES) and row["authorization"].strip(),
                     f"unsupported promotion {key}")
-    return dict(a1=coding_inventory(read(docs/"PLAN_A1_CODING_STATUS.json")),
+    packages = {(rows[k]["evidence"]["packagedActivation"]["source"],
+                 rows[k]["evidence"]["packagedActivation"]["apkSha256"])
+                for k in completed["packagedActivation"]}
+    current = sorted(set(completed["coding"]) & set(completed["localVerification"]))
+    return dict(verifiedCoding=current, candidateIdentities=len(packages),
+                singleCandidateCoverage=len(packages)==1 and len(completed["packagedActivation"])==len(CHECKS),
+                a1=coding_inventory(read(docs/"PLAN_A1_CODING_STATUS.json")),
                 inherited=count, total=len(rows), completed=completed,
                 remainingCode=sorted(CHECKS-set(completed["coding"])),
                 fullyClosed=sorted(CHECKS.intersection(*(set(v) for v in completed.values()))),

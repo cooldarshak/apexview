@@ -18,6 +18,21 @@ def fixture():
 
 
 class Audit(unittest.TestCase):
+    def test_rollback_checks_every_flag_and_an_owned_stop_not_just_empty_tiles(self):
+        flags=dict.fromkeys(screen.TRANSIENT_FLAGS,False)
+        report=dict(originalTransientFlags=flags,finalTransientFlags=flags,transientFlagsRestored=True,
+                    rendererRequestRestored=True, rendererLeaseRetired=True,
+                    terminalDisposition="OWNED_REPLAY_STOPPED",terminalViewerSelectionCleared=True)
+        self.assertTrue(screen.audit(report)["gates"]["rollbackRequests"])
+        for k in flags:
+            result=screen.rollback(dict(report,finalTransientFlags=dict(flags,**{k:True})))
+            self.assertFalse(result["flags"])
+            self.assertEqual([k],result["changed"])
+        for change in (dict(rendererLeaseRetired=False),dict(terminalDisposition="NOT_OWNED"),
+                       dict(rendererRequestRestored=False),dict(finalTransientFlags={}),
+                       dict(finalTransientFlags=dict(flags,mapPose=0))):
+            self.assertFalse(screen.audit(dict(report,**change))["gates"]["rollbackRequests"])
+
     def test_publication_alone_cannot_acknowledge_cleanup_or_notification(self):
         report=dict(terminalProtocol=1,terminalAttempt="attempt",terminalViewerSelectionCleared=True,
                     cleanupStartedMs=10,cleanupFinishedMs=20,catalogueFrameMs=30)

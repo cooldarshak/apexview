@@ -46,6 +46,25 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             reconcile(self.data)
 
+    def test_package_cannot_combine_other_sources_devices_or_reviews(self):
+        receipt = dict(source="a"*40, apkSha256="b"*64, receipt="suite")
+        proof = dict(packagedActivation=receipt, phone=dict(receipt, device="Samsung"),
+                     tv=dict(receipt, device="TCL"), independentReview=dict(receipt),
+                     localVerification=dict(receipt))
+        self.row.update({k:"PASSED" for k in proof}, evidence=proof)
+        result=reconcile(self.data)
+        self.assertFalse(result["singleCandidateCoverage"])
+        self.assertEqual(1,result["candidateIdentities"])
+        for axis, field, value in (("localVerification","source","b"*40),
+                                   ("independentReview","apkSha256","a"*64),
+                                   ("tv","device"," samsung ")):
+            with self.subTest(axis=axis):
+                before=proof[axis][field]
+                proof[axis][field]=value
+                with self.assertRaises(ValueError):
+                    reconcile(self.data)
+                proof[axis][field]=before
+
     def test_stale_device_result(self):
         proof = dict(source="a"*40, apkSha256="b"*64, receipt="suite", device="test")
         self.row.update(phone="PASSED", packagedActivation="PASSED",

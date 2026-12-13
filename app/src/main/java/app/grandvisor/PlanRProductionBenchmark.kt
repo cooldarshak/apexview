@@ -1711,6 +1711,9 @@ internal object PlanRProductionBenchmark {
             if(rendererExperiment){
                 val owned=app.settings.ownsDiagnosticPlanJSelection(rendererOwner)
                 app.settings.endDiagnosticPlanJSelection(rendererOwner)
+                // These attest only to request state, never to a rendered frame.
+                report.put("rendererRequestRestored",app.settings.planJSelection==originalRenderer)
+                    .put("rendererLeaseRetired",!app.settings.ownsDiagnosticPlanJSelection(rendererOwner))
                 report.put("rendererRestoreRequest",if(owned&&app.settings.planJSelection==originalRenderer)"RESTORED_SAVED_REQUEST_NOT_ACTIVATION_PROOF" else "NOT_OWNED_OR_NOT_STARTED")
             }
             diagnosticRun?.let{PlanSProgressiveDiagnostics.end(it)}
