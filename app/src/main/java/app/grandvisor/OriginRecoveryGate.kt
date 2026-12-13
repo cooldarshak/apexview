@@ -79,7 +79,7 @@ internal class OriginRecoveryGate(
     }
 
     @Synchronized private fun attempt(origin: String, id: Long, deadlineMs:Long, observation: Observation,
-                                      speculative: Boolean): Permit? {
+                                      speculative: Boolean, nativeAdmission:Boolean): Permit? {
         observe(observation)
         val now = clockMs()
         prune(now)
@@ -92,6 +92,45 @@ internal class OriginRecoveryGate(
         }
         // Optional prefetch must not consume the only foreground recovery probe.
         if (speculative) throw OriginAdmissionException(OriginAdmissionReason.SPECULATIVE_RECOVERY,"Speculative media request deferred during origin recovery",origin)
+        if (nativeAdmission && maxWaiters<=16) {
+            // Only while recovering. Healthy GETs have no JNI or snapshot.
+            // This is the same locked waiter list used by the wake-up logic.
+            val pending=LongArray(state.waiters.size*2)
+            state.waiters.forEachIndexed { i,w ->
+                pending[i*2]=w.id
+                pending[i*2+1]=w.deadlineMs
+            }
+            val start=PlanA2ActivationEvidence.boundaryStart()
+            val decision=try {
+                NativeSessionShadow.nativeRecoveryAdmission(NativeSessionShadow.VERSION,
+                    id,deadlineMs,now,state.nextProbe,state.probe!=null,maxWaiters,pending)
+            } catch (_:LinkageError) { 0 } catch (_:Exception) { 0 }
+            val valid=when(decision) {
+                1 -> state.waiters.size==maxWaiters
+                2 -> state.waiters.isNotEmpty()
+                3 -> state.probe==null && now>=state.nextProbe
+                in 4..4+state.waiters.size -> state.waiters.size<maxWaiters
+                else -> false
+            }
+            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.ORIGIN_RECOVERY_JNI,
+                start,valid,41L+pending.size*8L,4L)
+            if (valid) when(decision) {
+                1 -> throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full",origin)
+                2 -> return null
+                3 -> {
+                    if (state.waiters.firstOrNull()?.id==id) state.waiters.removeAt(0)
+                    state.probe=id
+                    return Permit(origin,generation,id,true)
+                }
+                else -> {
+                    val position=decision-4
+                    state.waiters.add(position,Waiter(id,deadlineMs))
+                    if (position==0 && state.waiters.size>1) signal()
+                    return null
+                }
+            }
+            // Rejected or unavailable before mutation. Fall through once.
+        }
         if (state.waiters.none{it.id==id}) {
             if (state.waiters.size >= maxWaiters) throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full",origin)
             val oldHead=state.waiters.firstOrNull()?.id
@@ -109,7 +148,7 @@ internal class OriginRecoveryGate(
 
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     fun acquire(origin: String, observation: () -> Observation, speculative: Boolean = false,
-                cancelled:(()->Boolean)?=null): Permit {
+                nativeAdmission:Boolean=false,cancelled:(()->Boolean)?=null): Permit {
         val id = ids.incrementAndGet()
         val started = clockMs()
         val deadline=if(started>Long.MAX_VALUE-waitMs)Long.MAX_VALUE else started+waitMs
@@ -124,7 +163,7 @@ internal class OriginRecoveryGate(
                 val admission=synchronized(this){
                     if(waited && clockMs()-started>=waitMs)
                         throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
-                    val permit=attempt(origin,id,deadline,observed,speculative)
+                    val permit=attempt(origin,id,deadline,observed,speculative,nativeAdmission)
                     val state=origins[origin]
                     val wake=if(state!=null&&state.probe==null&&state.waiters.firstOrNull()?.id==id)
                         state.nextProbe else Long.MAX_VALUE

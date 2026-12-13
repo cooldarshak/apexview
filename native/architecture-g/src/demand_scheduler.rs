@@ -708,3 +708,64 @@ mod foreground_worker_tests{
         assert_eq!(foreground_workers(9,8,false,false,0,i64::MAX,i64::MAX),None);
     }
 }
+
+/// One bounded snapshot of Android's sleeping waiters, ordered by deadline
+/// and request id. No URLs or VM objects cross this boundary. Return 0 for
+/// invalid input, 1 for full, 2 for wait-in-place, 3 to grant the head or
+/// 4 + insertion index for a new sleeping waiter.
+pub fn recovery_admission(
+    id: i64, deadline: i64, now: i64, next_probe: i64, busy: bool, limit: i32, rows: &[i64],
+) -> Option<i32> {
+    if id <= 0 || !(1..=16).contains(&limit) || !rows.len().is_multiple_of(2) || rows.len() > limit as usize * 2 {
+        return None;
+    }
+    let target = (deadline, id);
+    let mut previous = None;
+    let mut position = 0;
+    let mut present = false;
+    for (i, row) in rows.chunks_exact(2).enumerate() {
+        let key = (row[1], row[0]);
+        if row[0] <= 0 || previous.is_some_and(|prior| prior >= key)
+            || rows[..i*2].chunks_exact(2).any(|prior| prior[0] == row[0])
+        {
+            return None;
+        }
+        previous = Some(key);
+        if row[0] == id {
+            if key != target { return None; }
+            present = true;
+        } else if key < target {
+            position += 1;
+        }
+    }
+    Some(if !present && rows.len() == limit as usize * 2 {
+        1
+    } else if position == 0 && !busy && now >= next_probe {
+        3
+    } else if present {
+        2
+    } else {
+        4 + position
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_admission_enforces_bounds_order_identity_and_cooldown() {
+    let decide = |id, deadline, now, busy, rows: &[i64]| {
+        recovery_admission(id, deadline, now, 10, busy, 2, rows)
+    };
+    let full = [2, 50, 3, 50];
+    assert_eq!(decide(2,50,10,false,&full),Some(3));
+    assert_eq!(decide(2,50,10,true,&full),Some(2));
+    assert_eq!(decide(2,50,9,false,&full),Some(2));
+    assert_eq!(decide(3,50,10,false,&full),Some(2));
+    assert_eq!(decide(4,40,10,false,&full),Some(1));
+    assert_eq!(decide(4,40,9,false,&full[..2]),Some(4));
+    assert_eq!(decide(4,50,10,false,&full[..2]),Some(5));
+    assert_eq!(decide(4,40,10,false,&full[..2]),Some(3));
+    assert_eq!(decide(2,51,10,false,&full),None);
+    for invalid in [&[1][..], &[2,50,1,50], &[2,50,2,51], &[1,1,2,2,3,3]] {
+        assert_eq!(decide(2,50,10,false,invalid),None);
+    }
+}

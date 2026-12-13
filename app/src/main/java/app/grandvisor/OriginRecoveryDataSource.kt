@@ -137,7 +137,8 @@ internal class OriginRecoveryDataSource(
         }
         try {
             if(key!=null){
-                permit=gate.acquire(key,observation,speculative)
+                val native=!speculative && (upstream as? PlanRMediaTransport.Source)?.nativeRecoveryEligible(dataSpec)==true
+                permit=gate.acquire(key,observation,speculative,nativeAdmission=native)
                 if(speculative)optionalLease=optionalSlots.reserve()?:throw OriginAdmissionException(
                     OriginAdmissionReason.SPECULATIVE_CAPACITY,"Speculative media admission capacity reached",key)
             }

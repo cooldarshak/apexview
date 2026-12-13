@@ -334,6 +334,34 @@ fun main(args:Array<String>) {
     println("A2_SESSION_HOST_JNI_PASS events=$replayed scope=ACTUAL_KOTLIN_NATIVE_SHADOW_SYNTHETIC_REORDER")
     // The production coordinator and seek batch consume native outputs
     // before committing scalar state in the expressly enabled candidate.
+    val recoverySession=PlanA2ActivationEvidence.begin()
+    val recoveryGate=OriginRecoveryGate(cooldownMs=0)
+    val networkSequence=java.util.concurrent.atomic.AtomicLong()
+    fun network()=OriginRecoveryGate.Observation(networkSequence.incrementAndGet(),1)
+    val failed=recoveryGate.acquire("fixture",::network)
+    recoveryGate.complete(failed,OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,network())
+    val elected=recoveryGate.acquire("fixture",::network,nativeAdmission=true)
+    check(elected.probe)
+    val waiter=java.util.concurrent.FutureTask {
+        recoveryGate.acquire("fixture",::network,nativeAdmission=true)
+    }
+    val worker=Thread(waiter,"a31-admission").also { it.start() }
+    val deadline=System.nanoTime()+1_000_000_000L
+    while (recoveryGate.waitingCount("fixture")==0 && System.nanoTime()<deadline) Thread.yield()
+    check(recoveryGate.waitingCount("fixture")==1)
+    recoveryGate.complete(elected,OriginRecoveryGate.Outcome.CANCELLED,network())
+    val retry=waiter.get(2,java.util.concurrent.TimeUnit.SECONDS)
+    worker.join(1000)
+    check(!worker.isAlive && recoveryGate.waitingCount("fixture")==0)
+    check(retry.probe)
+    recoveryGate.complete(retry,OriginRecoveryGate.Outcome.REACHABLE,network())
+    check(!recoveryGate.acquire("fixture",::network,nativeAdmission=true).probe)
+    check(NativeSessionShadow.nativeRecoveryAdmission(1,4,100,10,10,false,2,longArrayOf(1,50))==5)
+    check(NativeSessionShadow.nativeRecoveryAdmission(1,4,100,10,10,false,2,longArrayOf(1))==0)
+    val recoveryOps=recoverySession.boundaryRows().filter { it.op==PlanA2ActivationEvidence.BoundaryOp.ORIGIN_RECOVERY_JNI }
+    check(recoveryOps.sumOf{it.accepted}>=3 && recoveryOps.all { it.accepted==it.calls })
+    PlanA2ActivationEvidence.end(recoverySession)
+    println("A31_RECOVERY_HOST_JNI_PASS cancellation_and_restoration=true waiters=0 fallback=0")
     val candidateLines=mutableListOf<String>()
     val candidateSelection=SelectionTransitionCoordinator<Any,String>()
     candidateSelection.publishInstalled(old)

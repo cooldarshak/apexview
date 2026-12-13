@@ -2732,3 +2732,17 @@ pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeArchiveFore
     catch_unwind(AssertUnwindSafe(||if version==1{crate::demand_scheduler::foreground_workers(
         feeds,cores,low_ram!=0,low_memory!=0,thermal,os_surplus,jvm_headroom).unwrap_or(-1)}else{-1})).unwrap_or(-1)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeRecoveryAdmission(
+    env: JNIEnv<'_>, _class: JClass<'_>, version: jint, id: jlong, deadline: jlong,
+    now: jlong, next_probe: jlong, busy: jboolean, limit: jint, waiters: JLongArray<'_>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut rows = [0_i64; 32];
+        let size = usize::try_from(env.get_array_length(&waiters).ok()?).ok()?;
+        if version != 1 || size > rows.len() { return None; }
+        if size > 0 { env.get_long_array_region(&waiters, 0, &mut rows[..size]).ok()?; }
+        crate::demand_scheduler::recovery_admission(id, deadline, now, next_probe, busy != 0, limit, &rows[..size])
+    })).ok().flatten().unwrap_or(0)
+}
