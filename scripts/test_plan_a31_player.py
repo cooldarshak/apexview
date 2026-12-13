@@ -29,12 +29,22 @@ class Player(unittest.TestCase):
     def test_seek_and_fault_phases(self):
         rows = pair()
         for r in rows:
-            r.update(httpPausePlacement="DURING_TEXTURE_OUTPUT", httpFaultMode="DURING_OUTPUT",
+            r.update(decoderInitializations=1, textureTargetsVerified=True,
+                     textureClock="MEDIA3_RENDER_TIMESTAMP" if r["arm"]=="MEDIA3" else "NDK_BUFFER_PTS",
+                     httpCodecClockUs=40_000, httpCodecQueuedUs=60_000,
+                     httpBufferScope="QUEUED_INPUT_HIGH_WATER_MINUS_DEQUEUED_OUTPUT",
+                     httpPausePlacement="DURING_TEXTURE_OUTPUT", httpFaultMode="DURING_OUTPUT",
                      httpInterruptionAtBytes=10000,httpPacedBandwidthBps=32000,httpOriginErrors=0,
-                     seekSteps=[dict(targetVerified=True,targetUs=i,firstSubmittedPtsUs=i,dispatchToSubmissionMs=1)
+                     seekSteps=[dict(targetVerified=True,targetUs=i,firstTargetTexturePtsUs=i,firstSubmittedPtsUs=i,dispatchToSubmissionMs=1)
                                 for i in (100,50)])
         self.assertIsNone(evaluate(rows,MATCH,"seek"))
         self.assertIsNone(evaluate(rows,MATCH,"httpMoving"))
+        rows[1]["textureTargetsVerified"]=False
+        self.assertEqual("SEEK_TEXTURE_UNVERIFIED",evaluate(rows,MATCH,"seek"))
+        rows[1]["httpCodecQueuedUs"]=120_001
+        self.assertEqual("HTTP_CODEC_BUFFER_UNMATCHED",evaluate(rows,MATCH,"httpMoving"))
+        del rows[1]["httpCodecQueuedUs"]
+        self.assertEqual("HTTP_CODEC_WINDOW_MISSING",evaluate(rows,MATCH,"httpMoving"))
         rows[1]["seekSteps"][0]["targetUs"] = 1000
         rows[1]["httpInterruptionAtBytes"] = 11001
         self.assertEqual("SEEK_TARGET_MISMATCH",evaluate(rows,MATCH,"seek"))
@@ -43,8 +53,9 @@ class Player(unittest.TestCase):
     def test_rapid_seek_checks_exact_clip_schedule_and_reinitialization(self):
         rows = pair()
         for r in rows:
-            r.update(decoderInitializations=1, supersededTargetUs=8_530_000,
-                     seekSteps=[dict(targetVerified=True,targetUs=t,firstSubmittedPtsUs=t,dispatchToSubmissionMs=50)
+            r.update(textureClock="MEDIA3_RENDER_TIMESTAMP" if r["arm"]=="MEDIA3" else "NDK_BUFFER_PTS",
+                     textureTargetsVerified=True,decoderInitializations=1, supersededTargetUs=8_530_000,
+                     seekSteps=[dict(targetVerified=True,targetUs=t,firstTargetTexturePtsUs=t,firstSubmittedPtsUs=t,dispatchToSubmissionMs=50)
                                 for t in (12_800_000,2_880_000)])
         data = dict(rapidSeekGroupEndsUs=[5_760_000,11_300_000,17_300_000], rapidSeekSampleSha256="e"*64,
                     adaptiveRendition=dict(continuousDecoder=dict(sha256="e"*64,durationUs=17_300_000)),

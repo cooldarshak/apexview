@@ -19,6 +19,21 @@ def arm_work(row):
     during = counts(window, "counts")
     metrics = counts(active, "boundaryMetrics")
     flags = []
+    steady = counts(window, "metrics")
+    if "metrics" in window:
+        if any(steady[k] > metrics[k] for k in steady):
+            flags.append("INCONSISTENT_STEADY_METRICS")
+        if any(type(x) is not int or x < 0 for x in (window.get("metrics") or {}).values()):
+            flags.append("INVALID_STEADY_METRIC")
+    transferred = {}
+    for scope, values in (("arm", metrics), ("steady", steady)):
+        total = sum(values[f"HUD_{key}_UPLOAD_BYTES"] for key in ("ATLAS", "NATIVE", "STANDALONE"))
+        tower = sum(values[f"TOWER_{key}_UPLOAD_BYTES"] for key in ("BASE", "SECTOR", "TYRE"))
+        if tower > total:
+            flags.append(scope + "_TOWER_BYTES_EXCEED_TOTAL")
+        transferred[scope] = dict(uploadedBytes=total, towerSubsetBytes=tower,
+                                  measured="HUD_NATIVE_UPLOAD_BYTES" in
+                                  ((window.get("metrics") if scope=="steady" else active.get("boundaryMetrics")) or {}))
     ops = {}
     for scope, block in (("arm", active), ("steady", window)):
         if not block or block.get("boundaryBusyThreads") != 0 or block.get("boundaryDroppedThreadCalls") != 0:
@@ -56,7 +71,7 @@ def arm_work(row):
     shadow = {k:v for k,v in campaign.items() if "SHADOW" in k or k in ("ARCHIVE_GROUP_MATCH","ARCHIVE_METADATA_MATCH")}
     return dict(cell=row.get("cell"), candidate=row.get("candidate"), result=row.get("result"),
                 shadowOnlyEvents=shadow, events=campaign - Counter(shadow), steadyEvents=during,
-                declaredBoundaryMetrics=metrics, operations=ops, findings=sorted(set(flags)),
+                declaredBoundaryMetrics=metrics, steadyMetrics=steady, uploads=transferred, operations=ops, findings=sorted(set(flags)),
                 frameExclusiveOwnership="UNVERIFIED")
 
 

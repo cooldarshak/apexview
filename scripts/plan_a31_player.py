@@ -43,6 +43,14 @@ def evaluate(rows, pair, phase):
                     any(r.get("decoderInitializations") != 1 for r in rows) or
                     not rows[0]["seekSteps"][1]["targetUs"] < obsolete < rows[0]["seekSteps"][0]["targetUs"]):
                 return "RAPID_SEEK_OR_DECODER_UNVERIFIED"
+        for row in rows:
+            clock = "MEDIA3_RENDER_TIMESTAMP" if row["arm"] == "MEDIA3" else "NDK_BUFFER_PTS"
+            if (row.get("textureTargetsVerified") is not True or row.get("textureClock") != clock
+                    or row.get("decoderInitializations") != 1 or
+                    any(not number(step.get("firstTargetTexturePtsUs")) or
+                        not 0 <= step["firstTargetTexturePtsUs"] - step["targetUs"] <= 120_000
+                        for step in row["seekSteps"])):
+                return "SEEK_TEXTURE_UNVERIFIED"
     if phase.startswith("http"):
         a,b = rows
         expected = {"httpStartup":"BEFORE_OUTPUT", "httpMoving":"DURING_OUTPUT"}.get(phase,"BYTE")
@@ -57,6 +65,16 @@ def evaluate(rows, pair, phase):
                     any(not number(r.get("httpInterruptionAtBytes")) for r in rows) or
                     abs(a["httpInterruptionAtBytes"]-b["httpInterruptionAtBytes"]) > rate/32):
                 return "UNMATCHED_READ_AHEAD"
+            for r in rows:
+                if (r.get("httpBufferScope") != "QUEUED_INPUT_HIGH_WATER_MINUS_DEQUEUED_OUTPUT" or
+                        not number(r.get("httpCodecClockUs")) or not r["httpCodecClockUs"] or
+                        not number(r.get("httpCodecQueuedUs")) or
+                        r["httpCodecQueuedUs"] + r["httpCodecClockUs"] > 10_000_000):
+                    return "HTTP_CODEC_WINDOW_MISSING"
+            if abs(a["httpCodecClockUs"] - b["httpCodecClockUs"]) > 100_000:
+                return "HTTP_CODEC_CLOCK_UNMATCHED"
+            if abs(a["httpCodecQueuedUs"] - b["httpCodecQueuedUs"]) > 60_000:
+                return "HTTP_CODEC_BUFFER_UNMATCHED"
         elif (not number(a.get("httpFaultFileOffset")) or a["httpFaultFileOffset"] != b.get("httpFaultFileOffset")
               or (phase == "httpStartup" and a["httpPausePlacement"] != "BEFORE_FIRST_TEXTURE")):
             return "UNMATCHED_OFFSET"

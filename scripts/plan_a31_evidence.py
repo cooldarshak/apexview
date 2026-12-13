@@ -316,6 +316,31 @@ def changes(index):
             yield f"A22_RESTORE_AFTER_REPLACE_{index}", 4
 
 
+def terminal_actions(report, receipt):
+    """A published ZIP cannot contain proof of its own later notification."""
+    stages = ("cleanupStartedMs","cleanupFinishedMs","catalogueFrameMs",
+              "elapsedThroughZipPublicationMs","elapsedThroughReceiptAttemptMs","elapsedThroughNotificationMs")
+    times = [receipt.get(k) for k in stages]
+    return (report.get("terminalProtocol") == 1 and report.get("terminalViewerSelectionCleared") is True and
+            all(report.get(k) == receipt.get(k) for k in stages[:3]) and
+            all(type(t) is int and 0 <= t <= 1_200_000 for t in times) and
+            all(a <= b for a,b in zip(times,times[1:])) and
+            receipt.get("terminalPhase") == "FINISHED" and receipt.get("budgetMs") == 1_200_000 and
+            all(receipt.get(k) is True for k in ("notificationDispatched","terminalWithinBudget","publicReceiptSaved")))
+
+
+def bind_completion(source, completion):
+    final = completion.get("terminalArchiveReceipt",completion)
+    public = source.get("terminalArchiveReceipt") or {}
+    if (not isinstance(final,dict) or final.get("terminalPhase")!="FINISHED" or
+            any(public.get(k) is None or public[k] != final.get(k)
+                for k in ("apkSha256","archiveSha256","sourceSha","run","elapsedThroughZipPublicationMs",
+                          "budgetMs","checkpointSaved","terminalReceiptSaved","archiveReadbackVerified","zipPublished",
+                          "withinBudget","measurementResult"))):
+        raise ValueError("Completion does not match the original publication")
+    source["terminalArchiveReceipt"] = final
+
+
 def audit(report, *, archive_sha256=None):
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
@@ -370,6 +395,7 @@ def audit(report, *, archive_sha256=None):
             number(receipt.get("elapsedThroughZipPublicationMs")) and receipt["elapsedThroughZipPublicationMs"] <= 1200000,
         "stopped": report.get("terminalViewerSelectionCleared") is True,
     }
+    gates["cleanupReturnAndNotification"] = gates["publication"] and terminal_actions(report,receipt)
     return {"run": report.get("run"), "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
@@ -384,6 +410,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("campaign", help="GrandVisor campaign ZIP or summary JSON")
     parser.add_argument("--receipt", help="Independent publication receipt for the same run")
+    parser.add_argument("--completion", help="Final receipt or later re-export of the same run")
     args = parser.parse_args()
     source = read(args.campaign)
     digest = None
@@ -392,4 +419,6 @@ if __name__ == "__main__":
         if zipfile.is_zipfile(args.campaign):
             with open(args.campaign, "rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if args.completion:
+        bind_completion(source,read(args.completion))
     print(json.dumps(audit(source, archive_sha256=digest), indent=2, allow_nan=False))

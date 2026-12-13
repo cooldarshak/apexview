@@ -41,6 +41,21 @@ class Ownership(unittest.TestCase):
         self.assertIn("MAP_FALLBACK",result["findings"])
         self.assertIn("MIXED_MAP_PATHS_REQUIRE_FRAME_ATTRIBUTION",result["findings"])
 
+    def test_upload_bytes_are_overlapping_breakdowns_and_only_counted_once(self):
+        row=sample()
+        values=dict(HUD_NATIVE_UPLOAD_BYTES=32, HUD_ATLAS_UPLOAD_BYTES=128,
+                    TOWER_BASE_UPLOAD_BYTES=30,TOWER_TYRE_UPLOAD_BYTES=10,TOWER_ROW_REPLAY=8)
+        row["nativeActivation"]["boundaryMetrics"].update(values)
+        row["nativeActivationWindow"]["metrics"]=dict(values)
+        work=arm_work(row)
+        self.assertEqual([],work["findings"])
+        self.assertEqual(dict(uploadedBytes=160,towerSubsetBytes=40,measured=True),work["uploads"]["steady"])
+        row["nativeActivationWindow"]["metrics"].update(TOWER_TYRE_UPLOAD_BYTES=1000,TOWER_ROW_REPLAY=-1)
+        findings=arm_work(row)["findings"]
+        self.assertIn("steady_TOWER_BYTES_EXCEED_TOTAL",findings)
+        self.assertIn("INCONSISTENT_STEADY_METRICS",findings)
+        self.assertIn("INVALID_STEADY_METRIC",findings)
+
     def test_bad_counter_and_busy_thread(self):
         row = sample()
         row["nativeActivationWindow"]["boundaryBusyThreads"] = 2
