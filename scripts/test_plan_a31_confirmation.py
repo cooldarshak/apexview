@@ -193,6 +193,19 @@ class Confirmation(unittest.TestCase):
             b["samples"][1][key] = value
             self.assertEqual(reason, paired_metrics(a, b)["reason"])
 
+    def test_app_battery_fields_are_measured_without_overriding_conflicting_receipts(self):
+        a, b = capture(60000), capture(48000)
+        for i,row in enumerate(b["samples"]):
+            row["deviceEvidence"] = dict(batteryPlugged=row.pop("batteryPlugged"))
+            row["batteryTemperatureTenthsC"] = 320+i
+        result = paired_metrics(a,b)
+        self.assertEqual(3,result["candidate"]["meanDeviceMw"])
+        self.assertAlmostEqual(.2,result["candidate"]["batteryRiseC"])
+        b["samples"][1].update(batteryPlugged=4,batteryTemperatureDeciC=400)
+        result = paired_metrics(a,b)
+        self.assertIsNone(result["candidate"]["meanDeviceMw"])
+        self.assertIsNone(result["candidate"]["batteryRiseC"])
+
     def test_sample_jitter_uses_each_real_denominator_and_bounds_power(self):
         a, b = capture(60000), capture(48000)
         b["samples"][1]["elapsedMs"] += 46

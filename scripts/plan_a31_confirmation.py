@@ -112,6 +112,24 @@ def meter_window(record, arm, root):
                 points=len(rows),clock=data["clock"],endpointSpansNs=spans,milliJoulesBounds=[low,high])
 
 
+def battery_state(row):
+    """Read the app sample shape and the flat receipt shape consistently."""
+    device = row.get("deviceEvidence")
+    readings = [value for value in (row.get("batteryPlugged"),
+                device.get("batteryPlugged") if isinstance(device,dict) else None) if value is not None]
+    if not readings or any(type(value) is not int or value != readings[0] for value in readings):
+        return None
+    return readings[0]
+
+
+def battery_temperature(row):
+    readings = [row[k] for k in ("batteryTemperatureTenthsC","batteryTemperatureDeciC")
+                if row.get(k) is not None]
+    if not readings or any(not number(value) or value != readings[0] for value in readings):
+        return None
+    return readings[0]
+
+
 def paired_metrics(control, candidate, meters=(None,None)):
     """Require observed stable conditions and matching independent captures."""
     controls = []
@@ -139,7 +157,7 @@ def paired_metrics(control, candidate, meters=(None,None)):
         if not number(noise):
             return {"reason": "MISSING_AA_NOISE"}
         joules = [r.get("energyNwh") for r in rows]
-        discharge = all(number(v) for v in joules) and all(r.get("batteryPlugged") == 0 for r in rows) and all(
+        discharge = all(number(v) for v in joules) and all(battery_state(r) == 0 for r in rows) and all(
             a >= b for a, b in zip(joules, joules[1:])) and joules[0] > joules[-1]
         cpu = rows[-1]["processCpuMs"] - rows[0]["processCpuMs"]
         energy_mj = (joules[0] - joules[-1])*0.0036 if discharge else None
@@ -149,7 +167,7 @@ def paired_metrics(control, candidate, meters=(None,None)):
         frames = [r.get("renderedFrames") for r in rows]
         rendered = frames[-1] - frames[0] if all(type(f) is int and f >= 0 for f in frames) and all(
             b >= a for a, b in zip(frames, frames[1:])) else None
-        temps = [r.get("batteryTemperatureDeciC") for r in rows]
+        temps = [battery_temperature(r) for r in rows]
         rise = (temps[-1] - temps[0])/10 if all(number(t) for t in temps) else None
         controls.append(dict(renderedFrames=rendered,externalPower=meter,
                              energySource="EXTERNAL" if meter else ("BATTERY" if discharge else "UNAVAILABLE"),
@@ -276,14 +294,14 @@ def endurance_window(record, duration_ms, meter=None):
     if all(type(f) is int and f>=0 for f in counts) and all(b>=a for a,b in zip(counts,counts[1:])):
         fps=[1000*(b-a)/(t1-t0) for a,b,t0,t1 in zip(counts,counts[1:],times,times[1:])]
     values=[s.get("energyNwh") for s in samples]
-    discharge=(all(number(v) for v in values) and all(s.get("batteryPlugged")==0 for s in samples)
+    discharge=(all(number(v) for v in values) and all(battery_state(s)==0 for s in samples)
                and all(a>=b for a,b in zip(values,values[1:])) and values[0]>values[-1])
     energy=(values[0]-values[-1])*0.0036 if discharge else None
     if meter:
         energy=meter["milliJoules"]
         discharge=energy is not None
     frames=counts[-1]-counts[0] if fps else None
-    temp=[s.get("batteryTemperatureDeciC") for s in samples]
+    temp=[battery_temperature(s) for s in samples]
     have_temp=all(number(v) for v in temp)
     return dict(durationMs=duration_ms, observedSamples=len(samples),
                 meterCalibration=meter["calibration"] if meter else None,
