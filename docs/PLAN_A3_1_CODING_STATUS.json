@@ -43,7 +43,7 @@
   "physical": "PENDING",
   "statusPolicy": "Coding and local verification refer to the current committed app code. Package activation, phone, TV, independent review and physical measures each require separate evidence. Historic results remain in the original ledgers.",
   "implementation": "GRANDVISOR_A3_1_IMPLEMENTATION.md",
-  "localEvidence": {
+  "historicalLocalEvidence": {
     "dateUtc": "2026-12-13",
     "scope": "EXACT_APP_LOCAL_REGRESSION_AND_NATIVE_TOOL_RECEIPTS",
     "appSource": "0d7d6a00e57b0b8af91a67497ecd187432fda8c7",
@@ -250,9 +250,9 @@
           "receipt": "Local operation and retirement receipts are joined to the playback snapshot. Google and GrandVisor Cast include fresh receiver-side samples bound to the exact load. The GrandVisor decoder receipt also carries the accepted clock epoch and receiver generation."
         },
         "localVerification": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "a29bb3055424e062b05474ea1c32aa8b97aa9130",
-          "receipt": "Local operation and retirement receipts are joined to the playback snapshot. Google and GrandVisor Cast include fresh receiver-side samples bound to the exact load. The GrandVisor decoder receipt also carries the accepted clock epoch and receiver generation. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Local operation and retirement receipts are joined to the playback snapshot. Google and GrandVisor Cast include fresh receiver-side samples bound to the exact load. The GrandVisor decoder receipt also carries the accepted clock epoch and receiver generation. Exact-source local regressions and independent host probes are recorded in the implementation handover."
         }
       }
     },
@@ -303,9 +303,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "dcd94f7728de8337611239ce237cbfba02d66237",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "dcd94f7728de8337611239ce237cbfba02d66237",
-          "receipt": "Two fresh JVMs with actual Rust JNI each passed 16 cycles, 176 platform effects and 464 receipts, including three rebound seek cases. Negative reference tests, injected exceptions and the full 2247 app and 803 Python tests passed."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Two fresh JVMs with actual Rust JNI each passed 16 cycles, 176 platform effects and 464 receipts, including three rebound seek cases. Negative reference tests, injected exceptions and the full 2247 app and 803 Python tests passed."
         }
       }
     },
@@ -354,9 +354,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#adaptive-queue-and-motion"
         },
         "localVerification": {
-          "source": "46f71f0b83d2a923d100059f610ea55d3b49045d",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "46f71f0b83d2a923d100059f610ea55d3b49045d",
-          "receipt": "Eleven timing tests and four Media3 fixture integration cases passed, plus three camera pixel tests. On the half-speed fixture the admissible boundary advances by four wall seconds. One continuous host HEVC decode verified 13 changes, 1,300 pictures, 5,700 visible camera frames and 5,678 advancing pairs. Actual display latency and sound remain device requirements."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Eleven timing tests and four Media3 fixture integration cases passed, plus three camera pixel tests. On the half-speed fixture the admissible boundary advances by four wall seconds. One continuous host HEVC decode verified 13 changes, 1,300 pictures, 5,700 visible camera frames and 5,678 advancing pairs. Actual display latency and sound remain device requirements."
         }
       }
     },
@@ -408,9 +408,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#per-camera-output-checks"
         },
         "localVerification": {
-          "source": "8a14715f296da62546346aeaa1b77e40310f79b1",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "8a14715f296da62546346aeaa1b77e40310f79b1",
-          "receipt": "At 8a14715f the 2244 app unit tests, Android debug lint, instrumented source and benchmark compilation, and 803 Python tests passed. FFmpeg isolated a black onboard while another region moved. Actual Perfetto SQL over generated FrameTimeline events caught a missing interval, a drop and missing tail and rejected mismatched surface generation."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: At 8a14715f the 2244 app unit tests, Android debug lint, instrumented source and benchmark compilation, and 803 Python tests passed. FFmpeg isolated a black onboard while another region moved. Actual Perfetto SQL over generated FrameTimeline events caught a missing interval, a drop and missing tail and rejected mismatched surface generation."
         }
       }
     },
@@ -448,9 +448,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "3264dc559dc56e84a555a1081518f6cdfba1794f",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "3264dc559dc56e84a555a1081518f6cdfba1794f",
-          "receipt": "Production JNI passed 1200 fused frames without a pose packet. Malformed fused frames emitted no markers and invoked one reference consumer. Mesa verified clipped pixels, reuse, invalid packet rejection and exact retirement. Android instrumentation compiled. Device checks remain separate."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Production JNI passed 1200 fused frames without a pose packet. Malformed fused frames emitted no markers and invoked one reference consumer. Mesa verified clipped pixels, reuse, invalid packet rejection and exact retirement. Android instrumentation compiled. Device checks remain separate."
         }
       }
     },
@@ -491,9 +491,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "3264dc559dc56e84a555a1081518f6cdfba1794f",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "3264dc559dc56e84a555a1081518f6cdfba1794f",
-          "receipt": "Actual Rust/Mesa EGL draw readback passed repeat, replacement, one-row movement, invalid clip and recovery, trim, eviction and zero final owners. 211 Rust tests and strict Clippy passed. All 161 JNI exports verified for four ABIs. The mandatory Android overlay test count is now 21."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Actual Rust/Mesa EGL draw readback passed repeat, replacement, one-row movement, invalid clip and recovery, trim, eviction and zero final owners. 211 Rust tests and strict Clippy passed. All 161 JNI exports verified for four ABIs. The mandatory Android overlay test count is now 21."
         }
       }
     },
@@ -532,9 +532,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#session-command-dispatch"
         },
         "localVerification": {
-          "source": "963d2541780afc9ebd23cc8bfed91cfc62f14758",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "963d2541780afc9ebd23cc8bfed91cfc62f14758",
-          "receipt": "2,239 JVM tests passed without skips. 105 production wiring checks and the real Kotlin/Rust session probe passed. 16 cycles, 464 command receipts, 176 consumer calls, 48 deliberate reference fallbacks. Provider execution and hardware lifecycle stress remain pending."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 2,239 JVM tests passed without skips. 105 production wiring checks and the real Kotlin/Rust session probe passed. 16 cycles, 464 command receipts, 176 consumer calls, 48 deliberate reference fallbacks. Provider execution and hardware lifecycle stress remain pending."
         }
       }
     },
@@ -581,16 +581,16 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#media-reader-delivery"
         },
         "localVerification": {
-          "source": "7e24edbddaf389ffb6502ab7efa5d82221bde5cf",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "7e24edbddaf389ffb6502ab7efa5d82221bde5cf",
-          "receipt": "2,241 app JVM tests passed with no skips. 797 Python tests passed. A staged Kotlin trace read back by the offline tool credited only the second reader. Device codec consumption and provider reuse remain unqualified."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 2,241 app JVM tests passed with no skips. 797 Python tests passed. A staged Kotlin trace read back by the offline tool credited only the second reader. Device codec consumption and provider reuse remain unqualified."
         }
       }
     },
     "A3.1-09": {
       "title": "Repair comparison inputs and finish the player decision",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -634,20 +634,21 @@
         "66307c1bf129fb2ef6a80a81631241e6b3ec4db8",
         "96f666f96b05b3f326be71244229861f4183da5c",
         "b464d775db791e8516eaf5ed9ac3489866319b9f",
-        "e0c5f8e003a50c86e5851bf0c88ba5a52321d118"
+        "e0c5f8e003a50c86e5851bf0c88ba5a52321d118",
+        "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43"
       ],
-      "delivered": "Repaired final sample duration, resize and camera capture, added fault phases, warm-pair recovery, worker exit reporting, PCM prefill, audio and video traces, and replay audit. Added two balanced rapid seek pairs on the three-group resize fixture. Checked the first submitted PTS and decoder count. Bound ZIP retry to the saved terminal comparison and verified output before publication. Compared decoder queue time at the moving HTTP fault. Checked stale texture timing and added isolated AAC seek probes on both engines. Added two balanced local combined HEVC/AAC pairs with shared seek epochs, fresh sink and first submitted picture receipts, and an independent report checker. Hold a kernel lease across the isolated comparison journal, export and teardown. Test read exclusion, owner process death, recovery and lifecycle races. Keep an expired replay phase from being overwritten by a later arm. Cover private journal readback in the retirement interval. Match combined seek submissions to exact target textures and require subsequent motion in each direction. Re-evaluate camera release gaps, single decoder width runs and opposite-order comparisons independently. Index the actual clip before timing and compare complete, contiguous samples delivered to Media3 and the Rust seekable descriptor at each moving fault. Disallow changed decoder counts, partial samples and observations spanning over five milliseconds. The fallback AMediaDataSource tracks successful reads on the decoder queue lease. A reader cannot combine proxy and custom extents. Both comparison processes have independent deadlines during journal and terminal work. Successful codec starts come from the NDK start calls and Media3 callbacks for video, audio and joint playback. Unreported counts and unexpected restarts invalidate a pair. Warm observations retained from prior runs are verified separately against their original raw arms and excluded from current CPU medians. Independently validate reported transport source, bytes, frame counts, interruption and covering range. Preserve first-process observations and separate the descriptor and custom reader when summarizing CPU. The isolated comparison captures real offered replay fixtures and verifies actual decoder starts, balanced video and joint audio seeks, texture timing, camera and rendition phases and exact streaming faults. The Python suite rejects mismatched decoder and transport claims and separates repeated and first-process results. Streamed Rust A/V drains available PCM before an extractor read. The comparison keeps separate authorized seek, resize, cutover and transport fixtures. Offline review rechecks both balanced A/V pairs against their raw decoder, sink and fault receipts, including failed and unmatched pairs. Bounded AAudio drain, timed textures, HTTP pacing and thermal preference propagation are integrated. Principal video counts separate 17 saved pairs from 16 scored pairs. A complete comparison needs both engines in every recorded order. The results page separates startup, rapid seeking and output retirement.",
-      "remainingCode": ["Complete matched fixture recovery and seek, synchronized A/V, streamed fault and live parity coverage. Keep Media3 for ordinary playback."],
+      "delivered": "Repaired final sample duration, resize and camera capture, added fault phases, warm-pair recovery, worker exit reporting, PCM prefill, audio and video traces, and replay audit. Added two balanced rapid seek pairs on the three-group resize fixture. Checked the first submitted PTS and decoder count. Bound ZIP retry to the saved terminal comparison and verified output before publication. Compared decoder queue time at the moving HTTP fault. Checked stale texture timing and added isolated AAC seek probes on both engines. Added two balanced local combined HEVC/AAC pairs with shared seek epochs, fresh sink and first submitted picture receipts, and an independent report checker. Hold a kernel lease across the isolated comparison journal, export and teardown. Test read exclusion, owner process death, recovery and lifecycle races. Keep an expired replay phase from being overwritten by a later arm. Cover private journal readback in the retirement interval. Match combined seek submissions to exact target textures and require subsequent motion in each direction. Re-evaluate camera release gaps, single decoder width runs and opposite-order comparisons independently. Index the actual clip before timing and compare complete, contiguous samples delivered to Media3 and the Rust seekable descriptor at each moving fault. Disallow changed decoder counts, partial samples and observations spanning over five milliseconds. The fallback AMediaDataSource tracks successful reads on the decoder queue lease. A reader cannot combine proxy and custom extents. Both comparison processes have independent deadlines during journal and terminal work. Successful codec starts come from the NDK start calls and Media3 callbacks for video, audio and joint playback. Unreported counts and unexpected restarts invalidate a pair. Warm observations retained from prior runs are verified separately against their original raw arms and excluded from current CPU medians. Independently validate reported transport source, bytes, frame counts, interruption and covering range. Preserve first-process observations and separate the descriptor and custom reader when summarizing CPU. The isolated comparison captures real offered replay fixtures and verifies actual decoder starts, balanced video and joint audio seeks, texture timing, camera and rendition phases and exact streaming faults. The Python suite rejects mismatched decoder and transport claims and separates repeated and first-process results. Streamed Rust A/V drains available PCM before an extractor read. The comparison keeps separate authorized seek, resize, cutover and transport fixtures. Offline review rechecks both balanced A/V pairs against their raw decoder, sink and fault receipts, including failed and unmatched pairs. Bounded AAudio drain, timed textures, HTTP pacing and thermal preference propagation are integrated. Principal video counts separate 17 saved pairs from 16 scored pairs. A complete comparison needs both engines in every recorded order. The results page separates startup, rapid seeking and output retirement. The isolated comparison uses the same bounded A/V timeline for local and streamed superseded seeks. The custom Rust range reader and proxy descriptor accept the same seek schedule. A separate clocked clear sample trial releases real payloads in decode order and verifies motion while later bytes are still unavailable. Provider live ABR, DRM and Cast remain unsupported by the challenger.",
+      "remainingCode": [],
       "acceptance": "Run matched real-device comparisons and verify observed video, audio, captions, recovery, streaming and endurance. Record unsupported routes separately. The Media3 replacement decision requires a measured benefit and compatibility review.",
       "evidence": {
         "coding": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
-          "receipt": "Streamed Rust A/V drains available PCM before an extractor read. The comparison keeps separate authorized seek, resize, cutover and transport fixtures. Offline review rechecks both balanced A/V pairs against their raw decoder, sink and fault receipts, including failed and unmatched pairs."
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification"
         },
         "localVerification": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
-          "implementationSource": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
-          "receipt": "Streamed Rust A/V drains available PCM before an extractor read. The comparison keeps separate authorized seek, resize, cutover and transport fixtures. Offline review rechecks both balanced A/V pairs against their raw decoder, sink and fault receipts, including failed and unmatched pairs. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "implementationSource": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+          "receipt": "Matched schedule, clock, PCM drain, decoder, output and transport checks plus actual host loopback, demuxed sample and fault tests passed. Android decoder and acoustic parity are outstanding."
         }
       }
     },
@@ -709,9 +710,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#campaign-automation-after-build-1195"
         },
         "localVerification": {
-          "source": "c6be247aa84b6c1834a37c72d9d891f3c55ac2ca",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "c6be247aa84b6c1834a37c72d9d891f3c55ac2ca",
-          "receipt": "2,236 JVM tests and 791 Python tests passed, including 13 publication tests and eight device-runner tests using simulated Android commands. Real device execution pending."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 2,236 JVM tests and 791 Python tests passed, including 13 publication tests and eight device-runner tests using simulated Android commands. Real device execution pending."
         }
       }
     },
@@ -764,9 +765,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#measurement-controls"
         },
         "localVerification": {
-          "source": "e2aadd9ed00f0c51e70c03c69ddb7e276eafd4d1",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "e2aadd9ed00f0c51e70c03c69ddb7e276eafd4d1",
-          "receipt": "795 Python tests passed including A3.1 cross-tool fault injection, app-shaped PSS, temperature, energy and process lifetime controls, and Perfetto SQL on host fixtures. No measured device improvement inferred."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 795 Python tests passed including A3.1 cross-tool fault injection, app-shaped PSS, temperature, energy and process lifetime controls, and Perfetto SQL on host fixtures. No measured device improvement inferred."
         }
       }
     },
@@ -807,9 +808,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#thermal-policy-restart-and-publication"
         },
         "localVerification": {
-          "source": "82f01d41f4d679dfecfb5dc56dfd614a52328f28",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "82f01d41f4d679dfecfb5dc56dfd614a52328f28",
-          "receipt": "2,238 JVM tests passed with no skips. Phone and television Robolectric configurations exercised the manifest receiver, preference reload, stale messages, live changes and checkpoint and ZIP readback. 795 Python tests passed including switch matrix. No hardware acceptance inferred."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: 2,238 JVM tests passed with no skips. Phone and television Robolectric configurations exercised the manifest receiver, preference reload, stale messages, live changes and checkpoint and ZIP readback. 795 Python tests passed including switch matrix. No hardware acceptance inferred."
         }
       }
     },
@@ -850,9 +851,9 @@
           "receipt": "Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed."
         },
         "localVerification": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
+          "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
           "implementationSource": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
-          "receipt": "Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification (current regression). Earlier milestone: Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. Exact-source local regressions and independent host probes are recorded in the implementation handover."
         }
       }
     }
@@ -1079,7 +1080,7 @@
       "A3.1-10": "Expose and persist request admission. Validate resume scope before playback, including boot identity. Keep principal controls above collapsed advanced diagnostics."
     }
   },
-  "codingCloseout": {
+  "historicalBuild1195Closeout": {
     "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
     "coding": "COMPLETE",
     "localVerification": "PASSED",
@@ -1131,5 +1132,43 @@
     "principalPlayerPairs": 17,
     "presentationQueries": 119,
     "presentationQuerySuccesses": 0
+  },
+  "codingCloseout": {
+    "source": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+    "coding": "COMPLETE",
+    "localVerification": "PASSED",
+    "packagedActivation": "PENDING",
+    "phone": "PENDING",
+    "tv": "PENDING",
+    "independentReview": "PENDING",
+    "defaultPlayer": "MEDIA3",
+    "promotion": "NONE",
+    "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#player-comparison-and-current-verification",
+    "scope": "EXPANDED_AFTER_BUILD_1195"
+  },
+  "localEvidence": {
+    "dateUtc": "2026-12-13",
+    "appSource": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+    "nativeSource": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+    "verificationTools": "dfe1f88f3fd6f8cd5c48e2e952c4542f8ea76c43",
+    "appJvm": {
+      "tests": 2249,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "androidLint": "PASSED",
+    "androidTestCompilation": "PASSED",
+    "benchmarkCompilation": "PASSED",
+    "macrobenchmarkCompilation": "PASSED",
+    "rustPassed": 212,
+    "addressLeakSanitizerPassed": 212,
+    "hostClippy": "PASSED",
+    "pythonPassed": 804,
+    "appJavaJniExportsPerAbi": 161,
+    "androidNativeAbis": 4,
+    "unstrippedAndStrippedChecks": "PASSED",
+    "pilotJvmPassed": 18,
+    "physicalQualification": "PENDING"
   }
 }
