@@ -217,6 +217,13 @@ class NativePlanVTimingAndroidTest {
                     assertEquals(reference.sample(now),candidate.sample(now))
                 assertTrue(candidate.retainedRowIntervalHits>=3)
                 assertTrue(candidate.retainedSpeedIntervalHits>=3)
+                assertEquals(reference.sample(6100),candidate.sample(6100))
+                val next=SessionTiming(timing.type,timing.drivers,timing.tracks,timing.states,timing.outline,
+                    timing.hasStartFinish,timing.corners,timing.startUtcMs,laps=timing.laps,
+                    tyres=timing.tyres,weather=timing.weather)
+                assertTrue(reference.updateSource(next))
+                assertTrue(candidate.updateSource(next))
+                assertEquals(reference.sample(5900,timing.speeds),candidate.sample(5900,timing.speeds))
             }
         }
     }

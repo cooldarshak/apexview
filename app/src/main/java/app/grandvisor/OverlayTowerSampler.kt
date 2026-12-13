@@ -57,6 +57,7 @@ internal class OverlayTowerSampler(
         if (timing !== next) {
             timing = next
             lastMs = Long.MIN_VALUE
+            nativeSpeedsValidThrough = Long.MIN_VALUE
         }
         return true
     }
