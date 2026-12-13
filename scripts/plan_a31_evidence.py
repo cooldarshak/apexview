@@ -2,6 +2,7 @@
 """Read private campaign exports without extracting logs or publishing identifiers."""
 import argparse
 import json
+from itertools import product
 import math
 import re
 import statistics
@@ -43,6 +44,51 @@ def intervals(values):
             "exploratory": len(values) < 20, "max": ordered[-1]}
 
 
+def process_inventory(samples):
+    """Visible processes at sample times. No inference about workers between samples."""
+    if len(samples) < 2:
+        return {"status": "INSUFFICIENT_SAMPLES"}
+    start = previous = None
+    first_time = previous_time = rate = None
+    peak = 0
+    costs = []
+    for s in samples:
+        details = s.get("deviceEvidence") or {}
+        if number(details.get("inventoryCollectionMs")):
+            costs.append(details["inventoryCollectionMs"])
+        data = details.get("processInventory") or {}
+        rows = data.get("processes") or []
+        hz = data.get("ticksPerSecond")
+        now = s.get("elapsedMs")
+        if not rows or type(hz) is not int or hz <= 0 or not number(now):
+            return {"status": "UNAVAILABLE"}
+        if rate is not None and (rate != hz or now <= previous_time):
+            return {"status": "CLOCK_MISMATCH"}
+        if (sum(r.get("self") is True for r in rows) != 1 or
+                any(type(r.get("self")) is not bool or type(r.get("cpuTicks")) is not int or r["cpuTicks"] < 0
+                    or any(type(r.get(k)) is not int or r[k] <= 0 for k in ("pid","startTicks")) for r in rows)
+                or len({r["pid"] for r in rows}) != len(rows)):
+            return {"status": "INCOMPLETE_PROCESS_COUNTERS"}
+        current = {(r["pid"], r["startTicks"], r["self"]): r["cpuTicks"] for r in rows}
+        if start is None:
+            first_time, start, rate = now, current, hz
+        elif current.keys() != previous.keys():
+            return {"status": "PROCESS_SET_CHANGED"}
+        elif any(t < previous[k] for k,t in current.items()):
+            return {"status": "COUNTER_RESET"}
+        previous_time, previous = now, current
+        if peak is not None and all(number(r.get("pssKiB")) and r["pssKiB"] for r in rows):
+            peak = max(peak, sum(r["pssKiB"] for r in rows)/1024)
+        else:
+            peak = None
+    ticks = sum(previous[k] - start[k] for k in start)
+    wall = previous_time - first_time
+    return {"status": "SAMPLED_VISIBLE_UID_ONLY", "sampledProcesses": len(start),
+            "cpuTicks": ticks, "ticksPerSecond": rate, "elapsedMs": wall,
+            "cpuPct": 100_000*ticks/(wall*rate), "sampledPeakPssMiB": peak,
+            "collectionMs": intervals(costs)}
+
+
 def arm(row):
     samples = row.get("systemSamples") or []
     cpu, wall = row.get("cpuMs"), row.get("cpuObservationMs")
@@ -51,7 +97,12 @@ def arm(row):
     energy = [s.get("energyNwh") for s in samples]
     power = len(samples) >= 2 and all(number(v) for v in energy) and all(
         (s.get("deviceEvidence") or {}).get("batteryPlugged") == 0 for s in samples
-    ) and all(before >= after for before, after in zip(energy, energy[1:]))
+    ) and all(before >= after for before, after in zip(energy, energy[1:])) and energy[0] > energy[-1]
+    times = [s.get("elapsedMs") for s in samples]
+    valid_time = len(times) >= 2 and all(number(t) for t in times) and all(a < b for a,b in zip(times,times[1:]))
+    duration = times[-1] - times[0] if valid_time else None
+    thermals = [s.get("batteryTemperatureTenthsC") for s in samples]
+    rise = (thermals[-1] - thermals[0])/10 if len(thermals) >= 2 and all(number(t) for t in thermals) else None
     activation = row.get("nativeActivation") or {}
     events = {k: v for k, v in (activation.get("counts") or {}).items() if number(v) and v}
     metrics = activation.get("boundaryMetrics") or {}
@@ -60,6 +111,11 @@ def arm(row):
         "cpuPct": round(100 * cpu / wall, 3) if number(cpu) and number(wall) and wall else None,
         "peakPssMiB": max(pss) / 1024 if pss and all(number(v) and v for v in pss) else None,
         "thermal": states, "deviceDischargeMWh": (energy[0] - energy[-1]) / 1e6 if power else None,
+        "processInventory": process_inventory(samples),
+        "inventoryMs": duration, "batteryRiseC": rise,
+        "inventoryDeviceJoulesPerMinute": (energy[0]-energy[-1])*216/duration if power and duration else None,
+        "inventoryStartBeforeWindowMs": row.get("inventoryStartBeforeWindowMs"),
+        "inventoryEndAfterWindowMs": row.get("inventoryEndAfterWindowMs"),
         "events": events, "activation": row.get("activationEvidence"),
         "fallback": sorted(k for k in events if "FALLBACK" in k or "REJECTED" in k),
         "boundary": {k: v for k, v in metrics.items() if number(v) and v},
@@ -175,6 +231,32 @@ def latency_groups(report):
             "feedbackTargetMs":100, "units":"ms", "scope":"PER_RUN_INTERNAL_EGL_ONLY", "groups":groups}
 
 
+def geometry_complete(report):
+    rows = report.get("positions") or []
+    if (report.get("result") != "PASS_INTERNAL_GEOMETRY" or report.get("lockPreserved") is not True
+            or report.get("snapshotRoundTrip") is not True or len(rows) != 108):
+        return False
+    expected = set(product((0,.5,1), (0,.5,1), (.5,1,1.5), (0,45,90,180)))
+    for row in rows:
+        position = tuple(row.get(k) for k in ("x","y","scale","turn"))
+        if (not all(number(v) for v in position) or position not in expected
+                or row.get("result") != "GEOMETRY_PASS" or row.get("inside") is not True
+                or row.get("edgeReached") is not True):
+            return False
+        expected.remove(position)
+    return not expected
+
+
+def changes(index):
+    """The complete eight-feed campaign includes an adaptive first round."""
+    counts = ([2,1,2,3,4,3,4,8,1,8,4,2,4,5,1] if index == 0 else [4,2,4,8,4,1,2,4,5,1])
+    for i, count in enumerate(counts):
+        yield f"A22_CONTINUITY_{index}_TO_{count}", count
+        if i == (10 if index == 0 else 0):
+            yield f"A22_REPLACE_{index}", 4
+            yield f"A22_RESTORE_AFTER_REPLACE_{index}", 4
+
+
 def audit(report):
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
@@ -183,33 +265,42 @@ def audit(report):
     receipt = report.get("terminalArchiveReceipt") or {}
     successful = [r["pair"] for r in pairs if r["screen"] == "PAIRED_SCREEN_ONLY"]
     transitions = [r["pair"] for r in pairs if r["screen"] == "TRANSITION_ONLY"]
-    hooks, rounds = [], set()
-    for action in report.get("actions", []):
-        match = re.fullmatch(r"A22_CONTINUITY_([0-5])_TO_([1-8])", action.get("action", ""))
-        if not match:
-            continue
-        ordinal, count = map(int, match.groups())
-        rounds.add(ordinal)
-        evidence = (action.get("motionEvidence") or {}).get("eglWindowEvidence") or {}
-        rows = evidence.get("windows", [])
-        if (action.get("result") != "READY" or evidence.get("result") != "ADVANCING_SUBMISSIONS"
+    hooks = []
+    expected = [pair for index in range(6) for pair in changes(index)]
+    actions = [a for a in report.get("actions", []) if (a.get("action") or "").startswith(
+        ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
+    ordered = [a["action"] for a in actions] == [name for name,_ in expected]
+    for action, (name, count) in zip(actions, expected):
+        probe = action.get("motionEvidence") or {}
+        evidence = probe.get("eglWindowEvidence") or {}
+        rows = evidence.get("windows") or []
+        ui = action.get("uiVisibilityDurationMs")
+        if (action.get("action") != name or action.get("result") != "READY"
+                or probe.get("peakActiveVideoDecoders") != 1 or probe.get("ownerChanges") != 0
+                or (action.get("programmeAudioContinuity") or {}).get("result") != "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"
+                or not isinstance(ui, dict) or any(not number(v) or v for v in ui.values())
+                or evidence.get("result") != "ADVANCING_SUBMISSIONS"
                 or len(rows) != count or len({r.get("tile") for r in rows}) != count
                 or not all(type(r.get("tile")) is int and number(r.get("submittedFrames"))
                            and r["submittedFrames"] >= 2 and number(r.get("firstSwapUs"))
-                           and number(r.get("secondSwapUs")) and r["secondSwapUs"] >= r["firstSwapUs"]
+                           and number(r.get("secondSwapUs")) and r["secondSwapUs"] > r["firstSwapUs"]
+                           and number(r.get("maxAdvancingGapUs")) and
+                           r["secondSwapUs"]-r["firstSwapUs"] <= r["maxAdvancingGapUs"]+1 <= 100_001
                            for r in rows)):
             evidence = {}
         hooks.append(evidence)
     gates = {
         "fullCurrentCampaign": report.get("campaignMode") == "COMPLETE" and not report.get("originalRun"),
         "allCurrentPairs": len(successful) + len(transitions) == 15 and len(report.get("cells", [])) == 30,
-        "allRounds": len(continuity) == 6 and {r.get("index") for r in continuity
-                      if r.get("result") == "OBSERVED_INTERNAL_ONLY"} == set(range(6)),
+        "allRounds": len(continuity) == 6 and all(
+            r.get("index") == i and r.get("candidate") is enabled and r.get("result") == "OBSERVED_INTERNAL_ONLY"
+            and r.get("adaptiveStartReady") is True and (r.get("rapidSupersession") or {}).get("seekDispatchObserved") is True
+            for i,(r,enabled) in enumerate(zip(continuity,(False,True,True,False,False,True)))),
         "hud": len(hud) == 6 and {r.get("name") for r in hud if r.get("result") == "OBSERVED"} == HUD,
-        "geometry": geometry.get("result") == "PASS_INTERNAL_GEOMETRY" and len(geometry.get("positions", [])) == 108,
+        "geometry": geometry_complete(geometry),
         "canvas": (report.get("adaptiveCanvasSelection") or {}).get("result") == "OBSERVED_INTERNAL_ONLY",
         "quality": (report.get("exactRenditionTransition") or {}).get("result") == "READY",
-        "advancingWindows": len(rounds) == 6 and all(h.get("result") == "ADVANCING_SUBMISSIONS" for h in hooks),
+        "advancingWindows": ordered and all(hooks),
         "publication": number(report.get("run")) and receipt.get("run") == report.get("run") and
             all(receipt.get(k) is True for k in ("checkpointSaved", "terminalReceiptSaved", "zipPublished",
                                                  "archiveReadbackVerified", "withinBudget")) and

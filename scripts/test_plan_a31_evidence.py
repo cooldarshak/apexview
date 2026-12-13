@@ -18,6 +18,34 @@ def fixture():
 
 
 class Audit(unittest.TestCase):
+    def test_visible_process_ticks_and_lifetimes_are_separate_from_main_cpu(self):
+        def sample(t):
+            rows=[dict(pid=k,startTicks=15,cpuTicks=k*t,self=k==1,pssKiB=k*1024) for k in (1,2)]
+            return dict(elapsedMs=t*20, thermalStatus=1,batteryTemperatureTenthsC=320+t//5,energyNwh=5000-4*t,
+                        deviceEvidence=dict(batteryPlugged=0,processInventory=dict(ticksPerSecond=100,processes=rows)))
+        samples=[sample(t) for t in (0,50,100)]
+        result=screen.arm(dict(cpuMs=500,cpuObservationMs=2000,systemSamples=samples))
+        self.assertEqual(25,result["cpuPct"])
+        self.assertEqual(150,result["processInventory"]["cpuPct"])
+        self.assertEqual(3,result["processInventory"]["sampledPeakPssMiB"])
+        self.assertEqual(2,result["batteryRiseC"])
+        self.assertAlmostEqual(43.2,result["inventoryDeviceJoulesPerMinute"])
+        peer=samples[1]["deviceEvidence"]["processInventory"]["processes"][1]
+        peer["pssKiB"]=None
+        self.assertIsNone(screen.process_inventory(samples)["sampledPeakPssMiB"])
+        peer["startTicks"]=42
+        self.assertEqual("PROCESS_SET_CHANGED",screen.process_inventory(samples)["status"])
+        peer["startTicks"]=15
+        peer["cpuTicks"]=500
+        self.assertEqual("COUNTER_RESET",screen.process_inventory(samples)["status"])
+
+    def test_flat_energy_never_counts_as_free_playback(self):
+        samples=fixture()["cells"][0]["systemSamples"]
+        samples[-1]["energyNwh"]=samples[0]["energyNwh"]
+        self.assertIsNone(screen.arm(dict(systemSamples=samples))["deviceDischargeMWh"])
+        self.assertEqual("UNAVAILABLE",screen.process_inventory(samples)["status"])
+
+
     def test_raw_matched_numerators_are_preserved_in_either_order(self):
         data = fixture()
         for order in ["BA", "AB"]:
@@ -73,14 +101,33 @@ class Audit(unittest.TestCase):
         self.assertFalse(screen.audit(data)["gates"]["allCurrentPairs"])
 
     def test_missing_motion_cannot_be_hidden_by_another_round(self):
-        actions = [dict(result="READY", action=f"A22_CONTINUITY_{i}_TO_1",
-                   motionEvidence=dict(eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS",
-                       windows=[dict(tile=i, firstSwapUs=30, secondSwapUs=34, submittedFrames=2)])))
-                   for i in range(6)]
-        self.assertTrue(screen.audit(dict(actions=actions))["gates"]["advancingWindows"])
-        self.assertFalse(screen.audit(dict(actions=actions[1:]))["gates"]["advancingWindows"])
-        actions[0]["action"] = "A22_CONTINUITY_0_TO_3"
-        self.assertFalse(screen.audit(dict(actions=actions))["gates"]["advancingWindows"])
+        actions = [dict(result="READY", action=name,uiVisibilityDurationMs={},
+                        programmeAudioContinuity=dict(result="NO_AUDIO_DISRUPTION_EVENT_OBSERVED"),
+                        motionEvidence=dict(peakActiveVideoDecoders=1,ownerChanges=0,
+                            eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS",windows=[
+                                dict(tile=j,firstSwapUs=30,secondSwapUs=34,maxAdvancingGapUs=4,submittedFrames=2)
+                                for j in range(n)]))) for i in range(6) for name,n in screen.changes(i)]
+        self.assertEqual(77,len(actions))
+        def passed(rows):
+            return screen.audit(dict(actions=rows))["gates"]["advancingWindows"]
+        self.assertTrue(passed(actions))
+        self.assertFalse(passed(actions[1:]))
+        self.assertFalse(passed(actions+actions[-1:]))
+        actions[0]["uiVisibilityDurationMs"]["BUFFERING_RING"]=1
+        self.assertFalse(passed(actions))
+        actions[0]["uiVisibilityDurationMs"].clear()
+        actions[1]["motionEvidence"]["eglWindowEvidence"]["windows"][0]["maxAdvancingGapUs"]=100001
+        self.assertFalse(passed(actions))
+
+    def test_geometry_requires_exact_product_and_lock(self):
+        from itertools import product
+        rows=[dict(x=x,y=y,scale=s,turn=t,inside=True,edgeReached=True,result="GEOMETRY_PASS")
+              for x,y,s,t in product((0,.5,1),(0,.5,1),(.5,1,1.5),(0,45,90,180))]
+        data=dict(result="PASS_INTERNAL_GEOMETRY",lockPreserved=True,snapshotRoundTrip=True,positions=rows)
+        self.assertTrue(screen.geometry_complete(data))
+        self.assertFalse(screen.geometry_complete(dict(data,lockPreserved=False)))
+        rows[-1]=rows[0]
+        self.assertFalse(screen.geometry_complete(data))
 
     def test_publication_must_be_independent_and_for_exact_run(self):
         data = fixture()
