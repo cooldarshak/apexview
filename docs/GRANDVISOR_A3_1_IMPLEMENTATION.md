@@ -176,9 +176,9 @@ Run `python3 scripts/plan_a31_status.py --history` in the full checkout to compa
 
 Run `python3 scripts/plan_a31_status.py` for counts across all 13 checkpoints. A partial checkpoint earns no closure credit. Test pass rates are independent of coding and device acceptance.
 
-## Final A3.1 local verification
+## Local verification before Build 1194
 
-All 13 coding checkpoints passed local verification. The application source is `0d7d6a00`. The new Rust library source is `d18414ad`, and `df796a19` adds the HTTP retirement assertion to the test fixture.
+The ledger recorded local closure for the 13 checkpoints at that revision. The application source was `0d7d6a00`. The Rust library source was `d18414ad`, and `df796a19` added the HTTP retirement assertion. The Build 1194 follow-up reopens the affected checkpoints in the current ledger.
 
 | Scope | Verified result |
 | --- | --- |
@@ -206,6 +206,26 @@ Build 1193 stopped before publication because the APK verifier still required th
 ### Build 1194
 
 All five jobs passed from `0cb32215`. The phone job passed all 34 emulator tests and verified the signed package, alignment and native symbols for all four ABIs. The published archive contains the signed phone candidate and its test harness. Physical qualification remains separate. [Build 1194](https://github.com/cooldarshak/apexview/actions/runs/49104485746) · [Signed phone APK archive](https://github.com/cooldarshak/apexview/actions/runs/49104485746/artifacts/16672174307)
+
+### Changes after the Build 1194 device report
+
+| Area | Change in the follow-up | What keeps the checkpoint open |
+| --- | --- | --- |
+| Complete and remaining benchmarks | The two actions report acceptance, a blocked reason or completion beside the buttons. A bounded private journal preserves attempted launches even when diagnostic logging starts off. Resume checks the checkpoint asynchronously before taking over playback. An incompatible checkpoint remains archived. Failure to reset a continuity case can leave that case failed while independent pairs continue from a verified settled baseline. | A fresh installed run must publish within 1,200 seconds. Interruption, compatible resume, terminal cleanup and historical-export rejection need installed observations. |
+| Camera changes | Cancel an unread group if it has lost its usable boundary. Admit the next candidate only after the obsolete producer returns. Briefly defer new optional reads when the existing programme already has enough buffered video. Preserve the full selection receipt, including failed or unavailable presentation evidence. | Measure retained motion, audible continuity, new camera appearance and the coded size transition on the provider. Instant additions remain unverified. |
+| Rust ownership and overlays | Record requested and bound selection decision authority separately, with decision counts. The opt-in retained map can use fused native pose on eligible ordinary clear replay. Fused eligibility shares the existing metadata floor interval. | The production route and absence of duplicate work need observations on the installed app. Tower text and row preparation, owner-scoped media recovery, Android lifecycle effects and other open operations are listed in the authority manifest and ledger. Device CPU, PSS, battery and thermal gains remain unmeasured for this source. |
+| Player comparison | A separate bounded AAC clip exercises audio-only seeks. A same-format multigroup fixture can exercise rapid seeks independently of adaptive resize eligibility. The Rust streamed A/V arm requests a bounded audio reserve and logs slow extractor reads. Local arms keep their prior buffer conditions. | Measure sink behavior around the streamed pause, compare equal buffered fault phases, verify adaptive resize and real camera motion, and qualify audible output. Media3 remains the production playback owner. |
+
+| Local verification at `7db0b087` | Result |
+| --- | --- |
+| Android | 2,219 JVM tests passed with zero skips. Lint reported zero errors, 234 warnings and 10 hints. App instrumentation and the app and macrobenchmark source variants compiled. |
+| Rust and JNI | 211 tests, strict Clippy, and host JNI session and map probes passed. All 161 required JNI exports were present on each Android ABI before and after stripping. LOAD alignment met 16 KiB on both 64-bit ABIs and 4 KiB on both 32-bit ABIs. |
+| Host playback and camera matrix | Independently decoded 1,300 pictures across 13 changes and matched 5,700 camera windows. The clear CMAF and grid validators passed. |
+| Verification tools | 767 Python tests, three receiver suites and 18 standalone Player Pilot JVM tests passed. |
+
+The follow-up source consists of `fb8d2fe6`, `cb5116b0` and `7db0b087`. No connected device or signed follow-up candidate was available for qualification.
+
+The ledger closes the map candidate and campaign controls at the coding and local verification levels. Their package activation and physical qualification remain open. Eight checkpoints retain implementation work covering owner receipts, duplicate work, camera switching and pacing, tower rendering, session and media ownership, and the player comparison.
 
 ## Earlier local verification on 13 December 2026
 
