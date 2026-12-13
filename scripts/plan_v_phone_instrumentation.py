@@ -48,8 +48,8 @@ def parse_statuses(text):
     return completed
 
 
-def verify(text):
-    expected = cases()
+def verify(text, expected=None):
+    expected = cases() if expected is None else expected
     expected_pairs = [tuple(item.split("#", 1)) for item in expected]
     actual = parse_statuses(text)
     if len(actual) != len(expected_pairs):

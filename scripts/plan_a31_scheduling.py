@@ -147,6 +147,60 @@ def comparable_limits(timelines):
     return "MATCHED_STABLE_CEILINGS"
 
 
+def render_query(start,end,pid):
+    query(start,end)
+    if type(pid) is not int or not 0<pid<2**31:
+        raise ValueError("Invalid app process identity")
+    return f"""
+    WITH frames AS (
+      SELECT s.id,s.name,s.track_id,p.upid,t.utid,t.tid,s.ts,s.dur
+      FROM slice s JOIN thread_track tt ON tt.id=s.track_id
+      JOIN thread t USING(utid) JOIN process p USING(upid)
+      WHERE p.name='app.grandvisor' AND p.pid={pid} AND
+         s.name IN ('GV.A31.MapFrame','GV.A31.HudFrame','GV.A31.TowerSample') AND
+         s.ts>={start} AND s.dur>0 AND s.ts+s.dur<={end}
+    ), activity AS (
+      SELECT f.name,f.upid,f.utid,f.tid,f.id,
+        SUM(CASE WHEN child.name IN ('GV.A31.MapFusedAccepted','GV.A31.MapPacketAccepted',
+             'GV.A31.HudPoseAccepted','GV.A31.TowerOrderAccepted') THEN 1 ELSE 0 END) AS accepted,
+        SUM(CASE WHEN child.name IN ('GV.A31.MapReference','GV.A31.HudFullDraw',
+             'GV.A31.TowerReferenceSort') THEN 1 ELSE 0 END) AS reference,
+        SUM(CASE WHEN child.name IN ('GV.A31.MapPacketAttempt','GV.A31.MapSample') THEN 1 ELSE 0 END) AS map_work,
+        SUM(CASE WHEN child.name='GV.A31.MapFusedAccepted' THEN 1 ELSE 0 END) AS fused
+      FROM frames f LEFT JOIN slice child ON child.parent_id=f.id AND child.track_id=f.track_id
+        AND child.ts>=f.ts AND child.dur>=0 AND child.ts+child.dur<=f.ts+f.dur
+      GROUP BY f.name,f.upid,f.utid,f.tid,f.id
+    )
+    SELECT name,upid,utid,tid,COUNT(*) AS frames,SUM(accepted>0) AS accepted_frames,
+      SUM(reference>0) AS reference_frames,
+      SUM(accepted>1 OR reference>1 OR (accepted>0 AND reference>0) OR
+        (fused>0 AND map_work>0)) AS duplicate_frames
+    FROM activity GROUP BY name,upid,utid,tid ORDER BY name,utid
+    """
+
+
+def render_paths(rows):
+    details=[]
+    seen=set()
+    for row in rows:
+        name=row["name"]
+        keys=("upid","utid","tid","frames","accepted_frames","reference_frames","duplicate_frames")
+        values={key:int(row[key]) for key in keys}
+        identity=(name,values["utid"])
+        if (name not in ("GV.A31.MapFrame","GV.A31.HudFrame","GV.A31.TowerSample") or identity in seen
+                or any(values[key]<=0 for key in keys[:4])
+                or any(not 0<=values[key]<=values["frames"] for key in keys[4:])):
+            raise ValueError("Invalid render trace row")
+        seen.add(identity)
+        details.append(dict(name=name,**values))
+    if len({row["upid"] for row in details})>1:
+        raise ValueError("App process identity changed during render tracing")
+    return dict(scope="COMPLETE_TRACED_RENDER_INVOCATIONS",threads=details,
+                duplicateInvocations=sum(row["duplicate_frames"] for row in details),
+                status=("DUPLICATE_OBSERVED" if any(row["duplicate_frames"] for row in details) else
+                        "NO_DUPLICATE_IN_CAPTURE" if details else "UNOBSERVED"))
+
+
 def capture(root, arm, record, processor):
     data=record["schedulerTrace"]
     name=data["file"]
@@ -160,4 +214,5 @@ def capture(root, arm, record, processor):
         return csv.DictReader(io.StringIO(result.stdout))
     result=summarize(execute(query(start,end)),start,end,data["mainPid"])
     result["cpuLimits"]=limits(execute(limit_query(start,end)),start,end)
+    result["renderPaths"]=render_paths(execute(render_query(start,end,data["mainPid"])))
     return result

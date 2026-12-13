@@ -34,16 +34,25 @@ class Android:
         except (subprocess.SubprocessError, OSError):
             raise ValueError("Device read unavailable for " + args[0]) from None
 
-    def identity(self):
-        paths = self.read("pm", "path", PACKAGE).splitlines()
+    def apk_digest(self, package):
+        require(package in (PACKAGE, PACKAGE + ".test"), "Unknown test package")
+        paths = self.read("pm", "path", package).splitlines()
         require(len(paths) == 1 and re.fullmatch(r"package:/data/app/[-A-Za-z0-9.~_+=/]+/base\.apk", paths[0]),
                 "Expected one installed GrandVisor base APK")
         path = paths[0][8:]
         output = self.read("sha256sum", path).split()
         require(len(output) == 2 and output[1] == path and re.fullmatch("[0-9a-f]{64}", output[0]),
                 "Installed APK digest unavailable")
+        return output[0]
+
+    def boot_epoch(self):
         boot = self.read("cat", "/proc/sys/kernel/random/boot_id")
         require(re.fullmatch("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", boot), "Boot identity unavailable")
+        return tag("a31-boot:" + boot)
+
+    def identity(self):
+        apk = self.apk_digest(PACKAGE)
+        boot = self.boot_epoch()
         pid = self.read("pidof", PACKAGE)
         require(re.fullmatch("[1-9][0-9]{0,8}", pid), "Open exactly one GrandVisor main process")
         # /proc/<pid>/stat field 22 is the kernel start time. The name may contain spaces.
@@ -51,8 +60,8 @@ class Android:
         fields = stat.rpartition(") ")[2].split()
         require(stat.startswith(pid+" (") and len(fields) > 19 and fields[19].isdigit(),
                 "App process lifetime unavailable")
-        return dict(physicalDeviceTag=self.device_tag, bootEpochTag=tag("a31-boot:" + boot),
-                    mainPid=int(pid), processStartTicks=int(fields[19]), apkSha256=output[0])
+        return dict(physicalDeviceTag=self.device_tag, bootEpochTag=boot,
+                    mainPid=int(pid), processStartTicks=int(fields[19]), apkSha256=apk)
 
     def stream(self, target):
         # Shell v2 without a PTY preserves binary stdout and keeps stderr separate.

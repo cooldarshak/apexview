@@ -4,6 +4,9 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import subprocess
+from plan_a31_capture import Android, PACKAGE
+from plan_v_phone_instrumentation import cases, verify
 from plan_a2_qualification import digest, hex_id, require
 
 COMMON = (
@@ -56,14 +59,85 @@ def review(records, root, source, apk):
                 scope="RECEIPT_COVERAGE_ONLY", promotion="NONE")
 
 
+RUNNER = PACKAGE + ".test/app.grandvisor.tiled.MinifiedNativeProofRunner"
+
+
+def installed_pair(device):
+    return dict(apkSha256=device.apk_digest(PACKAGE), testApkSha256=device.apk_digest(PACKAGE+".test"),
+                bootEpochTag=device.boot_epoch(), deviceTag=device.device_tag)
+
+
+def run_fixture(device, candidate, source, directory, invoke=subprocess.run):
+    require(hex_id(source,40) and candidate.get("sourceSha")==source and
+            candidate.get("testSourceSha",source)==source, "Source differs from verified candidate metadata")
+    keys=("apkSha256","testApkSha256")
+    require(all(hex_id(candidate.get(k),64) for k in keys), "Missing candidate APK or test APK identity")
+    identity=installed_pair(device)
+    require(all(candidate[k]==identity[k] for k in keys), "Installed app or tests differ from candidate")
+    directory.mkdir(parents=True,exist_ok=False)
+    rows=[]
+    identity_changed=False
+    expected=cases()
+    for ordinal,case in enumerate(expected,1):
+        path=directory/f"{ordinal:02d}.txt"
+        command=device.command+["am","instrument","-w","-r","-e","class",case,RUNNER]
+        reason=None
+        with path.open("wb") as log:
+            try:
+                result=invoke(command,stdout=log,stderr=subprocess.STDOUT,timeout=120,check=False)
+                if result.returncode:
+                    reason="INSTRUMENTATION_EXITED"
+            except subprocess.TimeoutExpired:
+                reason="INSTRUMENTATION_TIMEOUT"
+            except OSError:
+                reason="ADB_UNAVAILABLE"
+        try:
+            identity_changed=installed_pair(device)!=identity
+        except ValueError:
+            identity_changed=True
+        if identity_changed:
+            reason="DEVICE_OR_APK_CHANGED"
+        if reason is None:
+            try:
+                verify(path.read_text(errors="replace"),[case])
+            except ValueError:
+                reason="MISSING_FAILED_OR_SKIPPED_CASE"
+        rows.append(dict(case=case,outcome="OBSERVED" if reason is None else "FAILED",reason=reason,
+                         artifact=path.name,sha256=digest(path)))
+        if identity_changed:
+            break
+        # Preserve completed rows even if the client itself is interrupted.
+        checkpoint=directory/"checkpoint.json"
+        temporary=checkpoint.with_suffix(".tmp")
+        temporary.write_text(json.dumps(dict(sourceSha=source,installed=identity,cases=rows),indent=2))
+        temporary.replace(checkpoint)
+    return dict(scope="LOCAL_ANDROID_FIXTURE_ONLY",physicalAcceptance="PENDING",
+                sourceSha=source,installed=identity,cases=rows,remaining=expected[len(rows):],
+                outcome="OBSERVED" if not identity_changed and all(r["outcome"]=="OBSERVED" for r in rows)
+                    else "INCOMPLETE",promotion="NONE")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--receipts", type=Path)
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--receipts", type=Path)
+    modes.add_argument("--run-installed-fixtures", type=Path, metavar="CANDIDATE_JSON")
+    parser.add_argument("--adb",default="adb")
+    parser.add_argument("--serial")
+    parser.add_argument("--output",type=Path)
     parser.add_argument("--source")
     parser.add_argument("--apk")
     args = parser.parse_args()
-    if args.receipts:
+    if args.run_installed_fixtures:
+        if not args.serial or not args.output:
+            parser.error("--run-installed-fixtures requires --serial and --output")
+        result=run_fixture(Android(args.adb,args.serial),json.loads(args.run_installed_fixtures.read_text()),
+                           args.source,args.output)
+        (args.output/"summary.json").write_text(json.dumps(result,indent=2))
+    elif args.receipts:
         result = review(json.loads(args.receipts.read_text()),args.receipts.parent,args.source,args.apk)
     else:
         result = inventory()
     print(json.dumps(result,indent=2))
+    if args.run_installed_fixtures and result["outcome"]!="OBSERVED":
+        raise SystemExit(1)

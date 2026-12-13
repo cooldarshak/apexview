@@ -115,6 +115,7 @@ def tower_costs(raw):
                 baselineQueries=raw["TOWER_BASELINE_MEASURE"], baselineReuses=raw["TOWER_BASELINE_HIT"],
                 visualKeysBuilt=raw.get("TOWER_VISUAL_KEYS_BUILT"),
                 visualKeysReused=raw.get("TOWER_VISUAL_KEYS_REUSED"),
+                speedIntervalsReused=raw.get("TOWER_SPEED_INTERVAL_REUSE"),
                 residentByteChange=raw["TOWER_RASTER_CREATED_BYTES"] - raw["TOWER_RASTER_RECYCLED_BYTES"],
                 pinnedByteChange=raw["TOWER_RASTER_PIN_BYTES"] - raw["TOWER_RASTER_UNPIN_BYTES"])
 

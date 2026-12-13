@@ -1,6 +1,6 @@
 import sqlite3
 import unittest
-from plan_a31_scheduling import query, summarize, limit_query, limits, comparable_limits
+from plan_a31_scheduling import query, summarize, limit_query, limits, comparable_limits, render_query, render_paths
 
 
 class Scheduled(unittest.TestCase):
@@ -76,6 +76,29 @@ class Scheduled(unittest.TestCase):
         self.assertEqual("LIMIT_CHANGED_WITHIN_ARM",comparable_limits([drop,first]))
         self.db.execute("DELETE FROM counter WHERE id=1")
         self.assertFalse(receipt()["cpuLimits"]["complete"])
+
+    def test_render_slice_nesting_attributes_reference_only_to_its_frame(self):
+        self.db.executescript("""
+          CREATE TABLE thread_track(id,utid);
+          INSERT INTO thread_track VALUES(1,1),(2,5);
+          CREATE TABLE slice(id,track_id,name,ts,dur,parent_id);
+          INSERT INTO slice VALUES
+              (10,1,'GV.A31.MapFrame',110,20,NULL),
+              (11,1,'GV.A31.MapFusedAccepted',112,1,10),
+              (12,1,'GV.A31.MapFrame',140,20,NULL),
+              (13,1,'GV.A31.MapReference',145,3,12),
+              (14,2,'GV.A31.MapReference',114,3,10),
+              (15,1,'GV.A31.HudFrame',190,20,NULL),
+              (16,1,'GV.A31.HudFullDraw',192,2,15);
+        """)
+        def observed():
+            return render_paths(self.db.execute(render_query(100,200,10)))
+        self.assertEqual("NO_DUPLICATE_IN_CAPTURE",observed()["status"])
+        self.assertEqual(2,observed()["threads"][0]["frames"])
+        self.db.execute("INSERT INTO slice VALUES (17,1,'GV.A31.MapSample',114,3,10)")
+        self.assertEqual("DUPLICATE_OBSERVED",observed()["status"])
+        self.assertEqual(1,observed()["duplicateInvocations"])
+        self.assertEqual("UNOBSERVED",render_paths([])["status"])
 
     def test_missing_bounds_restarts_drops_and_incomplete_slices(self):
         rows=self.rows()

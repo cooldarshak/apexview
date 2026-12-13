@@ -2,7 +2,7 @@ import json
 import unittest
 
 from plan_a31_ownership import audit
-from plan_a31_routes import route_audit, series, snapshot, transitions
+from plan_a31_routes import output_callbacks, route_audit, series, snapshot, transitions
 
 
 def frame(**extra):
@@ -17,6 +17,37 @@ def frame(**extra):
 
 
 class Routes(unittest.TestCase):
+    def test_programme_restart_is_distinct_from_unchanged_video_owner(self):
+        owner=dict(id=5,videoEvents=3,audioEvents=1,audioTrackEvents=1,audioPositionStarts=2,
+                   audioUnderruns=0,audioSinkErrors=0,audioTracks=1,playing=True,
+                   output="COMPOSED_TEXTURE_VIEW",surfaceGeneration=1,displayId=0)
+        edge=dict(activeVideoDecoders=1,audible=True,video=owner,programme=dict(owner,id=7))
+        before=dict(edge,monoNs=101)
+        after=dict(edge,monoNs=110,programme=dict(edge["programme"],audioTrackEvents=3))
+        trace=dict(tapMonotonicNs=100,outputCallbacksBefore=before,outputCallbacksAfter=after)
+        result=output_callbacks(trace)
+        self.assertTrue(result["oneDecoderEndpoints"])
+        self.assertEqual("NO_CHANGE_IN_SAMPLED_CALLBACKS",result["video"])
+        self.assertEqual("CALLBACK_CHANGE",result["programme"])
+        self.assertEqual(2,result["programmeDeltas"]["audioTrackEvents"])
+        after["programme"]=dict(edge["programme"],playing=False)
+        after["video"]=dict(owner,surfaceGeneration=2)
+        result=output_callbacks(trace)
+        self.assertEqual("PLAYOUT_UNOBSERVED",result["programme"])
+        self.assertEqual("OUTPUT_CHANGED_OR_UNATTACHED",result["video"])
+        self.assertIsNone(output_callbacks(dict(trace,tapMonotonicNs=105)))
+
+    def test_remote_sender_relay_and_viewer_are_distinct(self):
+        owner=dict(viewerOutput="RECEIVER",castSender="PITWALL_CAST",selectionOwner="KOTLIN",
+                   senderSources=["ARCHIVE_RELAY"],radioPlayer=False,radioPlaying=False,externalDisplayRequested=False)
+        old=frame(routeOwners=dict(owner,viewerOutput="PIP",castSender="NONE",senderSources=[]))
+        new=frame(routeOwners=owner,receiverHandedOff=True)
+        self.assertIn("viewerOutput_CHANGED",transitions(old,new))
+        self.assertIn("senderSources_CHANGED",transitions(old,new))
+        self.assertEqual(["ARCHIVE_RELAY"],snapshot(new)["routeOwners"]["senderSources"])
+        self.assertIn("RETAINED_CAST_SOURCE_AFTER_SENDER",
+                      snapshot(frame(routeOwners=dict(owner,castSender="NONE")))["findings"])
+
     def test_counted_once_and_conflicting_copy_never_selected(self):
         item = dict(actionId="521:2", action="CHANGE", result="FAILED", before=frame(),
                     after=frame(feedCount=8, decodedAtlasSourceCount=2))

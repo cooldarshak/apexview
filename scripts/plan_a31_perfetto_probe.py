@@ -38,6 +38,16 @@ def fixture(lost, scale=1):
         switch.prev_pid, switch.next_pid = old, new
         switch.prev_comm, switch.next_comm = "thread", "worker"
         switch.prev_state, switch.prev_prio, switch.next_prio = 1, 120, 120
+    for ts, marker in (
+        (2_700_000,"B|123|GV.A31.MapFrame"), (2_720_000,"B|123|GV.A31.MapFusedAccepted"),
+        (2_730_000,"E"), (2_750_000,"E"),
+        (2_800_000,"B|123|GV.A31.HudFrame"), (2_820_000,"B|123|GV.A31.HudFullDraw"),
+        (2_840_000,"E"), (2_850_000,"E"),
+    ):
+        bundle.event.add(timestamp=ts*scale,pid=123).print.buf=marker
+    events=sorted(bundle.event,key=lambda e:e.timestamp)
+    del bundle.event[:]
+    bundle.event.extend(events)
     return trace.SerializeToString()
 
 
@@ -50,7 +60,8 @@ def probe(root, processor):
     if (config.duration_ms<120_000 or not config.write_into_file or not config.max_file_size_bytes
             or not sources["linux.process_stats"].process_stats_config.scan_all_processes_on_start
             or not {"sched/sched_switch","power/cpu_frequency_limits"} <=
-                   set(sources["linux.ftrace"].ftrace_config.ftrace_events)):
+                   set(sources["linux.ftrace"].ftrace_config.ftrace_events)
+            or "app.grandvisor" not in sources["linux.ftrace"].ftrace_config.atrace_apps):
         raise AssertionError("Incomplete steady-arm trace settings")
     path = root/"synthetic.pftrace"
 
@@ -69,6 +80,9 @@ def probe(root, processor):
     if result["sharedCpuNsByService"]!={"AUDIO":1_000_000} or not result["cpuLimits"]["complete"] or (
             result["cpuLimits"]["usedCpus"][0]["loweredNs"]!=2_000_000):
         raise AssertionError("Incorrect policy ceiling or shared service attribution")
+    render=result["renderPaths"]
+    if render["status"]!="NO_DUPLICATE_IN_CAPTURE" or sum(r["frames"] for r in render["threads"])!=2:
+        raise AssertionError("Expected one traced map and one traced HUD invocation")
     for args in (dict(lost=True), dict(pid=234), dict(end=12_000_000)):
         try:
             run(**args)

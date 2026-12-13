@@ -165,6 +165,24 @@ class Audit(unittest.TestCase):
                        dict(fragmentLiveBytes=2),dict(videoDecoders=1),dict(result="STILL_LIVE")):
             self.assertFalse(screen.observed_retirement(dict(report,afterStop=dict(row,**change))))
 
+    def test_after_stop_rejects_nonzero_registry_and_detached_audio(self):
+        row=dict(scope="PROCESS_MEDIA_AND_HUD_AFTER_OWNED_STOP",result="ZERO_OBSERVED",observedAtMs=50,
+                 attempts=2,fragmentIdleBytes=100,engineActive=False,engineLiveExtents=False,hudLiveExtents=False,
+                 videoDecoders=0,fragmentLiveBytes=0,hudOwners=0,media3Allocators=0,media3InUseBytes=0)
+        fence=dict(hostGeneration=2,audioDecoders=0,audioTracks=0,localPlayers=0,radio=False,
+                   cast=False,externalDisplay=False,selection=False)
+        registry=dict(schema=1,cronet=0,selection=0,scheduler=0,metadataIndex=0,archiveLane=0,
+                      httpClient=0,httpResponses=0,progressiveDownload=0,replayIndices=0)
+        report=dict(terminalDisposition="OWNED_REPLAY_STOPPED",terminalViewerSelectionCleared=True,
+                    catalogueFrameMs=40,afterStop=dict(row,ownerFence=fence,playbackRegistries=registry))
+        self.assertTrue(screen.rollback(report)["playbackRegistriesRetired"])
+        for key in registry:
+            invalid=dict(registry,**{key:7})
+            self.assertFalse(screen.observed_retirement(dict(report,afterStop=dict(row,
+                ownerFence=fence,playbackRegistries=invalid))))
+        self.assertFalse(screen.observed_retirement(dict(report,afterStop=dict(row,
+            ownerFence=dict(fence,audioTracks=1),playbackRegistries=registry))))
+
     def test_current_campaign_binds_stage_timing_to_the_tap_and_final_cleanup(self):
         actions = [dict(actionId="1000:1",intentAtElapsedMs=1050,
                         readinessObservedAtElapsedMs=1099,actionTotalMs=49)]

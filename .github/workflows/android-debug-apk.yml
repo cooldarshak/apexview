@@ -4775,7 +4775,7 @@ jobs:
           set -euo pipefail
           python3 scripts/plan_v_phone_apk.py verify "$RUNNER_TEMP/plan-v-candidate" "$RUNNER_TEMP/plan-v-native"
           mkdir -p "$RUNNER_TEMP/plan-v-phone"
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/plan-v-candidate/candidate.json" "$RUNNER_TEMP/plan-v-candidate/phone-tests.txt" "$RUNNER_TEMP/plan-v-candidate/phone-apk-identities.sha256" "$RUNNER_TEMP/plan-v-phone/"
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/plan-v-candidate/candidate.json" "$RUNNER_TEMP/plan-v-candidate/phone-tests.txt" "$RUNNER_TEMP/plan-v-candidate/phone-apk-identities.sha256" "$RUNNER_TEMP/plan-v-phone/"
           echo 'Plan U/V focused signed phone candidate. Current Rust tree verified against original compiler proof for all four ABIs. Full release matrix, physical moving-picture, CPU, thermal and transport qualification still pending.' >> "$GITHUB_STEP_SUMMARY"
       - name: Download immutable A3 Build 1175 control (read only)
         if: github.ref == 'refs/heads/native-rust'

@@ -410,6 +410,18 @@ def observed_retirement(report):
     frame=report.get("catalogueFrameMs")
     if not isinstance(snapshot,dict) or type(frame) is not int or frame<0:
         return False
+    fence=snapshot.get("ownerFence")
+    if fence is not None and (not isinstance(fence,dict) or type(fence.get("hostGeneration")) is not int
+            or fence["hostGeneration"]<0 or any(type(fence.get(k)) is not int or fence[k]!=0
+                for k in ("audioDecoders","audioTracks","localPlayers"))
+            or any(fence.get(k) is not False for k in ("radio","cast","externalDisplay","selection"))):
+        return False
+    registries=snapshot.get("playbackRegistries")
+    if registries is not None and (not isinstance(registries,dict) or type(registries.get("schema")) is not int
+            or registries["schema"]!=1 or any(type(registries.get(k)) is not int or registries[k]!=0
+                for k in ("cronet","selection","scheduler","metadataIndex","archiveLane","httpClient",
+                          "httpResponses","progressiveDownload","replayIndices"))):
+        return False
     return (snapshot.get("scope")=="PROCESS_MEDIA_AND_HUD_AFTER_OWNED_STOP" and
             snapshot.get("result")=="ZERO_OBSERVED" and
             report.get("terminalDisposition")=="OWNED_REPLAY_STOPPED" and
@@ -436,6 +448,8 @@ def rollback(report):
     expected = dict(original, selectionCandidate=False, selectionShadow=False) if retired else original
     # Terminal session handles are retired. Other temporary choices still
     # need to match the original request state, including after teardown.
+    after_stop=report.get("afterStop")
+    quiet=observed_retirement(report)
     return dict(flags=valid and expected==final and report.get("transientFlagsRestored") is True and
                     (not retirement_reported or retired),
                 changed=sorted(k for k in TRANSIENT_FLAGS if original[k]!=final[k]) if valid else None,
@@ -443,7 +457,10 @@ def rollback(report):
                 renderer=report.get("rendererRequestRestored") is True and
                     report.get("rendererLeaseRetired") is True,
                 terminalStop=stopped,
-                observedZeroAfterStop=observed_retirement(report),activation="UNVERIFIED")
+                observedZeroAfterStop=quiet,
+                ownerFenceObserved=quiet and isinstance(after_stop.get("ownerFence"),dict),
+                playbackRegistriesRetired=quiet and isinstance(after_stop.get("playbackRegistries"),dict),
+                activation="UNVERIFIED")
 
 
 def campaign_clock(report):

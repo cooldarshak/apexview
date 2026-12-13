@@ -18,6 +18,7 @@ data_sources {
       ftrace_events: "task/task_newtask"
       ftrace_events: "task/task_rename"
       ftrace_events: "power/cpu_frequency_limits"
+      atrace_apps: "app.grandvisor"
       drain_period_ms: 250
     }
   }

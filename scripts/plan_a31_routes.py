@@ -49,6 +49,69 @@ def local_owners(frame, flags):
     return by_id
 
 
+def output_callbacks(trace):
+    """Correlate sampled callbacks with this tap. Hardware playout and scanout remain separate."""
+    before, after = (trace.get(k) for k in ("outputCallbacksBefore", "outputCallbacksAfter"))
+    tap = trace.get("tapMonotonicNs")
+    if not natural(tap) or not all(isinstance(f,dict) and natural(f.get("monoNs")) for f in (before,after)):
+        return None
+    if not tap <= before["monoNs"] < after["monoNs"]:
+        return None
+    result = {"scope":"SAME_TAP_CALLBACK_ENDPOINTS", "oneDecoderEndpoints":all(
+        type(f.get("activeVideoDecoders")) is int and f["activeVideoDecoders"]==1 for f in (before,after))}
+    for role, fields in (("video",("videoEvents",)), ("programme",(
+            "audioEvents","audioTrackEvents","audioPositionStarts","audioUnderruns","audioSinkErrors"))):
+        old,new=(f.get(role) for f in (before,after))
+        if not all(isinstance(r,dict) and present(r.get("id")) and all(natural(r.get(k)) for k in fields)
+                   for r in (old,new)):
+            result[role]="OWNER_UNOBSERVED"
+        elif old["id"]!=new["id"]:
+            result[role]="OWNER_CHANGED"
+        elif any(new[k]<old[k] for k in fields):
+            result[role]="COUNTER_RESET"
+        elif any(new[k]!=old[k] for k in fields):
+            result[role]="CALLBACK_CHANGE"
+            result[role+"Deltas"]={k:new[k]-old[k] for k in fields}
+        elif role=="programme" and not all(f.get("audible") is True and r.get("playing") is True and
+                    present(r.get("audioTracks")) and present(r.get("audioPositionStarts"))
+                    for f,r in ((before,old),(after,new))):
+            result[role]="PLAYOUT_UNOBSERVED"
+        elif role=="video" and (old.get("output") not in tuple(LOCAL_OUTPUTS-{"UNATTACHED"}) or
+                    old.get("output")!=new.get("output") or old.get("displayId")!=new.get("displayId") or
+                    old.get("surfaceGeneration")!=new.get("surfaceGeneration")):
+            result[role]="OUTPUT_CHANGED_OR_UNATTACHED"
+        elif role=="video" and not all(natural(r.get("surfaceGeneration")) and natural(r.get("displayId")) and
+                    r.get("playing") is True for r in (old,new)):
+            result[role]="OUTPUT_GENERATION_UNOBSERVED"
+        else:
+            result[role]="NO_CHANGE_IN_SAMPLED_CALLBACKS"
+    return result
+
+
+def route_owners(frame, flags):
+    data = frame.get("routeOwners")
+    if data is None:
+        return None
+    sources = data.get("senderSources") if isinstance(data,dict) else None
+    if (not isinstance(data,dict) or data.get("viewerOutput") not in ("VIEWER","PIP","EXTERNAL_DISPLAY","RECEIVER")
+            or data.get("castSender") not in ("NONE","GOOGLE_CAST","PITWALL_CAST")
+            or data.get("selectionOwner") not in ("KOTLIN","KOTLIN_WITH_RUST_SHADOW","RUST_CANDIDATE")
+            or not isinstance(sources,list) or not all(k in (
+                "DIRECT","ARCHIVE_RELAY","BAKED_RELAY","NATIVE_COMPOSED","NATIVE_PREPARING") for k in sources)
+            or len(sources)!=len(set(sources))
+            or not all(type(data.get(k)) is bool for k in ("radioPlayer","radioPlaying","externalDisplayRequested"))):
+        flags.append("INVALID_ROUTE_OWNER_RECEIPT")
+        return None
+    if data["radioPlaying"] and not data["radioPlayer"]:
+        flags.append("RADIO_WITHOUT_LOCAL_OWNER")
+    if data["viewerOutput"]=="RECEIVER" and frame.get("receiverHandedOff") is not True:
+        flags.append("RECEIVER_OUTPUT_WITHOUT_HANDOFF")
+    if sources and data["castSender"]=="NONE":
+        flags.append("RETAINED_CAST_SOURCE_AFTER_SENDER")
+    return {key:data[key] for key in ("viewerOutput","castSender","selectionOwner","senderSources",
+                                      "radioPlayer","radioPlaying","externalDisplayRequested")}
+
+
 def snapshot(frame):
     """Keep route, configured mode, active decoders and installed output separate."""
     flags = []
@@ -121,7 +184,8 @@ def snapshot(frame):
     if frame.get("buffering") is True:
         flags.append("BUFFERING_AT_SAMPLE")
     owners = local_owners(frame,flags)
-    return dict(route=route, feeds=feeds, localDecoders=video, codedSlots=slots, generation=generation,
+    routing = route_owners(frame,flags)
+    return dict(route=route, routeOwners=routing, feeds=feeds, localDecoders=video, codedSlots=slots, generation=generation,
                 localOwners=list(owners.values()) if owners is not None else None,
                 metadataBytes=accounted, findings=flags)
 
@@ -142,6 +206,11 @@ def transitions(before, after):
                 if later[key][field] < earlier[key][field]:
                     result.append("LOCAL_OWNER_COUNTER_RESET")
                     break
+    routes = [route_owners(f,[]) for f in (before,after)]
+    if all(r is not None for r in routes):
+        for field in ("viewerOutput","castSender","senderSources","radioPlayer","selectionOwner"):
+            if routes[0][field]!=routes[1][field]:
+                result.append(field+"_CHANGED")
     host = before.get("hostGeneration")
     if natural(host) and host == after.get("hostGeneration") and before.get("route") == after.get("route"):
         for key in ("audioUnderruns", "audioSinkErrors", "videoEvents", "audioEvents"):
@@ -218,8 +287,15 @@ def route_audit(report):
             if len(pair) == 2 and all(isinstance(f, str) and f.strip() for f in pair):
                 replacement = "CHANGED" if pair[0] != pair[1] else "UNCHANGED"
             replacements[replacement] += 1
+        callback = None
+        if isinstance(before,dict) and isinstance(after,dict):
+            trace = after.get("latestFeedSelection")
+            previous = before.get("latestFeedSelection")
+            prior_id=previous.get("id") if isinstance(previous,dict) else None
+            if isinstance(trace,dict) and present(trace.get("id")) and trace["id"]!=prior_id:
+                callback = output_callbacks(trace)
         actions.append(dict(id=key, action=label, result=item.get("result"), before=snapshot(before),
-                            replacementFormat=replacement,
+                            replacementFormat=replacement, outputCallbacks=callback,
                             after=snapshot(after), changes=changes))
     after = [a["after"] for a in actions]
     return dict(scope="SAMPLED_ROUTE_ENDPOINTS_ONLY", actions=actions, windows=windows,
