@@ -88,6 +88,10 @@ class ArchiveCameraChangeTest {
         assertTrue(original.values.all { it == 1080 })
         assertEquals(original, ArchiveCameraChange.localHeights(original, original.keys))
         val mixed = original + ("camera-1" to 720)
-        assertEquals(mixed, ArchiveCameraChange.localHeights(mixed, pinned))
+        val mixedPins = pinned + "camera-1" + "camera-2"
+        val adjusted = ArchiveCameraChange.localHeights(mixed, mixedPins)
+        assertEquals(listOf(1080,720,1080,540,540,540,540,540),adjusted.values.toList())
+        val fit = mixed.filterKeys { it in setOf("camera-0","camera-1","camera-2","camera-3") }
+        assertEquals(fit, ArchiveCameraChange.localHeights(fit, mixedPins))
     }
 }

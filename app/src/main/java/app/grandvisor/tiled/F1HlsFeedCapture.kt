@@ -242,6 +242,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         allowLocalCompatibleRung: Boolean = false,
         reservedAtlasSlots: Int? = null,
         expandReservedAtlas: Boolean = false,
+        exactHeights: Map<String, Int> = emptyMap(),
     ): HevcArchiveVodSession {
         var acquired: HevcArchiveVodSession? = null
         // A one-owner cache of exact, fresh authorized HLS bytes. Never
@@ -269,18 +270,25 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             // Keep the same lane through the variant and its unambiguous init.
             val ladders = mapArchiveFeedsBounded(feeds, concurrency = startupWorkers) { feed ->
                 runInterruptible {
-                    val ladder = authorizedOffers(feed)
+                    val requested = exactHeights[feed.label]
+                    val ladder = authorizedOffers(feed).let { offers ->
+                        if (requested == null) offers
+                        else offers.filter { it.format == null || it.format.height == requested }.ifEmpty {
+                            throw PermanentCaptureException("Selected ${requested}p is not offered for ${feed.label}")
+                        }
+                    }
                     offersReady.accumulateAndGet(android.os.SystemClock.elapsedRealtime(), ::maxOf)
                     val media = if (independent) {
                         val selected = chooseIndividual(listOf(ladder), preferredHeights, preferredHeight, minimumHeight).single()
-                        loadVodPlaylistAndSharedInit(selected)
+                        selected to loadVodPlaylistAndSharedInit(selected)
                     } else null
                     ladder to media
                 }
             }
             val offersReadyMs = offersReady.get()
             val (selected, playlists, inits) = loadFittingVod(ladders.map { it.first }, preferredHeight, minimumHeight,
-                positionMs, clockLabel, preferredHeights, startupWorkers, ladders.mapNotNull { it.second }, allowLocalCompatibleRung)
+                positionMs, clockLabel, preferredHeights, startupWorkers, ladders.mapNotNull { it.second },
+                allowLocalCompatibleRung, exactHeights)
             val atlasSlots = if (expandReservedAtlas && reservedAtlasSlots == 2 && selected.size == 1)
                 expandedArchiveReservation(productionContext, selected.single().format, inits.single().report) ?: reservedAtlasSlots
             else reservedAtlasSlots
@@ -513,16 +521,17 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         positionMs: Long, clockLabel: String,
         preferredHeights: Map<String, Int> = emptyMap(),
         startupWorkers: Int,
-        preparedPlaylists: List<HlsMediaPlaylist>,
+        preparedIndividual: List<Pair<Offer, HlsMediaPlaylist>>,
         allowLocalCompatibleRung: Boolean,
+        exactHeights: Map<String, Int>,
     ): Triple<List<Offer>, List<HlsMediaPlaylist>, List<Init>> {
         var offers = perFeed
-        val independent = preferredHeights.values.distinct().size > 1
+        val independent = preparedIndividual.isNotEmpty()
         val manualHeight = preferredHeights.values.distinct().singleOrNull()?.takeIf { it > 0 }
         while (true) {
-            val selected = if (independent) chooseIndividual(offers, preferredHeights, preferredHeight, minimumHeight)
+            val selected = if (independent) preparedIndividual.map { it.first }
                 else chooseCommon(offers, preferredHeight, perFeed.size, minimumHeight, manualHeight, allowLocalCompatibleRung)
-            val playlists = preparedPlaylists.ifEmpty {
+            val playlists = if (independent) preparedIndividual.map { it.second } else {
                 mapArchiveFeedsBounded(selected, concurrency = startupWorkers) { offer ->
                     runInterruptible { loadVodPlaylistAndSharedInit(offer) }
                 }
@@ -557,6 +566,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             val sizes = tracks.map { track ->
                 track.hevcConfiguration?.sps?.singleOrNull()
                     ?: throw PermanentCaptureException("No compatible HEVC CMAF representation")
+            }
+            for ((index, size) in sizes.withIndex()) {
+                val label = selected[index].feed.label
+                val requested = exactHeights[label] ?: continue
+                if (size.displayHeight != requested)
+                    throw PermanentCaptureException("Selected ${requested}p does not match the actual ${size.displayHeight}p picture for $label")
             }
             require(sizes.all { it.displayHeight >= minimumHeight }) {
                 "Requested at least ${minimumHeight}p per feed; the actual HEVC pictures are smaller."

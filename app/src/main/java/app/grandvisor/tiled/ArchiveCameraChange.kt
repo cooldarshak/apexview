@@ -101,7 +101,9 @@ internal object ArchiveCameraChange {
      * five sources onward. Keep every explicit feed at its selected height.
      * Only reduce inherited values on this local composition, never in prefs. */
     fun localHeights(requested: Map<String, Int>, pinned: Set<String>): Map<String, Int> {
-        if (requested.size <= 4 || requested.values.any { it != 1080 }) return requested
-        return requested.mapValues { (label, height) -> if (label in pinned) height else 540 }
+        if (requested.values.count { it == 1080 } <= 4) return requested
+        return requested.mapValues { (label, height) ->
+            if (label !in pinned && height == 1080) 540 else height
+        }
     }
 }

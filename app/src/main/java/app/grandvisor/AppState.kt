@@ -5762,9 +5762,12 @@ class AppState(
         }
         fun validateSelection() {
             if (playbackWork.capture !== capture || qualityRestartPending ||
-                tiles.map { it.id to it.feed } != sourceIdentity ||
-                selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } != desired)
-                throw kotlinx.coroutines.CancellationException("Archive selection superseded")
+                tiles.size != sourceIdentity.size || tiles.indices.any { index ->
+                    val tile = tiles[index]
+                    val (id, feed) = sourceIdentity[index]
+                    tile.id != id || tile.feed !== feed ||
+                        qualityFor(tile).targetHeight != desired[feed.sourceStream.profileLabel]
+                }) throw kotlinx.coroutines.CancellationException("Archive selection superseded")
             if (retainingRollingForClear && !ownsRetainedRolling())
                 throw kotlinx.coroutines.CancellationException("Retained rolling programme changed")
             if (compactTrialBaseline != null && (!settings.compactClearAtlasTrial ||
@@ -5968,6 +5971,10 @@ class AppState(
                         val local = reservedSlots == null && !bakedQualityReplacement && !castingActive &&
                             !castBusy && !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested
                         val pinned = desired.keys.filterTo(mutableSetOf(), settings::hasQualityOverride)
+                        val exactQualityTrial = PlanRBenchmarkRequest.running && planA26MixedMain != null && selected.size <= 2
+                        val exactLocalHeights = if (local)
+                            desired.filter { (label, height) -> height > 0 && (label in pinned || exactQualityTrial) }
+                        else emptyMap()
                         val captureHeights = when {
                             reservedHeight != null -> desired.mapValues { reservedHeight }
                             local && pinned.isNotEmpty() -> app.grandvisor.tiled.ArchiveCameraChange.localHeights(desired, pinned)
@@ -5998,6 +6005,7 @@ class AppState(
                                 allowLocalCompatibleRung = allowLocalCompatibleRung,
                                 reservedAtlasSlots = reservedSlots,
                                 expandReservedAtlas = false,
+                                exactHeights = exactLocalHeights,
                                 startupClock = if (!reserveAtStartup && !castingActive && !castPlaybackHandedOff) ({
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                                         validateSelection()
@@ -6096,9 +6104,10 @@ class AppState(
                                         cameraBlock = CameraBlock.DEADLINE
                                         session.startupStage("CAMERA_BOUNDARY_EXPIRED_BEFORE_ARM")
                                     } else {
-                                        // The selected group may have been retired since preflight.
+                                        // Re-pin only this group if its earlier lease expired
+                                        // but the validated fragment is still in the cache.
                                         val exactPositionMs = (boundary.startUs + 999L) / 1_000L
-                                        if (!session.hasRetainedHandoffAt(exactPositionMs)) {
+                                        if (!session.tryRetainCachedHandoffAt(exactPositionMs)) {
                                             cameraBlock = CameraBlock.LEASE
                                             session.startupStage("CAMERA_LEASE_EXPIRED_BEFORE_ARM")
                                             break

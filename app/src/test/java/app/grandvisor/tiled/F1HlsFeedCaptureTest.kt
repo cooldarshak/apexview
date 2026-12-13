@@ -653,6 +653,30 @@ seg.m4s
         }finally{capture.reset()}
     }
 
+    @Test fun exactCameraPinRejectsMissingRungAndMisdeclaredSpsBeforeMedia() = runBlocking<Unit> {
+        val files = network(2).files
+        val main = "https://media.test/f0/master.m3u8"
+        val reported1080 = files.getValue(main).decodeToString()
+            .replace(Regex("RESOLUTION=[0-9]+x[0-9]+"),"RESOLUTION=1920x1080").toByteArray()
+        val desired = mapOf("channel-0" to 1080, "channel-1" to 540)
+        for ((variant,reason) in listOf(
+            files to "not offered",
+            (files + (main to reported1080)) to "does not match the actual",
+        )) {
+            val net = Network(variant)
+            val capture = F1HlsFeedCapture(net.factory)
+            try {
+                val error = runCatching {
+                    capture.prepareVod(feeds(2),0,"channel-0",preferredHeight=1080,
+                        preferredHeights=desired,exactHeights=mapOf("channel-0" to 1080)).close()
+                }.exceptionOrNull()
+                assertTrue("Expected ${reason}, got $error", error is PermanentCaptureException &&
+                    error.message.orEmpty().contains(reason))
+                assertTrue(net.requested.none { it.endsWith(".m4s") })
+            } finally { capture.reset() }
+        }
+    }
+
     @Test fun choosesCommon540RungInsteadOfHighestAvailable1080ForThreeFeeds() = runBlocking {
         val original = network(3)
         val files = original.files.mapValues { (uri, bytes) -> if (uri.endsWith("master.m3u8")) {
