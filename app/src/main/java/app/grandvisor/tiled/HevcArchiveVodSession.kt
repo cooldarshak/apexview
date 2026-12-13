@@ -824,13 +824,19 @@ internal class HevcArchiveVodSession(
     private fun captureLocalDeliveryEpoch(): Long? = synchronized(cacheLock) {
         if (!closed && owners.get() == 1 && !baseReleased.get()) localDeliveryEpoch else null
     }
-    private fun completeLocalDelivery(number: Int, lease: ArchiveFragmentLease, epoch: Long) {
+    private fun completeLocalDelivery(number: Int, lease: ArchiveFragmentLease, epoch: Long): PickerReadProof? {
+        var publication: PickerReadProof? = null
         val freed = synchronized(cacheLock) {
             if (closed || owners.get() != 1 || baseReleased.get() || epoch != localDeliveryEpoch) 0L
-            else cache.completeLocalDelivery(number, lease, epoch)
+            else {
+                if (actionTrace != null) publication = cache.pickerPublication(number,lease)
+                    ?.takeIf { it.production == productionEpoch && it.session == atlasDiagnosticSession }
+                cache.completeLocalDelivery(number, lease, epoch)
+            }
         }
         if (freed > 0L) android.util.Log.i("GrandVisorSingleDecoder",
             "GC_ARCHIVE_DELIVERED_TRIM number=$number retiredLogicalBytes=$freed foregroundUnchanged=true")
+        return publication
     }
     fun acquireLease(): AutoCloseable {
         synchronized(cacheLock) {
@@ -1877,6 +1883,15 @@ internal class HevcArchiveVodSession(
                 val offset = requireNotNull(last.baseDecodeTimeTicks) - scaleUs(groups[number].startUs, trackScale)
                 checkOpen()
                 val verificationMs = (System.nanoTime() - verificationStarted) / 1_000_000L
+                val picker = actionTrace?.let { trace ->
+                    val lane = fetched.indexOfFirst { it.pickerId != null && it.pickerCacheEpoch != null }
+                    if (lane < 0 || !trace.requests(sourceInputs[lane].label)) null else {
+                        val input = fetched[lane]
+                        PickerReadProof(trace.id, trace.startNs, checkNotNull(input.pickerId),
+                            checkNotNull(input.pickerCacheEpoch), atlasDiagnosticSession, epoch,
+                            number, lane, input.bytes.size, outputSize, produced.nativeEpoch != null)
+                    }
+                }
                 var atlasDiagnostic: (() -> String)? = null
                 // Protect only state ownership/publication. Debug/ART counters and logcat
                 // writes can block on JVM/system locks and must not delay a foreground
@@ -1994,18 +2009,13 @@ internal class HevcArchiveVodSession(
                         cache.put(number, output)
                         publishedFragment = output
                     }
+                    if (picker != null) cache.markPickerPublication(picker)
                     cache.size to cache.bytesRetained
                     }
                 }
                 // Publish the diagnostic outside cacheLock only after the
                 // validated group has actually entered the delivery cache.
-                if (actionTrace!=null) fetched.forEachIndexed { index, source ->
-                    val id=source.pickerId
-                    val generation=source.pickerCacheEpoch
-                    if (id!=null && generation!=null) actionTrace.recordPickerOutput(
-                        id,generation,atlasDiagnosticSession,epoch,number,index,
-                        sourceInputs[index].label,source.bytes.size,produced.nativeEpoch!=null)
-                }
+                if (picker != null) actionTrace.recordPickerPublication(picker,sourceInputs[picker.lane].label)
                 if (groups[number].partIndex != null && produced.nativeEpoch != null)
                     android.util.Log.i("PitwallPlanS", "S37_PART_PLAYABLE_NATIVE atlasSession=$atlasDiagnosticSession " +
                         "unit=$number part=${groups[number].partIndex} durationUs=${groups[number].durationUs} " +
@@ -2494,6 +2504,7 @@ internal class HevcArchiveVodSession(
         private var end = 0
         private var delivered = 0L
         private var diagnosticRead: (() -> Unit)? = null
+        private var pickerReader: PickerReadProof.Reader? = null
         private var deliveryNumber: Int? = null
         private var deliveryEpoch: Long? = null
         private var deliverySession: HevcArchiveVodSession? = null
@@ -2544,7 +2555,10 @@ internal class HevcArchiveVodSession(
                             return extent
                         }catch(failure:Throwable){close();throw failure}
                     }
-                    source.localSegmentLease(number, production).also {
+                    val request = if (source.actionTrace != null) System.nanoTime() else 0L
+                    source.localSegmentLease(number, production).also { lease ->
+                        pickerReader = if (request > 0 && epoch != null)
+                            source.cache.pickerPublication(number,lease)?.open(epoch,request,System.nanoTime()) else null
                         if (app.grandvisor.DiagnosticLogs.recording && !source.firstMedia3FragmentOpened.getAndSet(true))
                             source.startupStage("MEDIA3_FIRST_FRAGMENT_OPEN")
                         deliveryNumber = number
@@ -2617,10 +2631,14 @@ internal class HevcArchiveVodSession(
             try {
                 if (body != null && number != null && epoch != null && route.acceptsReader(graph, session, number) &&
                     delivered == body.size.toLong() && cursor == end && end == body.size) {
-                    source.completeLocalDelivery(number, body, epoch)
+                    val published = source.completeLocalDelivery(number, body, epoch)
+                    val reader = pickerReader
+                    if (reader != null && reader.belongsTo(published))
+                        reader.complete(delivered,epoch,System.nanoTime())?.let { source.actionTrace?.recordPickerDelivery(it) }
                 }
             } finally {
                 delivered = 0
+                pickerReader = null
                 deliveryNumber = null; deliveryEpoch = null; deliverySession = null
                 resource = null; uri = null; cursor = 0; end = 0
                 body?.close()

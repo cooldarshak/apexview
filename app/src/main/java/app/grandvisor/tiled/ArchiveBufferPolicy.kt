@@ -202,6 +202,7 @@ internal class BoundedArchiveFragmentCache(
         fun copyBytes() = bytes?.copyOf() ?: requireNotNull(native).copyBytes()
         var cached = true
         var readers = 0
+        var picker: PickerReadProof? = null
         var localDeliveryEpoch: Long? = null
         var retireAfterLastReader = false
     }
@@ -374,6 +375,16 @@ internal class BoundedArchiveFragmentCache(
     }
 
     /** Transfers ownership only on success. Readers see stable bytes even after eviction. */
+    // These diagnostic lookups must not change access order or pin a backing.
+    @Synchronized fun markPickerPublication(proof: PickerReadProof) {
+        entries.entries.firstOrNull { it.key == proof.group }?.value?.let { entry ->
+            if (entry.size == proof.outputBytes && entry.picker == null) entry.picker = proof
+        }
+    }
+
+    @Synchronized fun pickerPublication(number: Int, lease: ArchiveFragmentLease): PickerReadProof? =
+        entries.entries.firstOrNull { it.key == number && it.value.identity === lease.storageIdentity }?.value?.picker
+
     @Synchronized fun put(number: Int, owned: ByteArray) = putEntry(number, Entry(owned, null))
     @Synchronized fun putNative(number: Int, owned: NativeFragmentLease) = putEntry(number, Entry(null, owned))
 

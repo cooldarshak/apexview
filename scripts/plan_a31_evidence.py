@@ -8,7 +8,7 @@ from itertools import product
 import math
 import re
 import statistics
-from plan_a31_taps import motion_time, queue_times, picker_publication
+from plan_a31_taps import motion_time, queue_times, picker_publication, picker_delivery
 import zipfile
 from pathlib import Path
 
@@ -359,6 +359,7 @@ def latency_groups(report):
         kind = "REPLACE" if replacement else "CHANGE"
         key = f"{kind}_{old}_TO_{new}_{cache}"
         entry = groups.setdefault(key,dict(attempts=0,ready=0,feedback=[],appearance=[],gaps=[],
+            pickerDeliveryStates=Counter(),pickerCompletedReads=0,pickerReadBytes=0,pickerReusedInputBytes=0,
             pickerFragmentConsumers=0,pickerNativeInputBytes=0,pickerReferenceInputBytes=0,pickerStates=Counter(),
             over100ms=0,missingMotion=0,rearms=0,missedBoundaries=0,
             startupMissedBoundaries=0,startupProbeMs=[],handoffPreparationMs=[],
@@ -373,6 +374,12 @@ def latency_groups(report):
         for name, phases in (("startupProbeMs", startup_probes), ("handoffPreparationMs", attempts)):
             if phases and all(number(a.get("elapsedUs")) for a in phases):
                 entry[name].append(sum(a["elapsedUs"] for a in phases) / 1000.0)
+        delivery = picker_delivery(trace)
+        entry["pickerDeliveryStates"][delivery["state"]] += 1
+        if delivery["state"] == "COMPLETE_LOCAL_MEDIA3_READ":
+            entry["pickerCompletedReads"] += 1
+            entry["pickerReadBytes"] += delivery["composedReadBytes"]
+            entry["pickerReusedInputBytes"] += delivery["warmedInputBytes"]
         publication = picker_publication(trace)
         entry["pickerStates"][publication["state"]] += 1
         if "inputBytes" in publication:

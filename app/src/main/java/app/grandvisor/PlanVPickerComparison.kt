@@ -70,6 +70,7 @@ internal object PlanVPickerComparison {
                 .put("exactWarmReceipt",receipt?:JSONObject.NULL)
                 .put("fragmentProof",fragmentProof(input,fresh,receipt,trace?.optJSONObject("verifiedPickerOutput")))
                 .put("verifiedPickerOutput",trace?.optJSONObject("verifiedPickerOutput")?:JSONObject.NULL)
+                .put("pickerDelivery",if(fresh) trace?.optJSONObject("pickerDelivery")?:JSONObject.NULL else JSONObject.NULL)
                 .put("warmedPlaylistUses",delta("WARMED_PLAYLIST_USED") ?: JSONObject.NULL)
                 .put("warmedInitUses",delta("WARMED_INIT_USED") ?: JSONObject.NULL)
                 .put("newSelectionTrace",fresh).put("watchToMovingRequestedAtlasMs",

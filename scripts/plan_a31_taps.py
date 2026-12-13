@@ -45,6 +45,48 @@ def picker_publication(trace):
                 inputBytes=output["bytes"],group=output["group"])
 
 
+def picker_delivery(trace):
+    """Require completed local Media3 input from the exact published cache entry.
+    Never infer output, motion or sound from a full read. A superseded action
+    stays in the denominator without attributing bytes to the replacement.
+    """
+    delivery = trace.get("pickerDelivery")
+    if delivery is None:
+        return dict(state="NO_COMPLETE_READ")
+    published = picker_publication(trace)
+    if "inputBytes" not in published:
+        return dict(state="UNQUALIFIED_PUBLICATION")
+    if trace.get("outcome") != "MOVING_REQUESTED_ATLAS":
+        return dict(state="UNCONFIRMED_ACTION")
+    output = trace["verifiedPickerOutput"]
+    if not isinstance(delivery, dict) or delivery.get("scope") != "COMPLETE_LOCAL_MEDIA3_READ":
+        return dict(state="BAD_DELIVERY")
+    for key in ("receipt","cacheEpoch","atlasSession","productionEpoch","group","sourceIndex",
+                "bytes","publication","outputBytes","action","tapMonotonicNs"):
+        if (type(delivery.get(key)) is not int or type(output.get(key)) is not int
+                or delivery[key] != output[key] or delivery[key] < 0):
+            return dict(state="WRONG_PUBLICATION")
+    stages = trace.get("actionStages") or {}
+    if (any(type(value) is not int or value != delivery[key] for key,value in (
+            ("action", trace.get("id")), ("tapMonotonicNs", trace.get("tapMonotonicNs")),
+            ("action", stages.get("action")), ("tapMonotonicNs", stages.get("startMonotonicNs"))))
+            or delivery["publication"] == 0 or delivery["outputBytes"] == 0
+            or type(delivery.get("readBytes")) is not int or delivery["readBytes"] != delivery["outputBytes"]
+            or type(delivery.get("reader")) is not int or delivery["reader"] < 1
+            or type(delivery.get("deliveryEpoch")) is not int or delivery["deliveryEpoch"] < 0):
+        return dict(state="INVALID_READ")
+    clocks = [delivery.get(k) for k in ("tapMonotonicNs","requestNs","leaseNs","completeNs")]
+    clocks.append((trace.get("outputCallbacksAfter") or {}).get("monoNs"))
+    if not all(type(x) is int for x in clocks) or clocks != sorted(clocks):
+        return dict(state="INVALID_READ_CLOCK")
+    queue = trace.get("cameraQueue")
+    if queue and (type(queue.get("group")) is not int or queue["group"] != delivery["group"]):
+        return dict(state="OTHER_QUEUE_GROUP")
+    return dict(state="COMPLETE_LOCAL_MEDIA3_READ", warmedInputBytes=delivery["bytes"],
+                composedReadBytes=delivery["readBytes"], reader=delivery["reader"],
+                leaseWaitMs=(clocks[2]-clocks[1])/1e6, readMs=(clocks[3]-clocks[2])/1e6)
+
+
 def tap(row):
     action, stamp = row.get("id"), row.get("tapMonotonicNs")
     sources = row.get("requestedSources") or []
@@ -63,6 +105,7 @@ def tap(row):
     duration = (end-stamp)/1e6
     out["durationMs"] = duration
     out["pickerPublication"] = picker_publication(row)
+    out["pickerDelivery"] = picker_delivery(row)
     for key,name in (("nextUiFrameCallbackMs","feedbackMs"),("longestObservedEglGapWithinInteractionMs","eglGapMs")):
         value = row.get(key)
         out[name] = value if valid(value) and value <= duration else None

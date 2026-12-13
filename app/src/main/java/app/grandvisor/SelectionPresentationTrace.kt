@@ -66,14 +66,20 @@ internal class SelectionPresentationTrace(
     }
     private var warmedMetadataConsumption:JSONObject?=null
     private var pickerOutput:JSONObject?=null
-    @Synchronized fun recordPickerOutput(receipt:Long,epoch:Long,session:Long,production:Long,group:Int,
-                                         lane:Int,label:String,bytes:Int,native:Boolean) {
-        if (pickerOutput!=null || label !in requested || receipt<=0 || epoch<=0 || session<=0 ||
-            production<0 || group<0 || lane !in 0..7 || bytes<=0) return
-        pickerOutput=JSONObject().put("receipt",receipt).put("cacheEpoch",epoch)
-            .put("atlasSession",session).put("productionEpoch",production)
-            .put("group",group).put("sourceIndex",lane).put("bytes",bytes)
-            .put("nativeOutput",native).put("scope","VERIFIED_GROUP_CACHE_PUBLICATION")
+    private var pickerDelivery:JSONObject?=null
+
+    fun requests(label:String) = label in requested
+
+    @Synchronized fun recordPickerPublication(proof:app.grandvisor.tiled.PickerReadProof, label:String) {
+        if (label in requested && proof.action == id && proof.tapNs == startNs && pickerOutput == null)
+            pickerOutput = proof.output()
+    }
+
+    @Synchronized fun recordPickerDelivery(read:JSONObject) {
+        if (read.optLong("action") != id || read.optLong("tapMonotonicNs") != startNs ||
+            read.optString("scope") != "COMPLETE_LOCAL_MEDIA3_READ" || pickerDelivery != null) return
+        // A foreground reader can finish before the producer leaves its logging path.
+        pickerDelivery = read
     }
     @Synchronized fun recordWarmedMetadataConsumption(epoch:Long,playlists:Int,initializations:Int,fragments:Int,
                                                      receipt:Long=0L,prepared:Boolean=false){
@@ -235,6 +241,7 @@ internal class SelectionPresentationTrace(
             .put("cameraPreparation",org.json.JSONArray((0 until cameraGroups.length()).map { cameraGroups.getJSONObject(it) }))
             .put("warmedMetadataConsumption",warmedMetadataConsumption?:JSONObject.NULL)
             .put("verifiedPickerOutput",pickerOutput?:JSONObject.NULL)
+            .put("pickerDelivery",pickerDelivery?:JSONObject.NULL)
             .put("actionStages",actionStages.receipt())
             .put("scope",if(directFrame!=null)"DIRECT_CODEC_CALLBACK_NOT_PHYSICAL" else "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")
     }

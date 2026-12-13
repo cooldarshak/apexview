@@ -1,5 +1,5 @@
 import unittest
-from plan_a31_taps import audit, tap, launches, picker_publication
+from plan_a31_taps import audit, tap, launches, picker_publication, picker_delivery
 
 
 class ManualActions(unittest.TestCase):
@@ -18,6 +18,31 @@ class ManualActions(unittest.TestCase):
         self.assertEqual(4096,picker_publication(trace)["inputBytes"])
         output["nativeOutput"]=False
         self.assertEqual("VERIFIED_REFERENCE_GROUP",picker_publication(trace)["state"])
+
+    def test_delivery_binds_the_winning_reader_after_contention_and_retry(self):
+        publication = dict(receipt=3,cacheEpoch=5,atlasSession=7,productionEpoch=0,group=9,
+                           sourceIndex=1,bytes=500,publication=10,outputBytes=2000,action=1,tapMonotonicNs=10)
+        read = dict(publication,scope="COMPLETE_LOCAL_MEDIA3_READ",reader=2,deliveryEpoch=1,
+                    readBytes=2000,requestNs=100,leaseNs=300000100,completeNs=302000100)
+        trace = dict(id=1,tapMonotonicNs=10,actionStages=dict(action=1,startMonotonicNs=10),
+                     outputCallbacksAfter=dict(monoNs=400000100),outcome="MOVING_REQUESTED_ATLAS",
+                     requestedSources=["a","b"],cameraQueue=dict(group=9),
+                     cameraPreparation=[dict(group=8,outcome="BOUNDARY_MOVED"),dict(group=9,outcome="READY")],
+                     warmedMetadataConsumption=dict(scope="EXACT_PROMOTED_PICKER_RECEIPT",cacheEpoch=5,
+                                                    receipt=3,fragments=1,preparedFragment=True),
+                     verifiedPickerOutput=dict(publication,nativeOutput=True,scope="VERIFIED_GROUP_CACHE_PUBLICATION"),
+                     pickerDelivery=read)
+        report = picker_delivery(trace)
+        self.assertEqual((500,2000,300,2,2),tuple(report[k] for k in
+            ("warmedInputBytes","composedReadBytes","leaseWaitMs","readMs","reader")))
+        for key in publication:
+            self.assertNotIn("composedReadBytes",picker_delivery(dict(trace,pickerDelivery=dict(read,**{key:99}))))
+        for fault in [dict(reader=0),dict(readBytes=1999),dict(deliveryEpoch=-1),dict(requestNs=0),
+                      dict(leaseNs=99),dict(completeNs=500000000),dict(reader=True)]:
+            self.assertNotIn("composedReadBytes",picker_delivery(dict(trace,pickerDelivery=dict(read,**fault))))
+        for fault in [dict(id=2),dict(pickerDelivery=None),dict(outcome="SUPERSEDED"),dict(outcome="PLAYBACK_STOPPED"),
+                      dict(cameraQueue=dict(group=8)),dict(actionStages={})]:
+            self.assertNotIn("composedReadBytes",picker_delivery(dict(trace,**fault)))
 
     def test_superseded_and_stale_never_disappear_or_imply_motion(self):
         row=dict(id=5,tapMonotonicNs=10,outcome="SUPERSEDED",requestedSources=["one","two"],
