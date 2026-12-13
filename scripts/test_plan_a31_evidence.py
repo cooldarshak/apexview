@@ -1,0 +1,72 @@
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import plan_a31_evidence as screen
+
+
+def fixture():
+    def row(candidate):
+        return {"candidate": candidate, "pair": "MAP_POSE_1", "result": "OBSERVED",
+                "cpuObservationMs": 12000, "cpuMs": 15000 if candidate else 17000,
+                "systemSamples": [{"thermalStatus": 1, "pssKiB": 245760, "energyNwh": v,
+                                   "deviceEvidence": {"batteryPlugged": 0}} for v in (2000000, 1500000)]}
+    return {"cells": [row(True), row(False)], "networkRouteStable": True, "artifactIdentityVerified": True,
+            "comparisons": [{"pair": "MAP_POSE_1", "status": "MATCHED_SCREENING_ONLY"}]}
+
+
+class Audit(unittest.TestCase):
+    def test_raw_matched_numerators_are_preserved_in_either_order(self):
+        data = fixture()
+        for order in ["BA", "AB"]:
+            result = screen.pair_report(data, "MAP_POSE_1")
+            self.assertEqual(order, result["order"])
+            self.assertAlmostEqual(-16.667, result["cpuDeltaPoints"])
+            self.assertEqual(240, result["arms"][0]["peakPssMiB"])
+            self.assertEqual(.5, result["arms"][1]["deviceDischargeMWh"])
+            data["cells"].reverse()
+
+    def test_hot_short_rejected_and_duplicate_trials(self):
+        data = fixture()
+        for row in data["cells"]:
+            for sample in row["systemSamples"]:
+                sample["thermalStatus"] = 3
+        self.assertEqual("THERMAL_STRESS_DRIFT_OR_UNKNOWN", screen.pair_report(data, "MAP_POSE_1")["reason"])
+        data["cells"][0]["cpuObservationMs"] = 11999
+        self.assertEqual("WINDOW_INCOMPLETE", screen.pair_report(data, "MAP_POSE_1")["reason"])
+        data["cells"].append(data["cells"][0])
+        self.assertEqual("MISSING_OR_DUPLICATE_ARMS", screen.pair_report(data, "MAP_POSE_1")["reason"])
+
+    def test_cpu_can_be_observed_without_energy_and_without_qualification(self):
+        data = fixture()
+        data["cells"][1]["systemSamples"][0]["deviceEvidence"]["batteryPlugged"] = 1
+        pair = screen.pair_report(data, "MAP_POSE_1")
+        self.assertNotIn("deviceDischargeDeltaMWh", pair)
+        data["cells"][0]["nativeActivation"] = {"counts": {"MAP_FALLBACK": 1}}
+        result = screen.audit(data)
+        self.assertEqual(0, result["pairedScreens"])
+        self.assertEqual(15, len(result["openPairs"]))
+        self.assertEqual("NONE", result["promotion"])
+
+    def test_publication_must_be_independent_and_for_exact_run(self):
+        data = fixture()
+        data.update(run=12, terminalArchiveReceipt=dict(run=13, terminalReceiptSaved=True,
+            checkpointSaved=True, zipPublished=True, withinBudget=True, archiveReadbackVerified=True,
+            elapsedThroughZipPublicationMs=1199999))
+        self.assertFalse(screen.audit(data)["gates"]["publication"])
+        data["terminalArchiveReceipt"]["run"] = 12
+        self.assertTrue(screen.audit(data)["gates"]["publication"])
+        data["terminalArchiveReceipt"]["elapsedThroughZipPublicationMs"] = 1200001
+        self.assertFalse(screen.audit(data)["gates"]["publication"])
+
+    def test_read_only_summary_in_archive_and_exploratory_tail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "benchmark.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("summary.json", json.dumps(fixture()))
+                archive.writestr("ignored.log", "not valid JSON")
+            self.assertEqual(fixture(), screen.read(path))
+        self.assertTrue(screen.intervals([1, 4])["exploratory"])
+        self.assertEqual(19, screen.intervals(range(1, 21))["p95"])
