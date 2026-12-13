@@ -37,25 +37,49 @@ class CampaignButtonsAndroidTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         var owner: AppState? = null
         val previous = VideoThermalBudget.adaptationEnabled
+        // Compose publishes virtual descendants. A node provider may support
+        // child traversal and actions without implementing platform text search.
+        // Walk the current window on every attempt, including after recomposition.
+        var lastTree="no active app window"
+        fun find(label:String, click:Boolean):Boolean {
+            val root=ui.rootInActiveWindow ?: return false
+            if(root.packageName?.toString()!=target.packageName) return false
+            val seen=mutableListOf<String>()
+            fun visit(node:AccessibilityNodeInfo,parentButton:AccessibilityNodeInfo?,depth:Int):Boolean {
+                if(depth>40)return false
+                val button=if(node.isClickable && node.isEnabled)node else parentButton
+                val texts=listOfNotNull(node.text?.toString(),node.contentDescription?.toString())
+                seen.addAll(texts)
+                if(node.isVisibleToUser && texts.any { it.contains(label,ignoreCase=true) }){
+                    if(!click)return true
+                    if(button!=null && button.isVisibleToUser &&
+                        button.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true
+                }
+                for(i in 0 until node.childCount){
+                    val child=node.getChild(i) ?: continue
+                    if(visit(child,button,depth+1))return true
+                }
+                return false
+            }
+            val found=visit(root,null,0)
+            lastTree=seen.joinToString(" | ").take(640)
+            return found
+        }
         fun waitFor(reason: String, condition: () -> Boolean) {
             val limit = SystemClock.elapsedRealtime() + 10000
             while (!condition()) {
-                assertTrue(reason, SystemClock.elapsedRealtime() < limit)
+                assertTrue("$reason. Visible panel text: $lastTree", SystemClock.elapsedRealtime() < limit)
                 SystemClock.sleep(75)
             }
         }
         fun tap(label: String, expected: String, count: Int) {
-            waitFor(label) {
-                var node = ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.firstOrNull()
-                while (node != null && !node.isClickable) node = node.parent
-                node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-            }
+            waitFor("tap $count on $label") { find(label,true) }
             waitFor(expected) {
                 val events = runCatching { org.json.JSONObject(File(folder,"plan-a22-admission.json").readText())
                     .getJSONArray("events") }.getOrNull()
                 events != null && (0 until events.length()).count { events.getJSONObject(it).optString("phase") == "BLOCKED" } == count &&
                     PlanA22Zip.lastLaunchMessage(isolated)?.contains(expected) == true &&
-                    ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(expected)?.isNotEmpty() == true
+                    find(expected,false)
             }
             assertFalse(PlanRBenchmarkRequest.running)
         }
@@ -72,10 +96,12 @@ class CampaignButtonsAndroidTest {
                     } }
                 }
             }
+            inst.waitForIdleSync()
             repeat(5) { tap("Run complete Plan", "Start a recorded replay", it + 1) }
             repeat(2) { tap("Run remaining benchmark", "No saved benchmark", it + 6) }
         } finally {
             inst.runOnMainSync { owner?.close(); scope.cancel(); activity.finish(); VideoThermalBudget.setAdaptation(previous) }
+            assertTrue("test host teardown",activity.awaitDestroyed())
             target.deleteSharedPreferences(folder.name)
             folder.deleteRecursively()
         }
