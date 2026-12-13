@@ -77,7 +77,7 @@ class LedgerTest(unittest.TestCase):
                 read(path)
 
     def test_coding_does_not_qualify_physical_or_promote(self):
-        self.row.update(coding="COMPLETE", remainingCode=[], phone="PENDING",
+        self.row.update(coding="COMPLETE", remainingCode=[], phone="PENDING", localVerification="PENDING",
                         evidence={"coding": {"source": "a"*40, "receipt": "fixture"}})
         result = reconcile(self.data)
         self.assertIn("A3.1-01", result["completed"]["coding"])
@@ -91,7 +91,9 @@ class LedgerTest(unittest.TestCase):
         proof = dict(packagedActivation=receipt, phone=dict(receipt, device="Samsung"),
                      tv=dict(receipt, device="TCL"), independentReview=dict(receipt),
                      localVerification=dict(receipt))
-        self.row.update({k:"PASSED" for k in proof}, evidence=proof)
+        self.row.update({k:"PASSED" for k in proof})
+        proof["coding"] = dict(receipt)
+        self.row.update(coding="COMPLETE", remainingCode=[], evidence=proof)
         result=reconcile(self.data)
         self.assertFalse(result["singleCandidateCoverage"])
         self.assertEqual(1,result["candidateIdentities"])
@@ -125,7 +127,7 @@ class LedgerTest(unittest.TestCase):
 
     def test_stale_device_result(self):
         proof = dict(source="a"*40, apkSha256="b"*64, receipt="suite", device="test")
-        self.row.update(phone="PASSED", packagedActivation="PASSED",
-                        evidence={"phone": proof, "packagedActivation": dict(proof, apkSha256="c"*64)})
+        self.row.update(phone="PASSED", packagedActivation="PASSED")
+        self.row["evidence"].update(phone=proof, packagedActivation=dict(proof, apkSha256="c"*64))
         with self.assertRaises(ValueError):
             reconcile(self.data)
