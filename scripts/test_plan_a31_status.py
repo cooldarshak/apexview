@@ -65,6 +65,24 @@ class LedgerTest(unittest.TestCase):
                     reconcile(self.data)
                 proof[axis][field]=before
 
+    def test_full_acceptance_cannot_be_combined_across_candidates(self):
+        for row in self.data["checkpoints"].values():
+            receipt=dict(source="a"*40,apkSha256="b"*64,receipt="fixture")
+            evidence=dict(coding=receipt,localVerification=receipt,packagedActivation=receipt,
+                          phone=dict(receipt,device="phone"),tv=dict(receipt,device="tv"),independentReview=receipt)
+            row.update({k:"PASSED" for k in evidence},coding="COMPLETE",remainingCode=[],evidence=evidence)
+        result=reconcile(self.data)
+        self.assertEqual(100,result["verifiedCodingPct"])
+        self.assertTrue(result["consolidatedAcceptance"])
+        self.assertFalse(result["dispatchPerformed"])
+        for proof in self.row["evidence"].values():
+            proof.update(source="c"*40,apkSha256="d"*64)
+        result=reconcile(self.data)
+        self.assertEqual(100,result["completionPct"]["coding"])
+        self.assertIsNone(result["allCodingVerifiedAt"])
+        self.assertFalse(result["consolidatedAcceptance"])
+        self.assertFalse(result["singleCandidateCoverage"])
+
     def test_stale_device_result(self):
         proof = dict(source="a"*40, apkSha256="b"*64, receipt="suite", device="test")
         self.row.update(phone="PASSED", packagedActivation="PASSED",

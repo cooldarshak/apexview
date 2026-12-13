@@ -95,12 +95,23 @@ def reconcile(data, docs=DOCS):
                  rows[k]["evidence"]["packagedActivation"]["apkSha256"])
                 for k in completed["packagedActivation"]}
     current = sorted(set(completed["coding"]) & set(completed["localVerification"]))
+    verified_sources = {rows[k]["evidence"]["localVerification"]["source"] for k in current}
+    # Per-item history may legitimately span commits. Never derive an all-green
+    # candidate from the union of several successful individual deliveries.
+    checked_source=next(iter(verified_sources)) if len(verified_sources)==1 and len(current)==len(rows) else None
+    closed=sorted(CHECKS.intersection(*(set(v) for v in completed.values())))
+    one_package=len(packages)==1 and len(completed["packagedActivation"])==len(rows)
     return dict(verifiedCoding=current, candidateIdentities=len(packages),
-                singleCandidateCoverage=len(packages)==1 and len(completed["packagedActivation"])==len(CHECKS),
+                completionPct={axis:round(100*len(v)/len(rows),2) for axis,v in completed.items()},
+                verifiedCodingPct=round(100*len(current)/len(rows),2),
+                closedPct=round(100*len(closed)/len(rows),2),
+                localVerificationSources=sorted(verified_sources),allCodingVerifiedAt=checked_source,
+                consolidatedAcceptance=bool(checked_source and one_package and len(closed)==len(rows)),
+                singleCandidateCoverage=one_package,
                 a1=coding_inventory(read(docs/"PLAN_A1_CODING_STATUS.json")),
                 inherited=count, total=len(rows), completed=completed,
                 remainingCode=sorted(CHECKS-set(completed["coding"])),
-                fullyClosed=sorted(CHECKS.intersection(*(set(v) for v in completed.values()))),
+                fullyClosed=closed,
                 dispatchPerformed=False)
 
 
