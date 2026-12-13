@@ -150,3 +150,7 @@ In `7e24edbd`, HevcArchiveVodSession stamps the published group with the action,
 ### Adaptive queue
 
 In `46f71f0b`, AdaptiveArchiveChunks uses the Media3 unread-tail cancellation hook for the exact unclaimed prepared boundary. Other loads continue through the existing chunk source. ArchiveCameraChange expresses the safety guard in playback wall time. See F1HlsFeedCaptureTest, ArchiveCameraChangeTest and the adaptive HEVC matrix probe for queue and frame verification. Android retains queue ownership and Media3 remains the production decoder path.
+
+### Selection presentation evidence
+
+At `8a14715f` the app records output geometry during selection diagnostics. FFmpeg and Perfetto run offline. No additional media decoder, Android readback or second production render owner is installed. See test_plan_a31_windows and PlanA31ViewportTest.
