@@ -2,13 +2,13 @@
 
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
 
-**A3.1 is open after the Build 1195 phone audit.** Six checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
+**A3.1 is open after the Build 1195 phone audit.** Five checkpoints require further implementation or automated validation, including ordinary map and tower integration. Proceed with agreed Rust migrations and Rust NDK development independently of campaign completion. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
 
 The [authority manifest](evidence/plan-a3-2026-12-10/authority-manifest.md) distinguishes production owners from optional candidates. The ledger maps all 156 earlier items to 13 checkpoints. Each checkpoint records the exact changes, remaining implementation and device acceptance separately. A targeted host check can pass while other work in the same checkpoint remains open.
 
 ## Build 1195 follow-up on 13 December
 
-The current candidate through `7e24edbd` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The seven locally verified checkpoints cover the ownership audit, session controls, archive delivery, campaign automation, measurement controls, product policy checks and tracking infrastructure. The remaining six have open coding or regression work in the ledger.
+The current candidate through `46f71f0b` changes ordinary finite clear replay, the campaign and the isolated comparison. It has no signed device result yet. The eight locally verified checkpoints cover the ownership audit, camera switching, session controls, archive delivery, campaign automation, measurement controls, product policy checks and tracking infrastructure. The remaining five have open coding or regression work in the ledger.
 
 | Observed problem | Change and verification boundary |
 | --- | --- |
@@ -379,3 +379,9 @@ The Kotlin host probe uses the production dispatcher, selection coordinator, see
 `7e24edbd` separates three events. A warmed input can be transferred to a compositor, published in a composed group, and fully read from the local Media3 source. Only a matching, current lease and generation can complete this last step. The report preserves the warmed input bytes separately from the composed output, reader ordinal and wait for the lease. Canceled or superseded actions receive no offline success credit. Partial reads, stale callbacks, relay ownership, eviction and duplicate completions cannot substitute for a full local read.
 
 The cache test uses a real single-flight wait, partial delivery, replacement and simultaneous reader completion. A Kotlin trace passed to the offline reader recorded a 12-byte input and a 32-byte retry on reader two. The app suite passed 2,241 tests and the Python suite passed 797. This covers the app reader boundary. Neither the data source nor a host fixture proves hardware codec consumption or provider performance.
+
+## Adaptive queue and motion
+
+`46f71f0b` uses the Media3 cancellation hook only for an incomplete obsolete tail at the prepared boundary with its predecessor still in the queue. Media3 checks the actual read position first. The existing path retains the active decoder, preceding queue, audio and mapping until submission. The 350 ms wall-time guard now scales at slow replay speeds too. At 1.8 seconds on the two-second fixture, 0.5× playback admits the 2-second boundary with 400 ms remaining. The previous guard deferred it to 4 seconds, an additional four seconds of wall time. No equivalent numerical gain at normal speed is inferred.
+
+The timing and Media3 fixture tests covered queued tail cancellation, rapid changes and interruption. FFmpeg decoded all 1,300 pictures from 13 changes with exact luma in all 5,700 visible camera frames. The moving-source test detected 5,678 advancing pairs, 38 retained windows across cuts, 21 added windows, 21 removals and two replacement edges. The fixture uses two alternating moving sources. Injected frozen slots failed the verifier. Real provider timing, scanout, audio and independent device results remain open.

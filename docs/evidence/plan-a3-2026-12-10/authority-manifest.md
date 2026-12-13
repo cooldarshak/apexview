@@ -146,3 +146,7 @@ In `963d2541`, AppState uses PlaybackControlRouter for quality, commentary, play
 ### Picker media read
 
 In `7e24edbd`, HevcArchiveVodSession stamps the published group with the action, production epoch, cache epoch and opaque picker receipt. The bounded cache ties this metadata to its exact storage identity. ResourceDataSource closes the lease after local delivery validation. PickerReadProof accepts one complete reader. The existing production owner still performs the media work, with Android observing the read. Missing or partial delivery remains unverified. See PickerReadProofTest, PlanVPickerComparisonTest and test_plan_a31_taps.py.
+
+### Adaptive queue
+
+In `46f71f0b`, AdaptiveArchiveChunks uses the Media3 unread-tail cancellation hook for the exact unclaimed prepared boundary. Other loads continue through the existing chunk source. ArchiveCameraChange expresses the safety guard in playback wall time. See F1HlsFeedCaptureTest, ArchiveCameraChangeTest and the adaptive HEVC matrix probe for queue and frame verification. Android retains queue ownership and Media3 remains the production decoder path.
