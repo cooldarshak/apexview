@@ -1,0 +1,193 @@
+"""Tap a visible GrandVisor Diagnostics action once on a selected debug device.
+
+Use a fresh private output directory. The app stays in charge of playback,
+credentials and exit. No retries, settings changes or log clearing.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+import plan_a31_evidence as campaign
+import plan_a31_player as player
+from plan_a31_taps import launches
+
+PACKAGE = "app.grandvisor"
+PUBLIC = "/sdcard/Download/Pitwall/Benchmark/PlanR/"
+LABELS = {"COMPLETE":"Run complete Plan A2.6 benchmark (20 min)",
+          "REMAINING":"Run remaining benchmark tests",
+          "PLAYER":"Compare Media3 and Rust NDK playback"}
+
+
+def button(xml, action):
+    root = ET.fromstring(xml[xml.index("<hierarchy"):xml.index("</hierarchy>")+12])
+    hits = set()
+    for node in root.iter("node"):
+        if (node.get("package") != PACKAGE or node.get("enabled") != "true" or
+                LABELS[action].casefold() not in
+                (node.get("text","").casefold(),node.get("content-desc","").casefold())):
+            continue
+        bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.get("bounds",""))
+        if bounds:
+            x,y,r,b = map(int,bounds.groups())
+            if x < r and y < b:
+                hits.add(((x+r)//2,(y+b)//2))
+    if len(hits)!=1:
+        raise ValueError("Open Diagnostics with exactly one enabled requested action visible")
+    return hits.pop()
+
+
+def new_request(events, old_ids, action):
+    fresh = [e for e in events if e.get("request") not in old_ids]
+    if not fresh:
+        return None
+    state = launches(fresh)
+    if state["requests"]!=1 or state["missingId"] or fresh[0].get("action")!=action:
+        raise ValueError("Ambiguous or unrelated admission")
+    attempt = state["attempts"][0]
+    if attempt["state"]=="INVALID_SEQUENCE":
+        raise ValueError("Invalid or incomplete admission history")
+    attempt["run"] = fresh[0]["tapElapsedMs"]
+    return attempt
+
+
+def inspect_campaign(directory, attempt, prior):
+    stem = "GrandVisor-A22-"+str(attempt["run"])
+    path = directory/(stem+".zip")
+    report = campaign.read(path)
+    if (report.get("run")!=attempt["run"] or report.get("admissionRequest")!=attempt["request"]
+            or attempt["state"]!="FINISHED"):
+        raise ValueError("ZIP does not belong to this finished request")
+    if attempt["action"] == "COMPLETE" and (report.get("campaignMode")!="COMPLETE" or
+                                            report.get("originalRun") is not None):
+        raise ValueError("A fresh complete test must not inherit another campaign")
+    if attempt["action"] == "REMAINING" and (type(report.get("originalRun")) is not int or
+            not 0 < report["originalRun"] < attempt["run"]):
+        raise ValueError("Missing or invalid parent campaign")
+    receipt = campaign.read(directory/(stem+"-receipt.json"))
+    if report.get("terminalAttempt") != receipt.get("terminalAttempt"):
+        raise ValueError("Wrong publication attempt")
+    report["terminalArchiveReceipt"] = receipt
+    campaign.bind_completion(report,campaign.read(directory/(stem+"-completion.json")))
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream,"sha256").hexdigest()
+    result = campaign.audit(report,archive_sha256=digest,prior=prior)
+    return dict(launch=attempt,publicationAndExit=all(result["gates"][k] for k in
+                ("publication","cleanupReturnAndNotification","stopped")),audit=result)
+
+
+class Device:
+    def __init__(self, serial):
+        if not serial.strip():
+            raise ValueError("Select one Android serial")
+        self.command = ["adb","-s",serial]
+
+    def shell(self,*args):
+        tty = "-tt" if args[0]=="uiautomator" else "-T"
+        return subprocess.run(self.command+["shell",tty,*args],check=True,capture_output=True,
+                              timeout=20,text=True).stdout.strip()
+
+    def apk(self):
+        path = self.shell("pm","path",PACKAGE)
+        match = re.fullmatch(r"package:(/data/app/[a-zA-Z0-9_+=./~-]+/base[.]apk)",path)
+        if not match:
+            raise ValueError("Expected a single installed GrandVisor APK")
+        digest = self.shell("sha256sum",match[1]).split()[0]
+        if not re.fullmatch("[0-9a-f]{64}",digest):
+            raise ValueError("Missing package digest")
+        return digest
+
+    def journal(self, action):
+        name = "a23-last" if action=="PLAYER" else "plan-a22-admission"
+        path = "files/"+name+".json"
+        if self.shell("run-as",PACKAGE,"ls","files").splitlines().count(name+".json")==0:
+            return {}
+        return json.loads(self.shell("run-as",PACKAGE,"cat",path))
+
+    def files(self):
+        # Missing directory on a new installation is normal.
+        root = PUBLIC.rstrip("/")
+        return set(self.shell("if","[","-d",root,"];","then","ls","-1",root,";","fi").splitlines())
+
+    def pull(self,name,directory):
+        path = directory/name
+        subprocess.run(self.command+["pull",PUBLIC+name,str(path)],timeout=90,check=True,capture_output=True)
+        if name.endswith(".zip"):
+            with zipfile.ZipFile(path) as archive:
+                if archive.testzip() is not None:
+                    raise ValueError("Damaged result archive")
+        return path
+
+
+def run(device, action, directory, prior):
+    digest = device.apk()
+    old = device.journal(action)
+    previous = device.files()
+    xy = button(device.shell("uiautomator","dump","/dev/tty"),action)
+    focus = device.shell("dumpsys","window","windows")
+    if not re.search(r"mCurrentFocus=.*\sapp\.grandvisor/",focus):
+        raise ValueError("GrandVisor lost foreground before tap")
+    start = time.monotonic()
+    device.shell("input","tap",*map(str,xy))
+    old_ids = {e["request"] for e in old.get("events",[])}
+    attempt = None
+    token = None
+    while time.monotonic()-start < (1800 if action=="PLAYER" else 1240):
+        record = device.journal(action)
+        if action=="PLAYER":
+            candidate = record.get("token")
+            if candidate and candidate!=old.get("token"):
+                if token and token!=candidate:
+                    raise ValueError("Another player comparison replaced the active request")
+                token = candidate
+                if record.get("result") in ("INCOMPLETE","COMPLETE_SCREEN_ONLY","COMPLETE_WITH_UNVERIFIED_PAIRS"):
+                    names = [n for n in device.files()-previous if re.fullmatch(r"GrandVisor-A23-player-\d+\.zip",n)]
+                    if len(names)>1:
+                        raise ValueError("Multiple new comparison archives")
+                    if names:
+                        report = campaign.read(device.pull(names[0],directory))
+                        if (report.get("token")!=token or report.get("apkSha256")!=digest or
+                                report.get("result")!=record.get("result")):
+                            raise ValueError("Stale player archive or changed APK")
+                        result = player.audit(report,prior)
+                        return dict(publicationAndExit=result["principalVideoCoverage"]["released"],
+                                    workerResult=record.get("result"),audit=result)
+        else:
+            attempt = new_request(record.get("events",[]),old_ids,action)
+            if attempt:
+                if attempt["state"]=="BLOCKED":
+                    return dict(launch=attempt,publicationAndExit=False)
+                if attempt["state"]=="FINISHED":
+                    stem = "GrandVisor-A22-"+str(attempt["run"])
+                    files = device.files()-previous
+                    for suffix in (".zip","-receipt.json","-completion.json"):
+                        if stem+suffix not in files:
+                            return dict(launch=attempt,publicationAndExit=False,missing=stem+suffix)
+                        device.pull(stem+suffix,directory)
+                    if campaign.read(directory/(stem+".zip")).get("apkSha256")!=digest:
+                        raise ValueError("Campaign APK differs from installed package")
+                    return inspect_campaign(directory,attempt,prior)
+            elif time.monotonic()-start > 12:
+                return dict(publicationAndExit=False,reason="NO_SAVED_ADMISSION")
+        time.sleep(2)
+    return dict(publicationAndExit=False,reason="WATCH_TIMEOUT",launch=attempt)
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial",required=True)
+    parser.add_argument("--action",required=True,choices=LABELS)
+    parser.add_argument("--output",required=True,type=Path)
+    parser.add_argument("--prior",action="append",default=[])
+    args=parser.parse_args()
+    args.output.mkdir(mode=0o700,parents=True,exist_ok=False)
+    result=run(Device(args.serial),args.action,args.output,[campaign.read(path) for path in args.prior])
+    (args.output/"audit.json").write_text(json.dumps(result,indent=2,allow_nan=False))
+    print("Publication and exit observed" if result["publicationAndExit"] else "Publication or exit unverified",
+          "— see audit.json for coverage and verdicts")
+    raise SystemExit(0 if result["publicationAndExit"] else 1)

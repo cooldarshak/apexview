@@ -1,0 +1,115 @@
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import plan_a31_device_run as runner
+
+
+class Device:
+    taps = 0
+    def apk(self):
+        return "a"*64
+
+    def files(self):
+        return set()
+
+    def shell(self, *args):
+        if args[0] == "uiautomator":
+            return '<hierarchy><node package="app.grandvisor" enabled="true" bounds="[20,40][120,60]" text="Run remaining benchmark tests"/></hierarchy>'
+        if args[0] == "dumpsys":
+            return "mCurrentFocus=Window{ff u0 app.grandvisor/.MainActivity}"
+        if args == ("input","tap","70","50"):
+            self.taps += 1
+        else:
+            raise AssertionError(args)
+
+    def journal(self,action):
+        if not self.taps:
+            return {}
+        return dict(events=[dict(request="one",action=action,tapElapsedMs=2,eventElapsedMs=3,
+                                 phase=p) for p in ("CHECKING","BLOCKED")])
+
+
+class DeviceRun(unittest.TestCase):
+    def test_refusal_is_terminal_and_never_triggers_a_second_tap(self):
+        device = Device()
+        result = runner.run(device,"REMAINING",None,[])
+        self.assertEqual(1,device.taps)
+        self.assertEqual("BLOCKED",result["launch"]["state"])
+        self.assertFalse(result["publicationAndExit"])
+        with self.assertRaises(ValueError):
+            runner.run(device,"COMPLETE",None,[])
+        self.assertEqual(1,device.taps)
+
+    def test_player_requires_fresh_token_same_package_and_released_surface(self):
+        device=Device()
+        before=dict(token="previous")
+        after=dict(token="current",result="COMPLETE_WITH_UNVERIFIED_PAIRS",apkSha256=device.apk(),
+                   sourceSha="b"*40,sampleSha256="c"*64,surfaceReleased=True,
+                   scope="AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP")
+        def shell(*args):
+            if args[0]=="uiautomator":
+                return Device.shell(device,*args).replace(runner.LABELS["REMAINING"],runner.LABELS["PLAYER"])
+            return Device.shell(device,*args)
+        device.shell=shell
+        device.files=lambda: {"GrandVisor-A23-player-1.zip"} if device.taps else set()
+        device.journal=lambda action: after if device.taps else before
+        with TemporaryDirectory() as tmp:
+            def pull(name,directory):
+                path=directory/name
+                with zipfile.ZipFile(path,"w") as archive:
+                    archive.writestr("summary.json",json.dumps(after))
+                return path
+            device.pull=pull
+            result=runner.run(device,"PLAYER",Path(tmp),[])
+            self.assertTrue(result["publicationAndExit"])
+            self.assertEqual(16,result["audit"]["principalVideoCoverage"]["unresolvedScoredPairs"])
+            device.taps=0
+            after["apkSha256"]="0"*64
+            with self.assertRaises(ValueError):
+                runner.run(device,"PLAYER",Path(tmp),[])
+
+    def test_stale_and_concurrent_requests(self):
+        with patch.object(runner.time,"monotonic",side_effect=[0,1,13]):
+            device=Device()
+            device.taps=1
+            self.assertEqual("NO_SAVED_ADMISSION",runner.run(device,"REMAINING",None,[])["reason"])
+        with self.assertRaises(ValueError):
+            runner.new_request([dict(request="a"),dict(request="b")],set(),"COMPLETE")
+
+    def test_zip_receipt_notification_and_request_must_all_match(self):
+        with TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            request=dict(request="first",run=10,state="FINISHED",action="COMPLETE")
+            report=dict(terminalProtocol=1,terminalAttempt="attempt",terminalViewerSelectionCleared=True,
+                        cleanupStartedMs=10,cleanupFinishedMs=20,catalogueFrameMs=30,run=10,
+                        sourceSha="a"*40,apkSha256="b"*64,admissionRequest="first",campaignMode="COMPLETE")
+            path=directory/"GrandVisor-A22-10.zip"
+            with zipfile.ZipFile(path,"w") as archive:
+                archive.writestr("summary.json",json.dumps(report))
+            receipt=dict(**report, terminalPhase="FINISHED",budgetMs=1_200_000,
+                         archiveSha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                         elapsedThroughZipPublicationMs=40,elapsedThroughReceiptAttemptMs=50,
+                         elapsedThroughNotificationMs=60,notificationDispatched=True,
+                         terminalWithinBudget=True,publicReceiptSaved=True,checkpointSaved=True,
+                         terminalReceiptSaved=True,archiveReadbackVerified=True,zipPublished=True,
+                         withinBudget=True,measurementResult="COMPLETE_SCREEN_ONLY")
+            (directory/"GrandVisor-A22-10-receipt.json").write_text(json.dumps(dict(receipt,terminalPhase="ZIP_FINISHED")))
+            final=directory/"GrandVisor-A22-10-completion.json"
+            final.write_text(json.dumps(receipt))
+            check=runner.inspect_campaign(directory,request,[])
+            self.assertTrue(check["publicationAndExit"])
+            with self.assertRaises(ValueError):
+                runner.inspect_campaign(directory,dict(request,action="REMAINING"),[])
+            self.assertFalse(check["audit"]["gates"]["allCurrentPairs"])
+            with self.assertRaises(ValueError):
+                runner.inspect_campaign(directory,dict(request,request="other"),[])
+            final.write_text(json.dumps(dict(receipt,notificationDispatched=False)))
+            self.assertFalse(runner.inspect_campaign(directory,request,[])["publicationAndExit"])
+            final.write_text(json.dumps(dict(receipt,archiveSha256="f"*64)))
+            with self.assertRaises(ValueError):
+                runner.inspect_campaign(directory,request,[])
