@@ -5515,6 +5515,7 @@ class AppState(
         previous: InstalledSceneBinding,
         programme: String,
         current: () -> Unit,
+        discardedGroup: Int? = null,
         block: (CameraBlock) -> Unit,
     ): app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>? {
         if (host.installedArchiveProgrammeLabel != programme || host.observedAudioDecoderCount != 1) {
@@ -5544,10 +5545,12 @@ class AppState(
             block(refusal)
             return null
         }
-        block(CameraBlock.BOUNDARY)
+        block(if (discardedGroup == null) CameraBlock.BOUNDARY else CameraBlock.DEADLINE)
         var readFailed = false
+        var cached = false
         val speed = host.player.playbackParameters.speed
         return app.grandvisor.tiled.ArchiveCameraChange.prepare(
+            discardedGroup = discardedGroup,
             next = { graph.nextSplice(candidate, host.player.currentPosition, retained, speed) },
             speed = speed,
             current = {
@@ -5558,7 +5561,9 @@ class AppState(
             load = { spec ->
                 val exactPosition = (spec.startUs + 999L) / 1_000L
                 try {
-                    if (!candidate.tryRetainCachedHandoffAt(exactPosition)) {
+                    cached = false
+                    cached = candidate.tryRetainCachedHandoffAt(exactPosition)
+                    if (!cached) {
                         kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
                             candidate.prepareHandoffAt(exactPosition, retainForDecoder = true)
                         }
@@ -5579,7 +5584,7 @@ class AppState(
                     else -> CameraBlock.BOUNDARY
                 })
                 android.util.Log.i("GrandVisorSingleDecoder",
-                    "CAMERA_HANDOFF group=$group result=$result budgetMs=$budget")
+                    "CAMERA_HANDOFF group=$group result=$result budgetMs=$budget cached=$cached rearm=${discardedGroup!=null}")
             },
         )
     }
@@ -6063,7 +6068,8 @@ class AppState(
                                     boundary.startUs, host.feed.player.currentPosition.coerceAtLeast(0L),
                                     host.feed.player.playbackParameters.speed)
                                 val deadline = android.os.SystemClock.elapsedRealtime() + allowance
-                                while (commonSubmitted == true && compatibleHostHandoff(session, true) &&
+                                while (commonSubmitted == true && android.os.SystemClock.elapsedRealtime() < deadline &&
+                                    compatibleHostHandoff(session, true) &&
                                     host.feed.beginArchiveVideoSplice(previousVideoGraph, boundary, canvasW, canvasH,
                                         selected.mapIndexed { slot, tile ->
                                             app.grandvisor.scene.VideoWindow(tile.id, slot, tile.x, tile.y, tile.w, tile.h, tile.z)
@@ -6097,11 +6103,18 @@ class AppState(
                                             transferred=false
                                     }
                                     if(transferred)throw IOException("Compatible video splice output unconfirmed")
-                                    if (!boundary.adaptive || rearmed || previousScene == null ||
-                                        deadline - android.os.SystemClock.elapsedRealtime() < 2_500L) break
-                                    val retry = prepareArchiveVideoSplice(host.feed, previousVideoGraph, previousScene,
-                                        session, previousBinding, requireNotNull(preparedProgramme), ::validateSelection) { cameraBlock = it } ?: break
-                                    if (retry.group <= boundary.group) break
+                                    if (!boundary.adaptive || rearmed || previousScene == null) break
+                                    val remaining = app.grandvisor.tiled.ArchiveCameraChange.rearmBudgetMs(
+                                        deadline,android.os.SystemClock.elapsedRealtime())
+                                    cameraBlock = CameraBlock.DEADLINE
+                                    if (remaining == 0L) break
+                                    val retry = kotlinx.coroutines.withTimeoutOrNull(remaining) {
+                                        prepareArchiveVideoSplice(host.feed, previousVideoGraph, previousScene,
+                                            session, previousBinding, requireNotNull(preparedProgramme), ::validateSelection,
+                                            boundary.group) { cameraBlock = it }
+                                    } ?: break
+                                    if (retry.group <= boundary.group ||
+                                        android.os.SystemClock.elapsedRealtime() >= deadline) break
                                     session.startupStage("ADAPTIVE_UNREAD_BOUNDARY_REARMED")
                                     boundary = retry
                                     rearmed = true

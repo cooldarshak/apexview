@@ -29,6 +29,19 @@ class ArchiveCameraChangeTest {
         }
     }
 
+    @Test fun rearmCannotRestartAnExpiredBudgetOrRefetchTheDiscardedGroup() = runBlocking<Unit> {
+        assertEquals(0L,ArchiveCameraChange.rearmBudgetMs(10_000,9_650))
+        assertEquals(0L,ArchiveCameraChange.rearmBudgetMs(10_000,10_001))
+        assertEquals(500L,ArchiveCameraChange.rearmBudgetMs(10_000,9_150))
+        assertEquals(6_000L,ArchiveCameraChange.rearmBudgetMs(10_000,0))
+        var loads = 0
+        assertNull(ArchiveCameraChange.prepare({ group(680) },1f,{}, { loads++;true },680) { _,_,_ -> })
+        assertEquals(0,loads)
+        assertNull(ArchiveCameraChange.prepare({ group(681+loads) },1f,{}, { loads++;true },680) { _,_,_ -> })
+        assertEquals(1,loads)
+        assertEquals(682,ArchiveCameraChange.prepare({ group(682) },1f,{}, { true },680) { _,_,_ -> }?.group)
+    }
+
     @Test fun failedLeaseAndCancellationCannotCommit() = runBlocking<Unit> {
         assertNull(ArchiveCameraChange.prepare({ group(679) }, 1f, {}, { false }) { _, _, _ -> })
         var cancelled = false

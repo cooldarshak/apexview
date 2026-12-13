@@ -33,6 +33,13 @@ internal object ArchiveCameraChange {
     const val QUEUE_LEAD_MS = 350L
     const val MAX_PREPARATIONS = 2
 
+    /** A rearm is still part of the original output deadline. Reserve time
+     * for the decoder queue and never refetch a discarded group. */
+    fun rearmBudgetMs(deadlineMs: Long, nowMs: Long): Long {
+        if (nowMs < 0 || deadlineMs <= nowMs) return 0
+        return (deadlineMs - nowMs - QUEUE_LEAD_MS).coerceIn(0L,6_000L)
+    }
+
     fun queueLeadUs(speed: Float): Long {
         require(speed.isFinite() && speed > 0)
         return (QUEUE_LEAD_MS * 1000.0 * speed.coerceAtLeast(1f)).toLong()
@@ -50,11 +57,16 @@ internal object ArchiveCameraChange {
         speed: Float,
         current: () -> Unit,
         load: suspend (ArchiveVideoSplice.Spec<T>) -> Boolean,
+        discardedGroup: Int? = null,
         report: (String, Int, Long) -> Unit,
     ): ArchiveVideoSplice.Spec<T>? {
         current()
         var target = next() ?: return null
-        repeat(MAX_PREPARATIONS) {
+        if (discardedGroup != null && target.group <= discardedGroup) {
+            report("BOUNDARY_MOVED",target.group,0L)
+            return null
+        }
+        repeat(if (discardedGroup == null) MAX_PREPARATIONS else 1) {
             val spec = target
             val budget = if (spec.adaptive) preparationMs(spec.endUs - spec.startUs, speed) else 2_500L
             val loaded = withTimeoutOrNull(budget) { load(spec) }
