@@ -31,9 +31,9 @@ internal class NativeSelectionShadowObserver private constructor(
         safeReport("A31_SESSION_CONTROL trace=$trace epoch=$epoch sequence=$serial op=$op first=$a second=$b flags=$flags wire=$result")
         return result
     }
-    private var sequence=0
-    private fun nextEvent():Int? {
-        if(sequence>=4096){
+    private var sequence=0L
+    private fun nextEvent():Long? {
+        if(!candidate&&sequence>=4096L){
             PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
             safeReport("A2_SHADOW_TRACE trace=$trace verdict=UNQUALIFIED reason=EVENT_LIMIT")
             close();return null

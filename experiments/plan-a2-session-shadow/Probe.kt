@@ -506,11 +506,11 @@ fun main(args:Array<String>) {
     check(retirement.none{"UNQUALIFIED" in it})
     check(replay(retirement.asSequence())>=64)
     println("A31_SESSION_RETIRE_HOST_JNI_PASS closes=64 stale=REJECTED pending=0 reference=0")
-    // Exhaust the bounded transcript while operating a candidate. Its exact
-    // owner retires and ordinary selection intent still commits once.
+    // Exhaust the bounded diagnostic shadow transcript. The shadow retires
+    // and ordinary selection intent still commits once.
     val limited=SelectionTransitionCoordinator<Any,String>()
     val limitedLines=mutableListOf<String>()
-    check(limited.enableNativeCandidate{limitedLines+=it})
+    check(limited.enableNativeShadow{limitedLines+=it})
     repeat(4096){limited.publishInstalled(old)}
     val fallbackToken=limited.begin(old,"fallback")
     check(limited.isPending(fallbackToken)&&limited.accept(fallbackToken))
@@ -682,7 +682,48 @@ fun main(args:Array<String>) {
     probeDemandPolicy()
     probeForegroundWorkerPolicy()
     probeOwnedMetadataMutation()
+    probeLeanArchiveOwners()
 
+}
+
+private fun probeLeanArchiveOwners() {
+    val candidate = app.grandvisor.tiled.ArchiveLaneCandidate.Companion
+    val before = candidate.enabled
+    val recording = DiagnosticLogs.recording
+    val measurement = PlanA2ActivationEvidence.begin()
+    try {
+        DiagnosticLogs.recording = false
+        candidate.enabled = true
+        val selection = SelectionTransitionCoordinator<Any,String>()
+        val installed = Any()
+        selection.publishInstalled(installed)
+        check(selection.enableNativeCandidate {})
+        repeat(2_100) { selection.cancel(selection.begin(installed,"camera")) }
+        val authority = selection.authority()
+        check(authority.mode == "RUST_CANDIDATE" && authority.native == 4_200L && authority.reference == 1L)
+        selection.retireSession()
+        val timeout = java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+        app.grandvisor.tiled.ArchiveWorkAdmission(1).use { owner ->
+            repeat(2_100) { index -> check(owner.run(timeout) { index } == index) }
+        }
+        check(measurement.counts.get(PlanA2ActivationEvidence.Event.LANE_APPLIED.ordinal) == 4_201L)
+        check(measurement.counts.get(PlanA2ActivationEvidence.Event.LANE_FALLBACK.ordinal) == 0L)
+        check(app.grandvisor.tiled.ArchiveForegroundWorkerPolicy.decide(8,8,false,false,0,1_000_000_000,300_000_000) == 8)
+        check(measurement.boundaryRows().single { it.op == PlanA2ActivationEvidence.BoundaryOp.ARCHIVE_WORKERS_JNI }.accepted == 1L)
+
+        app.grandvisor.tiled.MetadataIndexShadow().use { index ->
+            check(index.putOwned(2,"init","scope",200,1,false)?.survivors == 1)
+            repeat(4_200) {
+                check(index.lookup(2,"init","scope",true,false,false,emptySet<Any>(),emptySet<Any>(),
+                    candidate=true,prunedAt=100) == true)
+            }
+        }
+    } finally {
+        PlanA2ActivationEvidence.end(measurement)
+        candidate.enabled = before
+        DiagnosticLogs.recording = recording
+    }
+    println("A3_LEAN_ARCHIVE_OWNERS_HOST_JNI_PASS sessionDecisions=4200 fifoEvents=4201 metadataHits=4200")
 }
 
 private fun probeForegroundWorkerPolicy(){

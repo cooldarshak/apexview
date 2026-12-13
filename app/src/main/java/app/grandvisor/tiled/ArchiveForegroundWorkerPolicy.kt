@@ -1,6 +1,5 @@
 package app.grandvisor.tiled
 
-import app.grandvisor.DiagnosticLogs
 import app.grandvisor.NativeSessionShadow
 import app.grandvisor.PlanA2ActivationEvidence
 
@@ -18,7 +17,7 @@ internal object ArchiveForegroundWorkerPolicy {
 
     fun decide(feeds:Int,cores:Int,lowRam:Boolean,lowMemory:Boolean,thermal:Int,
                osSurplus:Long,jvmHeadroom:Long):Int {
-        if(ArchiveLaneCandidate.enabled&&DiagnosticLogs.recording&&feeds in 1..8){
+        if(ArchiveLaneCandidate.enabled&&feeds in 1..8){
             val start=PlanA2ActivationEvidence.boundaryStart()
             val actual=try{NativeSessionShadow.nativeArchiveForegroundWorkers(NativeSessionShadow.VERSION,
                 feeds,cores,lowRam,lowMemory,thermal,osSurplus,jvmHeadroom)}

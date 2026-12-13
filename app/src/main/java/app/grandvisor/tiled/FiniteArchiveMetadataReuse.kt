@@ -10,10 +10,8 @@ import java.security.MessageDigest
  * keys, licenses or protected payloads. Every reuse still requires full proof. */
 internal class FiniteArchiveMetadataReuse(
     private val indexMode:()->IndexMode={
-        if(!MetadataIndexShadow.candidateEnabled&&!ArchiveSchedulerShadow.enabled)IndexMode.OFF
-        else if(!app.grandvisor.DiagnosticLogs.recording)IndexMode.OFF
-        else if(MetadataIndexShadow.candidateEnabled)IndexMode.CANDIDATE
-        else if(ArchiveSchedulerShadow.enabled)IndexMode.SHADOW else IndexMode.OFF
+        if(MetadataIndexShadow.candidateEnabled)IndexMode.CANDIDATE
+        else if(ArchiveSchedulerShadow.enabled&&app.grandvisor.DiagnosticLogs.recording)IndexMode.SHADOW else IndexMode.OFF
     },
     private val indexFactory:()->MetadataIndexShadow={MetadataIndexShadow()},
     private val memoryLedger:app.grandvisor.MediaMemoryAccounting=app.grandvisor.MediaMemoryAccounting.process,

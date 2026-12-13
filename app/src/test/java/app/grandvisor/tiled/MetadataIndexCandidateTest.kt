@@ -106,6 +106,17 @@ class MetadataIndexCandidateTest {
         val scope=cache.scope("ua","auth","entitlement")
         val key=FiniteArchiveMetadataReuse.InitKey("fixture",0,3)
     }
+    @Test fun sustainedCacheHitsDoNotRetireTheNativeMembershipOwner() {
+        val f = Fixture()
+        try {
+            assertTrue(f.scope.rememberInit(f.key,byteArrayOf(1,2,3),50))
+            repeat(4_200) { assertArrayEquals(byteArrayOf(1,2,3),f.scope.initialization(f.key)) }
+            assertEquals(4_200,f.backend.candidateLookups)
+            assertEquals(0,f.backend.legacyLookups)
+            assertEquals(0,f.backend.closes)
+        } finally { f.cache.clear() }
+        assertEquals(1,f.backend.closes)
+    }
     @Test fun nativeHitAndMissAreConsumedByExactOwnerOnly() {
         val f=Fixture()
         val (warm,receipt)=f.scope.withWarmReceipt()

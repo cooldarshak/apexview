@@ -11,7 +11,7 @@ import app.grandvisor.NativeSessionShadow
  * No provider/network operations cross this boundary. */
 internal class ArchiveLaneCandidate(
     maxWaiters:Int,
-    private val isEnabled:()->Boolean = { enabled && DiagnosticLogs.recording },
+    private val isEnabled:()->Boolean = { enabled },
     private val open:(Int)->Long = { NativeSessionShadow.nativeLaneOpen(NativeSessionShadow.VERSION,it) },
     private val event:(Long,Int,Long)->Int = { h,o,t ->
         val start=PlanA2ActivationEvidence.boundaryStart()
@@ -20,7 +20,7 @@ internal class ArchiveLaneCandidate(
         result
     },
     private val release:(Long)->Int = { NativeSessionShadow.nativeLaneRetire(NativeSessionShadow.VERSION,it) },
-    private val report:(String)->Unit = { if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",it) },
+    private val report:((String)->Unit)? = null,
 ) {
     companion object {
         @Volatile var enabled=false
@@ -34,12 +34,18 @@ internal class ArchiveLaneCandidate(
     private val requested=isEnabled()
     private var handle=if(requested) attempt(0L){open(maxWaiters)}else 0L
     private var serial=0L
-    private var events=0
-    init{if(requested&&handle<=0)PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.LANE_FALLBACK);safeReport("A3_NATIVE_ARCHIVE_LANE trace=$trace op=OPEN cap=$maxWaiters verdict=${if(handle>0)"ACTIVE" else "UNAVAILABLE"}")}
+    private var events=0L
+    init {
+        if (requested && handle <= 0) PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.LANE_FALLBACK)
+        safeReport {
+            val verdict = if (handle > 0) "ACTIVE" else "UNAVAILABLE"
+            "A3_NATIVE_ARCHIVE_LANE trace=$trace op=OPEN cap=$maxWaiters verdict=$verdict"
+        }
+    }
     fun ticket():Long = if(handle>0)++serial else 0L
-    fun candidateDecision(op:Int,ticket:Long):Int? {
+    fun candidateDecision(op:Int,ticket:Long,lockAccepts:(Int)->Boolean={true}):Int? {
         if(handle<=0)return null
-        if(!isEnabled()||events>=4096){
+        if(!isEnabled()){
             retire()
             return null
         }
@@ -52,25 +58,29 @@ internal class ArchiveLaneCandidate(
             CANCEL,RELEASE,CLOSE->actual==OK
             else->false
         }
-        safeReport("A3_NATIVE_ARCHIVE_LANE trace=$trace seq=${++events} op=$op ticket=$ticket actual=$actual verdict=${if(valid)"APPLIED" else "FALLBACK"} authority=RUST")
-        PlanA2ActivationEvidence.mark(if(valid)PlanA2ActivationEvidence.Event.LANE_APPLIED else PlanA2ActivationEvidence.Event.LANE_FALLBACK)
-        if(!valid){retire();return null}
+        val accepted=valid&&lockAccepts(actual)
+        events++
+        safeReport {
+            val result=if(accepted)"verdict=APPLIED authority=RUST" else
+                "verdict=FALLBACK authority=KOTLIN reason=${if(valid)"LOCK_STATE" else "INVALID_NATIVE_RECEIPT"}"
+            "A3_NATIVE_ARCHIVE_LANE trace=$trace seq=$events op=$op ticket=$ticket actual=$actual $result"
+        }
+        PlanA2ActivationEvidence.mark(if(accepted)PlanA2ActivationEvidence.Event.LANE_APPLIED else PlanA2ActivationEvidence.Event.LANE_FALLBACK)
+        if(!accepted){retire();return null}
         return actual
-    }
-    fun fallback(op:Int,ticket:Long,reason:String) {
-        if(handle<=0)return
-        PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.LANE_FALLBACK)
-        safeReport("A3_NATIVE_ARCHIVE_LANE trace=$trace seq=$events op=$op ticket=$ticket actual=0 verdict=FALLBACK authority=KOTLIN reason=$reason")
-        retire()
     }
     fun retire() {
         val old=handle
         handle=0
         if(old<=0)return
         val retired=attempt(0){release(old)}==1
-        safeReport("A3_NATIVE_ARCHIVE_LANE trace=$trace events=$events close=${if(retired)"CONFIRMED" else "UNCONFIRMED"} scope=ADMISSION_AUTHORITY")
+        safeReport{"A3_NATIVE_ARCHIVE_LANE trace=$trace events=$events close=${if(retired)"CONFIRMED" else "UNCONFIRMED"} scope=ADMISSION_AUTHORITY"}
     }
-    private fun safeReport(text:String){runCatching{report(text)}}
+    private inline fun safeReport(text:()->String){
+        val sink=report
+        if(sink!=null)runCatching{sink(text())}
+        else if(DiagnosticLogs.recording)runCatching{android.util.Log.i("PitwallPlanA2",text())}
+    }
     private fun <T> attempt(fallback:T,work:()->T):T =
         try{work()}catch(_:Exception){fallback}catch(_:LinkageError){fallback}
 }

@@ -1871,11 +1871,16 @@ class ProductionWiringTests(unittest.TestCase):
         diagnostic = screen.split('item(key = "diagnostics")', 1)[1].split('item(key = "updates")', 1)[0]
         self.assertEqual(diagnostic.count("SwitchRow("), 10)
         self.assertIn('SwitchRow("Rust selection shadow (A2)"',diagnostic)
-        self.assertIn('SwitchRow("Rust selection authority + seek candidate (eligible clear session)"',diagnostic)
-        self.assertIn("Rust owns selection state only for an installed eligible clear composed scene",diagnostic)
+        lean_section = diagnostic.split("if (app.isTv || s.mobileRendererExperiments || s.diagnosticLogging)",1)[1].split("if (s.diagnosticLogging)",1)[0]
+        self.assertIn('SwitchRow("Rust replay session authority (experimental)"',lean_section)
+        self.assertIn("For an installed clear multifeed replay",lean_section)
         self.assertIn('SwitchRow("Rust validated metadata lookup (A2 experimental)"',diagnostic)
         self.assertIn('SwitchRow("Rust archive group lanes (A2 experimental)"',diagnostic)
-        self.assertIn("if(!enabled){app.updateRustSelectionShadow(false);app.updateRustMapPose(false);app.updateRustArchiveSchedulerShadow(false);app.updateRustArchiveCacheCandidate(false);app.updateRustArchiveLaneCandidate(false)}",diagnostic)
+        stop_logging = diagnostic.split('SwitchRow("Enable diagnostic logs"',1)[1].split("s.updateDiagnosticLogging(enabled)",1)[0]
+        self.assertIn("if (app.rustSelectionShadowEnabled) app.updateRustSelectionShadow(false)",stop_logging)
+        retired_candidates = stop_logging.split("if (!app.isTv && !s.mobileRendererExperiments)",1)[1].split("}",1)[0]
+        for name in ("Selection", "ArchiveCache", "ArchiveLane"):
+            self.assertIn(f"app.updateRust{name}Candidate(false)",retired_candidates)
         self.assertIn('SwitchRow("Rust Track map pose (A2 experimental)"',diagnostic)
         self.assertIn('SwitchRow("Descriptor-only clear sources (experimental)"',diagnostic)
         self.assertIn('SettingsDropdown("Original overlay renderer (comparison)"', diagnostic)

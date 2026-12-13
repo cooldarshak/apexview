@@ -36,10 +36,11 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
     private val trace=ArchiveModelTrace("INDEX")
     private val keys=HashMap<Any,Long>()
     private val scopes=HashMap<Any,Long>()
+    private val noMembership=LongArray(0)
     private var serial=0L
     private var handle=try{backend.open()}
         catch(_:Exception){0L}catch(_:LinkageError){0L}
-    private var events=0
+    private var events=0L
     private fun note(verdict:String,op:Int) {
         if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
             "A2_METADATA_INDEX op=$op events=$events verdict=$verdict scope=VALIDATED_TTL_LRU_ONLY")
@@ -62,7 +63,7 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
     fun discardOwned():Mutation? = if(ownedMutations)mutate(9,0,0,0,0,0,0)else null
     private fun mutate(op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int):Mutation? {
         if(!ownedMutations)return null
-        if(++events>4096){trace.invalidate();note("UNQUALIFIED_EVENT_CAP",op);close();return null}
+        events++
         val accepted=try{backend.mutate(handle,op,kind,key,scope,at,weight,flags,mutationOut)}
             catch(_:Exception){false}catch(_:LinkageError){false}
         val removed=mutationOut[0];val survivors=mutationOut[1];val expires=mutationOut[2]
@@ -78,7 +79,9 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
         // native survivor IDs. This is diagnostic serialization, not a Kotlin
         // cache eviction decision or per-lookup membership reconstruction.
         val legacy=when(op){7->1;8->3;else->4}
-        trace.record("INDEX","op=$legacy kind=$kind key=$key scope=$scope at=$at weight=$weight flags=$flags expected=1 actual=1 keys=${keys.values.joinToString(",").ifEmpty{"-"}}",true)
+        trace.record("INDEX",true) {
+            "op=$legacy kind=$kind key=$key scope=$scope at=$at weight=$weight flags=$flags expected=1 actual=1 keys=${keys.values.joinToString(",").ifEmpty{"-"}}"
+        }
         note("OWNED_MUTATION",op)
         return Mutation(mapped,survivors.toInt(),expires)
     }
@@ -103,16 +106,18 @@ internal class MetadataIndexShadow(private val backend:Backend=JniBackend):AutoC
     }
     private fun command(op:Int,kind:Int,key:Long,scope:Long,at:Long,weight:Long,flags:Int,expected:Int?,playlists:Set<*>,inits:Set<*>):Int? {
         if(handle<=0)return null
-        if(++events>4096){trace.invalidate();note("UNQUALIFIED_EVENT_CAP",op);close();return null}
+        events++
         // Candidate lookups run inside the cache monitor. Every insert,
         // expiry and discard has already committed an exact reconciliation;
         // no membership copy is necessary for a read-only lookup.
         val actual=if(op==6)null else (playlists+inits).filterNotNull().toSet()
-        val ids=actual?.map{keys[it]?:0L}?.toLongArray() ?: LongArray(0)
+        val ids=actual?.map{keys[it]?:0L}?.toLongArray() ?: noMembership
         val result=try{backend.command(handle,op,kind,key,scope,at,weight,flags,ids)}
             catch(_:Exception){0}catch(_:LinkageError){0}
         val qualified=if(expected==null)result==2||result==3 else result==expected
-        trace.record("INDEX","op=$op kind=$kind key=$key scope=$scope at=$at weight=$weight flags=$flags expected=${expected?:"NATIVE"} actual=$result keys=${ids.joinToString(",").ifEmpty{"-"}}",qualified)
+        trace.record("INDEX",qualified) {
+            "op=$op kind=$kind key=$key scope=$scope at=$at weight=$weight flags=$flags expected=${expected?:"NATIVE"} actual=$result keys=${ids.joinToString(",").ifEmpty{"-"}}"
+        }
         if(!qualified){note("UNQUALIFIED",op);close();return null}
         if(actual!=null)keys.keys.retainAll(actual)
         note("MATCH",op)

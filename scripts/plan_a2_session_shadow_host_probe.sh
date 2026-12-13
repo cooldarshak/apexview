@@ -33,7 +33,7 @@ public final class Log { public static final java.util.List<String> events=new j
 JAVA
 cat > "$work/DiagnosticLogs.kt" <<'KT'
 package app.grandvisor
-internal object DiagnosticLogs { const val recording=true }
+internal object DiagnosticLogs { var recording=true }
 KT
 # Compile the exact production lane owner, without dragging in Android's
 # unrelated media holders in the same source file. Fail closed if extraction

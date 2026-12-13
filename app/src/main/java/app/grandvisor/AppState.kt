@@ -215,11 +215,10 @@ class AppState(
     }
 
     fun updateRustArchiveCacheCandidate(value:Boolean) {
-        val enabled=value&&DiagnosticLogs.recording
-        rustArchiveCacheCandidateEnabled=enabled
-        app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=enabled
-        if(!enabled&&!rustArchiveSchedulerShadowEnabled)finiteArchiveMetadataReuse.retireIndexObservation()
-        if(!enabled){
+        rustArchiveCacheCandidateEnabled=value
+        app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=value
+        if(!value&&!rustArchiveSchedulerShadowEnabled)finiteArchiveMetadataReuse.retireIndexObservation()
+        if(!value){
             metadataPayloadRetirement=scope.launch(kotlinx.coroutines.Dispatchers.IO){
                 finiteArchiveMetadataReuse.retireNativePayloads()
             }
@@ -234,13 +233,11 @@ class AppState(
     }
 
     fun updateRustArchiveLaneCandidate(value:Boolean) {
-        val enabled=value&&DiagnosticLogs.recording
-        rustArchiveLaneCandidateEnabled=enabled
-        app.grandvisor.tiled.ArchiveLaneCandidate.enabled=enabled
+        rustArchiveLaneCandidateEnabled=value
+        app.grandvisor.tiled.ArchiveLaneCandidate.enabled=value
     }
 
-    /** Independent shadow and guarded native scalar candidate. Both are
-     * transient diagnostic options; never persist or promote a default. */
+    /** The shadow requires logs. The opt-in native owner can run lean on an eligible clear replay. */
     var rustSelectionShadowEnabled by mutableStateOf(false)
         private set
     var rustSelectionCandidateEnabled by mutableStateOf(false)
@@ -262,7 +259,7 @@ class AppState(
         rustSelectionCandidateEnabled=false
     }
     private fun enableNativeSelection(candidate:Boolean) {
-        if(!DiagnosticLogs.recording)return
+        if(!candidate&&!DiagnosticLogs.recording)return
         if(candidate&&!nativeSelectionCandidateEligible()){
             rustSelectionCandidateEnabled=false
             message="Rust session authority requires an installed clear multi-feed scene; protected, live and Cast routes remain platform-owned."

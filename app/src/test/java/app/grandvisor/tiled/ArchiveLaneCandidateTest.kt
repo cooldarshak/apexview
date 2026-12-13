@@ -103,11 +103,23 @@ class ArchiveLaneCandidateTest {
                 assertTrue(cause is java.util.concurrent.ExecutionException)
                 assertTrue(cause!!.cause is java.io.IOException)
                 assertEquals(0,calls.get())
-                assertTrue(model.events.any{it.contains("reason=LOCK_STATE")})
+                val claims = model.events.filter { it.contains("op=7") }
+                assertTrue(claims.last().contains("verdict=FALLBACK authority=KOTLIN reason=LOCK_STATE"))
+                assertEquals(claims.size, claims.map { it.substringAfter("seq=").substringBefore(' ') }.distinct().size)
                 release.countDown();assertEquals(1,first.get(5,TimeUnit.SECONDS))
                 assertEquals(1,model.retired)
             } finally {release.countDown();admission.close();pool.shutdownNow()}
         }
     }
 
+    @Test fun sustainedLaneKeepsOneAuthorityBeyondFourThousandEvents() {
+        val model = Model()
+        val timeout = TimeUnit.SECONDS.toNanos(5)
+        ArchiveWorkAdmission(1, model.lane).use { admission ->
+            repeat(2_060) { index -> assertEquals(index, admission.run(timeout) { index }) }
+            assertEquals(0, model.retired)
+            assertTrue(model.events.any { it.contains("seq=4120 op=") && it.contains("verdict=APPLIED") })
+        }
+        assertEquals(1, model.retired)
+    }
 }

@@ -11,7 +11,9 @@ internal class ArchiveModelTrace(private val model:String) {
     private val id=ids.incrementAndGet()
     private var sequence=0
     private var failed=false
-    fun record(command:String, arguments:String, matched:Boolean) {
+    fun record(command:String, arguments:String, matched:Boolean) = record(command, matched) { arguments }
+
+    fun record(command:String, matched:Boolean, arguments:()->String) {
         if(failed)return
         if(!DiagnosticLogs.recording){failed=true;return}
         if(sequence>=4096) {
@@ -20,7 +22,7 @@ internal class ArchiveModelTrace(private val model:String) {
             android.util.Log.i("PitwallPlanA2","A2_MODEL_TRACE model=$model trace=$id verdict=UNQUALIFIED reason=INCOMPLETE")
             return
         }
-        android.util.Log.i("PitwallPlanA2","A2_MODEL_TRACE model=$model trace=$id seq=${++sequence} cmd=$command $arguments verdict=${if(matched)"MATCH" else "UNQUALIFIED"}")
+        android.util.Log.i("PitwallPlanA2","A2_MODEL_TRACE model=$model trace=$id seq=${++sequence} cmd=$command ${arguments()} verdict=${if(matched)"MATCH" else "UNQUALIFIED"}")
         when {
             !matched -> PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.ARCHIVE_MODEL_FALLBACK)
             model=="GROUP" && command!="OPEN" && command!="CLOSE" -> PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.ARCHIVE_GROUP_MATCH)

@@ -765,7 +765,14 @@ fun SettingsScreen(app: AppState) {
                     openSection == "diagnostics", { toggle("diagnostics") }) {
                     if(!app.isTv){
                         SwitchRow("Developer rendering experiments",s.mobileRendererExperiments){enabled->
-                            if(!PlanJBenchmarkRequest.running)s.updateMobileRendererExperiments(enabled)
+                            if(!PlanJBenchmarkRequest.running&&!PlanRBenchmarkRequest.running){
+                                s.updateMobileRendererExperiments(enabled)
+                                if (!enabled && !s.diagnosticLogging) {
+                                    app.updateRustSelectionCandidate(false)
+                                    app.updateRustArchiveCacheCandidate(false)
+                                    app.updateRustArchiveLaneCandidate(false)
+                                }
+                            }
                         }
                         SettingsHint("Temporary renderer comparison controls for this phone only. Off on app restart. Turning off restores GLES + HWUI; TV settings are independent.")
                     }
@@ -778,23 +785,40 @@ fun SettingsScreen(app: AppState) {
                     }
                     BenchmarkResultsButton()
                     SwitchRow("Enable diagnostic logs", s.diagnosticLogging) { enabled ->
-                        if(!enabled){app.updateRustSelectionShadow(false);app.updateRustMapPose(false);app.updateRustArchiveSchedulerShadow(false);app.updateRustArchiveCacheCandidate(false);app.updateRustArchiveLaneCandidate(false)}
+                        if(!enabled){
+                            if (app.rustSelectionShadowEnabled) app.updateRustSelectionShadow(false)
+                            if (!app.isTv && !s.mobileRendererExperiments) {
+                                app.updateRustSelectionCandidate(false)
+                                app.updateRustArchiveCacheCandidate(false)
+                                app.updateRustArchiveLaneCandidate(false)
+                            }
+                            app.updateRustMapPose(false)
+                            app.updateRustArchiveSchedulerShadow(false)
+                        }
                         s.updateDiagnosticLogging(enabled)
                     }
                     SettingsHint("Records app and playback diagnostics locally in Download/Pitwall. Files rotate at 5 MB. When off, technical details are hidden from the Layout sheet. Full system traces require Android system tracing or ADB.")
+                    if (app.isTv || s.mobileRendererExperiments || s.diagnosticLogging) {
+                        SwitchRow("Rust replay session authority (experimental)",app.rustSelectionCandidateEnabled) { enabled ->
+                            if (!PlanRBenchmarkRequest.running) app.updateRustSelectionCandidate(enabled)
+                        }
+                        SettingsHint("For an installed clear multifeed replay, Rust decides eligible camera, seek and playback controls. The app applies Android effects. This option works with diagnostic logs off and resets when the replay session closes.")
+                        SwitchRow("Rust validated metadata lookup (A2 experimental)",app.rustArchiveCacheCandidateEnabled) { enabled ->
+                            if (!PlanRBenchmarkRequest.running) app.updateRustArchiveCacheCandidate(enabled)
+                        }
+                        SettingsHint("Uses the Rust index and payload leases for eligible clear replay metadata. The app verifies the offer, freshness and authorization. Resets on app restart.")
+                        SwitchRow("Rust archive group lanes (A2 experimental)",app.rustArchiveLaneCandidateEnabled) { enabled ->
+                            if (!PlanRBenchmarkRequest.running) app.updateRustArchiveLaneCandidate(enabled)
+                        }
+                        SettingsHint("Rust decides eligible archive queue admissions and worker limits. The app enforces provider and device limits. Resets on app restart.")
+                    }
                     if (s.diagnosticLogging) {
                         SwitchRow("Descriptor-only clear sources (experimental)",s.descriptorOnlyClearTrial,s::updateDescriptorOnlyClearTrial)
                         SettingsHint("Experimental retained clear-atlas preparation. Fallback qualification is incomplete; resets when the app restarts.")
                         SwitchRow("Rust selection shadow (A2)",app.rustSelectionShadowEnabled,app::updateRustSelectionShadow)
                         SettingsHint("Compares selection, latest seek and playback-control decisions with Rust while Kotlin remains authoritative. Diagnostic logs only; no change to decoder, transport or playback mode.")
-                        SwitchRow("Rust selection authority + seek candidate (eligible clear session)",app.rustSelectionCandidateEnabled,app::updateRustSelectionCandidate)
-                        SettingsHint("Rust owns selection state only for an installed eligible clear composed scene; Kotlin retains payload and platform-owner checks. Seek/control still use separate candidate comparisons. Protected, live and Cast paths stay platform-owned. Falls back on mismatch or route change; not physically qualified.")
                         SwitchRow("Rust archive scheduler shadow (A2)",app.rustArchiveSchedulerShadowEnabled,app::updateRustArchiveSchedulerShadow)
                         SettingsHint("Observes group admission and retirement in the next archive composition using a Rust scheduling model. Kotlin remains authoritative. No network or playback changes; resets on restart.")
-                        SwitchRow("Rust validated metadata lookup (A2 experimental)",app.rustArchiveCacheCandidateEnabled,app::updateRustArchiveCacheCandidate)
-                        SettingsHint("Uses a verified Rust finite-archive cache hit/miss decision when the exact cache model is attached. Validated bytes and authorization remain with the existing cache; fallback on disagreement. Resets on restart.")
-                        SwitchRow("Rust archive group lanes (A2 experimental)",app.rustArchiveLaneCandidateEnabled,app::updateRustArchiveLaneCandidate)
-                        SettingsHint("Native FIFO admission decisions for new archive composition sessions. Existing deadlines, network and byte ownership remain authoritative; mismatch falls back to Kotlin. Resets on restart.")
                         SwitchRow("Rust Track map pose (A2 experimental)",app.rustMapPoseEnabled,app::updateRustMapPose)
                         SettingsHint("Local Track map only: batched native projection and dot damping; labels and rendering remain existing. Detailed HUD quality tracing uses the Kotlin control. Resets on restart; not yet performance-qualified.")
                         SettingsSubheading("Plan R real playback benchmarks")

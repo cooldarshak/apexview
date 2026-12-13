@@ -438,34 +438,28 @@ internal class ArchiveWorkAdmission(
     }else ArchiveLaneCandidate.ACTIVE
 
     private fun enterAdmission(ticket:Long):Int {
-        val native=nativeLane?.candidateDecision(ArchiveLaneCandidate.ENTER,ticket)
-            ?:return kotlinAdmission()
-        val consistent=when(native){
-            ArchiveLaneCandidate.ACTIVE -> !busy&&waiting.isEmpty()
-            ArchiveLaneCandidate.QUEUED -> (busy||waiting.isNotEmpty())&&waiting.size<maxWaiters
-            ArchiveLaneCandidate.FULL -> (busy||waiting.isNotEmpty())&&waiting.size>=maxWaiters
-            ArchiveLaneCandidate.CLOSED -> false
-            else -> false
-        }
-        if(consistent)return native
-        nativeLane?.fallback(ArchiveLaneCandidate.ENTER,ticket,"LOCK_STATE")
-        return kotlinAdmission()
+        return nativeLane?.candidateDecision(ArchiveLaneCandidate.ENTER,ticket) { native ->
+            when(native){
+                ArchiveLaneCandidate.ACTIVE -> !busy&&waiting.isEmpty()
+                ArchiveLaneCandidate.QUEUED -> (busy||waiting.isNotEmpty())&&waiting.size<maxWaiters
+                ArchiveLaneCandidate.FULL -> (busy||waiting.isNotEmpty())&&waiting.size>=maxWaiters
+                else -> false
+            }
+        } ?: kotlinAdmission()
     }
 
     private fun tryClaim(ticket:Long, localTicket:Any):Int {
-        val native = nativeLane?.candidateDecision(ArchiveLaneCandidate.TRY_CLAIM,ticket)
         // Android owns the condition and a recovery ticket per actual sleeper.
         // Rust atomically dequeues and claims. Validate the lock safety fence
         // without a separate JNI poll or committing a second claim.
-        if (native != null) {
-            when (native) {
-                ArchiveLaneCandidate.ACTIVE -> if (!closed && !busy && waiting.peekFirst() === localTicket) return native
-                ArchiveLaneCandidate.WAIT -> if (!closed && (busy || waiting.peekFirst() !== localTicket)) return native
-                ArchiveLaneCandidate.CLOSED -> if (closed) return native
+        return nativeLane?.candidateDecision(ArchiveLaneCandidate.TRY_CLAIM,ticket) { native ->
+            when(native){
+                ArchiveLaneCandidate.ACTIVE -> !closed && !busy && waiting.peekFirst() === localTicket
+                ArchiveLaneCandidate.WAIT -> !closed && (busy || waiting.peekFirst() !== localTicket)
+                ArchiveLaneCandidate.CLOSED -> closed
+                else -> false
             }
-            nativeLane?.fallback(ArchiveLaneCandidate.TRY_CLAIM,ticket,"LOCK_STATE")
-        }
-        return when {
+        } ?: when {
             closed -> ArchiveLaneCandidate.CLOSED
             !busy && waiting.peekFirst() === localTicket -> ArchiveLaneCandidate.ACTIVE
             else -> ArchiveLaneCandidate.WAIT
@@ -638,7 +632,7 @@ internal object ArchiveBufferPolicy {
      * native result is authoritative and never runs the reference policy. */
     fun demandWarmLimit(op:Int,limit:Int,demand:NativeDemand?,nowMs:Long,localOnly:Boolean,
                         cacheBytes:Long=0L,forecastBytes:Long?=null):Int {
-        if(ArchiveLaneCandidate.enabled&&app.grandvisor.DiagnosticLogs.recording&&demand!=null){
+        if(ArchiveLaneCandidate.enabled&&demand!=null){
             val start=app.grandvisor.PlanA2ActivationEvidence.boundaryStart()
             val actual=try{app.grandvisor.NativeSessionShadow.nativeArchiveWarmLimit(app.grandvisor.NativeSessionShadow.VERSION,
                 op,limit,localOnly,demand.advancing,nowMs,demand.observedMs,demand.bufferedMs,demand.speed,
