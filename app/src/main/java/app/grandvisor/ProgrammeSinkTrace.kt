@@ -50,9 +50,13 @@ internal class ProgrammeSinkTrace {
     companion object {
         private val serial = AtomicLong()
         fun verdict(a: JSONObject?, b: JSONObject?): String {
-            if (a == null || b == null || a.optLong("owner") <= 0) return "UNVERIFIED"
+            if (a == null || b == null) return "UNVERIFIED"
+            fun integral(row: JSONObject, key: String) = row.opt(key) is Int || row.opt(key) is Long
+            if (!integral(a,"owner") || !integral(b,"owner") || a.optLong("owner") <= 0 ||
+                b.optLong("owner") <= 0) return "UNVERIFIED"
             if (a.optLong("owner") != b.optLong("owner")) return "OWNER_CHANGED"
             for (key in listOf("pauses","flushes","discontinuities","regressions","acceptedBytes","sampledNs","positionUs")) {
+                if (!integral(a,key) || !integral(b,key)) return "UNVERIFIED"
                 val before = a.optLong(key,-1)
                 val after = b.optLong(key,-1)
                 if (before < 0 || after < before) return "UNVERIFIED"

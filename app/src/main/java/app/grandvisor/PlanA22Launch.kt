@@ -24,6 +24,17 @@ internal object PlanA22Launch {
         val id: String = UUID.randomUUID().toString()
         val tapMs: Long = SystemClock.elapsedRealtime()
         val startingSaved = CompletableDeferred<Boolean>()
+        private var loggingOwner: Settings? = null
+        fun startLogging(settings: Settings) {
+            if (terminal || settings.diagnosticLogging) return
+            loggingOwner = settings
+            settings.updateDiagnosticLogging(true)
+        }
+        fun restoreLogging() {
+            val owner = loggingOwner ?: return
+            loggingOwner = null
+            if (owner.diagnosticLogging) owner.updateDiagnosticLogging(false)
+        }
         var terminal = false
             private set
 
@@ -40,6 +51,7 @@ internal object PlanA22Launch {
 
     fun record(attempt: Attempt, phase: Phase, reason: String, visible: Boolean = true) {
         if (!attempt.accept(phase)) return
+        if (attempt.terminal) attempt.restoreLogging()
         if (visible) {
             message = reason
             if (phase == Phase.BLOCKED) {

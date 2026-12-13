@@ -235,8 +235,7 @@ internal object PlanRProductionBenchmark {
             if (launch != null) PlanA22Launch.record(launch,PlanA22Launch.Phase.BLOCKED,reason)
             return
         }
-        if(a22!=null&&!app.settings.diagnosticLogging)app.settings.updateDiagnosticLogging(true)
-        if (a22Prior == null) disable()
+        if (a22 == null) disable()
         stopRequested=false;running=true
         observeOnly=false;observeWithTrace=false;scenariosOnly=true;progressiveScenarios=progressive;deviceWindowsOnly=deviceWindows
         overlaySuite=overlay;pickerSuite=picker;a2Suite=a2;a3Suite=a3;a3Target=a3Pair;a3TargetCount=a3Count;a22Suite=a22;a22Resume=a22Prior
@@ -259,6 +258,7 @@ internal object PlanRProductionBenchmark {
                         owner !== app || owner.tiles.toList() != selected || owner.benchmarkSeekDispatch != seek ->
                             refuseLaunch(launch, "Playback changed before the benchmark could start. Try again.")
                         else -> {
+                            launch.startLogging(owner.settings)
                             status = "Checking playback and saved progress…"
                             execute(owner,view)
                         }
@@ -303,8 +303,11 @@ internal object PlanRProductionBenchmark {
             val boot = runCatching { android.provider.Settings.Global.getInt(context.contentResolver,
                 android.provider.Settings.Global.BOOT_COUNT) }.getOrNull()?.takeIf { it >= 0 }
             report.put("resumeScope",scope.put("bootCount",boot?:JSONObject.NULL)).put("resumeSchema",31)
-            if (prior == null) PlanA22Resume.Admission.Continue(JSONArray())
-            else PlanA22Resume.admit(prior,report,mode,pairs)
+            if (prior != null) PlanA22Resume.admit(prior,report,mode,pairs)
+            else if (!PlanA22Resume.matches(report,report)) {
+                val missing = PlanA22Resume.mismatchKeys(report,report).joinToString().ifBlank { "APK or source identity" }
+                PlanA22Resume.Admission.Blocked("Cannot save a resumable benchmark. Missing $missing. Existing progress kept.")
+            } else PlanA22Resume.Admission.Continue(JSONArray())
         }
 
     private fun campaignRunning(launch: PlanA22Launch.Attempt,mode: PlanA22CampaignMode,resumed:Boolean) {
@@ -1300,7 +1303,7 @@ internal object PlanRProductionBenchmark {
         var stageJournalFailures = 0
         var observerApkSha:String?=null
         val trialProfile=if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD
-        val initialTrial=if(prior==null)PlanRProduction.select(trialProfile)else null
+        val initialTrial=if(a22==null)PlanRProduction.select(trialProfile)else null
         val trial by lazy { initialTrial ?: PlanRProduction.select(trialProfile) }
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
         val startingNetwork=if(progressive||deviceWindows||overlay!=null||picker||automatic)PlanSProgressiveNetwork.observe(context)else null
@@ -1396,7 +1399,12 @@ internal object PlanRProductionBenchmark {
             scenarioResumeDispatchMs = null
             scenarioResumeDispatchNs = null
             scenarioSeekTargetMs = null
-            status=if (a22 != null) "Step ${actions.length()+1} · $name" else name
+            status=if (a22 != null) {
+                val sealed = report.optJSONArray("sealedPairReceipts")?.length() ?: 0
+                val total = report.optInt("totalRequestedPairs",a2Pairs.size)
+                val seconds = (SystemClock.elapsedRealtime()-run).coerceAtLeast(0L)/1_000L
+                "${seconds/60}m ${seconds%60}s · $sealed/$total pairs verified · Step ${actions.length()+1} · $name"
+            } else name
             val session = stageSession
             if (session != null) {
                 report.put("lastStage",name)
@@ -2302,10 +2310,6 @@ internal object PlanRProductionBenchmark {
                         is PlanA22Resume.Admission.Continue -> admission.receipts
                     }
                     guard()
-                    if(prior!=null) {
-                        disable();stopRequested=false
-                        report.put("profile",trial.profile.name)
-                    }
                     report.put("sealedPairReceipts",receipts)
                         .put("resumedPairIds",JSONArray(PlanA22Resume.ids(receipts).sorted()))
                         .put("originalRun",prior?.optLong("run")?:JSONObject.NULL)
@@ -2318,6 +2322,9 @@ internal object PlanRProductionBenchmark {
                     // A refusal before this point must preserve the previous valid checkpoint.
                     withContext(Dispatchers.IO) { PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS")) }
                     resumeAdmitted=true
+                    guard()
+                    disable();stopRequested=false
+                    report.put("profile",trial.profile.name)
                     app.layoutSheetOpen=false
                     app.chromeVisible=false
                     if (launch != null) campaignRunning(launch,a22,prior!=null)
