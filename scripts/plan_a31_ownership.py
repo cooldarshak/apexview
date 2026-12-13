@@ -12,6 +12,55 @@ def counts(block, field):
     return Counter({k: v for k, v in (block.get(field) or {}).items() if type(v) is int and v > 0})
 
 
+def boundary_audit(scope, block, stats, totals, flags):
+    """Test conserved counters, without guessing per-frame exclusivity from totals."""
+    end = "sampleMonoNs" if scope=="arm" else "endMonoNs"
+    if not block.get("scope"):
+        return dict(coverage="LEGACY_NO_SCOPE")
+    started, finished = block.get("startMonoNs"),block.get(end)
+    timed = type(started) is int and type(finished) is int and finished>started
+    if not timed:
+        flags.append(scope+"_INVALID_BOUNDARY_CLOCK")
+    rates=[]
+    threads={}
+    operations=set()
+    for event in block.get("boundaryThreads",[]):
+        ident, linux, op = event.get("threadId"),event.get("linuxTid"),event.get("operation")
+        if type(ident) is not int or ident<=0 or type(linux) is not int or linux<=0 or not isinstance(op,str):
+            flags.append(scope+"_UNIDENTIFIED_THREAD")
+            continue
+        if threads.setdefault(ident,linux)!=linux or (ident,op) in operations:
+            flags.append(scope+"_DUPLICATE_OR_REASSIGNED_THREAD")
+            continue
+        operations.add((ident,op))
+        if timed and type(event.get("calls")) is int and event["calls"]>0:
+            rates.append(dict(javaId=ident,linuxTid=linux,operation=op,
+                              callsPerSecond=event["calls"]*1e9/(finished-started),
+                              wallNs=event.get("wallNs")))
+    raw=block.get("boundaryMetrics" if scope=="arm" else "metrics") or {}
+    for key,op in (("HUD_DRAW_JNI_CALLS","HUD_GL_FULL_JNI"),
+                   ("HUD_PRESENCE_JNI_CALLS","HUD_GL_PRESENCE_JNI"),
+                   ("HUD_UPLOAD_JNI_CALLS","HUD_GL_UPLOAD_JNI")):
+        if key in raw and stats[key]!=totals.get(op,{}).get("calls",0):
+            flags.append(scope+"_"+op+"_ATTEMPTS_UNRECONCILED")
+    placements=stats["HUD_KOTLIN_PLACEMENT_RECORDS"]
+    input_bytes=totals.get("HUD_GL_FULL_JNI",{}).get("declaredInputBytes",0)
+    if "HUD_KOTLIN_PLACEMENT_RECORDS" in raw and not (
+            placements*52==stats["HUD_PLACEMENT_PACKET_BYTES"]==input_bytes):
+        flags.append(scope+"_INCONSISTENT_KOTLIN_PLACEMENTS")
+    if "HUD_LEASED_POSITION_FRAMES" in raw and stats["HUD_LEASED_POSITION_FRAMES"]!=(
+            totals.get("HUD_GL_POSE_JNI",{}).get("accepted",0)):
+        flags.append(scope+"_INCONSISTENT_POSE_ACCEPTANCE")
+    if stats["HUD_UPLOAD_PIXEL_COPY_BYTES"]>totals.get("HUD_GL_UPLOAD_JNI",{}).get("declaredInputBytes",0):
+        flags.append(scope+"_UNACCOUNTED_UPLOAD_COPY")
+    # In-flight JNI calls can span window endpoints. A mismatch requires
+    # investigation, never automatic attribution to a duplicate invocation.
+    return dict(coverage="ENDPOINT_COUNTS",threadCalls=rates,
+                fullPacketRecords=placements if "HUD_KOTLIN_PLACEMENT_RECORDS" in raw else None,
+                leasedFrames=raw.get("HUD_LEASED_POSITION_FRAMES"),
+                kotlinPixelCopyBytes=raw.get("HUD_UPLOAD_PIXEL_COPY_BYTES"))
+
+
 def arm_work(row):
     active = row.get("nativeActivation") or {}
     window = row.get("nativeActivationWindow") or {}
@@ -35,6 +84,7 @@ def arm_work(row):
                                   measured="HUD_NATIVE_UPLOAD_BYTES" in
                                   ((window.get("metrics") if scope=="steady" else active.get("boundaryMetrics")) or {}))
     ops = {}
+    boundary = {}
     for scope, block in (("arm", active), ("steady", window)):
         if not block or block.get("boundaryBusyThreads") != 0 or block.get("boundaryDroppedThreadCalls") != 0:
             flags.append(scope + "_INCOMPLETE_THREAD_SNAPSHOT")
@@ -48,6 +98,17 @@ def arm_work(row):
                 continue
             totals.setdefault(op, Counter()).update({k: event[k] for k in counters})
         ops[scope] = totals
+        boundary[scope] = boundary_audit(scope,block,metrics if scope=="arm" else steady,totals,flags)
+    for op,values in ops["steady"].items():
+        if any(v > ops["arm"].get(op,{}).get(k,0) for k,v in values.items()):
+            flags.append("STEADY_CALLS_EXCEED_ARM")
+    if active.get("scope") and window.get("scope"):
+        edges=[active.get("startMonoNs"),window.get("startMonoNs"),window.get("endMonoNs"),active.get("sampleMonoNs")]
+        if not all(type(v) is int for v in edges) or edges!=sorted(edges):
+            flags.append("STEADY_OUTSIDE_ARM")
+    for b,field in ((active,"counts"),(active,"boundaryMetrics"),(window,"counts")):
+        if any(type(v) is not int or v<0 for v in (b.get(field) or {}).values()):
+            flags.append("INVALID_ACTIVATION_COUNTER")
     if any(during[k] > campaign[k] for k in during):
         flags.append("INCONSISTENT_EVENT_WINDOWS")
     pair = row.get("pair", "")
@@ -72,7 +133,7 @@ def arm_work(row):
     return dict(cell=row.get("cell"), candidate=row.get("candidate"), result=row.get("result"),
                 shadowOnlyEvents=shadow, events=campaign - Counter(shadow), steadyEvents=during,
                 declaredBoundaryMetrics=metrics, steadyMetrics=steady, uploads=transferred, operations=ops, findings=sorted(set(flags)),
-                frameExclusiveOwnership="UNVERIFIED")
+                boundaryReconciliation=boundary, frameExclusiveOwnership="UNVERIFIED")
 
 
 def audit(report):

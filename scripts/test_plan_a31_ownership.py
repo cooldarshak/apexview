@@ -56,6 +56,30 @@ class Ownership(unittest.TestCase):
         self.assertIn("INCONSISTENT_STEADY_METRICS",findings)
         self.assertIn("INVALID_STEADY_METRIC",findings)
 
+    def test_full_packet_and_pose_attribution_does_not_assume_frame_exclusivity(self):
+        row=sample()
+        active=row["nativeActivation"]
+        events=[dict(v,threadId=i,linuxTid=20+i) for i,v in enumerate(active["boundaryThreads"],1)]
+        events.append(dict(events[0],operation="HUD_GL_FULL_JNI",declaredInputBytes=104))
+        metrics=dict(active["boundaryMetrics"],HUD_DRAW_JNI_CALLS=2,HUD_PLACEMENT_PACKET_BYTES=104,
+                     HUD_KOTLIN_PLACEMENT_RECORDS=2,HUD_UPLOAD_PIXEL_COPY_BYTES=0)
+        active.update(scope="arm",startMonoNs=0,sampleMonoNs=4_000_000_000,boundaryThreads=events,
+                      boundaryMetrics=metrics)
+        steady=row["nativeActivationWindow"]
+        steady.update(scope="window",startMonoNs=1_000_000_000,endMonoNs=3_000_000_000,
+                      boundaryThreads=list(events),metrics=dict(metrics))
+        result=arm_work(row)
+        self.assertFalse(result["findings"])
+        self.assertEqual(1,result["boundaryReconciliation"]["steady"]["threadCalls"][0]["callsPerSecond"])
+        self.assertEqual("UNVERIFIED",result["frameExclusiveOwnership"])
+        steady["metrics"].update(HUD_UPLOAD_PIXEL_COPY_BYTES=4,HUD_KOTLIN_PLACEMENT_RECORDS=1)
+        steady["boundaryThreads"].append(events[0])
+        steady["endMonoNs"]=5_000_000_000
+        result=arm_work(row)
+        for reason in ("steady_UNACCOUNTED_UPLOAD_COPY","steady_INCONSISTENT_KOTLIN_PLACEMENTS",
+                       "steady_DUPLICATE_OR_REASSIGNED_THREAD","STEADY_CALLS_EXCEED_ARM","STEADY_OUTSIDE_ARM"):
+            self.assertIn(reason,result["findings"])
+
     def test_bad_counter_and_busy_thread(self):
         row = sample()
         row["nativeActivationWindow"]["boundaryBusyThreads"] = 2
