@@ -9,7 +9,16 @@ fn main() {
     assert_eq!(dirs.len(),106);
     let mut encoded_verified=0usize;
     let mut synthetic_verified=0usize;
+    let split=env::args().nth(2);
     for d in dirs {
+        let name=d.file_name().unwrap().to_string_lossy();
+        let train=name.starts_with("encoded-0-") || name.ends_with("-address-0");
+        match split.as_deref() {
+            Some("--train") if !train => continue,
+            Some("--holdout") if train => continue,
+            None | Some("--train" | "--holdout") => (),
+            _ => panic!("unknown corpus split"),
+        }
         let s = support::slice_syntax(&d.join("syntax.txt"));
         let source=fs::read(d.join("source.bin")).unwrap();
         let expected=fs::read(d.join("expected.bin")).unwrap();
@@ -44,7 +53,7 @@ fn main() {
         println!("G0 clear slice rust case={} bytes={} p50Ns={} p95Ns={} p99Ns={} maxNs={} exactMatch=true prevalidatedSyntax=true",case,source.len(),times[50],times[95],times[99],times[100]);
         println!("G0 clear slice scalar-control case={} bytes={} p50Ns={} p95Ns={} p99Ns={} maxNs={} exactMatch=true",case,source.len(),scalar_times[50],scalar_times[95],scalar_times[99],scalar_times[100]);
     }
-    assert_eq!(encoded_verified,100);
-    assert_eq!(synthetic_verified,6);
+    let expected=if split.is_none() { (100,6) } else { (50,3) };
+    assert_eq!((encoded_verified,synthetic_verified),expected);
     println!("G0 clear slice differential PASS synthetic={synthetic_verified} realEncoded={encoded_verified}");
 }

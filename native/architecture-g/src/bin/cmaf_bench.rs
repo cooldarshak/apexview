@@ -5,7 +5,17 @@ fn main() {
     let mut dirs:Vec<_>=fs::read_dir(root).unwrap().map(|v|v.unwrap().path()).filter(|p|p.is_dir()).collect();
     dirs.sort();
     assert_eq!(dirs.len(),3,"all three JVM fixtures must exist");
+    let split=env::args().nth(2);
+    let mut checked=0;
     for dir in dirs {
+        let train=dir.ends_with("encoded-0");
+        match split.as_deref() {
+            Some("--train") if !train => continue,
+            Some("--holdout") if train => continue,
+            None | Some("--train" | "--holdout") => (),
+            _ => panic!("unknown corpus split"),
+        }
+        checked+=1;
         let manifest=fs::read_to_string(dir.join("manifest.txt")).unwrap();
         let mut rows=manifest.lines();
         let header:Vec<_>=rows.next().unwrap().split_whitespace().collect();
@@ -32,4 +42,5 @@ fn main() {
         assert_eq!(out,expected);
         println!("G0 CMAF rust case={} samples={} bytes={} p50Ns={} p95Ns={} maxNs={} exactMatch=true outputReused=true",dir.file_name().unwrap().to_string_lossy(),samples.len(),out.len(),times[50],times[95],times[100]);
     }
+    assert_eq!(checked,match split.as_deref() { Some("--train")=>1, Some("--holdout")=>2, _=>3 });
 }
