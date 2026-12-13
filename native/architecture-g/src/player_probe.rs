@@ -586,8 +586,14 @@ mod android {
                             return Err(-14);
                         }
                         let due = Duration::from_micros(delta as u64);
-                        if let Some(wait) = due.checked_sub(base.elapsed()) {
+                        let elapsed = base.elapsed();
+                        if let Some(wait) = due.checked_sub(elapsed) {
                             std::thread::sleep(wait);
+                        } else if elapsed.saturating_sub(due) >= Duration::from_millis(40) {
+                            // This video-only clock has no running audio master.
+                            // Preserve the measured stall instead of bursting the
+                            // whole backlog into a single TextureView refresh.
+                            clock = Some((Instant::now(), info.pts));
                         }
                     }
                     if first < 0 {

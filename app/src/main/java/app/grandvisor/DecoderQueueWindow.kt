@@ -7,7 +7,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 /** Input PTS high-water and decoded PTS on the same codec clock. The
  * extractor cache and surface queue are deliberately outside this interval. */
 @UnstableApi
-internal class DecoderQueueWindow {
+internal class DecoderQueueWindow(private val seekTrace: SeekTextureTrace? = null) {
     private var first=-1L
     private var decoded=-1L
     private var accepted=-1L
@@ -43,6 +43,13 @@ internal class DecoderQueueWindow {
                 if (index>=0 && info.size>0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG==0)
                     sample(false,info.presentationTimeUs)
                 return index
+            }
+            override fun releaseOutputBuffer(index: Int, render: Boolean) {
+                if (render && seekTrace != null) {
+                    val stamp = System.nanoTime()
+                    seekTrace.immediateRelease(stamp)
+                    adapter.releaseOutputBuffer(index, stamp)
+                } else adapter.releaseOutputBuffer(index, render)
             }
             override fun flush() {
                 adapter.flush()

@@ -65,7 +65,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
     private final long probeStartedMs = SystemClock.elapsedRealtime();
     private volatile Observation current;
-    private boolean thermalAdaptation;
+    private volatile boolean thermalAdaptation;
+    private volatile long policyGenerationNs;
+    private boolean policyRegistered;
+    private final android.content.BroadcastReceiver policyChanges = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, android.content.Intent intent) {
+            long generation = intent.getLongExtra("thermalPolicyGenerationNs", -1);
+            if (generation <= policyGenerationNs || !intent.hasExtra("thermalPlaybackAdaptation")) return;
+            thermalAdaptation = intent.getBooleanExtra("thermalPlaybackAdaptation", true);
+            policyGenerationNs = generation;
+        }
+    };
     private volatile int armThermal;
     private volatile boolean thermalChanged;
     private android.os.PowerManager power;
@@ -102,6 +112,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private synchronized void checkpoint(JSONObject report) throws Exception{
         requireActivePhase();
         if(workerLease==null)throw new IOException("Replay journal retired");
+        report.put("thermalPolicyGenerationNs",policyGenerationNs)
+            .put("thermalPlaybackAdaptation",thermalAdaptation);
         report.put("workerJournalLease",true).put("lastStage",phases.stage())
             .put("checkpointElapsedMs",SystemClock.elapsedRealtime())
             .put("probeElapsedMs",SystemClock.elapsedRealtime()-probeStartedMs);
@@ -150,6 +162,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         thermalAdaptation = getIntent().getBooleanExtra("thermalPlaybackAdaptation", true);
+        policyGenerationNs = getIntent().getLongExtra("thermalPolicyGenerationNs", 0L);
+        androidx.core.content.ContextCompat.registerReceiver(this, policyChanges,
+            new android.content.IntentFilter(VideoThermalBudget.POLICY_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+        policyRegistered = true;
         String token=getIntent().getStringExtra("token");
         String codec=getIntent().getStringExtra("codec");
         if(token==null||!token.matches("[0-9a-f-]{36}")||codec==null||codec.isEmpty()){finish();return;}
@@ -959,7 +976,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 report.put("httpMovingClientIndex","UNAVAILABLE");
             }
         }
-        long pace=moving?Math.max(1_000_000L,normalized.length()*12_000_000L/Math.max(1,sampleDurationUs)):0;
+        // Pace the fixed-offset controls too. Without a rate limit Media3
+        // can consume the midpoint before its first texture, while the NDK
+        // reaches the same byte during motion. Keep the phase checks strict.
+        long pace=(moving || mode==PlanA25LoopbackOrigin.FaultMode.BYTE)
+            ? Math.max(1_000_000L,normalized.length()*12_000_000L/Math.max(1,sampleDurationUs)):0;
         JSONArray rows=new JSONArray();
         report.put(key+"Arms",rows).put(key+"Scope",disconnect?
             "LOOPBACK_PROGRESSIVE_CLEAR_VIDEO_TRUNCATED_RESPONSE_AND_RETRY":
@@ -1333,7 +1354,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         long[] cutReceipt={-1,-1,-1,-1};
         String rustSource="RUST_CUSTOM_RANGE_SOURCE";
         boolean moving=origin!=null && origin.getFaultMode()==PlanA25LoopbackOrigin.FaultMode.DURING_OUTPUT;
-        DecoderQueueWindow window=moving&&!rust?new DecoderQueueWindow():null;
+        DecoderQueueWindow window=!rust && (moving || seek)?new DecoderQueueWindow(observation.seekTrace):null;
         ReplayBufferWindow upstream=moving?origin.getUpstream():null;
         long[] timestamps=new long[]{-1,-1,-1,upstream==null?-1:upstream.payloadStart()};
         long lease=moving&&rust?nativeQueueWindow(0,timestamps):0;
@@ -1691,6 +1712,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         backgrounded=false;
     }
     @Override protected void onDestroy(){
+        if (policyRegistered) { unregisterReceiver(policyChanges); policyRegistered = false; }
         if(power!=null&&thermalListener!=null)power.removeThermalStatusListener(thermalListener);
         if(admitted&&!finished.get())abort("ACTIVITY_DESTROYED");
         super.onDestroy();

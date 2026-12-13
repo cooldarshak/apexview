@@ -25,6 +25,22 @@ class PlanA25PlayerComparisonTest {
         }
     }
 
+    @Test fun media3ImmediateSurfaceReleaseMustUseActualStamp() {
+        fun verify(stale:Boolean):String? {
+            val trace=SeekTextureTrace()
+            listOf(1_000_000L, 8_000_000L, 8_020_000L, 2_000_000L, 2_020_000L).forEachIndexed { i, pts ->
+                val planned=1000L+i*50
+                trace.scheduled(planned,pts)
+                trace.immediateRelease(planned+1)
+                trace.updated(if(stale) planned else planned+1)
+            }
+            return trace.verify(false,longArrayOf(1_000_000,8_020_000),
+                longArrayOf(8_000_000,2_000_000),LongArray(2))
+        }
+        assertNull(verify(false))
+        assertEquals("SEEK_TEXTURE_TIMESTAMP_UNMATCHED",verify(true))
+    }
+
     @Test fun seekTexturesMustFollowTargetsAndAdvanceOnTheExactEngineClock() {
         fun verify(ndk:Boolean,frames:List<Long>,wrongClock:Boolean=false):String? {
             val trace=SeekTextureTrace()

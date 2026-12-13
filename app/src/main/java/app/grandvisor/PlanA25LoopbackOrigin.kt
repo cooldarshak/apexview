@@ -27,7 +27,7 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
     @Volatile var faultQueue:LongArray?=null
         private set
     fun outputAdvanced() { advancing.set(true) }
-    init { require(bandwidthBps >= 0L && (!disconnectOnce || bandwidthBps == 0L)) }
+    init { require(bandwidthBps >= 0L && (!disconnectOnce || faultMode == FaultMode.BYTE)) }
     private val size = file.length().also { require(it in 1..ReplayProbeWindow.SEQUENCE_BYTES) }.toInt()
     private val route = "/${UUID.randomUUID()}.mp4"
     private val server = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))

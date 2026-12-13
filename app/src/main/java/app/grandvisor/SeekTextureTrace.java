@@ -21,6 +21,13 @@ final class SeekTextureTrace {
         pts[sent++]=mediaUs;
     }
 
+    // Media3 can give its metadata listener a planned release time and
+    // still render immediately through the boolean codec overload. Relate
+    // that one release to its actual timestamp before it reaches the surface.
+    synchronized void immediateRelease(long actualNs) {
+        if (sent > 0 && actualNs > 0) releases[sent - 1] = actualNs;
+    }
+
     void updated(long timestampNs) { updated(timestampNs,System.nanoTime()); }
 
     synchronized void updated(long timestampNs,long nowNs) {
