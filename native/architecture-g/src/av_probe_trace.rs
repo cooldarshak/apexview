@@ -1,6 +1,14 @@
 //! Keep trace I/O off the PCM/codec paths. All labels are generated locally.
 use std::{fmt::Write as _, sync::Mutex, time::Instant};
 
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn pcm_lead_frames(rate: i32, burst: i32, streaming: bool) -> i32 {
+    // The comparison injects a 600 ms transport pause. Keep a bounded
+    // reserve for it without changing local playback or hiding underruns.
+    let reserve = if streaming { rate * 3 / 4 } else { rate / 10 };
+    reserve.max(burst * 4)
+}
+
 pub(crate) struct Timeline {
     started: Instant,
     lines: Mutex<String>,
@@ -61,6 +69,13 @@ impl SinkTrace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_reserves_the_injected_pause_and_keeps_local_lead() {
+        assert_eq!(pcm_lead_frames(48_000, 1_603, false), 6_412);
+        assert_eq!(pcm_lead_frames(48_000, 1_603, true), 36_000);
+        assert_eq!(pcm_lead_frames(8_000, 2_048, true), 8_192);
+    }
 
     #[test]
     fn every_underrun_change_overrides_periodic_sampling() {

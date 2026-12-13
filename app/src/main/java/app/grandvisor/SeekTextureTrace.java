@@ -41,7 +41,9 @@ final class SeekTextureTrace {
         for (int i=0;i<latched;i++) {
             long stamp=textures[i], picture;
             if (ndk) {
-                if (stamp<=0 || stamp%1000!=0) return "SEEK_TEXTURE_CLOCK_UNVERIFIED";
+                // Normalized clips start at PTS zero. A later zero still
+                // cannot identify an advancing target frame.
+                if (stamp<0 || (stamp==0 && i!=0) || stamp%1000!=0) return "SEEK_TEXTURE_CLOCK_UNVERIFIED";
                 picture=stamp/1000;
             } else {
                 while (cursor<sent && releases[cursor]!=stamp) cursor++;

@@ -189,11 +189,24 @@ def compare(report, phase, prior=()):
         if phase == "rapidSeek" and not reason:
             ends = report.get("rapidSeekGroupEndsUs") or []
             sha = report.get("rapidSeekSampleSha256") or ""
-            fixture = (report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}
-            if (not re.fullmatch("[a-f0-9]{64}", sha) or sha != fixture.get("sha256")
+            standalone = "rapidSeekFixture" in report
+            fixture = (report.get("rapidSeekFixture") if standalone else
+                       (report.get("adaptiveRendition") or {}).get("continuousDecoder")) or {}
+            original_duration = report.get("sampleDurationUs")
+            original_frames = report.get("sampleFrames")
+            if (not isinstance(sha,str) or not re.fullmatch("[a-f0-9]{64}", sha)
+                    or not isinstance(fixture,dict) or sha != fixture.get("sha256")
                     or len(ends) != 3 or not all(type(v) is int for v in ends)
                     or ends[-1] != fixture.get("durationUs")
                     or any(not 500_000 <= b-a <= 6_000_000 for a,b in zip([0]+ends,ends))):
+                reason = "RAPID_SEEK_FIXTURE_MISMATCH"
+            elif standalone and (fixture.get("scope") != "REPEATED_AUTHORIZED_CLEAR_GROUP"
+                    or not isinstance(fixture.get("sourceSha256"),str)
+                    or not re.fullmatch("[a-f0-9]{64}",fixture["sourceSha256"])
+                    or fixture["sourceSha256"] != report.get("sampleSha256")
+                    or type(original_duration) is not int or ends != [original_duration*i for i in (1,2,3)]
+                    or type(original_frames) is not int or original_frames < 10 or fixture.get("frames") != original_frames*3
+                    or any(row.get("sampleSha256") != sha for row in rows)):
                 reason = "RAPID_SEEK_FIXTURE_MISMATCH"
             else:
                 a,b,c = ends
@@ -323,12 +336,21 @@ def audio_seek(section, combined=False):
     failures=[]
     elapsed={k:[[],[]] for k in ENGINES}
     duration=section.get("seekWindowUs" if combined else "durationUs")
+    seek_hash=section.get("sha256")
+    if not combined and "seekSample" in section:
+        sample=section.get("seekSample")
+        if (not isinstance(sample,dict) or type(sample.get("encodedSamples")) is not int or
+                sample["encodedSamples"]<10 or not isinstance(sample.get("sha256"),str) or
+                any(row.get("sampleSha256")!=sample["sha256"] for row in arms)):
+            return dict(scope=label,matched=False,reason="AUDIO_SEEK_INPUT_UNVERIFIED")
+        seek_hash=sample["sha256"]
+        duration=sample.get("durationUs")
     if combined and (not number(section.get("videoEndUs")) or duration!=min(6_000_000,section["videoEndUs"])
             or not number(section.get("audioEndsUs")) or section["audioEndsUs"]<section["videoEndUs"]
             or type(section.get("frames")) is not int or section["frames"]<10):
         return dict(scope=label, matched=False, reason="AV_TIMELINE_UNVERIFIED")
     if (section.get("seekScope")!=scope or not re.fullmatch(
-            r"[a-f0-9]{64}",section.get("sha256") or "") or type(duration) is not int or
+            r"[a-f0-9]{64}",seek_hash if isinstance(seek_hash,str) else "") or type(duration) is not int or
             not (2_000_000 if combined else 1_000_000) <= duration <= 6_000_000):
         return dict(scope=label, matched=False, reason="MISSING_OR_UNSUPPORTED_CLIP")
     if len(arms)!=4 or len(pairs)!=2 or {p.get("firstEngine") for p in pairs}!=set(ENGINES):

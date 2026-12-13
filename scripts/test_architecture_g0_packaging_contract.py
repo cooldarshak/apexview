@@ -75,10 +75,11 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         app = ROOT/"app/src/main/java/app/grandvisor"
         symbols = application_required(app)
         prefix = "Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgramme"
-        current = prefix + "AvV2"
+        current = prefix + "AvV3"
         self.assertIn(current, symbols)
         self.assertIn(prefix + "Seek", symbols)
         self.assertNotIn(prefix + "Av", symbols)
+        self.assertNotIn(prefix + "AvV2", symbols)
         verifier = (ROOT/"scripts/verify_architecture_g0_apk.sh").read_text()
         self.assertIn("verify_native_hot_path_symbols.py app/src/main/java/app/grandvisor", verifier)
         self.assertNotIn("Java_app_grandvisor_PlanA23ReplayProbeActivity_", verifier)

@@ -28,6 +28,10 @@ class PlanA25PlayerComparisonTest {
         for (ndk in listOf(false,true)) {
             val frames=listOf(1_000_000L)+(8_000_000L..9_000_000L step 20_000L)+listOf(2_000_000L,2_020_000L)
             assertNull(verify(ndk,frames))
+            if (ndk) {
+                assertNull(verify(true,listOf(0L)+frames))
+                assertNotNull(verify(true,frames+0L))
+            }
             assertNotNull(verify(ndk,frames,true))
             assertNotNull(verify(ndk,frames.dropLast(1)))
             assertNotNull(verify(ndk,frames.toMutableList().apply { add(1,5_000_000) }))

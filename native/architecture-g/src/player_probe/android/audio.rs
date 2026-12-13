@@ -2,7 +2,7 @@
 use super::*;
 use crate::audio_seek::AudioSeek;
 use crate::av_probe_clock::AudioClockSample;
-use crate::av_probe_trace::{SinkTrace, Timeline};
+use crate::av_probe_trace::{pcm_lead_frames, SinkTrace, Timeline};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -26,6 +26,7 @@ extern "C" {
     fn AAudioStreamBuilder_setSampleRate(builder: Handle, rate: i32);
     fn AAudioStreamBuilder_setChannelCount(builder: Handle, count: i32);
     fn AAudioStreamBuilder_setFormat(builder: Handle, format: i32);
+    fn AAudioStreamBuilder_setBufferCapacityInFrames(builder: Handle, frames: i32);
     fn AAudioStreamBuilder_openStream(builder: Handle, stream: *mut Handle) -> i32;
     fn AAudioStream_getFormat(stream: Handle) -> i32;
     fn AAudioStream_getChannelCount(stream: Handle) -> i32;
@@ -62,6 +63,7 @@ fn monotonic_ns() -> Option<i64> {
 
 #[derive(Default)]
 struct ProgrammeClock {
+    streaming: bool,
     sample: Mutex<Option<(usize,AudioClockSample)>>,
     cue: SeekCue,
     ready_generation: std::sync::atomic::AtomicUsize,
@@ -91,7 +93,7 @@ impl Drop for Output {
 }
 
 impl Output {
-    unsafe fn open(rate: i32, channels: i32) -> Result<Self, i64> {
+    unsafe fn open(rate: i32, channels: i32, streaming: bool, trace: &Timeline) -> Result<(Self, i32, i32), i64> {
         let mut builder = ptr::null_mut();
         if AAudio_createStreamBuilder(&mut builder) != 0 || builder.is_null() {
             return Err(-11);
@@ -99,6 +101,9 @@ impl Output {
         AAudioStreamBuilder_setSampleRate(builder, rate);
         AAudioStreamBuilder_setChannelCount(builder, channels);
         AAudioStreamBuilder_setFormat(builder, PCM_I16);
+        if streaming {
+            AAudioStreamBuilder_setBufferCapacityInFrames(builder, pcm_lead_frames(rate, 2_048, true));
+        }
         let mut stream = ptr::null_mut();
         let result = AAudioStreamBuilder_openStream(builder, &mut stream);
         AAudioStreamBuilder_delete(builder);
@@ -112,7 +117,13 @@ impl Output {
         {
             return Err(-13);
         }
-        Ok(output)
+        let burst = AAudioStream_getFramesPerBurst(stream).clamp(1, 2_048);
+        let desired = pcm_lead_frames(rate, burst, streaming);
+        let accepted = AAudioStream_setBufferSizeInFrames(stream, desired);
+        if accepted <= 0 { return Err(-32); }
+        let lead = accepted.min(desired);
+        trace.record("AAC", &format!("SINK rate={rate} burst={burst} desired={desired} accepted={accepted} lead={lead} streaming={streaming}"));
+        Ok((output, burst, lead))
     }
 
     unsafe fn stop_and_close(mut self) -> bool {
@@ -190,6 +201,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     let mut last_decoded_pts = -1i64;
     let mut first_decoded_pts = None;
     let cancelled = || programme.is_some_and(|clock| clock.stopped.load(Ordering::Acquire));
+    let streaming = programme.is_some_and(|clock| clock.streaming);
     let mut samples = SinkTrace::default();
     // Decode and prefill while the first picture is being prepared. Never
     // start the sink before video is ready, including short clips at EOS.
@@ -248,11 +260,9 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                         return Err(-43);
                     }
                 }
-                let sink=Output::open(rate,channels)?;
-                burst_frames=AAudioStream_getFramesPerBurst(sink.0).clamp(1,2048);
-                let desired=(rate/10).max(burst_frames*4);
-                lead_frames=AAudioStream_setBufferSizeInFrames(sink.0,desired).min(desired);
-                if lead_frames<=0 { return Err(-32); }
+                let (sink, burst, lead)=Output::open(rate,channels,streaming,trace)?;
+                burst_frames=burst;
+                lead_frames=lead;
                 output=Some(sink);
                 written=0;
                 last_decoded_pts=-1;
@@ -275,11 +285,17 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                     if buffer.is_null() || pts > 10_000_000 || AMediaExtractor_getSampleFlags(extractor.0) & 2 != 0 {
                         return Err(-8);
                     }
+                    let read_started = Instant::now();
                     let size = AMediaExtractor_readSampleData(extractor.0, buffer, capacity);
                     if size <= 0 || size as usize > capacity {
                         return Err(-8);
                     }
                     AMediaExtractor_advance(extractor.0);
+                    let read_ms = read_started.elapsed().as_millis();
+                    if streaming && read_ms >= 20 {
+                        let presented=output.as_ref().and_then(|sink| sink.timestamp()).map_or(-1,|p| p.0);
+                        trace.record("AAC",&format!("SLOW_INPUT ptsUs={pts} readMs={read_ms} written={written} presented={presented}"));
+                    }
                     (size as usize, pts as u64, 0)
                 };
                 if AMediaCodec_queueInputBuffer(codec.0, index as usize, 0, size, time, flags) != 0 {
@@ -310,15 +326,9 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                 if seek.is_none() || prior_format!=(rate,channels) || written!=0 { return Err(-9); }
                 continue;
             }
-            let sink = Output::open(rate, channels)?;
-            burst_frames = AAudioStream_getFramesPerBurst(sink.0).clamp(1, 2048);
-            // Allow scheduling jitter during network and video decoder work.
-            // A negative AAudio error is not a one-frame prefill target.
-            let desired = (rate / 10).max(burst_frames * 4);
-            let accepted = AAudioStream_setBufferSizeInFrames(sink.0, desired);
-            if accepted <= 0 { return Err(-32); }
-            lead_frames = accepted.min(desired);
-            trace.record("AAC",&format!("SINK rate={rate} burst={burst_frames} accepted={accepted} lead={lead_frames}"));
+            let (sink, burst, lead) = Output::open(rate, channels, streaming, trace)?;
+            burst_frames = burst;
+            lead_frames = lead;
             output = Some(sink);
             continue;
         }
@@ -486,9 +496,10 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
 }
 
 #[no_mangle]
-pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeAvV2(
+pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeAvV3(
     mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
     video_codec: JString, audio_codec: JString, cutover_us: jlong, url: JString, log_path: JString, seek_duration: jlong,
+    streaming: jni::sys::jboolean,
 ) -> jlongArray {
     let trace = Timeline::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -510,7 +521,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         let window = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
         if window.is_null() { return Err(-20); }
         let window = Window(window);
-        let programme = ProgrammeClock::default();
+        let programme = ProgrammeClock { streaming: streaming != 0, ..Default::default() };
         let mut seek=match seek_duration {
             0 => None,
             2_000_000..=6_000_000 if cutover.is_none() && loopback.is_none() => Some(AudioSeek::new(seek_duration)?),

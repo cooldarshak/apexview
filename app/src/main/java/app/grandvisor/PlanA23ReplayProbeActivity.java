@@ -48,7 +48,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static native long[] nativeReplayCutover(int fd,long length,Surface surface,String codec,String logPath,long cutoverUs);
     private static native long[] nativeProgrammeSeek(int fd,long length,String codec,String logPath,long durationUs);
     private static native long[] nativeProgrammeAudio(int fd,long length,String codec,String logPath);
-    private static native long[] nativeProgrammeAvV2(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs,String loopbackUrl,String logPath,long seekDurationUs);
+    private static native long[] nativeProgrammeAvV3(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs,String loopbackUrl,String logPath,long seekDurationUs,boolean streaming);
     private long sampleDurationUs;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final AtomicBoolean finished=new AtomicBoolean();
@@ -69,7 +69,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private volatile boolean thermalChanged;
     private android.os.PowerManager power;
     private android.os.PowerManager.OnThermalStatusChangedListener thermalListener;
-    private File raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,switchNormalized,
+    private File raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeSeekSample,programmeAv,switchRaw,switchNormalized,
         renditionRaw,renditionNormalized,adaptiveDirectory,events,reportFile;
     private TextView status;
     private String snapshot="{}";
@@ -157,6 +157,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         extraNormalized=new File(getCacheDir(),"a23-"+token+"-extra.mp4");
         programmeRaw=new File(getCacheDir(),"a23-"+token+"-programme.fmp4");
         programmeNormalized=new File(getCacheDir(),"a23-"+token+"-programme.m4a");
+        programmeSeekSample=new File(getCacheDir(),"a23-"+token+"-programme-seek.m4a");
         programmeAv=new File(getCacheDir(),"a23-"+token+"-programme-av.mp4");
         switchRaw=new File(getCacheDir(),"a23-"+token+"-switch.fmp4");
         switchNormalized=new File(getCacheDir(),"a23-"+token+"-switch.mp4");
@@ -232,6 +233,11 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
 
     private static NormalizedSample normalizeTrack(File input,File output,String mime,int maxBytes,int maxSampleBytes)throws Exception{
+        return normalizeTrack(input,output,mime,maxBytes,maxSampleBytes,10_000_000);
+    }
+
+    private static NormalizedSample normalizeTrack(File input,File output,String mime,int maxBytes,int maxSampleBytes,
+                                                   long audioLimitUs)throws Exception{
         ReplayProbeWindow window=new ReplayProbeWindow();
         if(!input.isFile()||input.length()<1||input.length()>maxBytes)throw new IOException("Sample size outside probe budget");
         MediaExtractor ex=new MediaExtractor();MediaMuxer mux=null;boolean begun=false;
@@ -254,7 +260,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 if(count==0&&mime.startsWith("video/")&&(flags&MediaExtractor.SAMPLE_FLAG_SYNC)==0)throw new IOException("Source fragment lacks sync sample");
                 if(origin<0)origin=time;
                 long relative=time-origin;
-                if(relative>10_000_000&&mime.startsWith("audio/"))break;
+                if(relative>audioLimitUs&&mime.startsWith("audio/"))break;
                 if(relative<0||relative>10_000_000)throw new IOException("Sample time outside bounded window");
                 buffer.clear();int size=ex.readSampleData(buffer,0);
                 if(size<=0||size>buffer.capacity())throw new IOException("Invalid sample size");
@@ -331,6 +337,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 PlanA25LoopbackOrigin.FaultMode.DURING_OUTPUT);
             runRenditionPhase(report,surface,codec,count,rustFirst);
             JSONObject adaptive=runAdaptivePhase(report,surface,codec,!rustFirst);
+            if(!report.has("rapidSeekArms"))runIndependentRapidSeek(report,surface,codec,count,rustFirst);
             if(extraRaw.isFile()){
                 phase("Preparing second cached replay sample",20000);
                 JSONObject extra=new JSONObject();
@@ -632,10 +639,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 try(PlanA25RustStream proxy=openRustStream(origin,programmeAv.length())){
                     if(proxy!=null){
                         rustSource="RUST_SEEKABLE_HTTP_DESCRIPTOR";
-                        r=nativeProgrammeAvV2(proxy.fd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,null,events.getAbsolutePath(),seekWindowUs);
+                        r=nativeProgrammeAvV3(proxy.fd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,null,events.getAbsolutePath(),seekWindowUs,true);
                     }else try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
                         programmeAv,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                        r=nativeProgrammeAvV2(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,loopbackUrl,events.getAbsolutePath(),seekWindowUs);
+                        r=nativeProgrammeAvV3(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,loopbackUrl,events.getAbsolutePath(),seekWindowUs,origin!=null);
                     }
                 }
                 if(r==null||r.length!=22||r[0]==-19||r[0]==-16||r[0]==-22)
@@ -724,7 +731,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             boolean rust=order[i];
             phase("Programme audio arm "+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),22000);
             checkpoint(report);
-            arms.put(programmeArm(rust,codec,sample.durationUs(),false));
+            arms.put(programmeArm(programmeNormalized,rust,codec,sample.durationUs(),false));
             if(i%2==1){
                 JSONObject first=arms.getJSONObject(i-1);
                 JSONObject second=arms.getJSONObject(i);
@@ -743,18 +750,32 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         // balanced crossover, including two superseded requests per arm.
         JSONArray seeks=new JSONArray();
         JSONArray matches=new JSONArray();
-        boolean eligible=ProgrammeSeekTrace.eligible(sample.durationUs());
+        File seekFile=programmeNormalized;
+        NormalizedSample seekSample=sample;
+        if(sample.durationUs()>6_000_000L){
+            phase("Preparing bounded programme audio seek sample",10000);
+            try{
+                seekSample=normalizeTrack(programmeNormalized,programmeSeekSample,"audio/mp4a-latm",2_000_000,64_000,5_500_000);
+                seekFile=programmeSeekSample;
+            }catch(Exception rejected){
+                summary.put("seekFixtureFailure",fixtureFailure(rejected));
+            }
+        }
+        boolean eligible=ProgrammeSeekTrace.eligible(seekSample.durationUs());
         summary.put("seekScope","CLEAR_LOCAL_AUDIO_ONLY").put("seekArms",seeks)
             .put("seekPairs",matches).put("seekMatched",false)
             .put("seekResult",eligible?"IN_PROGRESS":"DURATION_OUTSIDE_ONE_TO_SIX_SECONDS");
         checkpoint(report);
         if(eligible){
+            String seekHash=sha(seekFile);
+            summary.put("seekSample",new JSONObject().put("sha256",seekHash)
+                .put("durationUs",seekSample.durationUs()).put("encodedSamples",seekSample.samples()));
             boolean matched=true;
             for(int i=0;i<order.length;i++){
                 boolean rust=order[i];
                 phase("Programme audio seek "+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),22000);
                 checkpoint(report);
-                seeks.put(programmeArm(rust,codec,sample.durationUs(),true));
+                seeks.put(programmeArm(seekFile,rust,codec,seekSample.durationUs(),true).put("sampleSha256",seekHash));
                 if(i%2==1){
                     JSONObject first=seeks.getJSONObject(i-1),second=seeks.getJSONObject(i);
                     String reason=PlanA25PlayerComparison.audioRejection(rust?first:second,rust?second:first);
@@ -771,7 +792,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         return summary;
     }
 
-    private JSONObject programmeArm(boolean rust,String codec,long durationUs,boolean rebase)throws Exception{
+    private JSONObject programmeArm(File sample,boolean rust,String codec,long durationUs,boolean rebase)throws Exception{
         ProgrammeSeekTrace seek=rebase?new ProgrammeSeekTrace(durationUs):null;
         if(finished.get())throw new InterruptedException("Comparison stopped");
         Thread.sleep(300);
@@ -785,9 +806,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             if(rust){
                 long[] value;
                 try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
-                    programmeNormalized,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    value=rebase?nativeProgrammeSeek(fd.getFd(),programmeNormalized.length(),codec,events.getAbsolutePath(),durationUs):
-                        nativeProgrammeAudio(fd.getFd(),programmeNormalized.length(),codec,events.getAbsolutePath());
+                    sample,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
+                    value=rebase?nativeProgrammeSeek(fd.getFd(),sample.length(),codec,events.getAbsolutePath(),durationUs):
+                        nativeProgrammeAudio(fd.getFd(),sample.length(),codec,events.getAbsolutePath());
                 }
                 if(value==null||value.length!=(rebase?13:9)||value[0]==-19)
                     throw new IOException("Native programme retirement or receipt unconfirmed");
@@ -800,7 +821,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     .put("firstSinkProgressMs",value[6]).put("lastDecodedPtsUs",value[7])
                     .put("audioDecoderInitializations",value[value.length-1])
                     .put("sinkEvidence","AAUDIO_MONOTONIC_TIMESTAMP");
-            }else row=media3Programme(codec,durationUs,start,seek);
+            }else row=media3Programme(sample,codec,durationUs,start,seek);
         }catch(PlaybackException error){
             row=new JSONObject().put("result","UNVERIFIED").put("reason",error.getErrorCodeName());
         }finally{current=null;}
@@ -817,7 +838,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             .put("thermalEnd",thermal()).put("thermalChangedDuringArm",thermalChanged);
     }
 
-    private JSONObject media3Programme(String codec,long durationUs,long startedAt,ProgrammeSeekTrace seek)throws Exception{
+    private JSONObject media3Programme(File sample,String codec,long durationUs,long startedAt,ProgrammeSeekTrace seek)throws Exception{
         CountDownLatch ended=new CountDownLatch(1);
         class Evidence {
             String actual="";
@@ -882,7 +903,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)ended.countDown();}
                     public void onPlayerError(PlaybackException error){evidence.failure=error;ended.countDown();}
                 });
-                p.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(programmeNormalized)));
+                p.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(sample)));
                 p.prepare();
                 p.play();
                 return p;
@@ -1150,8 +1171,13 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 }
                 mux.stop();
             } finally { mux.release(); }
-            if(file.length()<=0 || file.length()>ReplayProbeWindow.SEQUENCE_BYTES || time>18_000_000 ||
-                    expected[0]<=expected[1] || expected[0]!=expected[2]) throw new IOException("Resize outside probe limits");
+            result.put("fixtureBytes",file.length()).put("fixtureDurationUs",time)
+                .put("fixtureWidths",new JSONArray(expected));
+            if(file.length()<=0 || file.length()>ReplayProbeWindow.SEQUENCE_BYTES)
+                throw new IOException("Continuous resize exceeds the sequence byte limit");
+            if(time>18_000_000)throw new IOException("Continuous resize exceeds the sequence time limit");
+            if(expected[0]<=expected[1] || expected[0]!=expected[2])
+                throw new IOException("Offered resize clips lack a high-low-high coded width sequence");
         } catch(IOException|RuntimeException rejected) {
             result.put("result","UNAVAILABLE").put("reason","CONTINUOUS_FIXTURE_UNSUPPORTED")
                 .put("fixtureFailure",fixtureFailure(rejected));
@@ -1181,15 +1207,70 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         // Isolate rapid seeking from uninterrupted adaptation and the original
         // within-group test. Both decoders receive this exact same local file.
         long first=clips[1][0].durationUs(), second=first+clips[0][1].durationUs();
-        var rapid=new PlanA25PlayerComparison.RapidSeek(first,second,time);
+        runRapidSeekArms(report,surface,codec,file,frames,!rustFirst,result.getString("sha256"),
+            new PlanA25PlayerComparison.RapidSeek(first,second,time));
+    }
+
+    /** Rapid seek still needs two real target transitions when no resize ladder is usable. */
+    private void runIndependentRapidSeek(JSONObject report,Surface surface,String codec,int count,
+                                         boolean rustFirst)throws Exception {
+        long duration=sampleDurationUs;
+        if(duration<500_000 || duration>6_000_000 || normalized.length()*3>ReplayProbeWindow.SEQUENCE_BYTES){
+            report.put("rapidSeekUnavailableReason","AUTHORIZED_GROUP_OUTSIDE_RAPID_SEEK_LIMITS");
+            checkpoint(report);
+            return;
+        }
+        phase("Preparing independent rapid seek fixture",20000);
+        File file=new File(adaptiveDirectory,"rapid-seek.mp4");
+        try{
+            if(!adaptiveDirectory.isDirectory()&&!adaptiveDirectory.mkdirs())
+                throw new IOException("Rapid seek output directory unavailable");
+            MediaExtractor extractor=new MediaExtractor();
+            try{
+                extractor.setDataSource(normalized.getAbsolutePath());
+                MediaFormat format=extractor.getTrackFormat(0);
+                if(extractor.getTrackCount()!=1 || !"video/hevc".equals(format.getString(MediaFormat.KEY_MIME))
+                    || format.containsKey("drm-init-data"))throw new IOException("Rapid seek requires one clear HEVC track");
+                extractor.selectTrack(0);
+                ByteBuffer buffer=ByteBuffer.allocateDirect(8_000_000);
+                MediaMuxer mux=new MediaMuxer(file.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                try{
+                    int track=mux.addTrack(format);
+                    mux.start();
+                    for(int group=0;group<3;group++){
+                        extractor.seekTo(0,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                        if(writeCutoverSequence(extractor,mux,track,buffer,group*duration,(group+1)*duration)!=count)
+                            throw new IOException("Incomplete rapid seek group");
+                    }
+                    mux.stop();
+                }finally{mux.release();}
+            }finally{extractor.release();}
+            if(file.length()<=0 || file.length()>ReplayProbeWindow.SEQUENCE_BYTES)
+                throw new IOException("Rapid seek sequence exceeds the byte limit");
+        }catch(IOException|RuntimeException rejected){
+            report.put("rapidSeekUnavailableReason",fixtureFailure(rejected));
+            checkpoint(report);
+            return;
+        }
+        String digest=sha(file);
+        report.put("rapidSeekFixture",new JSONObject().put("scope","REPEATED_AUTHORIZED_CLEAR_GROUP")
+            .put("sourceSha256",report.getString("sampleSha256")).put("sha256",digest)
+            .put("durationUs",duration*3).put("frames",count*3));
+        runRapidSeekArms(report,surface,codec,file,count*3,rustFirst,digest,
+            new PlanA25PlayerComparison.RapidSeek(duration,duration*2,duration*3));
+    }
+
+    private void runRapidSeekArms(JSONObject report,Surface surface,String codec,File file,int frames,
+                                  boolean rustFirst,String digest,PlanA25PlayerComparison.RapidSeek rapid)throws Exception{
         JSONArray runs=new JSONArray();
-        report.put("rapidSeekArms",runs).put("rapidSeekSampleSha256",result.getString("sha256"))
+        report.put("rapidSeekArms",runs).put("rapidSeekSampleSha256",digest)
             .put("rapidSeekScope","CROSS_GROUP_SUPERSEDED_VIDEO_SUBMISSION")
-            .put("rapidSeekGroupEndsUs",new JSONArray(new long[]{first,second,time}));
-        boolean[] burstOrder=PlanA25PlayerComparison.order(!rustFirst,2);
+            .put("rapidSeekGroupEndsUs",new JSONArray(new long[]{rapid.first(),rapid.second(),rapid.end()}));
+        boolean[] burstOrder=PlanA25PlayerComparison.order(rustFirst,2);
         for(int i=0;i<burstOrder.length;i++){
             phase("Rapid cross-group seek "+(i+1)+"/"+burstOrder.length,35000);
-            runs.put(runArm(surface,codec,burstOrder[i],frames,true,null,file,-1,true,null,rapid));
+            runs.put(runArm(surface,codec,burstOrder[i],frames,true,null,file,-1,true,null,rapid)
+                .put("sampleSha256",digest));
             report.put("rapidSeekPairs",pairedRows(runs,true,false));
             checkpoint(report);
         }
@@ -1583,7 +1664,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         android.os.Process.killProcess(android.os.Process.myPid());
     }
     private void cleanup(){
-        for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeAv,switchRaw,
+        for(File file:new File[]{raw,normalized,extraRaw,extraNormalized,programmeRaw,programmeNormalized,programmeSeekSample,programmeAv,switchRaw,
             switchNormalized,renditionRaw,renditionNormalized}) if(file!=null)file.delete();
         if(adaptiveDirectory!=null){
             File[] clips=adaptiveDirectory.listFiles();

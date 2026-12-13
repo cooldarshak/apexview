@@ -115,6 +115,13 @@ class Player(unittest.TestCase):
         report=dict(seekScope="CLEAR_LOCAL_AUDIO_ONLY",sha256="d"*64,durationUs=2000000,requestedCodec="aac",
                     seekMatched=True,seekPairs=[MATCH,dict(MATCH,firstEngine="MEDIA3")],seekArms=arms)
         self.assertTrue(audio_seek(report)["matched"])
+        remux=dict(report,durationUs=10_000_000,seekSample=dict(sha256="e"*64,durationUs=2000000,encodedSamples=94))
+        for arm in arms:
+            arm["sampleSha256"]="e"*64
+        self.assertTrue(audio_seek(remux)["matched"])
+        arms[1]["sampleSha256"]="f"*64
+        self.assertEqual("AUDIO_SEEK_INPUT_UNVERIFIED",audio_seek(remux)["reason"])
+        arms[1]["sampleSha256"]="e"*64
         self.assertFalse(audio_seek(dict(report,seekPairs=[MATCH]*2))["matched"])
         for row,k,v in ((arms[1],"sinkUnderruns",1),(arms[3],"sinkFramesPresented",0),
                         (arms[2]["seekSteps"][1],"firstAcceptedPcmPtsUs",1700000),
@@ -233,6 +240,23 @@ class Player(unittest.TestCase):
         self.assertEqual("RAPID_SEEK_OR_DECODER_UNVERIFIED",evaluate(rows,MATCH,"rapidSeek"))
         rows[0]["seekSteps"][0]["firstSubmittedPtsUs"] += 120_001
         self.assertEqual("SEEK_TARGET_MISMATCH",evaluate(rows,MATCH,"rapidSeek"))
+
+    def test_independent_rapid_fixture_can_qualify_without_resize_and_requires_same_authorized_sample(self):
+        rows = pair()
+        for row in rows:
+            row.update(textureClock="MEDIA3_RENDER_TIMESTAMP" if row["arm"]=="MEDIA3" else "NDK_BUFFER_PTS",
+                       textureTargetsVerified=True,decoderInitializations=1,supersededTargetUs=8640000,
+                       sampleSha256="e"*64,
+                       seekSteps=[dict(targetVerified=True,targetUs=t,firstTargetTexturePtsUs=t,
+                                       firstSubmittedPtsUs=t,dispatchToSubmissionMs=50) for t in (12960000,2880000)])
+        fixture = dict(scope="REPEATED_AUTHORIZED_CLEAR_GROUP",sourceSha256="a"*64,
+                       sha256="e"*64,durationUs=17280000,frames=864)
+        report = dict(sampleSha256="a"*64,sampleFrames=288,sampleDurationUs=5760000,
+                      rapidSeekSampleSha256="e"*64,rapidSeekGroupEndsUs=[5760000,11520000,17280000],
+                      rapidSeekFixture=fixture,rapidSeekArms=rows,rapidSeekPairs=[MATCH])
+        self.assertEqual(1,len(compare(report,"rapidSeek")["matched"]))
+        rows[1]["sampleSha256"]="f"*64
+        self.assertEqual(1,compare(report,"rapidSeek")["excluded"]["RAPID_SEEK_FIXTURE_MISMATCH"])
 
     def test_incomplete_player_and_synthetic_are_never_promoted(self):
         with self.assertRaises(ValueError):
