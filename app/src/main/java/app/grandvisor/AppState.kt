@@ -193,6 +193,38 @@ class AppState(
             host.archiveSceneSession != null
     }
 
+    internal val ordinaryNativeReplay: Boolean
+        get() = settings.nativeRustStitching && !PlanRBenchmarkRequest.running &&
+            !PlanJBenchmarkRequest.running && !planA23ReplayProbePreparing &&
+            nativeSelectionCandidateEligible()
+
+    // Keep automatic routing separate from the explicit one-factor benchmark flags.
+    private var ordinaryArchiveOwner = false
+    private var ordinarySelectionOwner = false
+
+    internal val manualSelectionCandidate get() = rustSelectionCandidateEnabled && !ordinarySelectionOwner
+
+    internal fun awaitingOrdinarySelection() = ordinaryNativeReplay && !rustSelectionCandidateEnabled &&
+        !rustSelectionShadowEnabled && (playbackWork.pendingSeek.targetMs != null || selectionTransitions.pending != null)
+
+    internal fun bindOrdinaryReplay(active: Boolean) {
+        val enable = active && ordinaryNativeReplay
+        if (enable != ordinaryArchiveOwner) {
+            ordinaryArchiveOwner = enable
+            updateRustArchiveLaneCandidate(rustArchiveLaneCandidateEnabled)
+            updateRustArchiveCacheCandidate(rustArchiveCacheCandidateEnabled)
+        }
+        if (!enable && ordinarySelectionOwner) {
+            if (rustSelectionCandidateEnabled) disableNativeSelection()
+            ordinarySelectionOwner = false
+        }
+        if (enable && !rustSelectionCandidateEnabled && !rustSelectionShadowEnabled &&
+            playbackWork.pendingSeek.targetMs == null && selectionTransitions.pending == null) {
+            enableNativeSelection(true, automatic = true)
+            ordinarySelectionOwner = rustSelectionCandidateEnabled
+        }
+    }
+
     /** Opt-in local Track map pose experiment, independent of other Rust paths. */
     var rustMapPoseEnabled by mutableStateOf(false)
         private set
@@ -211,12 +243,13 @@ class AppState(
         val enabled=value&&DiagnosticLogs.recording
         rustArchiveSchedulerShadowEnabled=enabled
         app.grandvisor.tiled.ArchiveSchedulerShadow.enabled=enabled
-        if(!enabled&&!rustArchiveCacheCandidateEnabled)finiteArchiveMetadataReuse.retireIndexObservation()
+        if(!enabled&&!ordinaryArchiveOwner&&!rustArchiveCacheCandidateEnabled)finiteArchiveMetadataReuse.retireIndexObservation()
     }
 
     fun updateRustArchiveCacheCandidate(value:Boolean) {
         rustArchiveCacheCandidateEnabled=value
-        app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=value
+        app.grandvisor.tiled.MetadataIndexShadow.candidateEnabled=value || ordinaryArchiveOwner
+        if (ordinaryArchiveOwner) return
         if(!value&&!rustArchiveSchedulerShadowEnabled)finiteArchiveMetadataReuse.retireIndexObservation()
         if(!value){
             metadataPayloadRetirement=scope.launch(kotlinx.coroutines.Dispatchers.IO){
@@ -234,7 +267,7 @@ class AppState(
 
     fun updateRustArchiveLaneCandidate(value:Boolean) {
         rustArchiveLaneCandidateEnabled=value
-        app.grandvisor.tiled.ArchiveLaneCandidate.enabled=value
+        app.grandvisor.tiled.ArchiveLaneCandidate.enabled=value || ordinaryArchiveOwner
     }
 
     /** The shadow requires logs. The opt-in native owner can run lean on an eligible clear replay. */
@@ -258,7 +291,7 @@ class AppState(
         rustSelectionShadowEnabled=false
         rustSelectionCandidateEnabled=false
     }
-    private fun enableNativeSelection(candidate:Boolean) {
+    private fun enableNativeSelection(candidate:Boolean, automatic:Boolean=false) {
         if(!candidate&&!DiagnosticLogs.recording)return
         if(candidate&&!nativeSelectionCandidateEligible()){
             rustSelectionCandidateEnabled=false
@@ -290,7 +323,7 @@ class AppState(
         else if(enabled)playbackWork.pendingSeek.setObserver{op,arg,returned,pending,effect->
             if(!selectionTransitions.observeSeek(op,arg,returned,pending,effect))disableNativeSelection()
         }
-        else message="Rust control unavailable or selection in progress; retry when idle."
+        else if (!automatic) message="Rust control unavailable or selection in progress; retry when idle."
     }
 
     private fun controlDecision(op:Int,a:Int=0,b:Int=0,flags:Int,
@@ -3153,6 +3186,7 @@ class AppState(
         cleanup.run { cancelDeferredModeRestore() }
         cleanup.run { cancelDeferredRouteRestore() }
         cleanup.run { updateRustMapPose(false) }
+        cleanup.run { bindOrdinaryReplay(false) }
         cleanup.run { updateRustSelectionShadow(false) }
         cleanup.run { updateRustArchiveSchedulerShadow(false) }
         cleanup.run { updateRustArchiveCacheCandidate(false) }
@@ -4683,7 +4717,7 @@ class AppState(
         fun stillCurrent() = auth == AuthState.SIGNED_IN && api === authOwner && api.ascendon == token &&
             api.entitlement == entitlement && PlanRProduction.current === trial &&
             !PlanRBenchmarkRequest.running && DiagnosticLogs.recording && playing &&
-            (context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: -1) in 0..2 &&
+            playbackThermalStatus in 0..2 &&
             sessions[sheet.contentId] === offer && tiles.singleOrNull() === tile && tile.feed === old && tile.channel == oldChannel &&
             !singleDecoderSceneActive && !protectedRollingSceneActive && !archiveCompositionStarting &&
             !castBusy && !castingActive && !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested &&
@@ -4701,7 +4735,7 @@ class AppState(
                 }
             } ?: return@launch
             if (picker !== sheet || pickerWarmupEpoch.get() != epoch || !stillCurrent() ||
-                (context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: -1) !in 0..2) return@launch
+                playbackThermalStatus !in 0..2) return@launch
             val reservation = app.grandvisor.tiled.SpeculativeMemoryAdmission.process.tryReserve(
                 8L*1024*1024,app.grandvisor.tiled.SpeculativeMemoryAdmission.limit(headroom)) ?: return@launch
             var holder: DirectPickerPreload? = null
@@ -4814,8 +4848,7 @@ class AppState(
                 val headroom = app.grandvisor.tiled.NativeStitchingDeviceBudget.sample(context) ?: return@withLock result("MEMORY_UNKNOWN")
                 if (headroom.lowRam || headroom.lowMemory ||
                     app.grandvisor.tiled.NativeStitchingDeviceBudget.observePressure(headroom)) return@withLock result("MEMORY_PRESSURE")
-                val thermal = context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: -1
-                if (thermal !in 0..2) return@withLock result("THERMAL")
+                if (playbackThermalStatus !in 0..2) return@withLock result("THERMAL")
                 val memory = app.grandvisor.tiled.SpeculativeMemoryAdmission.process.tryReserve(
                     8L*1024*1024,app.grandvisor.tiled.SpeculativeMemoryAdmission.limit(headroom)) ?: return@withLock result("RESERVATION_DENIED")
                 memory.use {
@@ -13328,6 +13361,7 @@ class AppState(
                 PlanA23ReplayProbeReturn.remember(context,token)
                 context.startActivity(android.content.Intent(context,PlanA23ReplayProbeActivity::class.java)
                     .putExtra("token",token).putExtra("codec",exactCodec)
+                    .putExtra("thermalPlaybackAdaptation", settings.thermalPlaybackAdaptation)
                     .putExtra("audioDisposition",audioDisposition)
                     .putExtra("audioCodec",audioCodec.takeIf{audioDisposition=="AVAILABLE"})
                     .putExtra("programmeOffsetUs",programmeOffsetUs?:Long.MIN_VALUE)

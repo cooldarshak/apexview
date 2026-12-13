@@ -245,7 +245,8 @@ private fun TimingTowerMounted(app:AppState,timing:SessionTiming,admissionReason
     // Session-scoped worker owns the immutable display snapshots. Keep heavy
     // sampling off main, and do not publish unchanged frames to Compose.
     val nativeRequested = app.settings.nativeRustStitching
-    val nativeTowerOrderCandidate = LocalPlanJScene.current?.vector?.nativeRetainedTowerCandidate == true
+    val nativeTowerOrderCandidate = app.ordinaryNativeReplay ||
+        LocalPlanJScene.current?.vector?.nativeRetainedTowerCandidate == true
     // LiveTimingFeed publishes a NEW SessionTiming wrapper every two seconds.
     // A data revision is not a new viewer session. Keep the current rows and
     // LazyColumn mounted until the worker has a replacement from the same owner.

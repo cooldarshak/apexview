@@ -213,8 +213,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         val appContext = context ?: return null
         val headroom = NativeStitchingDeviceBudget.sample(appContext) ?: return null
         if (headroom.lowRam || NativeStitchingDeviceBudget.observePressure(headroom)) return null
-        val power = appContext.getSystemService(android.os.PowerManager::class.java) ?: return null
-        if (power.currentThermalStatus !in android.os.PowerManager.THERMAL_STATUS_NONE..android.os.PowerManager.THERMAL_STATUS_LIGHT)
+        val power = appContext.getSystemService(android.os.PowerManager::class.java)
+        if (app.grandvisor.VideoThermalBudget.effectiveStatus(power?.currentThermalStatus ?: -1) !in android.os.PowerManager.THERMAL_STATUS_NONE..android.os.PowerManager.THERMAL_STATUS_LIGHT)
             return null
         val config = report.tracks.singleOrNull { it.handler == "vide" }?.hevcConfiguration ?: return null
         val sps = config.sps.singleOrNull() ?: return null

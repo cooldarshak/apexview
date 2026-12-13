@@ -1129,6 +1129,8 @@ internal class OverlayGlWorker(context: Context, private val surface: Any, priva
 internal fun rustHudActivationMatches(requested:Boolean,flags:Int):Boolean =
     !requested || flags and OverlayRendererProofWindows.RUST_HUD != 0
 
+internal val LocalReplayHud = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     source: OverlaySpriteSource, role: String = "map", rawRequired:Boolean=false,
@@ -1137,7 +1139,10 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     val scene=LocalPlanJScene.current?.takeIf{role=="track"||role=="edge"||role=="tower"||role=="track-full-raw"||role=="edge-full-raw"||role=="tower-full-raw"}
     val vector=scene?.vector
     val panel=if(role.startsWith("tower"))"tower" else "map"
-    val nativeHudForPanel = if(panel=="tower") vector?.nativeRetainedTowerCandidate==true else vector?.nativeRetainedHudCandidate==true
+    val replayHud = LocalReplayHud.current && vector != null && mode == OverlayRendererMode.GLES &&
+        !vector.raw && !vector.atlas && !vector.instancing && !vector.damage && !vector.swappy
+    val nativeHudForPanel = replayHud || if (panel == "tower") vector?.nativeRetainedTowerCandidate == true
+        else vector?.nativeRetainedHudCandidate == true
     val rawReason=LocalPlanJRawReason.current
     val rawRequested=vector?.rawFor(panel)==true
     val combined=LocalHudCombinedRaw.current
@@ -1148,7 +1153,7 @@ internal fun OverlayMarkerHost(mode: OverlayRendererMode, modifier: Modifier,
     if(vector!=null){
         // Separate composition key ensures a failed candidate cannot retain its
         // GL worker or plain/retained native choice when reverting to legacy.
-        androidx.compose.runtime.key(scene.generation,vector,mode,plain,rawAllowed){
+        androidx.compose.runtime.key(scene.generation,vector,mode,plain,rawAllowed,nativeHudForPanel){
             val lease=remember{longArrayOf(0L)}
             androidx.compose.runtime.DisposableEffect(scene,panel){
                 lease[0]=scene.attachPanel(panel)

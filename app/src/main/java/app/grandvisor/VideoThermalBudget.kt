@@ -5,7 +5,8 @@ import android.os.PowerManager
 /** Visible-tile quality policy applies ONLY to multiple-decoder playback.
  * Single-decoder atlas source quality is never modified by this budget. */
 internal object VideoThermalBudget {
-    @Volatile private var adaptationEnabled = true
+    @Volatile var adaptationEnabled = true
+        private set
     fun setAdaptation(enabled: Boolean) { adaptationEnabled = enabled }
     fun loadPreference(context: android.content.Context) {
         setAdaptation(context.applicationContext.getSharedPreferences("f1mv", android.content.Context.MODE_PRIVATE)

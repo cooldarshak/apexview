@@ -275,6 +275,17 @@ private fun clearOf(cutouts: List<android.graphics.Rect>, width: Float, top: Flo
 @Composable
 fun ViewerScreen(app: AppState) {
     val view = LocalView.current
+    val ordinaryReplay = app.ordinaryNativeReplay
+    androidx.compose.runtime.DisposableEffect(app, ordinaryReplay) {
+        app.bindOrdinaryReplay(ordinaryReplay)
+        onDispose { app.bindOrdinaryReplay(false) }
+    }
+    LaunchedEffect(app, ordinaryReplay) {
+        if (ordinaryReplay) {
+            while (app.awaitingOrdinarySelection()) delay(100L)
+            app.bindOrdinaryReplay(true)
+        }
+    }
     LaunchedEffect(app,PlanRBenchmarkRequest.request){
         PlanRBenchmarkRequest.executeIfRequested(app,view)
     }
@@ -481,6 +492,12 @@ fun ViewerScreen(app: AppState) {
 
         if (!controllerOnly) ViewerLayers(app, width, height, videoTransform, lift, band, edgeInset,
             cornerRadius, screenMotionMs, chromeMotionMs, cutouts, compactWidth, false, null, false, viewerOutput = output)
+        if (PlanRBenchmarkRequest.running && !app.layoutSheetOpen) {
+            Text(PlanRProductionBenchmark.status, Modifier.align(Alignment.TopCenter)
+                .zIndex(CHROME_Z + 1).background(Color.Black.copy(alpha = .75f)).padding(6.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }, color = Color.White,
+                style = Type.footnote, maxLines = 2)
+        }
         // Sibling of the retained Cast overlay; never recorded into TV output.
         if (controllerOnly) {
             Box(Modifier.fillMaxSize().zIndex(CHROME_Z + 10).background(Ink.background)
@@ -684,6 +701,7 @@ internal fun ViewerLayers(
         androidx.compose.runtime.SideEffect{captureOwnership.configure(rootKey,roles)}
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalHudMediaClock provides sharedHudClock,
+        LocalReplayHud provides app.ordinaryNativeReplay,
         LocalPlanJScene provides localScene, LocalPlanJSurfaceStable provides surfaceReady,
         LocalPlanIHudOptions provides (localScene?.options ?: legacyOptions),
         LocalBakedViewerRevisions provides captureOwnership) {
@@ -2850,7 +2868,7 @@ private fun VideoQualitySheet(app: AppState) {
 }
 
 @Composable
-private fun CampaignDiagnosticsControls(app: AppState) {
+internal fun CampaignDiagnosticsControls(app: AppState) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var exportStatus by remember { mutableStateOf<String?>(null) }
