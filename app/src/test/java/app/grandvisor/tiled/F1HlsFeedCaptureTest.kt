@@ -886,7 +886,10 @@ seg.m4s
             assertEquals(root.codecFormatId,samples.upstreamFormat?.id)
             loadVideo()
             assertEquals(2 * retained,samples.writeIndex)
-            val change = requireNotNull(root.nextSplice(expanded,1000,setOf(0)))
+            val slots=root.sourceLabels.indices.filterTo(mutableSetOf()) { slot ->
+                root.sourceLabels[slot] == expanded.sourceLabels.getOrNull(slot)
+            }
+            val change = requireNotNull(root.nextSplice(expanded,1000,slots))
             assertTrue(root.localVideoSplice.arm(change))
             assertEquals(1,source.getPreferredQueueSize(1_000_000L,queue))
             samples.discardUpstreamSamples(retained)
@@ -905,7 +908,7 @@ seg.m4s
         }
     }
 
-    @Test fun fixedArchiveFirstCameraAndLargerSelectionsShareOneStream() = runBlocking<Unit> {
+    private fun archiveSwitchInputs(): Map<String,ByteArray> {
         val tileDir = System.getenv("GRANDVISOR_HEVC_TILE_FIXTURE_DIR")?.let(::File)
         assumeTrue("Tiled VOD fixtures are not configured", tileDir != null)
         val primary = File(tileDir!!, "source_vod_tiled_2x2.hevc")
@@ -924,6 +927,47 @@ seg.m4s
             files[base + "en.m3u8"] = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n" + start +
                 "#EXTINF:2,\na0.aac\n#EXTINF:2,\na1.aac\n#EXT-X-ENDLIST\n").encodeToByteArray()
         }
+        return files
+    }
+
+    @Test fun committedCameraChangesReplaceQueuedSamplesAtActualArchiveSizes() = runBlocking<Unit> {
+        val files = archiveSwitchInputs()
+        val path = listOf(1,3,4,3,1,8,4,4,8,1,7,8,5,1)
+        for ((before,after) in path.zipWithNext()) {
+            val network=Network(files)
+            val primary=F1HlsFeedCapture(network.factory)
+            val added=F1HlsFeedCapture(network.factory)
+            try {
+                primary.prepareVod(feeds(before),0,"channel-0",commentary="en").use { root ->
+                    // A replacement reuses slot three but switches from the
+                    // alternate stream to the independently encoded primary.
+                    val requested=if (before==after) feeds(3)+feeds(5).last() else feeds(after)
+                    added.prepareVod(requested,0,"channel-0",commentary="en",
+                        startupClock={ ArchiveStartupClock(0,1f,true,upcomingCameraChange=true) }).use { target ->
+                        assertNull("$before to $after",root.adaptiveTimelineBlock(target,"channel-0"))
+                        assertEquals(before,root.encodedSlotCount)
+                        assertEquals(after,target.encodedSlotCount)
+                        assertTrue(target.tryRetainCachedHandoffAt(2_000L))
+                        verifyAdaptiveSampleStream(root,target)
+                        System.getenv("GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR")?.let { directory ->
+                            for ((index,session) in listOf(root,target).withIndex()) {
+                                File(directory,"a31_switch_${before}_${after}_$index.mp4").outputStream().use { out ->
+                                    out.write(session.initialization())
+                                    out.write(session.segment(index))
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                primary.reset()
+                added.reset()
+            }
+        }
+    }
+
+    @Test fun fixedArchiveFirstCameraAndLargerSelectionsShareOneStream() = runBlocking<Unit> {
+        val files=archiveSwitchInputs()
         val dynamic = Network(files)
         val directCapture = F1HlsFeedCapture(dynamic.factory)
         val expandedCapture = F1HlsFeedCapture(dynamic.factory)

@@ -15,7 +15,7 @@ def command(args, data=None):
     return result.stdout
 
 
-def check_slots(frames, width, height, slots, references, counts):
+def check_slots(frames, width, height, slots, references, counts, replacements=()):
     """The JVM fixture alternates independent A and B feeds in its visible slots."""
     stride = width * slots
     size = width * height
@@ -27,7 +27,7 @@ def check_slots(frames, width, height, slots, references, counts):
         if not 1 <= visible <= slots:
             raise ValueError("Invalid number of source windows")
         for slot in range(visible):
-            source = references[slot % 2]
+            source = references[0 if i in replacements and slot==3 else slot % 2]
             for y in range(height):
                 expected = (i % 50) * size + y * width
                 offset = (i * height + y) * stride + slot * width
@@ -43,7 +43,56 @@ def gray(data, filters):
                     "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"], data)
 
 
-def decode(directory, sources=None):
+MATRIX = (1,3,4,3,1,8,4,4,8,1,7,8,5,1)
+
+
+def changing_cameras(directory, refs, width, height):
+    # Each pair is an independent Media3 queue handoff. Decode all pairs on
+    # one continuous elementary stream to exercise picture-size transitions.
+    groups=[]
+    counts=[]
+    replacements=set()
+    for before,after in zip(MATRIX,MATRIX[1:]):
+        for index,count in enumerate((before,after)):
+            path=directory / f"a31_switch_{before}_{after}_{index}.mp4"
+            packets=json.loads(command(["ffprobe","-v","error","-select_streams","v:0",
+                "-show_entries","packet=dts,duration:stream=time_base","-of","json",str(path)]))
+            time_base=packets["streams"][0]["time_base"]
+            if (time_base!="1/90000" or len(packets["packets"])!=50 or any(
+                    int(row["dts"])!=(index*50+i)*3600 or int(row["duration"])!=3600
+                    for i,row in enumerate(packets["packets"]))):
+                raise ValueError(f"Discontinuous decode timeline in {path.name}")
+            groups.append(command(["ffmpeg","-v","error","-i",str(path),"-map","0:v:0",
+                 "-c:v","copy","-bsf:v","hevc_mp4toannexb","-f","hevc","pipe:1"]))
+            if before==after==4 and index==1:
+                replacements.update(range(len(counts),len(counts)+50))
+            counts.extend([count]*50)
+    stream=b"".join(groups)
+    frames=json.loads(command(["ffprobe","-v","error","-threads","1","-f","hevc","-show_frames",
+        "-show_entries","frame=width,height,key_frame","-of","json","pipe:0"],stream))["frames"]
+    if len(frames)!=len(counts):
+        raise ValueError("Missing pictures in the adaptive stream")
+    for i,(frame,count) in enumerate(zip(frames,counts)):
+        if (frame["width"]!=width*count or frame["height"]!=height or
+                (i%50==0 and not frame["key_frame"])):
+            raise ValueError(f"Stale or incompatible coded canvas at picture {i}")
+    # Keep inspection memory bounded by reading the padded output from disk.
+    import tempfile
+    import mmap
+    with tempfile.TemporaryFile() as output:
+        result=subprocess.run(["ffmpeg","-v","error","-xerror","-threads","1","-filter_threads","1",
+            "-f","hevc","-i","pipe:0","-vf",f"pad={width*8}:{height}:0:0,format=gray",
+            "-fps_mode","passthrough","-f","rawvideo","pipe:1"],input=stream,stdout=output,
+            stderr=subprocess.PIPE,timeout=120,check=True)
+        if result.stderr:
+            raise ValueError(result.stderr.decode(errors="replace"))
+        with mmap.mmap(output.fileno(),0,access=mmap.ACCESS_READ) as raw:
+            checked=check_slots(raw,width,height,8,refs,counts,replacements)
+    return dict(path=MATRIX,independentChanges=len(groups)//2,decodedPictures=len(frames),
+                cameraFrames=checked,replacementPictures=len(replacements),dts="EXACT_25_FPS",luma="EXACT")
+
+
+def decode(directory, sources=None, matrix=False):
     groups = [
         command(["ffmpeg", "-v", "error", "-i", str(directory / f"a26_resize_{n}.mp4"),
                  "-map", "0:v:0", "-c:v", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", "pipe:1"])
@@ -71,6 +120,8 @@ def decode(directory, sources=None):
         raise ValueError("Retained main camera pixels differ from the repeated source")
     result = {"frames": len(frames), "widths": [width, 2 * width, width], "height": height,
               "retainedLuma": "EXACT", "scope": "HOST_HEVC_DECODE_ONLY"}
+    if matrix and sources is None:
+        raise ValueError("Missing independent camera sources")
     if sources is not None:
         refs = [gray((sources / f"source_vod_{prefix}tiled_2x2.hevc").read_bytes(),
                      "trim=end_frame=50") for prefix in ("", "alt_")]
@@ -87,6 +138,8 @@ def decode(directory, sources=None):
             result["fixedControlCameraFrames"][str(slots)] = check_slots(
                 gray(fixed,"null"), width, height, slots, refs, [1]*50+[slots]*50)
         result["cameraReferences"] = "TWO_ALTERNATING_SOURCES"
+        if matrix:
+            result["adaptiveMatrix"]=changing_cameras(directory,refs,width,height)
     return result
 
 
@@ -95,5 +148,6 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="GRANDVISOR_HEVC_OUTPUT_PARAMETER_DIR used by the JVM fixture")
     parser.add_argument("--sources", type=Path, default=os.getenv("GRANDVISOR_HEVC_TILE_FIXTURE_DIR"),
                         help="Compare all visible cameras to the independent JVM input streams")
+    parser.add_argument("--matrix", action="store_true", help="Check the complete A3.1 camera resize matrix")
     args=parser.parse_args()
-    print(json.dumps(decode(args.directory, args.sources)))
+    print(json.dumps(decode(args.directory, args.sources, args.matrix)))
