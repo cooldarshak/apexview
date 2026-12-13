@@ -41,8 +41,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private static native boolean nativeHigherRendition(long estimateBps,long demandBps,boolean alreadyHigh);
     private static native long[] nativeAdaptive(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeReplayCutover(int fd,long length,Surface surface,String codec,String logPath,long cutoverUs);
-    private static native long[] nativeProgrammeAudio(int fd,long length,String codec);
-    private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs,String loopbackUrl);
+    private static native long[] nativeProgrammeAudio(int fd,long length,String codec,String logPath);
+    private static native long[] nativeProgrammeAv(int fd,long length,Surface surface,String videoCodec,String audioCodec,long cutoverUs,String loopbackUrl,String logPath);
     private long sampleDurationUs;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final AtomicBoolean finished=new AtomicBoolean();
@@ -564,10 +564,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 try(PlanA25RustStream proxy=openRustStream(origin,programmeAv.length())){
                     if(proxy!=null){
                         rustSource="RUST_SEEKABLE_HTTP_DESCRIPTOR";
-                        r=nativeProgrammeAv(proxy.fd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,null);
+                        r=nativeProgrammeAv(proxy.fd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,null,events.getAbsolutePath());
                     }else try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
                         programmeAv,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                        r=nativeProgrammeAv(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,loopbackUrl);
+                        r=nativeProgrammeAv(fd.getFd(),programmeAv.length(),surface,videoCodec,audioCodec,cutoverUs,loopbackUrl,events.getAbsolutePath());
                     }
                 }
                 if(r==null||r.length!=16||r[0]==-19||r[0]==-16||r[0]==-22)
@@ -679,7 +679,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 long[] value;
                 try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(
                     programmeNormalized,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    value=nativeProgrammeAudio(fd.getFd(),programmeNormalized.length(),codec);
+                    value=nativeProgrammeAudio(fd.getFd(),programmeNormalized.length(),codec,events.getAbsolutePath());
                 }
                 if(value==null||value.length!=8||value[0]==-19)
                     throw new IOException("Native programme retirement or receipt unconfirmed");

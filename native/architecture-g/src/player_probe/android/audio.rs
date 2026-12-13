@@ -1,6 +1,7 @@
 //! A matched, bounded clear AAC arm for the isolated replay comparison.
 use super::*;
 use crate::av_probe_clock::AudioClockSample;
+use crate::av_probe_trace::{SinkTrace, Timeline};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -127,7 +128,7 @@ impl Output {
 }
 
 unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&ProgrammeClock>,
-                 loopback: Option<HttpReader>) -> Result<[i64; 8], i64> {
+                 loopback: Option<HttpReader>, trace: &Timeline) -> Result<[i64; 8], i64> {
     let (tracks, audio_index, max_bytes) = if programme.is_some() { (2, 1, 64_000_000) } else { (1, 0, 2_000_000) };
     if fd < 0 || !(1..=max_bytes).contains(&length) {
         return Err(-1);
@@ -143,7 +144,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     let opened = if let Some(source) = &http {
         AMediaExtractor_setDataSourceCustom(extractor.0, source.0)
     } else { AMediaExtractor_setDataSourceFd(extractor.0, fd, 0, length) };
-    check_extractor(extractor.0, opened, tracks, http.as_ref(), &|_| {})?;
+    check_extractor(extractor.0, opened, tracks, http.as_ref(), &|s| trace.record("AAC",s))?;
     let raw = AMediaExtractor_getTrackFormat(extractor.0, audio_index);
     if raw.is_null() {
         return Err(-4);
@@ -186,12 +187,23 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
     let mut last_decoded_pts = -1i64;
     let mut first_decoded_pts = None;
     let cancelled = || programme.is_some_and(|clock| clock.stopped.load(Ordering::Acquire));
-    if let Some(clock) = programme {
-        while !clock.video_ready.load(Ordering::Acquire) {
-            if cancelled() || Instant::now() >= deadline { return Err(-29); }
-            std::thread::sleep(Duration::from_millis(5));
+    let mut samples = SinkTrace::default();
+    // Decode and prefill while the first picture is being prepared. Never
+    // start the sink before video is ready, including short clips at EOS.
+    let start_sink = |sink: &Output, written: i64| -> Result<(),i64> {
+        if written == 0 { return Err(-16); }
+        trace.record("AAC", &format!("PREFILLED written={written}"));
+        if let Some(clock) = programme {
+            while !clock.video_ready.load(Ordering::Acquire) {
+                if cancelled() || Instant::now() >= deadline { return Err(-29); }
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
-    }
+        if cancelled() || Instant::now() >= deadline { return Err(-29); }
+        if AAudioStream_requestStart(sink.0) != 0 { return Err(-16); }
+        trace.record("AAC", "START_REQUESTED");
+        Ok(())
+    };
     let publish = |sink: &Output, pts: i64, rate: i32, written: i64| unsafe {
         let (frames, timestamp) = sink.timestamp()?;
         if let Some(clock) = programme {
@@ -257,6 +269,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
             let accepted = AAudioStream_setBufferSizeInFrames(sink.0, desired);
             if accepted <= 0 { return Err(-32); }
             lead_frames = accepted.min(desired);
+            trace.record("AAC",&format!("SINK rate={rate} burst={burst_frames} accepted={accepted} lead={lead_frames}"));
             output = Some(sink);
             continue;
         }
@@ -295,8 +308,13 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                 }
                 consumed += result;
                 written += i64::from(result);
+                let runs = AAudioStream_getXRunCount(sink.0);
+                if samples.observe(started.elapsed().as_micros(), runs, false) {
+                    let (presented, timestamp_ns) = sink.timestamp().unwrap_or((-1,-1));
+                    trace.record("AAC", &format!("PCM ptsUs={} requested={} accepted={result} written={written} presented={presented} timestampNs={timestamp_ns} xruns={runs}",info.pts, frames-consumed+result));
+                }
                 if prefill && (result == 0 || written >= i64::from(lead_frames)) {
-                    if written == 0 || AAudioStream_requestStart(sink.0) != 0 { return Err(-16); }
+                    start_sink(sink,written)?;
                     sink_started = true;
                 }
                 if publish(sink, pts_origin, rate, written).is_some_and(|count| count > 0) && first_progress < 0 {
@@ -313,7 +331,8 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
         }
         if info.flags & EOS != 0 {
             let sink = output.as_ref().ok_or(-17i64)?;
-            if !sink_started && (written == 0 || AAudioStream_requestStart(sink.0) != 0) { return Err(-16); }
+            if !sink_started { start_sink(sink,written)?; }
+            trace.record("AAC",&format!("EOS written={written} xruns={}",AAudioStream_getXRunCount(sink.0)));
             // Keep the hardware fed through its timestamp reporting burst.
             // Padding is outside the measured programme frame count.
             // Some sinks report the last position more than two bursts late.
@@ -342,6 +361,7 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
                 std::thread::sleep(Duration::from_millis(5));
             }
             let xruns = AAudioStream_getXRunCount(sink.0);
+            trace.record("AAC",&format!("DRAIN written={written} presented={played} padding={padding} xruns={xruns}"));
             let audio_closed = output.take().ok_or(-19i64)?.stop_and_close();
             let stopped = AMediaCodec_stop(codec.0);
             codec.1 = false;
@@ -360,14 +380,17 @@ unsafe fn decode(fd: i32, length: i64, name: &CStr, programme: Option<&Programme
 
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeAudio(
-    mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, codec: JString,
+    mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, codec: JString, log_path: JString,
 ) -> jlongArray {
+    let trace = Timeline::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let name: String = env.get_string(&codec).map_err(|_| -20i64)?.into();
         let name = CString::new(name).map_err(|_| -20i64)?;
-        unsafe { decode(fd, length, &name, None, None) }
+        unsafe { decode(fd, length, &name, None, None, &trace) }
     })).unwrap_or(Err(-21));
     let values = result.unwrap_or_else(|code| [code, 0, 0, 0, 0, -1, -1, -1]);
+    trace.record("AAC", &format!("STATUS {}",values[0]));
+    if let Ok(path) = env.get_string(&log_path) { trace.flush(&String::from(path)); }
     match env.new_long_array(8) {
         Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
         _ => ptr::null_mut(),
@@ -377,8 +400,9 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
 #[no_mangle]
 pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProgrammeAv(
     mut env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
-    video_codec: JString, audio_codec: JString, cutover_us: jlong, url: JString,
+    video_codec: JString, audio_codec: JString, cutover_us: jlong, url: JString, log_path: JString,
 ) -> jlongArray {
+    let trace = Timeline::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let video: String = env.get_string(&video_codec).map_err(|_| -20i64)?.into();
         let audio: String = env.get_string(&audio_codec).map_err(|_| -20i64)?.into();
@@ -402,11 +426,11 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
         let (video, audio, observed, worst_skew) = std::thread::scope(|scope| {
             let audio_input = loopback.clone();
             let audio_task = scope.spawn(|| {
-                let result = unsafe { decode(fd, length, &audio, Some(&programme), audio_input) };
+                let result = unsafe { decode(fd, length, &audio, Some(&programme), audio_input, &trace) };
                 if result.is_err() { programme.failed.store(true, Ordering::Release); }
                 result
             });
-            let stage = |_: &str| {};
+            let stage = |message: &str| trace.record("VIDEO",message);
             let mut observed = 0;
             let mut worst_skew = 0;
             let mut pace = |video_pts| {
@@ -417,7 +441,11 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
                     if let Some(audio_pts) = programme.time_us() {
                         if audio_pts >= video_pts {
                             observed += 1;
-                            worst_skew = worst_skew.max(audio_pts - video_pts);
+                            let skew = audio_pts - video_pts;
+                            if observed == 1 || (skew > 20_000 && skew > worst_skew + 10_000) {
+                                trace.record("VIDEO",&format!("CLOCK videoUs={video_pts} audioUs={audio_pts} skewUs={skew}"));
+                            }
+                            worst_skew = worst_skew.max(skew);
                             return Ok(());
                         }
                     }
@@ -431,6 +459,8 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
             let audio_result = audio_task.join().unwrap_or(Err(-21));
             (video_result, audio_result, observed, worst_skew)
         });
+        trace.record("VIDEO", &format!("STATUS {}",video.as_ref().err().copied().unwrap_or(0)));
+        trace.record("AAC", &format!("STATUS {}",audio.as_ref().err().copied().unwrap_or(0)));
         // A clock wait aborted by the audio worker must retain the worker's
         // own error. Preserve a real video failure when it cancelled the audio.
         if matches!(video, Err(-31)) && programme.failed.load(Ordering::Acquire) {
@@ -444,6 +474,7 @@ pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeProg
             audio[4], audio[5], audio[6], audio[7], video[4], video[5], video[6], video[7]])
     })).unwrap_or(Err(-21));
     let values = result.unwrap_or_else(|code| [code, -1, 0, 0, -1, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1]);
+    if let Ok(path) = env.get_string(&log_path) { trace.flush(&String::from(path)); }
     match env.new_long_array(values.len() as jint) {
         Ok(array) if env.set_long_array_region(&array, 0, &values).is_ok() => array.into_raw(),
         _ => ptr::null_mut(),

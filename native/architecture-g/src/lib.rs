@@ -5,6 +5,8 @@
 mod annex_b;
 #[cfg(any(all(target_os = "android", feature = "programme-audio-probe"), test))]
 mod av_probe_clock;
+#[cfg(any(all(target_os = "android", feature = "programme-audio-probe"), test))]
+mod av_probe_trace;
 #[cfg(any(target_os = "android", test))]
 mod jni_buffers;
 mod atlas_job;

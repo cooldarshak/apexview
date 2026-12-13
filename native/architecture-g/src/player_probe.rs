@@ -559,7 +559,8 @@ mod android {
                                 {
                                     return Err(-26);
                                 }
-                                stage("NATIVE_SEEK_PREROLL");
+                                let previous_sync = AMediaExtractor_getSampleTime(ex.0);
+                                stage(&format!("NATIVE_SEEK_PREROLL absoluteTargetUs={absolute} previousSyncUs={previous_sync}"));
                                 script.applied += 1;
                                 script.pending = Some(dispatched);
                                 input_done = false;
@@ -668,7 +669,9 @@ mod android {
                         "native elapsedMs={} {message}",
                         entered.elapsed().as_millis()
                     );
-                    let _ = file.sync_data();
+                    // The standalone Pilot watchdog needs durable stages.
+                    // Keep storage flush latency out of the timed replay seek.
+                    if matches!(mode, ProbeMode::Pilot) { let _ = file.sync_data(); }
                 }
             };
             stage("NATIVE_SURFACE_ACQUIRE");
