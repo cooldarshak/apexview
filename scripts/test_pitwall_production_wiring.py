@@ -2130,7 +2130,7 @@ class ProductionWiringTests(unittest.TestCase):
         policy = contents("app/src/main/java/app/grandvisor/AdaptivePlaybackCadence.kt")
         self.assertIn("outputCadence.outputFps(thinner.estimatedSourceFps(), playbackSpeed)", video)
         self.assertIn("AdaptivePlaybackCadenceObserver(context)", video)
-        self.assertIn("ThinningRenderersFactory(context, outputCadence)", player)
+        self.assertIn("ThinningRenderersFactory(context, outputCadence, programmeTrace)", player)
         self.assertIn("outputCadence.composedSingle = true", player)
         self.assertIn("outputCadence.composedSingle = false", player)
         self.assertIn("composedSingle && pipelineHealthy && canDisplayAll && thermalStatus in 0..1", policy)

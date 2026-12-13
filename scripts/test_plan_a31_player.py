@@ -12,6 +12,14 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_saved_does_not_imply_verified_or_released(self):
+        report = dict(scope="AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP",sourceSha="a"*40,
+                      apkSha256="b"*64,sampleSha256="c"*64,arms=[{}, {}, {}])
+        stats = audit(report)["principalVideoCoverage"]
+        self.assertEqual(1,stats["savedPairs"])
+        self.assertEqual(16,stats["unresolvedScoredPairs"])
+        self.assertFalse(stats["released"])
+
     def test_temperature_override_preserves_other_evidence_checks(self):
         for status in range(-1, 7):
             rows = pair()

@@ -172,6 +172,9 @@ def compare(report, phase, prior=()):
     origin_count_ok = type(declared) is int and 0 <= declared <= 4 and reused_count == declared*2
     for i in range(max(attempted, len(pairs), (len(arms)+1)//2)):
         rows = arms[2*i:2*i+2]
+        if i >= attempted:
+            exclusions["UNEXPECTED_EXTRA_PAIR"] += 1
+            continue
         reason = evaluate(rows, pairs[i] if i < len(pairs) else {}, phase)
         resumed = any("originRun" in r for r in rows)
         if (not reason and report.get("probeSchema")==31 and
@@ -239,9 +242,19 @@ def compare(report, phase, prior=()):
             for row in rows:
                 if row["arm"] == "RUST_NDK" and isinstance(row.get("httpSource"), str):
                     sources.add(row["httpSource"])
+        temperatures = [row.get(key) for row in rows for key in ("thermalStart","thermalEnd")]
+        same = all(type(t) is int and 0 <= t <= 6 and t == temperatures[0] for t in temperatures)
+        same = same and all(row.get("thermalChangedDuringArm") is False for row in rows)
         (inherited if resumed else matched).append(dict(index=i, first=rows[0]["arm"], engines=measurements,
+            thermalContext="MATCHED" if same else "MIXED_OR_UNKNOWN", observedTemperatures=temperatures,
             cpuPoints=measurements["RUST_NDK"]["cpuPct"]-measurements["MEDIA3"]["cpuPct"]))
+    thermal_groups = {}
+    for label in ("MATCHED","MIXED_OR_UNKNOWN"):
+        points = [m["cpuPoints"] for m in matched if m["thermalContext"] == label]
+        thermal_groups[label] = dict(count=len(points), medianRustMinusMedia3Points=
+            median(points) if points and len(sources) <= 1 else None)
     return dict(savedArms=len(arms), plannedArms=attempted*2, matched=matched, excluded=exclusions,
+                cpuByThermalContext=thermal_groups,
                 verifiedEarlierPairs=inherited, currentOrders=dict(Counter(m["first"] for m in matched)),
                 initialObservations=initial, rustHttpSources=sorted(sources),
                 medianRustMinusMedia3Points=median(m["cpuPoints"] for m in matched)
@@ -502,9 +515,17 @@ def audit(report, prior=()):
     identified = all(re.fullmatch("[0-9a-f]{%d}"%n, report.get(k) or "") for k,n in
                      (("sourceSha",40),("apkSha256",64),("sampleSha256",64)))
     av = report.get("programmeAv") or {}
+    phases = ("","seek","rapidSeek","http","httpRecovery","httpStartup","httpMoving")
+    comparisons = {p or "primary":compare(report,p,prior) for p in phases} if identified else {}
+    saved = sum(min(c["plannedArms"],c["savedArms"])//2 for c in comparisons.values())
+    current = sum(len(c["matched"]) for c in comparisons.values())
+    earlier = sum(len(c["verifiedEarlierPairs"]) for c in comparisons.values())
     return dict(result=report.get("result","MISSING"), reason=report.get("reason"), stage=report.get("lastStage"),
-                identified=identified, comparisons={p or "primary":compare(report,p,prior) for p in
-                    ("","seek","rapidSeek","http","httpRecovery","httpStartup","httpMoving")} if identified else {},
+                identified=identified, comparisons=comparisons,
+                principalVideoCoverage=dict(plannedPairs=17,initialPairSeparate=True,plannedScoredPairs=16,
+                    savedPairs=saved,missingPairs=17-saved,verifiedThisRun=current,verifiedPrior=earlier,
+                    unresolvedScoredPairs=16-current-earlier,
+                    released=report.get("surfaceReleased") is True),
                 cameraScreen=transition_pairs(report) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 resizeScreen=transition_pairs(report,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 secondary={p:(report.get(p) or {}).get("result","MISSING") for p in SCOPES},
