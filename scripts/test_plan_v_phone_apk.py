@@ -131,7 +131,8 @@ class PlanVPhoneApkTest(unittest.TestCase):
 
     def test_named_instrumentation_manifest_requires_each_exact_status_once(self):
         selected=instrumentation.cases()
-        self.assertEqual(34,len(selected))
+        self.assertEqual(35,len(selected))
+        self.assertIn("app.grandvisor.CampaignButtonsAndroidTest#fiveStartsAndTwoResumesExplainRefusalsWithoutPlayback",selected)
         self.assertIn("app.grandvisor.Media3TimelinePreflightAndroidTest#realAndroidSamePlayerTimelineLeaseTransfersWithoutRepreparing",selected)
         self.assertIn("app.grandvisor.tiled.NativePlanVTimingAndroidTest#retainedLiveTimingUsesActualNativeRecordsAndSharesSealedHistory",selected)
         self.assertIn("app.grandvisor.tiled.NativePlanVTimingAndroidTest#retainedLiveCoordinateWindowsUseActualPackedBlocksAndFallbackExactly",selected)

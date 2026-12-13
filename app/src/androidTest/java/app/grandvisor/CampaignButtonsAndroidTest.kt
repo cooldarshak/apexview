@@ -35,6 +35,7 @@ class CampaignButtonsAndroidTest {
                 super.getSharedPreferences(if (name == "f1mv") folder.name else name, mode)
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        var owner: AppState? = null
         val previous = VideoThermalBudget.adaptationEnabled
         fun waitFor(reason: String, condition: () -> Boolean) {
             val limit = SystemClock.elapsedRealtime() + 10000
@@ -61,6 +62,7 @@ class CampaignButtonsAndroidTest {
         try {
             inst.runOnMainSync {
                 val state = AppState(isolated, scope, "PitwallOfflineProof", "0") {}
+                owner = state
                 state.setThermalPlaybackAdaptation(false)
                 val panel = ComposeView(activity)
                 activity.root.addView(panel)
@@ -73,7 +75,7 @@ class CampaignButtonsAndroidTest {
             repeat(5) { tap("Run complete Plan", "Start a recorded replay", it + 1) }
             repeat(2) { tap("Run remaining benchmark", "No saved benchmark", it + 6) }
         } finally {
-            inst.runOnMainSync { scope.cancel(); activity.finish(); VideoThermalBudget.setAdaptation(previous) }
+            inst.runOnMainSync { owner?.close(); scope.cancel(); activity.finish(); VideoThermalBudget.setAdaptation(previous) }
             target.deleteSharedPreferences(folder.name)
             folder.deleteRecursively()
         }

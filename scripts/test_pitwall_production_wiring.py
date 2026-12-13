@@ -2820,6 +2820,8 @@ class ProductionWiringTests(unittest.TestCase):
         counts["Media3TimelinePreflightAndroidTest"]=("1","test")
         self.assertIn("app.grandvisor.PlanA25RustStreamAndroidTest#rustRangeRecoveryFeedsIdenticalSeekableAndroidSamples",phone_manifest)
         counts["PlanA25RustStreamAndroidTest"]=("1","test")
+        self.assertIn("app.grandvisor.CampaignButtonsAndroidTest#fiveStartsAndTwoResumesExplainRefusalsWithoutPlayback",phone_manifest)
+        counts["CampaignButtonsAndroidTest"]=("1","test")
         self.assertIn('"$device" == phone && "$n" == 5',matrix)
         self.assertIn('"$device" == tv && "$n" == 4',matrix)
         self.assertIn("app.grandvisor.A1ComposedRelayoutAndroidTest#fiveToOneKeepsMapAndTowerAndRestoresCorrectDirectPicture",matrix)

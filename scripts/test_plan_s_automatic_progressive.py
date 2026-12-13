@@ -15,7 +15,7 @@ class TestAutomaticProgressive(unittest.TestCase):
     def test_active_player_layout_diagnostics_has_focused_action(self):
         viewer=src("Viewer.kt")
         panel=viewer.split('if (tab == "Diagnostics") {',1)[1].split('if (tab == "Presets")',1)[0]
-        controls=viewer.split('private fun CampaignDiagnosticsControls(app: AppState) {',1)[1].split('private fun LayoutSheet',1)[0]
+        controls=viewer.split('internal fun CampaignDiagnosticsControls(app: AppState) {',1)[1].split('private fun LayoutSheet',1)[0]
         focused='PlayerSecondaryButton("Run automatic progressive Rust playback test"){PlanRProductionBenchmark.startProgressiveScenarios(app)}'
         long_run='PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}'
         # The real Layout diagnostics panel, not just Settings or a comment.
