@@ -232,6 +232,64 @@ def latency_groups(report):
             "feedbackTargetMs":100, "units":"ms", "scope":"PER_RUN_INTERNAL_EGL_ONLY", "groups":groups}
 
 
+def hud_costs(report):
+    """One campaign, one overlay workload. Check eligibility before comparing costs."""
+    raw = report.get("baselineWindows") or []
+    rows = {x.get("name"):x for x in raw}
+    results = {"scope":"WITHIN_CAMPAIGN_PROCESS_SCREEN", "qualified":False,
+               "arms":{k:arm(v) for k,v in rows.items() if k in HUD}}
+    def reject(reason):
+        return dict(results, reason=reason)
+    if len(raw) != len(HUD) or set(rows) != HUD:
+        return reject("MISSING_OR_DUPLICATE_WINDOW")
+    if report.get("networkRouteStable") is not True or report.get("artifactIdentityVerified") is not True:
+        return reject("IDENTITY_OR_NETWORK")
+    reference = rows["HUD_OFF"]
+    feeds = reference.get("feeds")
+    if feeds not in (1,4):
+        return reject("UNEXPECTED_FEED_COUNT")
+    workload = ("feeds","targetMeasurementStartMs","playbackSpeed","detailedObserver")
+    route = ("route","decoderMode","codedWidth","codedHeight","displayWidth","displayHeight","activeSourceHeights")
+    route_ref = reference.get("start") or {}
+    observed_thermal = set()
+    for key,row in rows.items():
+        metrics = results["arms"][key]
+        if (metrics["result"] != "OBSERVED" or not metrics["cpuPct"] or metrics["wallMs"] < 12000
+                or not number(row.get("renderedBuffers")) or row["renderedBuffers"] <= 0):
+            return reject("WINDOW_INCOMPLETE")
+        if (row.get("map") is not (key not in ("HUD_OFF","TOWER_ONLY")) or
+                row.get("tower") is not (key not in ("HUD_OFF","MAP_ONLY")) or
+                any(row.get(k) is None or row[k] != reference.get(k) for k in workload)):
+            return reject("WORKLOAD_MISMATCH")
+        if len(metrics["thermal"]) < 2 or not all(type(t) is int and 0 <= t < 3 for t in metrics["thermal"]):
+            return reject("THERMAL_STRESS_OR_UNKNOWN")
+        observed_thermal.update(metrics["thermal"])
+        for endpoint in ("start","end"):
+            actual = row.get(endpoint) or {}
+            if (actual.get("localActiveVideoDecoders") != 1 or
+                    any(actual.get(k) is None or actual[k] != route_ref.get(k) for k in route)):
+                return reject("OUTPUT_CHANGED_OR_UNKNOWN")
+        metrics["cpuMsPerBuffer"] = metrics["cpuMs"]/row["renderedBuffers"]
+    if len(observed_thermal) != 1:
+        return reject("THERMAL_DRIFT")
+    deltas = {}
+    for key in ("AA_DRIFT","MAP_ONLY","TOWER_ONLY","HUD_BOTH"):
+        a,b = ("AA_FIRST","AA_SECOND") if key == "AA_DRIFT" else ("HUD_OFF",key)
+        app = (report.get("hudCpuEffects") or {}).get(key) or {}
+        left,right = results["arms"][a], results["arms"][b]
+        points = 100*(right["cpuMs"]/right["wallMs"] - left["cpuMs"]/left["wallMs"])
+        claimed = app.get("cpuPercentagePointDelta")
+        if (app.get("matched") is not True or type(claimed) not in (int,float)
+                or not math.isclose(claimed,points,abs_tol=.001)):
+            return reject("APP_EVIDENCE_MISMATCH")
+        deltas[key] = dict(cpuPoints=points, cpuMsPerBuffer=right["cpuMsPerBuffer"]-left["cpuMsPerBuffer"],
+            sampledPeakPssDeltaMiB=right["peakPssMiB"]-left["peakPssMiB"]
+            if None not in (left["peakPssMiB"],right["peakPssMiB"]) else None)
+    return dict(results,qualified=True,feeds=feeds,thermal=next(iter(observed_thermal)),deltas=deltas,
+                rawAaDriftPoints=abs(deltas["AA_DRIFT"]["cpuPoints"]),
+                scope="EXPLORATORY_OVERLAY_SCREEN_NOT_OBSERVER_CALIBRATION")
+
+
 def geometry_complete(report):
     rows = report.get("positions") or []
     if (report.get("result") != "PASS_INTERNAL_GEOMETRY" or report.get("lockPreserved") is not True
@@ -261,7 +319,7 @@ def changes(index):
 def audit(report, *, archive_sha256=None):
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
-    hud = report.get("baselineWindows", [])
+    hud = hud_costs(report)
     geometry = report.get("mapGeometry") or {}
     receipt = report.get("terminalArchiveReceipt") or {}
     successful = [r["pair"] for r in pairs if r["screen"] == "PAIRED_SCREEN_ONLY"]
@@ -297,7 +355,7 @@ def audit(report, *, archive_sha256=None):
             r.get("index") == i and r.get("candidate") is enabled and r.get("result") == "OBSERVED_INTERNAL_ONLY"
             and r.get("adaptiveStartReady") is True and (r.get("rapidSupersession") or {}).get("seekDispatchObserved") is True
             for i,(r,enabled) in enumerate(zip(continuity,(False,True,True,False,False,True)))),
-        "hud": len(hud) == 6 and {r.get("name") for r in hud if r.get("result") == "OBSERVED"} == HUD,
+        "hud": hud["qualified"] and hud.get("feeds") == 4,
         "geometry": geometry_complete(geometry),
         "canvas": (report.get("adaptiveCanvasSelection") or {}).get("result") == "OBSERVED_INTERNAL_ONLY",
         "quality": (report.get("exactRenditionTransition") or {}).get("result") == "READY",
@@ -312,7 +370,7 @@ def audit(report, *, archive_sha256=None):
             number(receipt.get("elapsedThroughZipPublicationMs")) and receipt["elapsedThroughZipPublicationMs"] <= 1200000,
         "stopped": report.get("terminalViewerSelectionCleared") is True,
     }
-    return {"run": report.get("run"), "latency": latency_groups(report), "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
+    return {"run": report.get("run"), "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "transitionScreens": transitions,

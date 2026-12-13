@@ -18,6 +18,30 @@ def fixture():
 
 
 class Audit(unittest.TestCase):
+    def test_hud_uses_measured_costs_and_rejects_thermal_and_output_changes(self):
+        rows=[]
+        for name,cpu in (("AA_FIRST",18000),("AA_SECOND",18120),("HUD_OFF",12000),
+                         ("MAP_ONLY",15600),("TOWER_ONLY",13200),("HUD_BOTH",18000)):
+            output=dict(route="CLEAR",decoderMode="SINGLE",codedWidth=1920,codedHeight=2176,displayWidth=1920,
+                        displayHeight=2160,activeSourceHeights=[540]*4,localActiveVideoDecoders=1)
+            rows.append(dict(fixture()["cells"][0],name=name,feeds=4,targetMeasurementStartMs=150000,
+                playbackSpeed=1,detailedObserver=False,renderedBuffers=600,cpuMs=cpu,start=output,end=dict(output),
+                map=name not in ("HUD_OFF","TOWER_ONLY"),tower=name not in ("HUD_OFF","MAP_ONLY")))
+        data=dict(baselineWindows=rows,artifactIdentityVerified=True,networkRouteStable=True,
+            hudCpuEffects={k:dict(matched=True,cpuPercentagePointDelta=v) for k,v in
+                           dict(AA_DRIFT=1,MAP_ONLY=30,TOWER_ONLY=10,HUD_BOTH=50).items()})
+        report=screen.hud_costs(data)
+        self.assertTrue(report["qualified"])
+        self.assertAlmostEqual(1,report["rawAaDriftPoints"])
+        self.assertAlmostEqual(6,report["deltas"]["MAP_ONLY"]["cpuMsPerBuffer"])
+        rows[-1]["cpuMs"]=17000
+        self.assertEqual("APP_EVIDENCE_MISMATCH",screen.hud_costs(data)["reason"])
+        rows[-1]["end"]["codedHeight"]=1080
+        self.assertEqual("OUTPUT_CHANGED_OR_UNKNOWN",screen.hud_costs(data)["reason"])
+        rows[0]["systemSamples"][0]["thermalStatus"]=4
+        self.assertEqual("THERMAL_STRESS_OR_UNKNOWN",screen.hud_costs(data)["reason"])
+
+
     def test_visible_process_ticks_and_lifetimes_are_separate_from_main_cpu(self):
         def sample(t):
             rows=[dict(pid=k,startTicks=15,cpuTicks=k*t,self=k==1,pssKiB=k*1024) for k in (1,2)]
