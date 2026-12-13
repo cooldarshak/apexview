@@ -158,6 +158,33 @@ class Confirmation(unittest.TestCase):
         valid["OFF"][0]["workload"] = "different"
         self.assertFalse(overlay_contrasts(valid,cells)["MAP"]["mapCpuTargetObserved"])
 
+    def test_all_app_overlay_cost_catches_shift_to_workers_and_requires_all_four_clocks(self):
+        from plan_a31_confirmation import overlay_contrasts
+        cells={k:dict(device="s22",network="wifi",feeds=4,speed=1,overlays=k) for k in ("MAP","OFF")}
+        def trace(cpu):
+            return dict(appCpuPct=cpu,cpuLimits=dict(complete=True,usedCpus={
+                0:dict(initialKhz=800000,minKhz=800000,maxKhz=800000)}))
+        valid={k:[dict(workload="same",boot="one",pair=i,order="AB" if i%2 else "BA",
+                       observerCalibration=[True,True],scheduling=[trace(a),trace(b)],
+                       **paired_metrics(capture(a*1000),capture(b*1000))) for i in range(6)]
+               for k,a,b in (("MAP",78,66),("OFF",60,54))}
+        def report():
+            return overlay_contrasts(valid,cells)["MAP"]
+        self.assertTrue(report()["allApp"]["calibratedMapCpuTargetObserved"])
+        for r in valid["MAP"]:
+            r["scheduling"][1]["appCpuPct"]+=10
+        self.assertTrue(report()["mapCpuTargetObserved"])
+        self.assertFalse(report()["allApp"]["calibratedMapCpuTargetObserved"])
+        self.assertEqual(4,report()["allApp"]["deltaPoints"]["median"])
+        for r in valid["MAP"]:
+            r["scheduling"][1]["appCpuPct"]-=10
+        valid["OFF"][0]["observerCalibration"][1]=False
+        self.assertFalse(report()["allApp"]["calibratedMapCpuTargetObserved"])
+        valid["OFF"][0]["observerCalibration"][1]=True
+        for t in valid["OFF"][0]["scheduling"]:
+            t["cpuLimits"]["usedCpus"][0].update(initialKhz=500000,minKhz=500000,maxKhz=500000)
+        self.assertFalse(report()["allApp"]["calibratedMapCpuTargetObserved"])
+
     def test_drift_thermal_and_timing(self):
         a, b = capture(60000), capture(48000)
         for key, value, reason in [("thermalStatus", 2, "THERMAL_DRIFT"), ("thermalStatus", 3, "THERMAL_STRESS_OR_UNKNOWN"),
@@ -206,6 +233,12 @@ class Confirmation(unittest.TestCase):
             self.assertEqual("PENDING", report["physicalAcceptance"])
             partial = analyze(campaign, receipts[:-1], root)
             self.assertFalse(partial["steadyCells"][cell]["cpuResourceThresholds"])
+            stale=json.loads(file.read_text())
+            stale["appSourceSha"]="0"*40
+            file.write_text(json.dumps(stale))
+            receipts[-1]["artifacts"][file.name]=digest(file)
+            changed=analyze(campaign,receipts,root)
+            self.assertEqual(1,changed["excludedPairs"]["MISSING_OR_MISMATCHED_METRIC_ARTIFACT"])
             file.write_text("{}")
             with self.assertRaises(ValueError):
                 analyze(campaign, receipts, root)

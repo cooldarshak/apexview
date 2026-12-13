@@ -113,7 +113,7 @@ def paired_metrics(control, candidate, meters=(None,None)):
         times = [r["elapsedMs"] for r in rows]
         if times[0] != 0 or times[-1] < 60000 or any(b <= a for a, b in zip(times, times[1:])):
             return {"reason": "INVALID_WINDOW"}
-        if not all(number(r.get("thermalStatus")) and r["thermalStatus"] < 3 for r in rows):
+        if not all(type(r.get("thermalStatus")) is int and 0 <= r["thermalStatus"] < 3 for r in rows):
             return {"reason": "THERMAL_STRESS_OR_UNKNOWN"}
         if any(not number(r.get("processCpuMs")) or not number(r.get("pssKiB")) or not r["pssKiB"]
                for r in rows):
@@ -201,6 +201,7 @@ def overlay_contrasts(valid, cells):
         if cells[name]["overlays"] == "OFF":
             continue
         contrasts = []
+        all_processes = []
         for trial in trials:
             baseline = off.get(key(cells[name], trial))
             if not baseline:
@@ -210,9 +211,33 @@ def overlay_contrasts(valid, cells):
             contrasts.append(dict(pair=trial["pair"], order=trial["order"], controlPoints=a,
                                   candidatePoints=b, deltaPoints=b-a, noisePoints=noise,
                                   relativePct=100*(b/a-1) if a > noise and b >= 0 else None))
+            # A process-local win may merely shift work to another app process.
+            # Compare all four scheduling windows, including the overlay-off pair.
+            traces = [r.get("scheduling") or [] for r in (trial, baseline)]
+            if any(len(group) != 2 for group in traces):
+                continue
+            cpu = [v["appCpuPct"] for group in traces for v in group]
+            control, candidate = cpu[0]-cpu[2], cpu[1]-cpu[3]
+            comparable = all(scheduling.comparable_limits(pair) == "MATCHED_STABLE_CEILINGS"
+                             for pair in (traces[0], traces[1], [traces[0][0],traces[1][0]]))
+            calibrated = all(len(r.get("observerCalibration", [])) == 2 and all(r["observerCalibration"])
+                             for r in (trial, baseline))
+            all_processes.append(dict(pair=trial["pair"], order=trial["order"], offOrder=baseline["order"],
+                controlPoints=control, candidatePoints=candidate, deltaPoints=candidate-control,
+                noisePoints=noise, sameLimits=comparable, calibrated=calibrated,
+                relativePct=100*(candidate/control-1) if control > noise and candidate >= 0 else None))
+        app_relative = estimate(all_processes, "relativePct")
+        app_delta = estimate(all_processes, "deltaPoints")
+        app_target = (cells[name]["overlays"] == "MAP" and len(all_processes) == len(trials) and
+                      all(r["calibrated"] and r["sameLimits"] and r["relativePct"] is not None for r in all_processes)
+                      and "bootstrap95" in app_relative and app_relative["bootstrap95"][1] <= -25
+                      and app_delta["bootstrap95"][1] < -max(r["noisePoints"] for r in all_processes)
+                      and min(Counter(r["offOrder"] for r in all_processes)[key] for key in ("AB","BA")) >= 3)
         relative = estimate(contrasts, "relativePct")
         absolute = estimate(contrasts, "deltaPoints")
         results[name] = dict(trials=contrasts, relativePct=relative, deltaPoints=absolute,
+            scope="MAIN_PROCESS_ONLY", allApp=dict(scope="MAIN_PLUS_APP_WORKERS",trials=all_processes,
+                relativePct=app_relative,deltaPoints=app_delta,calibratedMapCpuTargetObserved=app_target),
             mapCpuTargetObserved=cells[name]["overlays"] == "MAP" and
                 "bootstrap95" in relative and relative["bootstrap95"][1] <= -25 and
                 absolute["bootstrap95"][1] < -max(c["noisePoints"] for c in contrasts))
@@ -333,7 +358,7 @@ def analyze(seal, receipts, root, processor=None):
             if len(paths) != 1:
                 break
             record = json.loads(paths[0].read_text())
-            if any(record.get(key) != arm[key] for key in ("cell", "pair", "arm", "scopeSha256", "apkSha256",
+            if any(record.get(key) != arm[key] for key in ("cell", "pair", "arm", "scopeSha256", "apkSha256", "appSourceSha",
                     "startMonotonicNs", "endMonotonicNs", "physicalDeviceTag", "bootEpochTag")):
                 break
             duration = (arm["endMonotonicNs"] - arm["startMonotonicNs"]) / 1e6
@@ -408,6 +433,8 @@ def analyze(seal, receipts, root, processor=None):
             cpu, pss = {1: (110,400), 4: (130,475), 8: (130,575)}[cells[cell]["feeds"]]
             rows[cell]["absoluteTargets"] = dict(cpuPct=cpu, pssMiB=pss,
                 medianCpuWithin=median(t["candidate"]["cpuPct"] for t in trials) <= cpu,
+                medianAllAppCpuWithin=median(t["scheduling"][1]["appCpuPct"] for t in trials) <= cpu
+                    if all(t.get("scheduling") for t in trials) else None,
                 allPeaksWithin=all(t["candidate"]["peakPssMiB"] <= pss for t in trials))
     return {"endurance":endurance(seal,checked,indexed,root), "steadyCells": rows, "overlayIncrement": overlay_contrasts(valid, cells), "excludedPairs": dict(rejected), "physicalAcceptance": "PENDING",
             "promotion": "NONE", "scope": "STEADY_PAIRED_RESOURCES_ONLY"}
