@@ -48,9 +48,25 @@ pub enum Error {
 pub struct SessionCore {
     state: Snapshot,
     seek_target:Option<i64>,
+    control_sequence: i64,
 }
 
 impl SessionCore {
+    /// Authorize a scalar pre-effect once on this exact selection epoch.
+    /// The route check and Android platform effect stay with the caller.
+    pub fn control(&mut self, epoch: i64, sequence: i64, input: [i32; 4]) -> Option<i32> {
+        let [op, a, b, flags] = input;
+        if epoch < 0 || self.state.epoch != epoch as u64
+            || self.control_sequence.checked_add(1)? != sequence || !(1..=4).contains(&op)
+        {
+            return None;
+        }
+        let decision = crate::control_policy::wire_decision(1, op, a, b, flags)?;
+        self.control_sequence = sequence;
+        Some(decision)
+    }
+
+
     /// Mirrors the fixed-window latest-target reducer. Actual timer and
     /// platform route owner checks are deliberately not native effects.
     pub fn apply_seek(&mut self,op:i32,target:i64)->Option<[i64;3]>{
@@ -207,6 +223,7 @@ mod tests {
                 pending: None,
             },
             seek_target:None,
+            control_sequence: 0,
         };
         let before = core.snapshot();
         assert_eq!(

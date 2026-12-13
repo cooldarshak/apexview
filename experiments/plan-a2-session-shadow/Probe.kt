@@ -341,10 +341,13 @@ fun main(args:Array<String>) {
     val referenceBefore=candidateSelection.referenceDecisions
     val candidateSeek=ControlSeekBatch()
     candidateSeek.setAuthority(candidateSelection::reduceSeek,candidateSelection::disableNativeShadow)
+    check(candidateSelection.reduceControl(1,0,1,0)==NativeSessionShadow.nativeControlDecision(1,1,0,1,0))
     val firstSelection=candidateSelection.begin(old,"first")
     val nextSelection=candidateSelection.begin(old,"replacement")
     check(!candidateSelection.accept(firstSelection))
     check(candidateSelection.accept(nextSelection))
+    check(candidateSelection.reduceControl(2,0,0,1)==NativeSessionShadow.nativeControlDecision(1,2,0,0,1))
+    println("A31_SESSION_CONTROLS_HOST_JNI_PASS shared_selection_epoch=true")
     check(candidateSelection.installed===old&&candidateSelection.pending==null)
     candidateSelection.publishInstalled(owners[1])
     check(candidateSelection.installed===owners[1])

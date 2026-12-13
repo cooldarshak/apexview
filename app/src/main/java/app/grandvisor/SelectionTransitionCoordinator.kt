@@ -66,6 +66,14 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         return ok
     }
 
+    @Synchronized fun reduceControl(op:Int,a:Int,b:Int,flags:Int):Int {
+        if (!candidateActive()) return 0
+        val owner = shadow ?: return 0
+        val result = owner.control(epoch,op,a,b,flags)
+        if (result !in 1..4) retireFailed(owner)
+        return result
+    }
+
     @Synchronized fun reduceSeek(op:Int,arg:Long):NativeSeekResult? {
         if(!candidateActive())return null
         val owner=shadow?:return null

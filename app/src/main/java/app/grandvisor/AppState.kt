@@ -316,7 +316,10 @@ class AppState(
             return result
         }
         if(rustSelectionCandidateEnabled){
-            val wire=native()
+            val started = PlanA2ActivationEvidence.boundaryStart()
+            val wire = selectionTransitions.reduceControl(op,a,b,flags)
+            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
+                started,wire in 1..4,44L,4L)
             val result=PlaybackControlEffectPolicy.nativeReceipt(op,a,b,flags,wire)
             if(result!=null&&nativeSelectionCandidateEligible()){
                 PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH)

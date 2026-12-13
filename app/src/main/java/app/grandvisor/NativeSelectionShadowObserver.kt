@@ -18,6 +18,16 @@ internal class NativeSelectionShadowObserver private constructor(
     private var installedId=0L
     private var ownerSerial=0L
     private var closed=false
+    private var controlSequence = 0L
+    fun control(epoch:Long, op:Int, a:Int, b:Int, flags:Int):Int {
+        if (!candidate || closed || epoch < baseEpoch || controlSequence == Long.MAX_VALUE) return 0
+        val serial = ++controlSequence
+        val result = try {
+            NativeSessionShadow.nativeSessionControl(NativeSessionShadow.VERSION,handle,epoch-baseEpoch,serial,op,a,b,flags)
+        } catch (_: Exception) { 0 } catch (_: LinkageError) { 0 }
+        safeReport("A31_SESSION_CONTROL trace=$trace epoch=$epoch sequence=$serial op=$op wire=$result")
+        return result
+    }
     private var sequence=0
     private fun nextEvent():Int? {
         if(sequence>=4096){

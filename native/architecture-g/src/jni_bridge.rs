@@ -2585,6 +2585,16 @@ pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeClose(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeSessionControl(
+    _env: JNIEnv<'_>, _class: JClass<'_>, version: jint, handle: jlong, epoch: jlong,
+    sequence: jlong, op: jint, a: jint, b: jint, flags: jint,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        a2_session_channel().control_command(version, handle, epoch, sequence, [op, a, b, flags]).unwrap_or(0)
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_grandvisor_NativeSessionShadow_nativeControlDecision(
     _env:JNIEnv<'_>,_class:JClass<'_>,version:jint,op:jint,a:jint,b:jint,flags:jint,
 )->jint{

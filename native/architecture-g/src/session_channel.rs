@@ -84,6 +84,17 @@ impl SessionChannel {
         ])
     }
 
+    pub fn control_command(
+        &self, version: i32, handle: i64, epoch: i64, sequence: i64, input: [i32; 4],
+    ) -> Result<i32, Error> {
+        if version != VERSION || handle <= 0 {
+            return Err(Error::Invalid);
+        }
+        let mut state = self.0.try_lock().map_err(|_| Error::Busy)?;
+        let session = state.sessions.get_mut(&handle).ok_or(Error::Missing)?;
+        session.control(epoch, sequence, input).ok_or(Error::Invalid)
+    }
+
     pub fn seek_command(&self,version:i32,handle:i64,op:i32,target:i64)->Result<[i64;3],Error>{
         if version!=VERSION||handle<=0{return Err(Error::Invalid);}
         let mut state=self.0.try_lock().map_err(|_|Error::Busy)?;
@@ -130,6 +141,22 @@ mod tests {
         assert_eq!(channel.retire_after_drain(VERSION,i64::MAX),Err(Error::Missing));
         assert_eq!(channel.retire_after_drain(VERSION,current),Ok(()));
         assert_eq!(channel.command(VERSION,current,4,1,0),Err(Error::Missing));
+    }
+
+    #[test]
+    fn controls_require_the_same_owner_epoch_and_contiguous_sequence() {
+        let channel = SessionChannel::default();
+        let handle = channel.open(VERSION).unwrap();
+        let apply = |epoch, sequence, op| channel.control_command(VERSION, handle, epoch, sequence, [op, 0, 0, 0]);
+        assert!(apply(0, 1, 2).is_ok());
+        assert_eq!(apply(0, 1, 2), Err(Error::Invalid));
+        channel.command(VERSION, handle, 1, 0, 1).unwrap();
+        assert_eq!(apply(0, 2, 2), Err(Error::Invalid));
+        assert_eq!(apply(1, 3, 2), Err(Error::Invalid));
+        assert_eq!(apply(1, 2, 5), Err(Error::Invalid));
+        assert!(apply(1, 2, 4).is_ok());
+        channel.close(VERSION, handle).unwrap();
+        assert_eq!(apply(1, 3, 1), Err(Error::Missing));
     }
 
     #[test]
