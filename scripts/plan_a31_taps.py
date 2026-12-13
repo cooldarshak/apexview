@@ -16,6 +16,8 @@ def valid(value):
 def tap(row):
     action, stamp = row.get("id"), row.get("tapMonotonicNs")
     sources = row.get("requestedSources") or []
+    if not isinstance(sources,list) or not all(isinstance(k,str) and k for k in sources):
+        return dict(id=action,reason="INVALID_SOURCES",motionMs=None,codecMs=None)
     out = dict(id=action, outcome=row.get("outcome"), feeds=len(sources), callbacks=output_callbacks(row),
                motionMs=None, installMs=None, preparedToCodecMs=None, codecMs=None, boundaryGroup=None,
                physicalPresentation="UNVERIFIED")
@@ -59,30 +61,94 @@ def tap(row):
     motion = row.get("firstMovingRequestedAtlasEglMs")
     per_feed = row.get("firstMovingFrameByFeed") or {}
     times = [(per_feed.get(k) or {}).get("tapToEglMs") for k in sources]
+    epoch = row.get("firstMovingCodecEpoch")
+    generation = row.get("firstMovingAtlasGeneration")
     if (sources and len(set(sources)) == len(sources) and row.get("hasMovingRequestedEglEdge") is True and
+            row.get("eglMotionEvidence") == "MATCHED_ATLAS_MOTION" and
+            all(type(t) is int and t >= 0 for t in (epoch,generation,row.get("firstMovingCodecPtsUs"))) and
+            type(row.get("qualifiedEglFrames")) is int and row["qualifiedEglFrames"] >= 2 and
+            all(type(per_feed[k].get("atlasGeneration")) is int and per_feed[k]["atlasGeneration"] == generation
+                and type(per_feed[k].get("programmePtsUs")) is int and per_feed[k]["programmePtsUs"] >= 0
+                for k in sources if k in per_feed) and
             all(valid(t) and t <= duration for t in [motion,*times])):
         out["motionMs"]=max(motion,*times)
     return out
 
 
 def audit(rows):
-    counts=Counter((r.get("id"),r.get("tapMonotonicNs")) for r in rows)
+    def identity(row):
+        key = row.get("id"), row.get("tapMonotonicNs")
+        return key if all(type(t) is int for t in key) else None
+    counts=Counter(identity(r) for r in rows)
     results=[]
     for row in rows:
-        if counts[row.get("id"),row.get("tapMonotonicNs")]!=1:
+        key = identity(row)
+        if key is None:
+            results.append(dict(reason="MISSING_ACTION"))
+        elif counts[key]!=1:
             results.append(dict(id=row.get("id"),reason="DUPLICATE_ACTION"))
         else:
-            results.append(tap(row))
+            try:
+                results.append(tap(row))
+            except (AttributeError,TypeError,KeyError,IndexError,OverflowError):
+                results.append(dict(id=row["id"],reason="INVALID_RECORD"))
     return dict(total=len(results), withCodec=sum(r.get("codecMs") is not None for r in results),
                 withMotion=sum(r.get("motionMs") is not None for r in results),
                 outcomes=Counter(r.get("outcome","INVALID") for r in results), actions=results)
 
 
-def read(path):
+def launches(rows):
+    """Report event evidence only. A FINISHED event can still describe a failed run."""
+    groups = {}
+    invalid = 0
+    for row in rows:
+        key = row.get("request") if isinstance(row, dict) else None
+        if not isinstance(key, str) or not key.strip():
+            invalid += 1
+            continue
+        groups.setdefault(key, []).append(row)
+    results = []
+    for key, events in groups.items():
+        action, tap_ms = (events[0].get(k) for k in ("action", "tapElapsedMs"))
+        last = tap_ms
+        allowed = ("BLOCKED", "CHECKING" if action == "REMAINING" else "STARTING")
+        state = "NO_TERMINAL_EVENT"
+        for event in events:
+            clock, phase = event.get("eventElapsedMs"), event.get("phase")
+            if (action not in ("COMPLETE","REMAINING","QUICK","EXTENDED") or
+                    event.get("action") != action or type(last) is not int or
+                    type(event.get("tapElapsedMs")) is not int or event["tapElapsedMs"] != tap_ms or
+                    type(clock) is not int or not 0 <= last <= clock or phase not in allowed):
+                state = "INVALID_SEQUENCE"
+                break
+            last = clock
+            allowed = {"CHECKING":("STARTING","BLOCKED"),"STARTING":("RUNNING","BLOCKED"),
+                       "RUNNING":("FINISHED",)}.get(phase, ())
+            if not allowed:
+                state = phase
+        result = dict(request=key, action=action, state=state, phases=[e.get("phase") for e in events])
+        if state != "INVALID_SEQUENCE":
+            result.update(firstEventMs=events[0]["eventElapsedMs"]-tap_ms,
+                          lastEventMs=last-tap_ms, reason=events[-1].get("reason"))
+        results.append(result)
+    return dict(requests=len(groups), missingId=invalid, states=Counter(r["state"] for r in results),
+                attempts=results, visibleFeedback="UNVERIFIED", savedResults="UNVERIFIED")
+
+
+def read(path, admission=None):
     def parse(lines):
         for line in lines:
             if line.startswith(b"SELECTION_RESULT "):
-                yield json.loads(line.split(b" ",1)[1])
+                try:
+                    row = json.loads(line.split(b" ",1)[1])
+                    yield row if isinstance(row, dict) else {}
+                except ValueError:
+                    yield {}
+            elif admission is not None and b"PLAN_A22_ADMISSION " in line:
+                try:
+                    admission.append(json.loads(line.split(b"PLAN_A22_ADMISSION ",1)[1]))
+                except ValueError:
+                    admission.append(None)
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
             for member in archive.infolist():
@@ -97,5 +163,7 @@ def read(path):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs",type=Path,nargs="+")
-    print(json.dumps(audit([row for path in parser.parse_args().logs for row in read(path)]),
-                     indent=2,allow_nan=False))
+    events = []
+    summary = audit([row for path in parser.parse_args().logs for row in read(path, events)])
+    summary["launches"] = launches(events)
+    print(json.dumps(summary, indent=2,allow_nan=False))

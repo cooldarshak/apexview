@@ -1,5 +1,5 @@
 import unittest
-from plan_a31_taps import audit, tap
+from plan_a31_taps import audit, tap, launches
 
 
 class ManualActions(unittest.TestCase):
@@ -25,4 +25,25 @@ class ManualActions(unittest.TestCase):
                    firstMovingFrameByFeed={"one":dict(tapToEglMs=11)})
         self.assertIsNone(tap(row)["motionMs"])
         row["firstMovingFrameByFeed"]["two"]=dict(tapToEglMs=14)
+        self.assertIsNone(tap(row)["motionMs"])
+        row.update(firstMovingCodecEpoch=1,firstMovingAtlasGeneration=8,firstMovingCodecPtsUs=200,
+                   qualifiedEglFrames=2,eglMotionEvidence="MATCHED_ATLAS_MOTION")
+        for item in row["firstMovingFrameByFeed"].values():
+            item.update(atlasGeneration=8,programmePtsUs=200)
         self.assertEqual(14,tap(row)["motionMs"])
+        item["atlasGeneration"]=7
+        self.assertIsNone(tap(row)["motionMs"])
+        report=audit([dict(row,actionStages=42),dict(id=[]),{}])
+        self.assertEqual((3,0),(report["total"],report["withMotion"]))
+
+    def test_build_1195_start_without_terminal_and_resume_refusal(self):
+        def event(i,phase,ms=10):
+            return dict(request=str(i),action="COMPLETE" if i<5 else "REMAINING",
+                        tapElapsedMs=10,eventElapsedMs=ms,phase=phase)
+        rows = [event(i,"STARTING") for i in range(5)]
+        rows += [r for i in (5,6) for r in (event(i,"CHECKING"),event(i,"BLOCKED",1100))]
+        self.assertEqual({"NO_TERMINAL_EVENT":5,"BLOCKED":2},launches(rows)["states"])
+        rows += [event(0,"RUNNING",12),event(0,"FINISHED",15)]
+        self.assertEqual("FINISHED",launches(rows)["attempts"][0]["state"])
+        for bad in (event(0,"FINISHED",16),event(1,"RUNNING",9),event(2,"FINISHED"),event(5,"STARTING")):
+            self.assertEqual(1,launches(rows+[bad])["states"]["INVALID_SEQUENCE"])
