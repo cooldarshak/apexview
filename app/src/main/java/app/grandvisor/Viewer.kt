@@ -128,6 +128,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
@@ -2847,6 +2849,50 @@ private fun VideoQualitySheet(app: AppState) {
     }
 }
 
+@Composable
+private fun CampaignDiagnosticsControls(app: AppState) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var exportStatus by remember { mutableStateOf<String?>(null) }
+    val running = PlanRProductionBenchmark.running
+    val message = if (running) PlanRProductionBenchmark.status else PlanA22Launch.message
+    message?.let {
+        Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Type.footnote)
+    }
+    if (running) {
+        PlayerSecondaryButton("Stop Plan R recording") { PlanRProductionBenchmark.stop() }
+        return
+    }
+    PlayerSecondaryButton("Run complete Plan A2.6 benchmark (20 min)") {
+        PlanRProductionBenchmark.startA22(app, context)
+    }
+    PlayerSecondaryButton("Run remaining benchmark tests") {
+        scope.launch { PlanRProductionBenchmark.resumeA22(app, context) }
+    }
+    BenchmarkResultsButton()
+    PlayerSecondaryButton("Export last Plan A2.2 benchmark ZIP") {
+        scope.launch {
+            exportStatus = "Saving benchmark ZIP…"
+            val exported = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { PlanA22Zip.exportLast(context) }.getOrDefault(false)
+            }
+            exportStatus = if (exported) "Plan A2.2 ZIP saved in Download/Pitwall/Benchmark/PlanR"
+                else "No recoverable Plan A2.2 report available"
+        }
+    }
+    exportStatus?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Type.footnote) }
+    if (BuildConfig.DEBUG) {
+        Text("The player comparison tests both players on a clear replay after stopping ordinary playback.", style = Type.footnote)
+        PlayerSecondaryButton("Compare Media3 and Rust NDK playback") { app.startPlanA23ReplayProbe() }
+    }
+    PlayerSecondaryButton("Run quick Plan A2.2 benchmark") {
+        PlanRProductionBenchmark.startA22(app, context, PlanA22CampaignMode.QUICK)
+    }
+    PlayerSecondaryButton("Run extended Plan A2.2 benchmark") {
+        PlanRProductionBenchmark.startA22(app, context, PlanA22CampaignMode.EXTENDED)
+    }
+}
+
 /** Built-in layouts, the saved one, saving the current arrangement, and Snap or Free arranging. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -2855,7 +2901,6 @@ private fun LayoutSheet(app: AppState) {
     val backupScope = rememberCoroutineScope()
     var backupRevision by remember { mutableStateOf(0L) }
     var backupJob by remember { mutableStateOf<Job?>(null) }
-    var transportBodyIdentity by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { app.migrateLegacyLayoutsIfNeeded() }
     val exportLayouts = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -2967,38 +3012,15 @@ private fun LayoutSheet(app: AppState) {
             PlayerSheetTabs(tabs, tab, { layoutTab = it }, selectedLayout)
             if(tab=="Rendering")PlanJRenderingSettings(app,closeViewerOnApply=true)
             if (tab == "Diagnostics") {
-            if(!PlanRProductionBenchmark.running){
-                Text("One tap enables local diagnostic recording and runs the matched A2.2 campaign.",style=Type.footnote)
-                val exportScope=rememberCoroutineScope()
-                val exportContext=androidx.compose.ui.platform.LocalContext.current
-                var exportStatus by remember { mutableStateOf<String?>(null) }
-                exportStatus?.let{Text(it,style=Type.footnote)}
-                BenchmarkResultsButton()
-                PlayerSecondaryButton("Export last Plan A2.2 benchmark ZIP"){
-                    exportScope.launch {
-                        val exported=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
-                            runCatching{PlanA22Zip.exportLast(exportContext.applicationContext)}.getOrDefault(false)
-                        }
-                        exportStatus=if(exported)"Plan A2.2 ZIP saved in Download/Pitwall/Benchmark/PlanR" else "No recoverable Plan A2.2 report available"
-                    }
-                }
-                PlayerSecondaryButton("Run remaining benchmark tests"){
-                    exportScope.launch {
-                        val prior=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){PlanA22Zip.readLast(exportContext.applicationContext)}
-                        PlanRProductionBenchmark.resumeA22(app,prior)
-                    }
-                }
-                PlayerSecondaryButton("Run complete Plan A2.6 benchmark (20 min)"){PlanRProductionBenchmark.startA22(app)}
-                if(BuildConfig.DEBUG){
-                Text("Compares both players on a clear replay. The test sets up a second feed if needed and stops ordinary playback before measuring.",style=Type.footnote)
-                PlayerSecondaryButton("Compare Media3 and Rust NDK playback"){app.startPlanA23ReplayProbe()}
-                }
-                PlayerSecondaryButton("Run quick Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.QUICK)}
-                PlayerSecondaryButton("Run extended Plan A2.2 benchmark"){PlanRProductionBenchmark.startA22(app,PlanA22CampaignMode.EXTENDED)}
-            }
-            // Diagnostics are opt-in. Layout presets and editing stay available
-            // independently of the logger, and playback errors remain visible.
+            var showAdvancedDiagnostics by rememberSaveable { mutableStateOf(false) }
+            CampaignDiagnosticsControls(app)
             if (app.settings.diagnosticLogging && app.tiles.isNotEmpty()) {
+                PlayerSecondaryButton(if (showAdvancedDiagnostics) "Hide advanced diagnostics" else "Show advanced diagnostics") {
+                    showAdvancedDiagnostics = !showAdvancedDiagnostics
+                }
+            }
+            if (showAdvancedDiagnostics && app.settings.diagnosticLogging && app.tiles.isNotEmpty()) {
+                var transportBodyIdentity by remember { mutableStateOf(false) }
                 Text("Current feeds: ${app.tiles.size}", style = Type.footnote,
                     modifier = Modifier.padding(top = 12.dp))
                 if (app.tiles.size == 1 && app.singleDecoderDiagnostic == null) {
@@ -3017,9 +3039,7 @@ private fun LayoutSheet(app: AppState) {
                     val diagnosticContext=androidx.compose.ui.platform.LocalContext.current
                     Text(ShizukuDiagnostics.status,style=Type.footnote)
                     Text("Plan R real playback: ${PlanRProductionBenchmark.status}",style=Type.footnote)
-                    if(PlanRProductionBenchmark.running){
-                        PlayerSecondaryButton("Stop Plan R recording"){PlanRProductionBenchmark.stop();app.layoutSheetOpen=false;app.chromeVisible=false}
-                    }else{
+                    if(!PlanRProductionBenchmark.running){
                         PlayerSecondaryButton("Run automatic Plan A2 Rust benchmark"){PlanRProductionBenchmark.startA2(app)}
                         Text("Start with one audible recorded replay feed at 1×, Track map and tower enabled. Compares the ordinary path with eligible Rust candidates, using matched replay windows and actual activation logs. Keep the network and layout unchanged; physical picture verification remains separate.",style=Type.footnote)
                         PlayerSecondaryButton("Run focused Plan A3 Rust candidate screen"){PlanRProductionBenchmark.startA3(app)}

@@ -42,6 +42,25 @@ class PlanA22ResumeTest {
         assertFalse(PlanA22Resume.matches(persisted,live))
     }
 
+    @Test fun resumeNeverTurnsAnIncompatibleEmptyCheckpointIntoAFreshCampaign() {
+        val saved = scope().put("resumeSchema",31).put("campaignMode","COMPLETE")
+        val current = scope().apply { getJSONObject("resumeScope").put("content",4) }
+        val result = PlanA22Resume.admit(saved,current,PlanA22CampaignMode.COMPLETE,
+            PlanA22CampaignMode.COMPLETE.pairs(100)) as PlanA22Resume.Admission.Blocked
+        assertTrue(result.reason.contains("content"))
+        assertFalse(current.has("previousScenarioEvidence"))
+        assertFalse(saved.has("resumeMismatchKeys"))
+    }
+
+    @Test fun compatibleCheckpointWithNoCompletedArmsStillContinuesItsOwnCampaign() {
+        val saved = scope().put("resumeSchema",31).put("campaignMode","COMPLETE")
+        val current = scope()
+        val result = PlanA22Resume.admit(saved,current,PlanA22CampaignMode.COMPLETE,
+            PlanA22CampaignMode.COMPLETE.pairs(100)) as PlanA22Resume.Admission.Continue
+        assertEquals(0,result.receipts.length())
+        assertTrue(current.has("previousScenarioEvidence"))
+    }
+
     @Test fun apkUpgradeUsesPreviousReportOnlyForScheduling() {
         val prior=scope().put("campaignMode","COMPLETE")
         val current=scope()

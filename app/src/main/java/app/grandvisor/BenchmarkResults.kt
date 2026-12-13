@@ -45,11 +45,13 @@ private fun BenchmarkResults(close: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var campaign by remember { mutableStateOf("Loading…") }
+    var lastLaunch by remember { mutableStateOf<String?>(null) }
     var replay by remember { mutableStateOf(ReplayResult("Loading…")) }
     var saving by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf<String?>(null) }
     var pilot by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(context) {
+        lastLaunch = withContext(Dispatchers.IO) { PlanA22Zip.lastLaunchMessage(context) }
         campaign = withContext(Dispatchers.IO) {
             runCatching { PlanA22Zip.readLast(context)?.let(BenchmarkSummary::campaign) }
                 .getOrNull() ?: "No readable saved benchmark"
@@ -76,6 +78,7 @@ private fun BenchmarkResults(close: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Local test results only. Physical playback is unverified.", style = Type.footnote)
                 Text("Complete or remaining tests", Modifier.padding(top = 12.dp), style = Type.title2)
+                lastLaunch?.let { Text(it,style=Type.footnote) }
                 Text(campaign)
                 Text("Media3 and Rust NDK", Modifier.padding(top = 12.dp), style = Type.title2)
                 Text(replay.text)

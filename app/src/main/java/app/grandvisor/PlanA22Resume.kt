@@ -7,6 +7,42 @@ import org.json.JSONObject
  * activation, or incomplete window. Different runs remain separate evidence. */
 internal object PlanA22Resume {
     private val qualified=setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")
+
+    sealed interface Admission {
+        data class Blocked(val reason: String) : Admission
+        data class Continue(val receipts: JSONArray) : Admission
+    }
+
+    /** The caller owns [current] and performs this inspection before any media action. */
+    fun admit(saved: JSONObject, current: JSONObject, mode: PlanA22CampaignMode,
+        pairs: List<PlanA2AutomaticSchedule.Pairing>): Admission {
+        if (saved.optInt("resumeSchema") != 31 || !matches(saved,current)) {
+            val differences = mismatchKeys(saved,current)
+            current.put("resumeMismatchKeys",JSONArray(differences))
+            return Admission.Blocked(when {
+                followsPreviousBuild(saved,current) ->
+                    "The saved results are from an earlier APK. Start a complete benchmark to test this build."
+                differences.isEmpty() -> "The saved benchmark identity could not be verified. Start a complete benchmark."
+                else -> "The saved benchmark does not match this playback setup (${differences.joinToString()}). Its results were kept."
+            })
+        }
+        val receipts = validReceipts(saved,pairs)
+        inheritPhases(saved,current,mode,false)
+        val hudNames = PlanA22CampaignMode.hudWindows.map { it.first }
+        val hudComplete = when (mode) {
+            PlanA22CampaignMode.QUICK -> true
+            PlanA22CampaignMode.COMPLETE -> current.optBoolean("hudPreviouslyObserved")
+            PlanA22CampaignMode.EXTENDED -> saved.optBoolean("networkRouteStable") &&
+                saved.optBoolean("artifactIdentityVerified") && completedHud(saved,hudNames) &&
+                saved.optJSONObject("endurance")?.optString("result") == "OBSERVED_INTERNAL_ONLY"
+        }
+        if (receipts.length() == pairs.size && hudComplete &&
+            current.optJSONArray("previouslyObservedContinuity")?.length() == mode.timelineOrder().size &&
+            current.optBoolean("adaptiveCanvasPreviouslyObserved") &&
+            current.optBoolean("geometryPreviouslyObserved") && current.optBoolean("renditionPreviouslyObserved"))
+            return Admission.Blocked("All planned checks in the saved benchmark are already recorded. Open benchmark results.")
+        return Admission.Continue(receipts)
+    }
     // Android JSON serializes integral Float/Double values as integers.
     // A live 1.0f speed and its persisted 1 must be the same scope,
     // while strings, nulls and genuinely different numbers stay distinct.

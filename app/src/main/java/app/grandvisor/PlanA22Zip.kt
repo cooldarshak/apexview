@@ -5,6 +5,7 @@ import android.os.SystemClock
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.File
+import java.io.FileNotFoundException
 import android.net.Uri
 import android.util.AtomicFile
 import java.util.zip.ZipEntry
@@ -52,6 +53,31 @@ internal object PlanA22Zip {
     }
     private fun journal(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-last.json"))
     private fun terminalFile(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-terminal.json"))
+    private fun launchFile(context: Context) = AtomicFile(File(context.filesDir,"plan-a22-admission.json"))
+    private val launchLock = Any()
+
+    private fun launchEvents(file: AtomicFile): JSONArray = runCatching {
+        file.openRead().use { input ->
+            check(input.channel.size() in 1..32_768)
+            JSONObject(input.bufferedReader().readText()).getJSONArray("events")
+        }
+    }.getOrDefault(JSONArray())
+
+    /** Called by the serial admission writer. Keep this separate from campaign and export IO. */
+    fun recordLaunch(context: Context, event: JSONObject) = synchronized(launchLock) {
+        val file = launchFile(context)
+        val previous = launchEvents(file)
+        val events = JSONArray()
+        for (index in maxOf(0, previous.length() - 31) until previous.length())
+            previous.optJSONObject(index)?.let { events.put(it) }
+        write(file, JSONObject().put("events", events.put(event)))
+    }
+
+    fun lastLaunchMessage(context: Context): String? = synchronized(launchLock) {
+        val events = launchEvents(launchFile(context))
+        val last = events.optJSONObject(events.length() - 1) ?: return@synchronized null
+        last.optString("reason").takeIf { it.isNotBlank() }
+    }
 
     private fun stageFile(context: Context) = AtomicFile(File(context.filesDir,"plan-a22-stage.json"))
 
@@ -214,11 +240,29 @@ internal object PlanA22Zip {
         val envelope=JSONObject().put("report",report).put("segments",JSONArray(DiagnosticLogs.benchmarkSegments().map{it.toString()}))
         write(journal(context),envelope)
     }
-    private fun readEnvelope(context:Context):JSONObject? =runCatching{journal(context).openRead().use{stream->
-            check(stream.channel.size()<=64*1024*1024){"Diagnostic checkpoint too large"}
-            val bytes=stream.readBytes()
-            JSONObject(bytes.toString(Charsets.UTF_8))
-        }}.getOrNull()
+    private fun readEnvelope(file: AtomicFile): JSONObject = file.openRead().use { stream ->
+        check(stream.channel.size() in 1..64L * 1024 * 1024) { "Invalid benchmark checkpoint size" }
+        JSONObject(stream.bufferedReader().readText())
+    }
+    private fun readEnvelope(context:Context):JSONObject? = runCatching { readEnvelope(journal(context)) }.getOrNull()
+
+    sealed interface ResumeCheckpoint {
+        data object Missing : ResumeCheckpoint
+        data object Unreadable : ResumeCheckpoint
+        data class Saved(val report: JSONObject) : ResumeCheckpoint
+    }
+
+    @Synchronized fun readForResume(context: Context): ResumeCheckpoint {
+        val file = journal(context)
+        return try {
+            val report = readEnvelope(file).getJSONObject("report")
+            ResumeCheckpoint.Saved(withTerminalReceipt(context, report))
+        } catch (_: FileNotFoundException) {
+            if (file.baseFile.exists()) ResumeCheckpoint.Unreadable else ResumeCheckpoint.Missing
+        } catch (_: Exception) {
+            ResumeCheckpoint.Unreadable
+        }
+    }
     @Synchronized fun readLast(context:Context):JSONObject?=readEnvelope(context)?.optJSONObject("report")
         ?.let{withTerminalReceipt(context,it)}
     @Synchronized fun exportLast(context:Context):Boolean {

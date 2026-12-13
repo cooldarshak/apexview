@@ -172,6 +172,7 @@ internal object PlanA22ContinuityRunner {
             val resetFailure=select(channels.take(1),"A22_RESET_$index")
             if (resetFailure!=null) {
                 arm.put("result",resetFailure).put("actionEnd",actions.length())
+                checkpoint(index)
                 return resetFailure
             }
             val adaptiveRequested = minOf(channels.size,app.feedSelectionLimit) >= 2 && app.planA26PrepareAdaptiveReplay(anchor)

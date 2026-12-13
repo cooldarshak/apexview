@@ -14,13 +14,15 @@ class TestAutomaticProgressive(unittest.TestCase):
         self.assertIn('PlanRProductionBenchmark.startProgressiveScenarios(app)',src('Sheets.kt'))
     def test_active_player_layout_diagnostics_has_focused_action(self):
         viewer=src("Viewer.kt")
-        panel=viewer.split('if (tab == "Diagnostics") {',1)[1]
+        panel=viewer.split('if (tab == "Diagnostics") {',1)[1].split('if (tab == "Presets")',1)[0]
+        controls=viewer.split('private fun CampaignDiagnosticsControls(app: AppState) {',1)[1].split('private fun LayoutSheet',1)[0]
         focused='PlayerSecondaryButton("Run automatic progressive Rust playback test"){PlanRProductionBenchmark.startProgressiveScenarios(app)}'
         long_run='PlayerSecondaryButton("Run all Plan R playback profiles"){PlanRProductionBenchmark.start(app)}'
         # The real Layout diagnostics panel, not just Settings or a comment.
         self.assertIn('app.settings.diagnosticLogging && app.tiles.isNotEmpty()',panel)
-        self.assertIn('if(PlanRProductionBenchmark.running)',panel)
-        self.assertIn('PlayerSecondaryButton("Stop Plan R recording")',panel)
+        self.assertIn('CampaignDiagnosticsControls(app)',panel)
+        self.assertIn('if (running)',controls)
+        self.assertIn('PlayerSecondaryButton("Stop Plan R recording")',controls)
         self.assertEqual(panel.count(focused),1)
         self.assertLess(panel.index(focused),panel.index(long_run))
         self.assertIn('Start with one audible replay feed',panel)

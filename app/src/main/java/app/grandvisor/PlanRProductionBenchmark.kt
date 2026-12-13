@@ -56,7 +56,8 @@ internal object PlanRProductionBenchmark {
     private var a3TargetCount=4
     private var a22Suite:PlanA22CampaignMode?=null
     private var a22Resume:JSONObject?=null
-    private var campaignRequestedAtMs:Long?=null
+    private var campaignLaunch: PlanA22Launch.Attempt? = null
+    private var readingCampaignCheckpoint = false
     internal val automaticProfileComparison get()=running&&!observeOnly&&!scenariosOnly
 
     fun selectManual(app:AppState,value:PlanRProductionProfile){
@@ -143,23 +144,70 @@ internal object PlanRProductionBenchmark {
     fun startA2(app:AppState)=startScenarios(app,false,a2=true)
     fun startA3(app:AppState,target:PlanA2AutomaticSchedule.Factor?=null,count:Int=4)=
         startScenarios(app,false,a3=true,a3Pair=target,a3Count=count)
-    fun startA22(app:AppState,mode:PlanA22CampaignMode=PlanA22CampaignMode.COMPLETE)=
-        startScenarios(app,false,a3=true,a22=mode)
-    fun resumeA22(app:AppState,prior:JSONObject?) {
-        val mode=prior?.optString("campaignMode")?.let{runCatching{PlanA22CampaignMode.valueOf(it)}.getOrNull()}
-        if(mode==null){status="No resumable Plan A2.2 report";return}
-        startScenarios(app,false,a3=true,a22=mode,a22Prior=prior)
+    fun startA22(app:AppState,context:Context,mode:PlanA22CampaignMode=PlanA22CampaignMode.COMPLETE) {
+        val attempt = PlanA22Launch.Attempt(context,PlanA22Launch.Action.valueOf(mode.name))
+        startScenarios(app,false,a3=true,a22=mode,launch=attempt)
+    }
+
+    suspend fun resumeA22(app:AppState,context:Context) {
+        val attempt = PlanA22Launch.Attempt(context,PlanA22Launch.Action.REMAINING)
+        val busy = campaignBusyReason()
+        if (busy != null) {
+            PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,busy,!readingCampaignCheckpoint)
+            return
+        }
+        val selection = app.tiles.toList()
+        val seek = app.benchmarkSeekDispatch
+        readingCampaignCheckpoint = true
+        val checkpoint = try {
+            PlanA22Launch.record(attempt,PlanA22Launch.Phase.CHECKING,"Checking the saved benchmark…")
+            PlanA22Zip.awaitTerminalIo(5_000L) { PlanA22Zip.readForResume(attempt.context) }
+        } catch (cancelled: CancellationException) {
+            PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"Benchmark resume cancelled before playback changed.")
+            throw cancelled
+        } catch (_: Exception) {
+            PlanA22Zip.ResumeCheckpoint.Unreadable
+        } finally {
+            readingCampaignCheckpoint = false
+        }
+        when (checkpoint) {
+            is PlanA22Zip.ResumeCheckpoint.Saved -> {
+                val mode = PlanA22CampaignMode.entries.firstOrNull { it.name == checkpoint.report.optString("campaignMode") }
+                when {
+                    mode == null || checkpoint.report.optInt("resumeSchema") != 31 ->
+                        PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"The saved benchmark uses an incompatible format. Start a complete benchmark.")
+                    app.tiles.toList() != selection || app.benchmarkSeekDispatch != seek ->
+                        PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"Playback changed while checking the saved benchmark. Try again.")
+                    else -> startScenarios(app,false,a3=true,a22=mode,a22Prior=checkpoint.report,launch=attempt)
+                }
+            }
+            PlanA22Zip.ResumeCheckpoint.Missing -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,
+                "No saved benchmark on this installation. Start a complete benchmark.")
+            PlanA22Zip.ResumeCheckpoint.Unreadable -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,
+                "The saved benchmark could not be read. You can start a complete benchmark.")
+            null -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"Checking the saved benchmark took too long. Try again after storage is idle.")
+        }
+    }
+
+    private fun campaignBusyReason(): String? = when {
+        running -> "A playback benchmark is already running."
+        readingCampaignCheckpoint -> "The saved benchmark is already being checked."
+        PlanA22Zip.terminalWorkerBusy -> "Wait for the benchmark storage operation to finish."
+        else -> null
     }
     private fun startScenarios(app:AppState,progressive:Boolean,deviceWindows:Boolean=false,
                                overlay:PlanVOverlayConfig?=null,picker:Boolean=false,a2:Boolean=false,a3:Boolean=false,
-                               a3Pair:PlanA2AutomaticSchedule.Factor?=null,a3Count:Int=4,a22:PlanA22CampaignMode?=null,a22Prior:JSONObject?=null){
-        if(running)return
-        val requestedAtMs = SystemClock.elapsedRealtime()
+                               a3Pair:PlanA2AutomaticSchedule.Factor?=null,a3Count:Int=4,a22:PlanA22CampaignMode?=null,
+                               a22Prior:JSONObject?=null,launch:PlanA22Launch.Attempt?=null){
+        val busy = if (launch != null) campaignBusyReason() else if (running) return else null
+        if (busy != null && launch != null) {
+            PlanA22Launch.record(launch,PlanA22Launch.Phase.BLOCKED,busy,!readingCampaignCheckpoint)
+            return
+        }
         val overlaySpeed=app.playbackSpeed.takeIf { overlay!=null && it in listOf(1f,1.5f) }
         PlanRBenchmarkRequest.overlayComparisonSpeed=overlaySpeed
         val reason=when{
             app.planA23ReplayProbePreparing->"Wait for the replay player comparison"
-            a22!=null&&PlanA22Zip.terminalWorkerBusy->"The previous benchmark is still saving"
             a22==null&&(!app.settings.diagnosticLogging||!DiagnosticLogs.recording)->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
             a22==null && (overlay?.observerFeeds!=null||overlay?.rendererPair!=null||a3) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustSelectionCandidateEnabled||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.rustArchiveLaneCandidateEnabled||app.settings.descriptorOnlyClearTrial||app.settings.archiveTimelinePreflightExperiment)->
@@ -175,17 +223,61 @@ internal object PlanRProductionBenchmark {
             app.tiles.firstOrNull()?.let{!app.planRScenarioRouteAllowed(it.contentId)}!=false->"Use local Rust single-decoder playback"
             else->app.planRScenarioAdmission(a22!=null)
         }
-        if(reason!=null){PlanRBenchmarkRequest.overlayComparisonSpeed=null;status=reason;return}
+        if(reason!=null){
+            PlanRBenchmarkRequest.overlayComparisonSpeed=null
+            status=reason
+            if (launch != null) PlanA22Launch.record(launch,PlanA22Launch.Phase.BLOCKED,reason)
+            return
+        }
         if(a22!=null&&!app.settings.diagnosticLogging)app.settings.updateDiagnosticLogging(true)
-        disable();stopRequested=false;running=true
+        if (a22Prior == null) disable()
+        stopRequested=false;running=true
         observeOnly=false;observeWithTrace=false;scenariosOnly=true;progressiveScenarios=progressive;deviceWindowsOnly=deviceWindows
         overlaySuite=overlay;pickerSuite=picker;a2Suite=a2;a3Suite=a3;a3Target=a3Pair;a3TargetCount=a3Count;a22Suite=a22;a22Resume=a22Prior
-        campaignRequestedAtMs = requestedAtMs.takeIf { a22 != null }
+        campaignLaunch = launch
         if(progressive)profile=PlanRProductionProfile.PROGRESSIVE_NATIVE
         status=when{a22!=null->"Preparing Plan A2.2 "+a22.label;a3->"Preparing focused Plan A3 Rust candidate screen";a2->"Preparing automatic Plan A2 Rust screening";progressive->"Preparing automatic progressive Rust playback test"
             deviceWindows->"Preparing matched device windows"
             else->"Preparing real 1/4/8-feed scenario matrix"}
-        PlanRBenchmarkRequest.launch(::execute);app.layoutSheetOpen=false;app.chromeVisible=false
+        if (launch != null) PlanA22Launch.record(launch,PlanA22Launch.Phase.STARTING,
+            if (a22Prior == null) "Starting the benchmark…" else "Checking replay compatibility…")
+        if (launch == null) PlanRBenchmarkRequest.launch(::execute)
+        else {
+            val selected = app.tiles.toList()
+            val seek = app.benchmarkSeekDispatch
+            PlanRBenchmarkRequest.launch { owner, view ->
+                if (owner !== app || owner.tiles.toList() != selected || owner.benchmarkSeekDispatch != seek) {
+                    clearScenarioRequests()
+                    running=false;stopRequested=false
+                    status="Playback changed before the benchmark could start. Try again."
+                    PlanA22Launch.record(launch,PlanA22Launch.Phase.BLOCKED,status)
+                } else execute(owner,view)
+            }
+        }
+        if (a22Prior == null) { app.layoutSheetOpen=false;app.chromeVisible=false }
+    }
+
+    private fun clearScenarioRequests() {
+        overlaySuite=null;pickerSuite=false;a2Suite=false;a3Suite=false;a3Target=null;a3TargetCount=4
+        a22Suite=null;a22Resume=null;campaignLaunch=null;PlanRBenchmarkRequest.overlayComparisonSpeed=null
+        scenariosOnly=false;progressiveScenarios=false;deviceWindowsOnly=false
+    }
+
+    private suspend fun prepareCampaignResume(context: Context,report: JSONObject,scope: JSONObject,
+        prior: JSONObject?,mode: PlanA22CampaignMode,pairs: List<PlanA2AutomaticSchedule.Pairing>): PlanA22Resume.Admission =
+        withContext(Dispatchers.IO) {
+            val boot = runCatching { android.provider.Settings.Global.getInt(context.contentResolver,
+                android.provider.Settings.Global.BOOT_COUNT) }.getOrNull()?.takeIf { it >= 0 }
+            report.put("resumeScope",scope.put("bootCount",boot?:JSONObject.NULL)).put("resumeSchema",31)
+            if (prior == null) PlanA22Resume.Admission.Continue(JSONArray())
+            else PlanA22Resume.admit(prior,report,mode,pairs)
+        }
+
+    private fun campaignRunning(launch: PlanA22Launch.Attempt,mode: PlanA22CampaignMode,resumed:Boolean) {
+        PlanA22Launch.record(launch,PlanA22Launch.Phase.RUNNING,
+            if(resumed) "Running remaining benchmark tests" else "Benchmark running")
+        DiagnosticLogs.append(launch.context,
+            "PLAN_R_SCENARIO_BEGIN run=${launch.tapMs} request=${launch.id} mode=${mode.name} resume=$resumed")
     }
 
     /** Live/Cast observation is explicitly not a matched repeated replay trial.
@@ -1078,9 +1170,9 @@ internal object PlanRProductionBenchmark {
     private suspend fun executeScenarios(app:AppState,view:View){
         val context=view.context.applicationContext
         val dispatchMs = SystemClock.elapsedRealtime()
-        val requestedAtMs = campaignRequestedAtMs
-        campaignRequestedAtMs = null
-        val run = requestedAtMs ?: dispatchMs
+        val launch = campaignLaunch
+        campaignLaunch = null
+        val run = launch?.tapMs ?: dispatchMs
         val origin=if(a22Suite!=null)app.tiles.singleOrNull{it.audible}else app.tiles.singleOrNull()
         val originalChannels=app.tiles.map{it.channel}
         val contentId=origin?.contentId
@@ -1158,14 +1250,17 @@ internal object PlanRProductionBenchmark {
         val stageSession = a22?.let { java.util.UUID.randomUUID().toString() }
         if (stageSession != null) report.put("stageSession",stageSession)
             .put("dispatchDelayMs",dispatchMs-run)
+        if (launch != null) report.put("admissionRequest",launch.id)
         var stageJournalMs = 0L
         var stageJournalFailures = 0
         var observerApkSha:String?=null
-        val trial=PlanRProduction.select(if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD)
+        val trialProfile=if(progressive)PlanRProductionProfile.PROGRESSIVE_NATIVE else PlanRProductionProfile.STANDARD
+        val initialTrial=if(prior==null)PlanRProduction.select(trialProfile)else null
+        val trial by lazy { initialTrial ?: PlanRProduction.select(trialProfile) }
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
         val startingNetwork=if(progressive||deviceWindows||overlay!=null||picker||automatic)PlanSProgressiveNetwork.observe(context)else null
         val startingNetworkEpoch=DefaultNetworkEpoch.snapshot().generation
-        report.put("profile",trial.profile.name)
+        report.put("profile",trialProfile.name)
         if(startingNetwork!=null)report.put("networkAtStart",startingNetwork.json())
         var result="COMPLETE"
         var measurementDeadlineReached=false
@@ -1710,6 +1805,13 @@ internal object PlanRProductionBenchmark {
         // Keeping cleanup out of the enormous scenario state machine avoids
         // duplicated finally bytecode at every suspension/early return.
         suspend fun finishScenario(){
+            if (!resumeAdmitted) {
+                clearScenarioRequests()
+                running=false;stopRequested=false
+                status=result
+                if (launch != null) PlanA22Launch.record(launch,PlanA22Launch.Phase.BLOCKED,result)
+                return
+            }
             var terminalReceipt:JSONObject?=null
             if (a22!=null) report.put("terminalProtocol",1).put("cleanupStartedMs",SystemClock.elapsedRealtime()-run)
                 .put("stageJournalMs",stageJournalMs).put("stageJournalFailures",stageJournalFailures)
@@ -1874,9 +1976,8 @@ internal object PlanRProductionBenchmark {
                         else->"NOT_EXERCISED"
                     })
             }
-            overlaySuite=null;pickerSuite=false;a2Suite=false;a3Suite=false;a3Target=null;a3TargetCount=4;a22Suite=null;a22Resume=null;PlanRBenchmarkRequest.overlayComparisonSpeed=null
+            clearScenarioRequests()
             if(a22==null){running=false;stopRequested=false}
-            scenariosOnly=false;progressiveScenarios=false;deviceWindowsOnly=false
             if(progressive)profile=PlanRProductionProfile.STANDARD
             status=(when{a22!=null->"Plan A2.2 unified campaign ";a3->"Plan A3 focused Rust candidate screen ";a2->"Plan A2 Rust screening ";overlay!=null->"Overlay CPU ";picker->"Ordinary picker ";progressive->"Progressive actions ";deviceWindows->"Matched device windows ";else->"Scenario matrix "})+result+
                 (if(progressive)" · evidence "+report.optString("internalEvidenceVerdict","UNVERIFIED")+"; physical unverified" else "")+
@@ -1915,10 +2016,9 @@ internal object PlanRProductionBenchmark {
                 val terminal = runCatching {
                     // Preserve time for posting the toast and acknowledging it.
                     PlanA22Zip.awaitTerminalIo(timeRemainingMs()-1_000L) {
-                        if (resumeAdmitted) runCatching { PlanA22Zip.checkpoint(context,report) }
+                        runCatching { PlanA22Zip.checkpoint(context,report) }
                         saveSummary()
-                        if (resumeAdmitted) PlanA22Zip.finish(context,run,budgetMs,report)
-                        else JSONObject().put("previousCheckpointPreserved",true)
+                        PlanA22Zip.finish(context,run,budgetMs,report)
                     }
                 }
                 val saved = terminal.getOrNull()
@@ -1926,7 +2026,7 @@ internal object PlanRProductionBenchmark {
                     saved == null -> result = if (terminal.isFailure)
                         "PARTIAL: benchmark results could not be saved"
                     else "PARTIAL: benchmark publication did not finish within budget"
-                    resumeAdmitted -> {
+                    else -> {
                         terminalReceipt = saved
                         DiagnosticLogs.append(context,"PLAN_A25_ZIP run=$run "+saved)
                         result = saved.getString("result")
@@ -1946,8 +2046,159 @@ internal object PlanRProductionBenchmark {
                     result=if(saved==true) receipt.getString("result") else "PARTIAL: final acknowledgement unavailable"
                 }
                 status="Plan A2.6 campaign "+result
+                if (launch != null) PlanA22Launch.record(launch,PlanA22Launch.Phase.FINISHED,status)
                 running=false;stopRequested=false
             }
+        }
+        // Separate this coroutine from replay orchestration to keep the generated
+        // JVM state machines under the method size limit.
+        suspend fun executeAutomatic(channels: List<Channel>,anchor: Long): Boolean {
+            if(a22!=null){
+                withContext(Dispatchers.IO){PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS"))}
+                visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
+                if(!report.optBoolean("geometryPreviouslyObserved")) {
+                    val geometry=JSONObject()
+                    report.put("mapGeometry",geometry)
+                    app.planA22MapGeometry(geometry,::guard)
+                }
+                report.put("plannedContinuityArms",a22.timelineOrder().size)
+                    .put("measurementLeadMs",a22.measurementLeadMs)
+                report.put("plannedBaselineWindows",if(a22==PlanA22CampaignMode.QUICK)0 else 6)
+
+            }
+            if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
+            var continuityCompletedSlots=0
+            val priorContinuity=report.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
+            val pendingContinuity=a22?.timelineOrder()?.indices?.filterNot { index ->
+                (0 until priorContinuity.length()).any { priorContinuity.optInt(it,-1)==index }
+            }.orEmpty()
+            suspend fun saveScenarioProgress() {
+                // A phase can finish after the last factor arm, or before
+                // the first one. Never reuse stale approval from that arm.
+                val qualityMatches=resumeQualitySignature==app.settings.planA22QualitySignature()
+                withContext(NonCancellable+Dispatchers.IO) {
+                    val networkStable=startingNetwork?.validated==true &&
+                        startingNetwork==PlanSProgressiveNetwork.observe(context) &&
+                        DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
+                    val identity=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true &&
+                        BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}")) && qualityMatches
+                    report.put("networkRouteStable",networkStable).put("artifactIdentityVerified",identity)
+                    PlanA22Zip.checkpoint(context,report)
+                }
+            }
+            var baselineStarted=report.optBoolean("hudPreviouslyObserved")
+            var phaseFailure:String?=null
+            suspend fun continuitySlice(indices:List<Int>):Boolean {
+                val mode=a22?:return true
+                val pending=indices.filter { it in pendingContinuity }
+                if(pending.isEmpty())return true
+                phaseFailure=PlanA22ContinuityRunner.run(mode,app,channels,anchor,originalVisual,report,actions,
+                    ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,
+                    {count->qualityTransition(count,exact1080To540=true)},pending) {
+                    saveScenarioProgress()
+                }
+                if (phaseFailure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE" &&
+                    app.planA22SelectionSettled && app.planRScenarioPlaybackReady(1)) {
+                    configureA2(null,false)
+                    saveScenarioProgress()
+                    // A settled single-feed control can still run independent pairs.
+                    // The failed continuity row remains partial in final coverage.
+                    phaseFailure=null
+                }
+                return phaseFailure==null
+            }
+            suspend fun baselineSlice():Boolean {
+                val mode=a22?:return true
+                baselineStarted=true
+                configureA2(null,false)
+                phaseFailure=PlanA22BaselineRunner.run(mode,app,channels,anchor,
+                    Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
+                    observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
+                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true,compactNetwork=true)})
+                saveScenarioProgress()
+                return phaseFailure==null
+            }
+            val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
+                ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
+                observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
+                    PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed,compactNetwork=a22!=null)},
+                publish={index,row->withContext(NonCancellable+Dispatchers.IO){
+                    if (a22 == null) save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
+                        .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
+                        .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
+                        .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a3)"-a3-$index" else "-a2-$index")
+                    if(a22!=null){
+                        val pair=a2Pairs.firstOrNull{row.optString("cell") in setOf(it.armId(false),it.armId(true))}
+                        val stable=startingNetwork?.validated==true&&startingNetwork==PlanSProgressiveNetwork.observe(context)&&
+                            DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
+                        val verified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))&&
+                            resumeQualitySignature==app.settings.planA22QualitySignature()
+                        val receipts=report.getJSONArray("sealedPairReceipts")
+                        if(pair!=null)PlanA22Resume.seal(receipts,rows,pair,run,stable,verified)
+                        // Private journal first. The verified campaign ZIP contains
+                        // every arm, including the first half of an interrupted pair.
+                        report.put("networkRouteStable",stable).put("artifactIdentityVerified",verified)
+                        PlanA22Zip.checkpoint(context,report)
+                    }
+                }},budgetMs=budgetMs,reserveMs=if(a22!=null)PlanA22CampaignMode.FINALIZATION_MS else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
+                measurementLeadMs=a22?.measurementLeadMs?:5_000L,reuseOverlayScene=a22==PlanA22CampaignMode.COMPLETE,
+                beforePair={index->
+                    when {
+                        a22==PlanA22CampaignMode.COMPLETE&&index in listOf(3,7,11)->{
+                            val first=continuityCompletedSlots
+                            continuityCompletedSlots+=2
+                            continuitySlice(listOf(first,first+1))
+                        }
+                        a22==PlanA22CampaignMode.COMPLETE&&index==5&&!baselineStarted->baselineSlice()
+                        else->true
+                    }
+                })
+            if(!finished){
+                measurementDeadlineReached=a22!=null&&(0 until rows.length()).any{
+                    rows.optJSONObject(it)?.optString("result")==PlanA25CampaignDisposition.NOT_RUN_BUDGET
+                }
+                result=if(measurementDeadlineReached)"PARTIAL: Plan A2.6 budget insufficient for next paired window"
+                else "PARTIAL: "+(phaseFailure?:PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs))
+                return false
+            } else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
+            if(a22!=null){
+                // Measurement pairs precede repeated continuity actions:
+                // earlier campaigns starved all 30 arms on one failure.
+                val pairResult=result
+                result="PARTIAL: continuity or HUD screening not finished"
+                if(!baselineStarted&&!baselineSlice()){result="PARTIAL: "+phaseFailure;return false}
+                if(continuityCompletedSlots<a22.timelineOrder().size&&!continuitySlice(a22.timelineOrder().indices.drop(continuityCompletedSlots))){
+                    result="PARTIAL: "+phaseFailure;return false
+                }
+                val continuity=report.optJSONArray("continuity")?:JSONArray()
+                val continuityComplete=pendingContinuity.all { index ->
+                    (0 until continuity.length()).any {
+                        val row=continuity.optJSONObject(it)
+                        row?.optInt("index",-1)==index && row.optString("result")=="OBSERVED_INTERNAL_ONLY"
+                    }
+                }
+                val expectedWindows=if(a22==PlanA22CampaignMode.QUICK) emptyList()
+                    else PlanA22CampaignMode.hudWindows.map { it.first }
+                val baselineComplete=report.optBoolean("hudPreviouslyObserved") ||
+                    (PlanA22Resume.completedHud(report,expectedWindows) &&
+                        (a22!=PlanA22CampaignMode.COMPLETE || report.optJSONArray("baselineWindows")?.optJSONObject(0)?.optInt("feeds")==4))
+                result=when {
+                    !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
+                    !report.optBoolean("adaptiveCanvasPreviouslyObserved") &&
+                        !PlanA22Resume.completedCanvas(report) ->
+                        "PARTIAL: adaptive canvas continuity unavailable; "+pairResult
+                    !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
+                    a22==PlanA22CampaignMode.EXTENDED && report.optJSONObject("endurance")?.optString("result")!="OBSERVED_INTERNAL_ONLY"->
+                        "PARTIAL: endurance interval unverified; "+pairResult
+                    !report.optBoolean("geometryPreviouslyObserved") && !PlanA22Resume.completedGeometry(report)->
+                        "PARTIAL: map geometry unavailable or failed; "+pairResult
+                    !report.optBoolean("renditionPreviouslyObserved") && !PlanA22Resume.completedRendition(report) ->
+                        "PARTIAL: exact rendition transition failed or unavailable; "+pairResult
+                    report.optJSONArray("historicalPairIds") != null->"Follow-up: $pairResult (earlier APK results separate)"
+                    else->pairResult
+                }
+            }
+            return true
         }
         var cancellation:CancellationException?=null
         try{
@@ -1958,6 +2209,7 @@ internal object PlanRProductionBenchmark {
                 report.put("campaignMode",a22.name).put("continuity",JSONArray())
             }
             guard()
+            if (launch != null && a22 != null && prior == null) campaignRunning(launch,a22,false)
             if(a3){
                 val tv=app.isTv
                 report.put("deviceQualification",withContext(Dispatchers.IO){A3DeviceQualification.snapshot(context,tv)})
@@ -1991,37 +2243,22 @@ internal object PlanRProductionBenchmark {
                 ?:minOf(originalPosition,(app.durationMs-tail).coerceAtLeast(0L))
             report.put("anchorMs",anchor)
             if(a22!=null){
-                report.put("resumeScope",JSONObject().put("sourceSha",BuildConfig.SOURCE_SHA)
+                val resumeScope = JSONObject().put("sourceSha",BuildConfig.SOURCE_SHA)
                     .put("apkSha256",observerApkSha?:JSONObject.NULL).put("device",Build.FINGERPRINT)
                     .put("content",contentId).put("configuration",configuration).put("mode",a22.name)
                     .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)
                     .put("channels",JSONArray(channels.map{it.channelId?.toString()?:it.title}))
-                    .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature))
-                report.put("resumeSchema",31)
-                val previousBuild=prior!=null && PlanA22Resume.followsPreviousBuild(prior,report)
-                val exactResume=prior!=null && prior.optInt("resumeSchema")==31 && PlanA22Resume.matches(prior,report)
-                val historicalIds=if(previousBuild)PlanA22Resume.historicalPairs(checkNotNull(prior),a2Pairs)
-                    else prior?.takeIf { exactResume }?.optJSONArray("historicalPairIds")?.let { ids ->
-                        (0 until ids.length()).map { ids.getString(it) }.toSet()
-                    }.orEmpty()
-                val receipts=if(prior==null || previousBuild)JSONArray()else{
-                    if(!exactResume){
-                        report.put("resumeMismatchKeys",JSONArray(PlanA22Resume.mismatchKeys(prior,report)))
-                        // No qualified pair can be lost. Restart independent
-                        // tests rather than reject an empty checkpoint forever.
-                        if(prior.optInt("resumeSchema")==31 && (prior.optJSONArray("sealedPairReceipts")?.length()?:0)>0){
-                            result="PARTIAL: Resume identity or replay scope does not match; previous checkpoint preserved"
-                            return
-                        }
-                        report.put("resumeDisposition","FRESH_SCREEN_NO_QUALIFIED_PRIOR_PAIRS")
-                        JSONArray()
-                    }else PlanA22Resume.validReceipts(prior,a2Pairs)
+                    .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature)
+                val receipts=when(val admission=prepareCampaignResume(context,report,resumeScope,prior,a22,a2Pairs)) {
+                    is PlanA22Resume.Admission.Blocked -> { result=admission.reason;return }
+                    is PlanA22Resume.Admission.Continue -> admission.receipts
                 }
-                if(prior!=null && (previousBuild || exactResume)) {
-                    PlanA22Resume.inheritPhases(prior, report, a22, previousBuild)
-                    if(historicalIds.isNotEmpty()) report.put("historicalPairIds",JSONArray(historicalIds.sorted()))
-                        .put("historicalRun",if(previousBuild)prior.optLong("run") else prior.optLong("historicalRun"))
-                        .put("historicalBuild",if(previousBuild)prior.optString("sourceSha") else prior.optString("historicalBuild"))
+                guard()
+                if(prior!=null) {
+                    disable();stopRequested=false
+                    report.put("profile",trial.profile.name)
+                    app.layoutSheetOpen=false;app.chromeVisible=false
+                    if (launch != null) campaignRunning(launch,a22,true)
                 }
                 resumeAdmitted=true
                 report.put("sealedPairReceipts",receipts)
@@ -2039,143 +2276,7 @@ internal object PlanRProductionBenchmark {
             }
             await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
             if(automatic){
-                if(a22!=null){
-                    withContext(Dispatchers.IO){PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS"))}
-                    visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-                    if(!report.optBoolean("geometryPreviouslyObserved")) {
-                        val geometry=JSONObject()
-                        report.put("mapGeometry",geometry)
-                        app.planA22MapGeometry(geometry,::guard)
-                    }
-                    report.put("plannedContinuityArms",a22.timelineOrder().size)
-                        .put("measurementLeadMs",a22.measurementLeadMs)
-                    report.put("plannedBaselineWindows",if(a22==PlanA22CampaignMode.QUICK)0 else 6)
-
-                }
-                if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
-                var continuityCompletedSlots=0
-                val priorContinuity=report.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
-                val pendingContinuity=a22?.timelineOrder()?.indices?.filterNot { index ->
-                    (0 until priorContinuity.length()).any { priorContinuity.optInt(it,-1)==index }
-                }.orEmpty()
-                suspend fun saveScenarioProgress() {
-                    // A phase can finish after the last factor arm, or before
-                    // the first one. Never reuse stale approval from that arm.
-                    val qualityMatches=resumeQualitySignature==app.settings.planA22QualitySignature()
-                    withContext(NonCancellable+Dispatchers.IO) {
-                        val networkStable=startingNetwork?.validated==true &&
-                            startingNetwork==PlanSProgressiveNetwork.observe(context) &&
-                            DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
-                        val identity=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true &&
-                            BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}")) && qualityMatches
-                        report.put("networkRouteStable",networkStable).put("artifactIdentityVerified",identity)
-                        PlanA22Zip.checkpoint(context,report)
-                    }
-                }
-                var baselineStarted=report.optBoolean("hudPreviouslyObserved")
-                var phaseFailure:String?=null
-                suspend fun continuitySlice(indices:List<Int>):Boolean {
-                    val mode=a22?:return true
-                    val pending=indices.filter { it in pendingContinuity }
-                    if(pending.isEmpty())return true
-                    phaseFailure=PlanA22ContinuityRunner.run(mode,app,channels,anchor,originalVisual,report,actions,
-                        ::guard,::configureA2,::selectOutcome,::visuals,::seek,::rapidSelect,
-                        {count->qualityTransition(count,exact1080To540=true)},pending) {
-                        saveScenarioProgress()
-                    }
-                    return phaseFailure==null
-                }
-                suspend fun baselineSlice():Boolean {
-                    val mode=a22?:return true
-                    baselineStarted=true
-                    configureA2(null,false)
-                    phaseFailure=PlanA22BaselineRunner.run(mode,app,channels,anchor,
-                        Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
-                        observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
-                            PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true,compactNetwork=true)})
-                    saveScenarioProgress()
-                    return phaseFailure==null
-                }
-                val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
-                    ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
-                    observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
-                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed,compactNetwork=a22!=null)},
-                    publish={index,row->withContext(NonCancellable+Dispatchers.IO){
-                        if (a22 == null) save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
-                            .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)
-                            .put("apkSha256",observerApkSha?:JSONObject.NULL).put("orderSeed",run)
-                            .put("physicalAcceptance","UNVERIFIED").put("arm",row),if(a3)"-a3-$index" else "-a2-$index")
-                        if(a22!=null){
-                            val pair=a2Pairs.firstOrNull{row.optString("cell") in setOf(it.armId(false),it.armId(true))}
-                            val stable=startingNetwork?.validated==true&&startingNetwork==PlanSProgressiveNetwork.observe(context)&&
-                                DefaultNetworkEpoch.snapshot().generation==startingNetworkEpoch
-                            val verified=observerApkSha?.matches(Regex("[0-9a-f]{64}"))==true&&BuildConfig.SOURCE_SHA.matches(Regex("[0-9a-f]{40}"))&&
-                                resumeQualitySignature==app.settings.planA22QualitySignature()
-                            val receipts=report.getJSONArray("sealedPairReceipts")
-                            if(pair!=null)PlanA22Resume.seal(receipts,rows,pair,run,stable,verified)
-                            // Private journal first. The verified campaign ZIP contains
-                            // every arm, including the first half of an interrupted pair.
-                            report.put("networkRouteStable",stable).put("artifactIdentityVerified",verified)
-                            PlanA22Zip.checkpoint(context,report)
-                        }
-                    }},budgetMs=budgetMs,reserveMs=if(a22!=null)PlanA22CampaignMode.FINALIZATION_MS else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
-                    measurementLeadMs=a22?.measurementLeadMs?:5_000L,reuseOverlayScene=a22==PlanA22CampaignMode.COMPLETE,
-                    beforePair={index->
-                        when {
-                            a22==PlanA22CampaignMode.COMPLETE&&index in listOf(3,7,11)->{
-                                val first=continuityCompletedSlots
-                                continuityCompletedSlots+=2
-                                continuitySlice(listOf(first,first+1))
-                            }
-                            a22==PlanA22CampaignMode.COMPLETE&&index==5&&!baselineStarted->baselineSlice()
-                            else->true
-                        }
-                    })
-                if(!finished){
-                    measurementDeadlineReached=a22!=null&&(0 until rows.length()).any{
-                        rows.optJSONObject(it)?.optString("result")==PlanA25CampaignDisposition.NOT_RUN_BUDGET
-                    }
-                    result=if(measurementDeadlineReached)"PARTIAL: Plan A2.6 budget insufficient for next paired window"
-                    else "PARTIAL: "+(phaseFailure?:PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs))
-                    return
-                } else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
-                if(a22!=null){
-                    // Measurement pairs precede repeated continuity actions:
-                    // earlier campaigns starved all 30 arms on one failure.
-                    val pairResult=result
-                    result="PARTIAL: continuity or HUD screening not finished"
-                    if(!baselineStarted&&!baselineSlice()){result="PARTIAL: "+phaseFailure;return}
-                    if(continuityCompletedSlots<a22.timelineOrder().size&&!continuitySlice(a22.timelineOrder().indices.drop(continuityCompletedSlots))){
-                        result="PARTIAL: "+phaseFailure;return
-                    }
-                    val continuity=report.optJSONArray("continuity")?:JSONArray()
-                    val continuityComplete=pendingContinuity.all { index ->
-                        (0 until continuity.length()).any {
-                            val row=continuity.optJSONObject(it)
-                            row?.optInt("index",-1)==index && row.optString("result")=="OBSERVED_INTERNAL_ONLY"
-                        }
-                    }
-                    val expectedWindows=if(a22==PlanA22CampaignMode.QUICK) emptyList()
-                        else PlanA22CampaignMode.hudWindows.map { it.first }
-                    val baselineComplete=report.optBoolean("hudPreviouslyObserved") ||
-                        (PlanA22Resume.completedHud(report,expectedWindows) &&
-                            (a22!=PlanA22CampaignMode.COMPLETE || report.optJSONArray("baselineWindows")?.optJSONObject(0)?.optInt("feeds")==4))
-                    result=when {
-                        !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
-                        !report.optBoolean("adaptiveCanvasPreviouslyObserved") &&
-                            !PlanA22Resume.completedCanvas(report) ->
-                            "PARTIAL: adaptive canvas continuity unavailable; "+pairResult
-                        !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
-                        a22==PlanA22CampaignMode.EXTENDED && report.optJSONObject("endurance")?.optString("result")!="OBSERVED_INTERNAL_ONLY"->
-                            "PARTIAL: endurance interval unverified; "+pairResult
-                        !report.optBoolean("geometryPreviouslyObserved") && !PlanA22Resume.completedGeometry(report)->
-                            "PARTIAL: map geometry unavailable or failed; "+pairResult
-                        !report.optBoolean("renditionPreviouslyObserved") && !PlanA22Resume.completedRendition(report) ->
-                            "PARTIAL: exact rendition transition failed or unavailable; "+pairResult
-                        report.optJSONArray("historicalPairIds") != null->"Follow-up: $pairResult (earlier APK results separate)"
-                        else->pairResult
-                    }
-                }
+                if(!executeAutomatic(channels,anchor))return
             }
             else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
                 ::guard,::select,::visuals,::seek,
