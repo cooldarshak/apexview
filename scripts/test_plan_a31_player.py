@@ -40,6 +40,23 @@ class Player(unittest.TestCase):
         self.assertEqual("SEEK_TARGET_MISMATCH",evaluate(rows,MATCH,"seek"))
         self.assertEqual("UNMATCHED_READ_AHEAD",evaluate(rows,MATCH,"httpMoving"))
 
+    def test_rapid_seek_checks_exact_clip_schedule_and_reinitialization(self):
+        rows = pair()
+        for r in rows:
+            r.update(decoderInitializations=1, supersededTargetUs=8_530_000,
+                     seekSteps=[dict(targetVerified=True,targetUs=t,firstSubmittedPtsUs=t,dispatchToSubmissionMs=50)
+                                for t in (12_800_000,2_880_000)])
+        data = dict(rapidSeekGroupEndsUs=[5_760_000,11_300_000,17_300_000], rapidSeekSampleSha256="e"*64,
+                    adaptiveRendition=dict(continuousDecoder=dict(sha256="e"*64,durationUs=17_300_000)),
+                    rapidSeekArms=rows,rapidSeekPairs=[MATCH])
+        self.assertEqual(1,len(compare(data,"rapidSeek")["matched"]))
+        data["rapidSeekSampleSha256"]="d"*64
+        self.assertEqual(1,compare(data,"rapidSeek")["excluded"]["RAPID_SEEK_FIXTURE_MISMATCH"])
+        rows[1]["decoderInitializations"]=2
+        self.assertEqual("RAPID_SEEK_OR_DECODER_UNVERIFIED",evaluate(rows,MATCH,"rapidSeek"))
+        rows[0]["seekSteps"][0]["firstSubmittedPtsUs"] += 120_001
+        self.assertEqual("SEEK_TARGET_MISMATCH",evaluate(rows,MATCH,"rapidSeek"))
+
     def test_incomplete_player_and_synthetic_are_never_promoted(self):
         with self.assertRaises(ValueError):
             audit(dict(scope="SYNTHETIC"))

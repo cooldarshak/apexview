@@ -64,6 +64,9 @@ mod jni_bridge;
 #[cfg(test)]
 #[path = "player_probe/resize.rs"]
 mod resize_test;
+#[cfg(test)]
+#[path = "player_probe/rapid.rs"]
+mod rapid_seek;
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod player_probe;

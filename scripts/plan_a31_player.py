@@ -28,15 +28,21 @@ def evaluate(rows, pair, phase):
     if (any(type(t) is not int or t not in (0,1,2) for t in states) or len(set(states)) != 1
             or any(r.get("thermalChangedDuringArm") is not False for r in rows)):
         return "THERMAL_MISMATCH_OR_UNKNOWN"
-    if phase == "seek":
+    if phase in ("seek", "rapidSeek"):
         if any(len(r.get("seekSteps",[])) != 2 for r in rows):
             return "MISSING_SEEK"
         for a,b in zip(*(r["seekSteps"] for r in rows)):
             if (a.get("targetUs") != b.get("targetUs") or
                     any(s.get("targetVerified") is not True or not number(s.get("targetUs"))
                         or not number(s.get("dispatchToSubmissionMs")) or not number(s.get("firstSubmittedPtsUs"))
-                        or s["firstSubmittedPtsUs"] < s["targetUs"] for s in (a,b))):
+                        or not 0 <= s["firstSubmittedPtsUs"] - s["targetUs"] <= 120_000 for s in (a,b))):
                 return "SEEK_TARGET_MISMATCH"
+        if phase == "rapidSeek":
+            obsolete = rows[0].get("supersededTargetUs")
+            if (not number(obsolete) or obsolete != rows[1].get("supersededTargetUs") or
+                    any(r.get("decoderInitializations") != 1 for r in rows) or
+                    not rows[0]["seekSteps"][1]["targetUs"] < obsolete < rows[0]["seekSteps"][0]["targetUs"]):
+                return "RAPID_SEEK_OR_DECODER_UNVERIFIED"
     if phase.startswith("http"):
         a,b = rows
         expected = {"httpStartup":"BEFORE_OUTPUT", "httpMoving":"DURING_OUTPUT"}.get(phase,"BYTE")
@@ -66,6 +72,20 @@ def compare(report, phase):
     for i in range(max(attempted, len(pairs), (len(arms)+1)//2)):
         rows = arms[2*i:2*i+2]
         reason = evaluate(rows, pairs[i] if i < len(pairs) else {}, phase)
+        if phase == "rapidSeek" and not reason:
+            ends = report.get("rapidSeekGroupEndsUs") or []
+            sha = report.get("rapidSeekSampleSha256") or ""
+            fixture = (report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}
+            if (not re.fullmatch("[a-f0-9]{64}", sha) or sha != fixture.get("sha256")
+                    or len(ends) != 3 or not all(type(v) is int for v in ends)
+                    or ends[-1] != fixture.get("durationUs")
+                    or any(not 500_000 <= b-a <= 6_000_000 for a,b in zip([0]+ends,ends))):
+                reason = "RAPID_SEEK_FIXTURE_MISMATCH"
+            else:
+                a,b,c = ends
+                if (rows[0]["supersededTargetUs"] != a+(b-a)//2 or
+                        [s["targetUs"] for s in rows[0]["seekSteps"]] != [b+(c-b)//4,a//2]):
+                    reason = "RAPID_SEEK_SCHEDULE_MISMATCH"
         if i >= attempted:
             reason = "EXCESS_PAIR"
         if phase == "" and i == 0:
@@ -106,7 +126,7 @@ def audit(report):
     av = report.get("programmeAv") or {}
     return dict(result=report.get("result","MISSING"), reason=report.get("reason"), stage=report.get("lastStage"),
                 identified=identified, comparisons={p or "primary":compare(report,p) for p in
-                    ("","seek","http","httpRecovery","httpStartup","httpMoving")} if identified else {},
+                    ("","seek","rapidSeek","http","httpRecovery","httpStartup","httpMoving")} if identified else {},
                 secondary={p:(report.get(p) or {}).get("result","MISSING") for p in SCOPES},
                 continuousResize=((report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}).get("result","MISSING"),
                 localAv=faults(av), streamedAv=faults(av.get("http") or {}),

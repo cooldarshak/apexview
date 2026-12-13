@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PlanA23ReplayProbeActivity extends Activity {
     static final int ADAPTIVE_GROUP_LIMIT_BYTES=32_000_000;
     private static native long[] nativePlay(int fd,long length,Surface surface,String codec,String logPath);
+    private static native long[] nativeRapidSeek(int fd,long length,Surface surface,String codec,String logPath,
+            long firstBoundaryUs,long secondBoundaryUs,long endUs);
     private static native long[] nativeSeek(int fd,long length,Surface surface,String codec,String logPath,long durationUs);
     private static native long[] nativeHttp(int fd,long length,Surface surface,String codec,String logPath,String url,long cutoverUs);
     private static native boolean nativeHigherRendition(long estimateBps,long demandBps,boolean alreadyHigh);
@@ -323,7 +325,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 "MATCHED_PROGRAMME_AV_SCREEN".equals(sync.optString("result"))&&
                 "MATCHED_FORCED_RENDITION_SCREEN".equals(report.getJSONObject("renditionChange").optString("result"))&&
                 "MATCHED_ADAPTIVE_REPLAY_SCREEN".equals(adaptive.optString("result")) &&
-                adaptive.optBoolean("continuousAdaptation");
+                adaptive.optBoolean("continuousAdaptation") && report.optBoolean("rapidSeekMatched");
             for(int i=1;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONArray seekPairs=report.optJSONArray("seekPairs");
             if(seekPairs!=null)for(int i=0;i<seekPairs.length();i++)qualified&=seekPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
@@ -1012,6 +1014,27 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             checkpoint(report);
         }
         result.put("result",valid?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
+        checkpoint(report);
+
+        // Isolate rapid seeking from uninterrupted adaptation and the original
+        // within-group test. Both decoders receive this exact same local file.
+        long first=clips[1][0].durationUs(), second=first+clips[0][1].durationUs();
+        var rapid=new PlanA25PlayerComparison.RapidSeek(first,second,time);
+        JSONArray runs=new JSONArray();
+        report.put("rapidSeekArms",runs).put("rapidSeekSampleSha256",result.getString("sha256"))
+            .put("rapidSeekScope","CROSS_GROUP_SUPERSEDED_VIDEO_SUBMISSION")
+            .put("rapidSeekGroupEndsUs",new JSONArray(new long[]{first,second,time}));
+        boolean[] burstOrder=PlanA25PlayerComparison.order(!rustFirst,2);
+        for(int i=0;i<burstOrder.length;i++){
+            phase("Rapid cross-group seek "+(i+1)+"/"+burstOrder.length,35000);
+            runs.put(runArm(surface,codec,burstOrder[i],frames,true,null,file,-1,true,null,rapid));
+            report.put("rapidSeekPairs",pairedRows(runs,true,false));
+            checkpoint(report);
+        }
+        JSONArray matched=report.getJSONArray("rapidSeekPairs");
+        boolean passed=matched.length()==2;
+        for(int i=0;i<matched.length();i++)passed &= "MATCHED_SCREEN_ONLY".equals(matched.getJSONObject(i).optString("status"));
+        report.put("rapidSeekMatched",passed);
     }
 
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,PlanA25LoopbackOrigin origin)throws Exception{
@@ -1039,6 +1062,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
 
     private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,
                               PlanA25LoopbackOrigin origin,File input,long cutoverUs,boolean settle,int[] resize)throws Exception{
+        return runArm(surface,codec,rust,count,seek,origin,input,cutoverUs,settle,resize,null);
+    }
+
+    private JSONObject runArm(Surface surface,String codec,boolean rust,int count,boolean seek,
+                              PlanA25LoopbackOrigin origin,File input,long cutoverUs,boolean settle,int[] resize,
+                              PlanA25PlayerComparison.RapidSeek rapid)throws Exception{
         long[] widths=resize==null?null:new long[4];
         if(finished.get())throw new InterruptedException("Comparison stopped");
         if(settle)Thread.sleep(300);
@@ -1066,7 +1095,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         nativeResult=cutoverUs>=0?nativeReplayCutover(proxy.fd(),input.length(),surface,codec,events.getAbsolutePath(),cutoverUs):
                             nativePlay(proxy.fd(),input.length(),surface,codec,events.getAbsolutePath());
                     }else try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(input,android.os.ParcelFileDescriptor.MODE_READ_ONLY)){
-                    nativeResult=resize!=null?nativeAdaptive(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath()):
+                    nativeResult=rapid!=null?nativeRapidSeek(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),
+                            rapid.first(),rapid.second(),rapid.end()):
+                        resize!=null?nativeAdaptive(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath()):
                         origin!=null?nativeHttp(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),origin.getUrl(),cutoverUs):
                         cutoverUs>=0?nativeReplayCutover(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),cutoverUs):
                         seek?nativeSeek(fd.getFd(),input.length(),surface,codec,events.getAbsolutePath(),sampleDurationUs):
@@ -1086,10 +1117,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                         .put("nativeStatus",nativeResult[0]).put("reason","REQUESTED_CODEC_OR_FORMAT_UNAVAILABLE");
                     return origin==null?failure:transportEvidence(failure,origin);
                 }
-                if(resize!=null&&nativeResult!=null&&nativeResult.length==8&&nativeResult[0]!=0){
+                if((resize!=null||rapid!=null)&&nativeResult!=null&&nativeResult.length==8&&nativeResult[0]!=0){
                     if(nativeResult[0]==-16 || nativeResult[0]==-22)throw new IOException("Decoder retirement unconfirmed");
                     return new JSONObject().put("arm","RUST_NDK").put("result","UNVERIFIED")
-                        .put("nativeStatus",nativeResult[0]).put("reason","ADAPTIVE_DECODE_UNAVAILABLE");
+                        .put("nativeStatus",nativeResult[0]).put("reason",rapid!=null?"RAPID_SEEK_UNAVAILABLE":"ADAPTIVE_DECODE_UNAVAILABLE");
                 }
                 if(nativeResult==null||nativeResult.length!=(seek||cutoverUs>=0||resize!=null?8:4)||nativeResult[0]!=0)
                     throw new IOException("Rust decoder failed "+java.util.Arrays.toString(nativeResult));
@@ -1101,9 +1132,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     System.arraycopy(nativeResult,6,seekPts,0,2);
                 }
             }else{
-                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths);
+                JSONObject result=media3(surface,codec,seek,seekTiming,seekPts,origin!=null?origin.getUrl():null,input,cutoverUs,cutReceipt,widths,rapid);
                 decoded=result.getLong("decoded");actual=result.optString("actual");
-                if(cutoverUs>=0||resize!=null)rowDecoderInitializations=result.optInt("decoderInitializations",-1);
+                if(seek||cutoverUs>=0||resize!=null)rowDecoderInitializations=result.optInt("decoderInitializations",-1);
             }
         }catch(PlaybackException error){
             JSONObject failure=new JSONObject().put("arm",rust?"RUST_NDK":"MEDIA3").put("result","UNVERIFIED")
@@ -1132,7 +1163,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         }
         if(seek){
             JSONArray steps=new JSONArray();
-            long[] targets=PlanA25PlayerComparison.seekTargets(sampleDurationUs);
+            row.put("decoderInitializations",rowDecoderInitializations);
+            observed &= rowDecoderInitializations==1;
+            if(rapid!=null)row.put("supersededTargetUs",rapid.obsolete());
+            long[] targets=rapid!=null?rapid.targets():PlanA25PlayerComparison.seekTargets(sampleDurationUs);
             for(int i=0;i<targets.length;i++){
                 boolean correct=seekTiming[i]>=0&&PlanA25PlayerComparison.targetFrame(targets[i],seekPts[i]);
                 observed&=correct;
@@ -1222,20 +1256,25 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     /** Runs the same forward/backward commands based on programme PTS on each engine.
      * Capture a verified target-range submission, not a position callback or physical frame. */
     private final class Media3SeekScript {
-        private final long[] triggers=PlanA25PlayerComparison.seekTriggers(sampleDurationUs);
-        private final long[] targets=PlanA25PlayerComparison.seekTargets(sampleDurationUs);
+        private final long[] triggers,targets;
+        private final PlanA25PlayerComparison.RapidSeek rapid;
         private final long[] timing;
         private final long[] pts;
         private int next;
         private long dispatchMs=-1;
 
-        Media3SeekScript(long[] timing,long[] pts){
+        Media3SeekScript(long[] timing,long[] pts,PlanA25PlayerComparison.RapidSeek rapid){
+            this.rapid=rapid;
+            this.triggers=rapid!=null?rapid.triggers():PlanA25PlayerComparison.seekTriggers(sampleDurationUs);
+            this.targets=rapid!=null?rapid.targets():PlanA25PlayerComparison.seekTargets(sampleDurationUs);
             this.timing=timing;
             this.pts=pts;
         }
 
         synchronized void frame(ExoPlayer player,long presentationUs){
-            if(dispatchMs>=0&&dispatchMs!=Long.MAX_VALUE&&PlanA25PlayerComparison.targetFrame(targets[next-1],presentationUs)){
+            // Record the first post-dispatch submission even when stale. Waiting
+            // for a matching timestamp would conceal an obsolete frame.
+            if(dispatchMs>=0&&dispatchMs!=Long.MAX_VALUE){
                 timing[next-1]=SystemClock.elapsedRealtime()-dispatchMs;
                 pts[next-1]=presentationUs;
                 dispatchMs=-1;
@@ -1247,13 +1286,14 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             main.post(()->{
                 synchronized(this){
                     dispatchMs=SystemClock.elapsedRealtime();
+                    if(rapid!=null)player.seekTo((rapid.obsolete()+999)/1000);
                     player.seekTo((target+999)/1000);
                 }
             });
         }
     }
 
-    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths)throws Exception{
+    private JSONObject media3(Surface surface,String codec,boolean seek,long[] seekTiming,long[] seekPts,String url,File input,long cutoverUs,long[] cutReceipt,long[] widths,PlanA25PlayerComparison.RapidSeek rapid)throws Exception{
         CountDownLatch ended=new CountDownLatch(1);String[] actual={""};PlaybackException[] error={null};
         int[] initializations={0};
         long startedAt=SystemClock.elapsedRealtime();
@@ -1272,7 +1312,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                             PlanA25PlayerComparison.observeWidth(widths,output.getInteger(MediaFormat.KEY_WIDTH));
                     });
                 }else if(seek){
-                    Media3SeekScript script=new Media3SeekScript(seekTiming,seekPts);
+                    Media3SeekScript script=new Media3SeekScript(seekTiming,seekPts,rapid);
                     p.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT);
                     p.setVideoFrameMetadataListener((pts,release,format,mediaFormat)->script.frame(p,pts));
                 }else if(cutoverUs>=0){
@@ -1300,7 +1340,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }catch(RuntimeException e){p.release();throw e;}
         });
         try{
-            if(!ended.await(widths!=null?25:18,TimeUnit.SECONDS))throw new IOException("Media3 timeout");if(error[0]!=null)throw error[0];
+            if(!ended.await(widths!=null||rapid!=null?25:18,TimeUnit.SECONDS))throw new IOException("Media3 timeout");if(error[0]!=null)throw error[0];
             return onMain(()->{var counters=player.getVideoDecoderCounters();if(counters==null)throw new IOException("No decoder counters");
                 counters.ensureUpdated();return new JSONObject().put("decoded",counters.renderedOutputBufferCount).put("actual",actual[0]).put("decoderInitializations",initializations[0]);});
         }finally{onMain(()->{player.release();return null;});}

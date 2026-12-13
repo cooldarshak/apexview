@@ -257,7 +257,7 @@ class ArchitectureG0PackagingContract(unittest.TestCase):
         self.assertIn("check_extractor(ex.0, opened, expected_tracks",rust)
         self.assertIn("AMediaExtractor_getTrackCount(extractor)",rust)
         self.assertIn("if tracks != expected_tracks",rust)
-        self.assertEqual(verifier.count("for mode in ProgrammeAudio ReplayCutover ProgrammeAv Adaptive; do"),1)
+        self.assertEqual(verifier.count("for mode in ProgrammeAudio ReplayCutover ProgrammeAv Adaptive RapidSeek; do"),1)
         self.assertIn("AMediaExtractor_getSampleFlags(ex.0) & 2 != 0",rust)
         self.assertIn("if observe_resize { Duration::from_secs(24) } else { Duration::from_secs(15) }",rust)
         self.assertIn("while started.elapsed() < timeout",rust)

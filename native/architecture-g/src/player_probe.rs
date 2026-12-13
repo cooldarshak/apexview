@@ -9,6 +9,10 @@ mod loopback;
 mod resize;
 
 #[cfg(target_os = "android")]
+#[path = "player_probe/rapid.rs"]
+mod rapid;
+
+#[cfg(target_os = "android")]
 mod android {
     #[cfg(feature = "programme-audio-probe")]
     mod audio;
@@ -292,6 +296,7 @@ mod android {
 
     #[derive(Clone, Copy)]
     struct SeekStep {
+        superseded_us: Option<i64>,
         trigger_us: i64,
         target_us: i64,
     }
@@ -312,8 +317,8 @@ mod android {
             let forward = duration_us * 3 / 5;
             Ok(Self {
                 steps: [
-                    SeekStep { trigger_us: duration_us / 5, target_us: forward },
-                    SeekStep { trigger_us: forward + duration_us / 8, target_us: duration_us / 4 },
+                    SeekStep { superseded_us: None, trigger_us: duration_us / 5, target_us: forward },
+                    SeekStep { superseded_us: None, trigger_us: forward + duration_us / 8, target_us: duration_us / 4 },
                 ],
                 applied: 0,
                 pending: None,
@@ -338,6 +343,7 @@ mod android {
         Replay,
         Adaptive,
         Seek(i64),
+        Rapid(i64, i64, i64),
         Cutover(i64),
         Loopback(JString<'a>, i64),
     }
@@ -551,7 +557,13 @@ mod android {
                                 let dispatched = Instant::now();
                                 // Flush queued output before repositioning to the preceding sync sample.
                                 // Suppress preroll until the requested PTS on the new decode epoch.
-                                let absolute = input_origin.unwrap_or(0) + step.target_us;
+                                if let Some(target) = step.superseded_us {
+                                    let obsolete = input_origin.unwrap_or(0).checked_add(target).ok_or(-26i64)?;
+                                    if AMediaCodec_flush(codec.0) != 0 || AMediaExtractor_seekTo(ex.0, obsolete, 0) != 0 {
+                                        return Err(-26);
+                                    }
+                                }
+                                let absolute = input_origin.unwrap_or(0).checked_add(step.target_us).ok_or(-26i64)?;
                                 stage("NATIVE_SEEK_FLUSH");
                                 if AMediaCodec_flush(codec.0) != 0 { return Err(-26); }
                                 stage("NATIVE_SEEK_POSITION");
@@ -629,6 +641,14 @@ mod android {
     }
 
     #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeRapidSeek(
+        env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
+        codec: JString, log_path: JString, first: jlong, second: jlong, end: jlong,
+    ) -> jlongArray {
+        play(env, fd, length, surface, codec, log_path, ProbeMode::Rapid(first, second, end))
+    }
+
+    #[no_mangle]
     pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeHttp(
         env: JNIEnv, _class: JClass, fd: jint, length: jlong, surface: JObject,
         codec: JString, log_path: JString, url: JString, cutover_us: jlong,
@@ -654,7 +674,7 @@ mod android {
 
     fn play(mut env: JNIEnv, fd:jint,length:jlong,surface:JObject,codec:JString,log_path:JString,
             mode:ProbeMode<'_>) -> jlongArray {
-        let observe_resize = matches!(mode, ProbeMode::Adaptive);
+        let observe_resize = matches!(mode, ProbeMode::Adaptive | ProbeMode::Rapid(..));
         let extended = observe_resize || matches!(mode, ProbeMode::Seek(_) | ProbeMode::Cutover(_)) ||
             matches!(&mode, ProbeMode::Loopback(_, pts) if *pts >= 0);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -682,6 +702,15 @@ mod android {
             let window = Window(raw);
             let replay_sample = !matches!(mode, ProbeMode::Pilot);
             let (script, loopback) = match &mode {
+                ProbeMode::Rapid(first, second, end) => {
+                    let bursts = super::rapid::bursts(*first, *second, *end)?;
+                    let steps = bursts.map(|[trigger_us, obsolete, target_us]| SeekStep {
+                        trigger_us, superseded_us: Some(obsolete), target_us,
+                    });
+                    (Some(SeekScript {
+                        steps, applied: 0, pending: None, elapsed_ms: [-1; 2], first_pts_us: [-1; 2],
+                    }), None)
+                }
                 ProbeMode::Seek(duration_us) => (Some(SeekScript::new(*duration_us)?), None),
                 ProbeMode::Loopback(value, _) => {
                     let value: String = env.get_string(value).map_err(|_| -27i64)?.into();

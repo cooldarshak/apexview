@@ -13,6 +13,17 @@ class PlanA25PlayerComparisonTest {
         .put("elapsedMs", 2000)
         .put("processCpuMs", 800)
 
+    @Test fun rapidSeekSupersedesMiddleGroupInBothDirections() {
+        val plan=PlanA25PlayerComparison.RapidSeek(5_760_000,11_300_000,17_300_000)
+        assertArrayEquals(longArrayOf(1_440_000,14_300_000),plan.triggers())
+        assertArrayEquals(longArrayOf(12_800_000,2_880_000),plan.targets())
+        assertEquals(8_530_000L,plan.obsolete())
+        assertTrue(plan.targets().none { PlanA25PlayerComparison.targetFrame(it,plan.obsolete()) })
+        assertThrows(IllegalArgumentException::class.java) {
+            PlanA25PlayerComparison.RapidSeek(1_000_000,2_000_000,2_499_999)
+        }
+    }
+
     @Test fun phaseTrialRequiresMovingOutputAndMatchedReadAhead() {
         fun sample(bytes:Long) = arm().put("httpFaultMode","DURING_OUTPUT")
             .put("httpPausePlacement","DURING_TEXTURE_OUTPUT").put("httpPacedBandwidthBps",8_000_000)

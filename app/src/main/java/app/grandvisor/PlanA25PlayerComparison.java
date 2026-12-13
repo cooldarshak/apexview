@@ -135,6 +135,20 @@ final class PlanA25PlayerComparison {
             targetFrame(boundaryUs, receipt[1]) && receipt[2] >= 0 && receipt[3] >= 0;
     }
 
+    // Start inside the first group, supersede the middle group with the last,
+    // then reverse. Keep the schedule identical to player_probe/rapid.rs.
+    record RapidSeek(long first, long second, long end) {
+        RapidSeek {
+            if (!(0 < first && first < second && second < end && end <= 18_000_000))
+                throw new IllegalArgumentException("Invalid group order");
+            for (long n : new long[] { first, second-first, end-second })
+                if (n < 500_000 || n > 6_000_000) throw new IllegalArgumentException("Invalid group duration");
+        }
+        long[] triggers() { return new long[] { first/4, second+(end-second)/2 }; }
+        long obsolete() { return first+(second-first)/2; }
+        long[] targets() { return new long[] { second+(end-second)/4, first/2 }; }
+    }
+
     static long[] seekTriggers(long durationUs) {
         return new long[] {durationUs / 5, durationUs * 3 / 5 + durationUs / 8};
     }
