@@ -891,7 +891,18 @@ internal class HevcArchiveVodSession(
         prepareProbe(positionMs, clock, cameraGroup = null)
     }
 
+    // The interrupted probe cannot wait on its own cancellation path. Its
+    // successor runs on IO and must observe real network-worker retirement.
+    private val retiringCameraBatch = java.util.concurrent.atomic.AtomicReference<ArchiveFetchBatch<*>?>()
+
     private fun prepareProbe(positionMs: Long, clock: ArchiveStartupClock?, cameraGroup: Int?) {
+        if (cameraGroup != null) retiringCameraBatch.get()?.let { prior ->
+            if (!prior.awaitWorkerExit(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250))) {
+                throw IOException("Previous camera readers are still retiring")
+            }
+            retiringCameraBatch.compareAndSet(prior, null)
+            checkOpen()
+        }
         startupSourceClock=clock?.let{it to System.nanoTime()}
         try{prepareInternal(positionMs, cameraGroup)}finally{startupSourceClock=null}
     }
@@ -2295,6 +2306,8 @@ internal class HevcArchiveVodSession(
             retirement.run{
                 val drained=batch.awaitWorkerExit(minOf(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250),
                     ArchiveFetchDeadline.remainingNs(fetchStartedNs,System.nanoTime())))
+                if (!drained && startupSourceClock?.first?.upcomingCameraChange == true)
+                    retiringCameraBatch.compareAndSet(null, batch)
                 if(app.grandvisor.DiagnosticLogs.recording)android.util.Log.i("GrandVisorSingleDecoder",
                     "A2_ARCHIVE_FETCH_DRAIN segment=$number workerExit=$drained outstanding=${batch.outstandingWorkers()} providerClose=SEPARATE_EVIDENCE")
             }

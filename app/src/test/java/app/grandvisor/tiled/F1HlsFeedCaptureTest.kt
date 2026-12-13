@@ -1057,7 +1057,11 @@ seg.m4s
                         check(java.util.concurrent.CountDownLatch(1).await(8, java.util.concurrent.TimeUnit.SECONDS)) {
                             "An overtaken camera probe kept reading"
                         }
-                    } finally { oldReadClosed.set(true) }
+                    } finally {
+                        // Future.cancel(true) has already returned to the producer.
+                        // Model a transport whose close takes another scheduling turn.
+                        try { Thread.sleep(80) } finally { oldReadClosed.set(true) }
+                    }
                 }
                 "https://media.test/f0/s2.m4s" -> assertTrue(oldReadClosed.get())
             }

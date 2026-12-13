@@ -1208,6 +1208,9 @@ internal object PlanRProductionBenchmark {
     private suspend fun executeScenarios(app:AppState,view:View){
         // Verify the large runner away from the UI thread, then read playback state on Main.
         withContext(Dispatchers.Default) { Class.forName(ScenarioRun::class.java.name) }
+        // A viewer effect may still be pending after the tap. Snapshot only
+        // manual choices, never a transient ordinary owner as an experiment.
+        app.bindOrdinaryReplay(false)
         ScenarioRun(app, view).executeCampaign()
     }
 
