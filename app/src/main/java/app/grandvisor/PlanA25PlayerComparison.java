@@ -35,7 +35,20 @@ final class PlanA25PlayerComparison {
         }
         if (!media.optString("httpPausePlacement").equals(rust.optString("httpPausePlacement")))
             return "HTTP_FAULT_PHASE_MISMATCH";
-        if (media.optLong("httpFaultFileOffset",-1) != rust.optLong("httpFaultFileOffset",-1))
+        String mode = media.optString("httpFaultMode","BYTE");
+        if (!mode.equals(rust.optString("httpFaultMode","BYTE"))) return "HTTP_FAULT_MODE_MISMATCH";
+        if ("DURING_OUTPUT".equals(mode)) {
+            if (!"DURING_TEXTURE_OUTPUT".equals(media.optString("httpPausePlacement")) ||
+                media.optLong("httpPacedBandwidthBps")<=0 ||
+                media.optLong("httpPacedBandwidthBps")!=rust.optLong("httpPacedBandwidthBps"))
+                return "HTTP_MOTION_OR_RATE_UNVERIFIED";
+            // Byte progress is only a proxy for buffered time. Reject very
+            // different read-ahead even when both engines produced motion.
+            long rate=media.optLong("httpPacedBandwidthBps");
+            if (media.optLong("httpInterruptionAtBytes",-1)<0 || rust.optLong("httpInterruptionAtBytes",-1)<0 ||
+                Math.abs(media.optLong("httpInterruptionAtBytes")-rust.optLong("httpInterruptionAtBytes")) > rate/32)
+                return "HTTP_READ_AHEAD_UNMATCHED";
+        } else if (media.optLong("httpFaultFileOffset",-1) != rust.optLong("httpFaultFileOffset",-1))
             return "HTTP_FAULT_BYTE_MISMATCH";
         if (media.optInt("httpOriginErrors",0) != 0 || rust.optInt("httpOriginErrors",0) != 0)
             return "HTTP_ORIGIN_FAILURE";

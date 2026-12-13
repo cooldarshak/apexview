@@ -16,7 +16,11 @@ import kotlin.concurrent.thread
 /** Private loopback origin for the isolated clear replay transport fixtures. */
 internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
     private val file: File, private val disconnectOnce: Boolean = false, val bandwidthBps: Long = 0L,
+    val faultMode: FaultMode = if (bandwidthBps == 0L) FaultMode.BYTE else FaultMode.NONE,
 ) : AutoCloseable {
+    enum class FaultMode { BYTE, BEFORE_OUTPUT, DURING_OUTPUT, NONE }
+    private val advancing = AtomicBoolean()
+    fun outputAdvanced() { advancing.set(true) }
     init { require(bandwidthBps >= 0L && (!disconnectOnce || bandwidthBps == 0L)) }
     private val size = file.length().also { require(it in 1..ReplayProbeWindow.SEQUENCE_BYTES) }.toInt()
     private val route = "/${UUID.randomUUID()}.mp4"
@@ -134,7 +138,13 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                 // file byte on both engines regardless of earlier range probes.
                 val filePosition = extent.end.toLong() - remaining + 1L
                 val midpoint = size / 2L
-                if (bandwidthBps == 0L && filePosition == midpoint && gap.compareAndSet(false, true)) {
+                val triggered = when (faultMode) {
+                    FaultMode.BYTE -> filePosition == midpoint
+                    FaultMode.BEFORE_OUTPUT -> delivered == 0L
+                    FaultMode.DURING_OUTPUT -> advancing.get()
+                    FaultMode.NONE -> false
+                }
+                if (triggered && gap.compareAndSet(false, true)) {
                     injectedFileOffset.set(filePosition)
                     stalledAtBytes.set(delivered)
                     gapAtNs = System.nanoTime()
@@ -145,7 +155,7 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                     }
                     Thread.sleep(600)
                 }
-                val beforeFault = if (bandwidthBps > 0L || gap.get() || filePosition >= midpoint) Long.MAX_VALUE else midpoint - filePosition
+                val beforeFault = if (faultMode != FaultMode.BYTE || gap.get() || filePosition >= midpoint) Long.MAX_VALUE else midpoint - filePosition
                 val amount = minOf(buffer.size.toLong(), remaining.toLong(), beforeFault).toInt()
                 val burstStart = System.nanoTime()
                 source.readFully(buffer, 0, amount)

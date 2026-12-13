@@ -7,6 +7,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA25LoopbackOriginTest {
+    @Test fun startupAndMotionAreIndependentOfMidpoint() {
+        val fixture = File.createTempFile("phase-origin", ".mp4")
+        val payload = ByteArray(131072)
+        fixture.writeBytes(payload)
+        try {
+            for (mode in listOf(PlanA25LoopbackOrigin.FaultMode.BEFORE_OUTPUT, PlanA25LoopbackOrigin.FaultMode.DURING_OUTPUT)) {
+                PlanA25LoopbackOrigin(fixture, faultMode=mode).use { origin ->
+                    fun readRange(offset: Int) {
+                        val client = URI(origin.url).toURL().openConnection() as HttpURLConnection
+                        client.setRequestProperty("Range", "bytes=$offset-${offset+1023}")
+                        try { assertEquals(1024, client.inputStream.use { it.readBytes().size }) }
+                        finally { client.disconnect() }
+                    }
+                    readRange(0)
+                    val startup = mode == PlanA25LoopbackOrigin.FaultMode.BEFORE_OUTPUT
+                    assertEquals(startup, origin.gapInjected)
+                    origin.outputAdvanced()
+                    readRange(1024)
+                    assertEquals(if (startup) 0L else 1024L, origin.gapFileOffset)
+                }
+            }
+        } finally { fixture.delete() }
+    }
+
     @Test fun pacedDeliveryReportsObservedPayloadRate() {
         val fixture = File.createTempFile("a25-paced", ".mp4")
         val input = ByteArray(96_000) { (it % 251).toByte() }

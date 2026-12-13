@@ -64,6 +64,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         volatile long firstTextureNs, lastTextureNs;
         volatile long lastUpdateMs=-1, maxTextureUpdateGapMs;
         volatile int frames;
+        PlanA25LoopbackOrigin origin;
         void update(long timestamp){
             if(timestamp<=0||timestamp==last)return;
             long now=SystemClock.elapsedRealtime();
@@ -73,6 +74,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             if(lastUpdateMs>=0)maxTextureUpdateGapMs=Math.max(maxTextureUpdateGapMs,now-lastUpdateMs);
             lastUpdateMs=now;
             frames++;
+            if (frames==2 && origin!=null) origin.outputAdvanced();
         }
     }
     private synchronized void checkpoint(JSONObject report) throws Exception{
@@ -243,6 +245,10 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             JSONObject programme=runProgrammePhase(report,!rustFirst);
             JSONArray httpPairs=runHttpPhase(report,surface,codec,count,rustFirst,false);
             JSONArray recoveryPairs=runHttpPhase(report,surface,codec,count,!rustFirst,true);
+            JSONArray startupPairs=runHttpPhase(report,surface,codec,count,rustFirst,false,
+                PlanA25LoopbackOrigin.FaultMode.BEFORE_OUTPUT);
+            JSONArray movingPairs=runHttpPhase(report,surface,codec,count,!rustFirst,false,
+                PlanA25LoopbackOrigin.FaultMode.DURING_OUTPUT);
             runRenditionPhase(report,surface,codec,count,rustFirst);
             JSONObject adaptive=runAdaptivePhase(report,surface,codec,!rustFirst);
             if(extraRaw.isFile()){
@@ -291,7 +297,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             for(int i=1;i<pairs.length();i++)qualified&=pairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONArray seekPairs=report.optJSONArray("seekPairs");
             if(seekPairs!=null)for(int i=0;i<seekPairs.length();i++)qualified&=seekPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
-            for(JSONArray transportPairs:new JSONArray[]{httpPairs,recoveryPairs})
+            for(JSONArray transportPairs:new JSONArray[]{httpPairs,recoveryPairs,startupPairs,movingPairs})
                 for(int i=0;i<transportPairs.length();i++)
                     qualified&=transportPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             report.put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
@@ -727,7 +733,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
 
     private JSONArray runHttpPhase(JSONObject report,Surface surface,String codec,int count,boolean rustFirst,boolean disconnect)throws Exception{
-        String key=disconnect?"httpRecovery":"http";
+        return runHttpPhase(report,surface,codec,count,rustFirst,disconnect,PlanA25LoopbackOrigin.FaultMode.BYTE);
+    }
+
+    private JSONArray runHttpPhase(JSONObject report,Surface surface,String codec,int count,boolean rustFirst,
+                                   boolean disconnect,PlanA25LoopbackOrigin.FaultMode mode)throws Exception{
+        boolean moving=mode==PlanA25LoopbackOrigin.FaultMode.DURING_OUTPUT;
+        String key=moving?"httpMoving":mode==PlanA25LoopbackOrigin.FaultMode.BEFORE_OUTPUT?
+            "httpStartup":disconnect?"httpRecovery":"http";
+        // Pace both moving trials equally. Never block an extractor on a frame
+        // it may need more data to produce. A missed injection fails closed.
+        long pace=moving?Math.max(1_000_000L,normalized.length()*12_000_000L/Math.max(1,sampleDurationUs)):0;
         JSONArray rows=new JSONArray();
         report.put(key+"Arms",rows).put(key+"Scope",disconnect?
             "LOOPBACK_PROGRESSIVE_CLEAR_VIDEO_TRUNCATED_RESPONSE_AND_RETRY":
@@ -737,7 +753,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         for(int i=0;i<order.length;i++){
             boolean rust=order[i];
             phase((disconnect?"HTTP recovery arm ":"HTTP arm ")+(i+1)+"/"+order.length+" "+(rust?"Rust NDK":"Media3"),35000);
-            try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(normalized,disconnect)){
+            report.put("activeHttpPhase",key);
+            checkpoint(report);
+            try(PlanA25LoopbackOrigin origin=new PlanA25LoopbackOrigin(normalized,disconnect,pace,mode)){
                 rows.put(runArm(surface,codec,rust,count,false,origin));
             }
             pairs=pairedRows(rows,false,false);
@@ -998,6 +1016,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         armThermal=thermal();
         thermalChanged=false;
         Observation observation=new Observation();
+        observation.origin=origin;
         long cpu=android.os.Process.getElapsedCpuTime();
         current=observation;
         long decoded;
@@ -1109,11 +1128,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 row.put("httpPausePlacement", placement);
             }
             if (origin.getFailureCount()!=0) { observed=false; row.put("reason","HTTP_ORIGIN_FAILURE"); }
-            if(origin.getBandwidthBps()>0){
+            if(origin.getFaultMode()==PlanA25LoopbackOrigin.FaultMode.NONE){
                 observed&=origin.getMeasuredBandwidthBps()>0&&origin.getServedBytes()>=input.length()&&origin.getFailureCount()==0;
             }else if(!origin.getGapInjected()||origin.getServedBytes()<=origin.getGapAtBytes()){
                 observed=false;
                 row.put("reason","INCOMPLETE_HTTP_INTERRUPTION_EVIDENCE");
+            }else if((origin.getFaultMode()==PlanA25LoopbackOrigin.FaultMode.DURING_OUTPUT &&
+                    !"DURING_TEXTURE_OUTPUT".equals(row.optString("httpPausePlacement"))) ||
+                (origin.getFaultMode()==PlanA25LoopbackOrigin.FaultMode.BEFORE_OUTPUT &&
+                    !"BEFORE_FIRST_TEXTURE".equals(row.optString("httpPausePlacement")))){
+                observed=false;
+                row.put("reason","REQUESTED_HTTP_PHASE_MISSED");
             }else if(origin.getFaultOffset()>=0&&origin.getFirstResumeOffset()<0){
                 observed=false;
                 row.put("reason","NO_REQUEST_RESUMED_TRUNCATED_RESPONSE");
@@ -1126,7 +1151,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
 
     private static JSONObject transportEvidence(JSONObject row,PlanA25LoopbackOrigin origin)throws Exception{
-        return row.put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
+        return row.put("httpFaultMode",origin.getFaultMode().name()).put("httpBytes",origin.getServedBytes()).put("httpRequests",origin.getRequestCount())
             .put("httpPacedBandwidthBps",origin.getBandwidthBps()).put("httpMeasuredBandwidthBps",origin.getMeasuredBandwidthBps())
             .put("cancelledHttpResponses", origin.getCancelledResponses())
             .put("httpOriginErrors",origin.getFailureCount()).put("httpInterruptionReached",origin.getGapInjected())

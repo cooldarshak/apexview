@@ -13,6 +13,15 @@ class PlanA25PlayerComparisonTest {
         .put("elapsedMs", 2000)
         .put("processCpuMs", 800)
 
+    @Test fun phaseTrialRequiresMovingOutputAndMatchedReadAhead() {
+        fun sample(bytes:Long) = arm().put("httpFaultMode","DURING_OUTPUT")
+            .put("httpPausePlacement","DURING_TEXTURE_OUTPUT").put("httpPacedBandwidthBps",8_000_000)
+            .put("httpInterruptionAtBytes",bytes).put("httpFaultFileOffset",bytes)
+        assertNull(PlanA25PlayerComparison.rejection(sample(1000), sample(2000)))
+        assertEquals("HTTP_READ_AHEAD_UNMATCHED",PlanA25PlayerComparison.rejection(sample(1000), sample(300000)))
+        assertEquals("HTTP_FAULT_MODE_MISMATCH",PlanA25PlayerComparison.rejection(sample(1000),sample(1000).put("httpFaultMode","BYTE")))
+    }
+
     @Test fun balancesWarmArmOrderAfterInitialPair() {
         for (rustFirst in listOf(false, true)) {
             val pairs = PlanA25PlayerComparison.order(rustFirst, 5).toList().chunked(2)
