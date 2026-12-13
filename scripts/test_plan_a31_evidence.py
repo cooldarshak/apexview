@@ -55,6 +55,33 @@ class Audit(unittest.TestCase):
         data["comparisons"][0]["status"] = "MATCHED_TRANSITION_SCREEN_ONLY"
         self.assertNotIn("cpuDeltaPoints", screen.pair_report(data, "MAP_POSE_1"))
 
+    def test_one_timeline_and_fourteen_steady_screens_can_finish(self):
+        data = fixture()
+        data["cells"], data["comparisons"] = [], []
+        for name in screen.PAIRS:
+            data["cells"].extend(dict(row, pair=name) for row in fixture()["cells"])
+            status = "MATCHED_TRANSITION_SCREEN_ONLY" if name.startswith("A2_1") else "MATCHED_SCREENING_ONLY"
+            data["comparisons"].append(dict(pair=name, status=status,
+                selectionTransitionCpuDeltaMs=-5, selectionTransitionElapsedDeltaMs=1))
+        result = screen.audit(data)
+        self.assertTrue(result["gates"]["allCurrentPairs"])
+        self.assertEqual(14, result["pairedScreens"])
+        self.assertEqual(["A2_1_SOURCE_TIMELINE_4"], result["transitionScreens"])
+        self.assertEqual([], result["openPairs"])
+        for c in data["comparisons"]:
+            c.pop("selectionTransitionCpuDeltaMs")
+        self.assertFalse(screen.audit(data)["gates"]["allCurrentPairs"])
+
+    def test_missing_motion_cannot_be_hidden_by_another_round(self):
+        actions = [dict(result="READY", action=f"A22_CONTINUITY_{i}_TO_1",
+                   motionEvidence=dict(eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS",
+                       windows=[dict(tile=i, firstSwapUs=30, secondSwapUs=34, submittedFrames=2)])))
+                   for i in range(6)]
+        self.assertTrue(screen.audit(dict(actions=actions))["gates"]["advancingWindows"])
+        self.assertFalse(screen.audit(dict(actions=actions[1:]))["gates"]["advancingWindows"])
+        actions[0]["action"] = "A22_CONTINUITY_0_TO_3"
+        self.assertFalse(screen.audit(dict(actions=actions))["gates"]["advancingWindows"])
+
     def test_publication_must_be_independent_and_for_exact_run(self):
         data = fixture()
         data.update(run=12, terminalArchiveReceipt=dict(run=13, terminalReceiptSaved=True,

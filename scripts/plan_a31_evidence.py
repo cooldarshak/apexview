@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import statistics
 import zipfile
 from pathlib import Path
@@ -80,8 +81,6 @@ def pair_report(report, name):
     control, candidate = a[1], b[1]
     if len(comparisons) != 1 or comparisons[0].get("status") not in MATCH:
         result["reason"] = comparisons[0].get("qualificationReason") if len(comparisons) == 1 else "MISSING_COMPARISON"
-    elif comparisons[0].get("status") == "MATCHED_TRANSITION_SCREEN_ONLY":
-        result["reason"] = "TRANSITION_ONLY_NO_STEADY_CPU"
     elif report.get("networkRouteStable") is not True or report.get("artifactIdentityVerified") is not True:
         result["reason"] = "IDENTITY_OR_NETWORK"
     elif any(v["result"] != "OBSERVED" or v["cpuPct"] is None or v["wallMs"] < 12000
@@ -93,6 +92,17 @@ def pair_report(report, name):
           len(set(control["thermal"] + candidate["thermal"])) != 1 or
           control["thermal"][0] not in (0, 1, 2)):
         result["reason"] = "THERMAL_STRESS_DRIFT_OR_UNKNOWN"
+    elif comparisons[0]["status"] == "MATCHED_TRANSITION_SCREEN_ONLY":
+        # The timeline test measures a change, never steady-state CPU.
+        deltas = [comparisons[0].get(k) for k in ("selectionTransitionElapsedDeltaMs",
+                                                 "selectionTransitionCpuDeltaMs")]
+        if name == "A2_1_SOURCE_TIMELINE_4" and all(type(v) is int for v in deltas):
+            result.update(screen="TRANSITION_ONLY", transitionElapsedDeltaMs=deltas[0],
+                          transitionCpuDeltaMs=deltas[1])
+        else:
+            result["reason"] = "INVALID_TRANSITION"
+    elif name == "A2_1_SOURCE_TIMELINE_4":
+        result["reason"] = "TIMELINE_REQUIRES_TRANSITION"
     else:
         result["screen"] = "PAIRED_SCREEN_ONLY"
         for key, label in (("cpuPct", "cpuDeltaPoints"), ("peakPssMiB", "peakPssDeltaMiB"),
@@ -109,19 +119,35 @@ def audit(report):
     geometry = report.get("mapGeometry") or {}
     receipt = report.get("terminalArchiveReceipt") or {}
     successful = [r["pair"] for r in pairs if r["screen"] == "PAIRED_SCREEN_ONLY"]
-    hooks = [((r.get("motionEvidence") or {}).get("eglWindowEvidence") or {})
-             for r in report.get("actions", []) if r.get("action", "").startswith("A22_CONTINUITY_")]
+    transitions = [r["pair"] for r in pairs if r["screen"] == "TRANSITION_ONLY"]
+    hooks, rounds = [], set()
+    for action in report.get("actions", []):
+        match = re.fullmatch(r"A22_CONTINUITY_([0-5])_TO_([1-8])", action.get("action", ""))
+        if not match:
+            continue
+        ordinal, count = map(int, match.groups())
+        rounds.add(ordinal)
+        evidence = (action.get("motionEvidence") or {}).get("eglWindowEvidence") or {}
+        rows = evidence.get("windows", [])
+        if (action.get("result") != "READY" or evidence.get("result") != "ADVANCING_SUBMISSIONS"
+                or len(rows) != count or len({r.get("tile") for r in rows}) != count
+                or not all(type(r.get("tile")) is int and number(r.get("submittedFrames"))
+                           and r["submittedFrames"] >= 2 and number(r.get("firstSwapUs"))
+                           and number(r.get("secondSwapUs")) and r["secondSwapUs"] >= r["firstSwapUs"]
+                           for r in rows)):
+            evidence = {}
+        hooks.append(evidence)
     gates = {
         "fullCurrentCampaign": report.get("campaignMode") == "COMPLETE" and not report.get("originalRun"),
-        "allCurrentPairs": len(successful) == 15 and len(report.get("cells", [])) == 30,
+        "allCurrentPairs": len(successful) + len(transitions) == 15 and len(report.get("cells", [])) == 30,
         "allRounds": len(continuity) == 6 and {r.get("index") for r in continuity
                       if r.get("result") == "OBSERVED_INTERNAL_ONLY"} == set(range(6)),
         "hud": len(hud) == 6 and {r.get("name") for r in hud if r.get("result") == "OBSERVED"} == HUD,
         "geometry": geometry.get("result") == "PASS_INTERNAL_GEOMETRY" and len(geometry.get("positions", [])) == 108,
         "canvas": (report.get("adaptiveCanvasSelection") or {}).get("result") == "OBSERVED_INTERNAL_ONLY",
         "quality": (report.get("exactRenditionTransition") or {}).get("result") == "READY",
-        "advancingWindows": bool(hooks) and all(h.get("result") == "ADVANCING_SUBMISSIONS" for h in hooks),
-        "publication": receipt.get("run") == report.get("run") and
+        "advancingWindows": len(rounds) == 6 and all(h.get("result") == "ADVANCING_SUBMISSIONS" for h in hooks),
+        "publication": number(report.get("run")) and receipt.get("run") == report.get("run") and
             all(receipt.get(k) is True for k in ("checkpointSaved", "terminalReceiptSaved", "zipPublished",
                                                  "archiveReadbackVerified", "withinBudget")) and
             number(receipt.get("elapsedThroughZipPublicationMs")) and receipt["elapsedThroughZipPublicationMs"] <= 1200000,
@@ -130,7 +156,8 @@ def audit(report):
     return {"run": report.get("run"), "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
-            "openPairs": sorted(PAIRS - set(successful)), "physical": "REQUIRES_INDEPENDENT_WITNESS",
+            "transitionScreens": transitions,
+            "openPairs": sorted(PAIRS - set(successful) - set(transitions)), "physical": "REQUIRES_INDEPENDENT_WITNESS",
             "promotion": "NONE", "addedWindowFirstSwapUs": intervals([
                 w["firstSwapUs"] for h in hooks for w in h.get("windows", [])
                 if w.get("retained") is False and number(w.get("firstSwapUs"))])}
