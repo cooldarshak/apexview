@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -174,8 +175,11 @@ internal object PlanRProductionBenchmark {
             is PlanA22Zip.ResumeCheckpoint.Saved -> {
                 val mode = PlanA22CampaignMode.entries.firstOrNull { it.name == checkpoint.report.optString("campaignMode") }
                 when {
-                    mode == null || checkpoint.report.optInt("resumeSchema") != 31 ->
-                        PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"The saved benchmark uses an incompatible format. Start a complete benchmark.")
+                    mode == null -> PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED,
+                        "Saved benchmark mode missing or unsupported. Start a complete benchmark.")
+                    checkpoint.report.optInt("resumeSchema") != 31 ->
+                        PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED,
+                            "Saved benchmark schema ${checkpoint.report.optInt("resumeSchema", -1)} needs version 31. Start a complete benchmark.")
                     app.tiles.toList() != selection || app.benchmarkSeekDispatch != seek ->
                         PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"Playback changed while checking the saved benchmark. Try again.")
                     else -> startScenarios(app,false,a3=true,a22=mode,a22Prior=checkpoint.report,launch=attempt)
@@ -207,10 +211,12 @@ internal object PlanRProductionBenchmark {
         val overlaySpeed=app.playbackSpeed.takeIf { overlay!=null && it in listOf(1f,1.5f) }
         PlanRBenchmarkRequest.overlayComparisonSpeed=overlaySpeed
         val reason=when{
+            launch != null && app.playbackThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE ->
+                "Device hot. Let it cool before starting the benchmark. Existing progress is preserved."
             app.planA23ReplayProbePreparing->"Wait for the replay player comparison"
             a22==null&&(!app.settings.diagnosticLogging||!DiagnosticLogs.recording)->"Enable diagnostic logging first"
             PlanJBenchmarkRequest.running||DiagnosticLogs.planJWindowBusy||ShizukuDiagnostics.operationActive->"Finish existing benchmark or trace first"
-            a22==null && (overlay?.observerFeeds!=null||overlay?.rendererPair!=null||a3) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.rustSelectionCandidateEnabled||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.rustArchiveLaneCandidateEnabled||app.settings.descriptorOnlyClearTrial||app.settings.archiveTimelinePreflightExperiment)->
+            a22==null && (overlay?.observerFeeds!=null||overlay?.rendererPair!=null||a3) && (app.rustMapPoseEnabled||app.rustSelectionShadowEnabled||app.manualSelectionCandidate||app.rustArchiveSchedulerShadowEnabled||app.rustArchiveCacheCandidateEnabled||app.rustArchiveLaneCandidateEnabled||app.settings.descriptorOnlyClearTrial||app.settings.archiveTimelinePreflightExperiment)->
                 "Turn off other experimental playback/map/selection options before the controlled comparison"
             a3&&a22==null&&(app.tiles.size!=1||app.tiles.singleOrNull()?.audible!=true)->"Start with exactly one audible replay feed"
             a3&&a22==null&&(app.mapMode!=MapMode.TRACK||!app.towerOpen)->"Enable the Track map and timing tower for the matched A3 screen"
@@ -246,15 +252,43 @@ internal object PlanRProductionBenchmark {
             val selected = app.tiles.toList()
             val seek = app.benchmarkSeekDispatch
             PlanRBenchmarkRequest.launch { owner, view ->
-                if (owner !== app || owner.tiles.toList() != selected || owner.benchmarkSeekDispatch != seek) {
-                    clearScenarioRequests()
-                    running=false;stopRequested=false
-                    status="Playback changed before the benchmark could start. Try again."
-                    PlanA22Launch.record(launch,PlanA22Launch.Phase.BLOCKED,status)
-                } else execute(owner,view)
+                try {
+                    val saved = kotlinx.coroutines.withTimeoutOrNull(5_000L) { launch.startingSaved.await() }
+                    when {
+                        saved != true -> refuseLaunch(launch, "Could not save the benchmark request. Check available storage.")
+                        owner !== app || owner.tiles.toList() != selected || owner.benchmarkSeekDispatch != seek ->
+                            refuseLaunch(launch, "Playback changed before the benchmark could start. Try again.")
+                        else -> {
+                            status = "Checking playback and saved progress…"
+                            execute(owner,view)
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    refuseLaunch(launch, "Viewer closed during benchmark startup. Reopen the replay to retry.")
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.e("PitwallPlanR", "Campaign failed request=${launch.id}", error)
+                    refuseLaunch(launch, "Benchmark interrupted (${error.javaClass.simpleName}). Check saved results.")
+                }
+            }
+            val id = request
+            kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                delay(5_000L)
+                if (PlanRBenchmarkRequest.expire(id)) {
+                    refuseLaunch(launch, "Viewer did not acknowledge the benchmark. Reopen the replay to retry.")
+                }
             }
         }
-        if (a22Prior == null) { app.layoutSheetOpen=false;app.chromeVisible=false }
+        if (launch == null) { app.layoutSheetOpen=false;app.chromeVisible=false }
+    }
+
+    private fun refuseLaunch(attempt: PlanA22Launch.Attempt, reason: String) {
+        if (attempt.terminal) return
+        clearScenarioRequests()
+        running = false
+        stopRequested = false
+        status = reason
+        PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED, reason)
     }
 
     private fun clearScenarioRequests() {
@@ -302,13 +336,13 @@ internal object PlanRProductionBenchmark {
     private class StageTimeout(message:String):Exception(message)
     private data class DeviceSample(val elapsed:Long,val cpu:Long,val pss:Long,val energyNwh:Long,
                                     val currentUa:Int,val voltageMv:Int,val temperatureTenths:Int,val thermal:Int,
-                                    val evidence:JSONObject){
+                                    val evidence:JSONObject, val thermalAdaptation:Boolean = VideoThermalBudget.adaptationEnabled){
         fun json()=JSONObject().put("elapsedMs",elapsed).put("processCpuMs",cpu).put("pssKiB",pss)
             .put("energyNwh",energyNwh.takeUnless{it==Long.MIN_VALUE}?:JSONObject.NULL)
             .put("currentUa",currentUa.takeUnless{it==Int.MIN_VALUE}?:JSONObject.NULL)
             .put("voltageMv",voltageMv.takeIf{it>0}?:JSONObject.NULL)
             .put("batteryTemperatureTenthsC",temperatureTenths.takeUnless{it==Int.MIN_VALUE}?:JSONObject.NULL)
-            .put("thermalStatus",thermal)
+            .put("thermalStatus",thermal).put("thermalPlaybackAdaptation",thermalAdaptation)
             .put("signedBatteryPowerMw",if(currentUa!=Int.MIN_VALUE&&voltageMv>0)
                 currentUa.toDouble()*voltageMv/1_000_000.0 else JSONObject.NULL)
             .put("deviceEvidence",evidence)
@@ -1168,10 +1202,16 @@ internal object PlanRProductionBenchmark {
     }
 
     private suspend fun executeScenarios(app:AppState,view:View){
+        // Verify the large runner away from the UI thread, then read playback state on Main.
+        withContext(Dispatchers.Default) { Class.forName(ScenarioRun::class.java.name) }
+        ScenarioRun(app, view).executeCampaign()
+    }
+
+    private class ScenarioRun(val app: AppState, val view: View) {
         val context=view.context.applicationContext
         val dispatchMs = SystemClock.elapsedRealtime()
         val launch = campaignLaunch
-        campaignLaunch = null
+        init { campaignLaunch = null }
         val run = launch?.tapMs ?: dispatchMs
         val origin=if(a22Suite!=null)app.tiles.singleOrNull{it.audible}else app.tiles.singleOrNull()
         val originalChannels=app.tiles.map{it.channel}
@@ -1185,7 +1225,7 @@ internal object PlanRProductionBenchmark {
         val a3Count=a3TargetCount
         val a22=a22Suite
         val prior=a22Resume
-        var resumeAdmitted=prior==null
+        var resumeAdmitted=a22==null
         val budgetMs=a22?.budgetMs?:PlanA2AutomaticSchedule.TOTAL_MS
         val automatic=a2||a3
         val rendererExperiment=overlaySuite?.rendererPair!=null||automatic
@@ -1195,7 +1235,7 @@ internal object PlanRProductionBenchmark {
         var expectedRendererEpoch=app.settings.planJRequestEpoch
         fun configurationNow()=listOf(if(rendererExperiment){if(a3)"A3_RENDERER_SCREEN" else "A2_RENDERER_PAIR"} else app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
-            app.settings.platform,app.settings.independentTextureLatch,app.settings.thermalPlaybackAdaptation,app.mutedAll,
+            app.settings.platform,app.settings.independentTextureLatch,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
             if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,app.rustArchiveLaneCandidateEnabled,
             app.settings.descriptorOnlyClearTrial,app.settings.archiveTimelinePreflightExperiment).joinToString("|")
@@ -1237,20 +1277,24 @@ internal object PlanRProductionBenchmark {
             .put("physicalGateManifest",PlanAPhysicalGateMatrix.report())
             .put("physicalPresentation","NOT_MEASURED").put("startupPercentileQualified",false)
         var a2Pairs=when{a22!=null->a22.pairs(run);a2->PlanA2AutomaticSchedule.pairs(4,run);a3->PlanA2AutomaticSchedule.focusedA3Pairs(a3Count,run,a3Pair);else->emptyList()}
-        if(automatic)report.put("budgetMs",budgetMs)
-            .put("measurementScope","SHORT_MATCHED_SCREEN_NOT_QUALIFICATION_OR_PROMOTION")
-            .put("originalTransientFlags",originalA2Flags.json())
-            .put("excluded",JSONArray().also{out->PlanA2AutomaticSchedule.excluded.forEach{(name,reason)->
-                out.put(JSONObject().put("factor",name).put("result","NOT_RUN").put("reason",reason))}})
-        if(a3)report.put("targetPairFactor",a3Pair?.name?:JSONObject.NULL)
-            .put("targetPairCount",if(a3Pair==null)JSONObject.NULL else a3Count)
-            .put("campaignScope",if(a22!=null)"UNIFIED_"+a22.name else if(a3Pair==null)"FULL_FOCUSED_SCREEN" else "TWO_ARM_TARGETED_SCREEN_NOT_FULL_CAMPAIGN")
-            .put("scheduledPairs",JSONArray(a2Pairs.map{it.id}))
-        if(a3)recordA3Scope(report)
+        init {
+            if(automatic)report.put("budgetMs",budgetMs)
+                .put("measurementScope","SHORT_MATCHED_SCREEN_NOT_QUALIFICATION_OR_PROMOTION")
+                .put("originalTransientFlags",originalA2Flags.json())
+                .put("excluded",JSONArray().also{out->PlanA2AutomaticSchedule.excluded.forEach{(name,reason)->
+                    out.put(JSONObject().put("factor",name).put("result","NOT_RUN").put("reason",reason))}})
+            if(a3)report.put("targetPairFactor",a3Pair?.name?:JSONObject.NULL)
+                .put("targetPairCount",if(a3Pair==null)JSONObject.NULL else a3Count)
+                .put("campaignScope",if(a22!=null)"UNIFIED_"+a22.name else if(a3Pair==null)"FULL_FOCUSED_SCREEN" else "TWO_ARM_TARGETED_SCREEN_NOT_FULL_CAMPAIGN")
+                .put("scheduledPairs",JSONArray(a2Pairs.map{it.id}))
+            if(a3)recordA3Scope(report)
+        }
         val stageSession = a22?.let { java.util.UUID.randomUUID().toString() }
-        if (stageSession != null) report.put("stageSession",stageSession)
-            .put("dispatchDelayMs",dispatchMs-run)
-        if (launch != null) report.put("admissionRequest",launch.id)
+        init {
+            if (stageSession != null) report.put("stageSession",stageSession)
+                .put("dispatchDelayMs",dispatchMs-run)
+            if (launch != null) report.put("admissionRequest",launch.id)
+        }
         var stageJournalMs = 0L
         var stageJournalFailures = 0
         var observerApkSha:String?=null
@@ -1260,8 +1304,10 @@ internal object PlanRProductionBenchmark {
         val diagnosticRun=if(progressive)PlanSProgressiveDiagnostics.begin(trial.id)else null
         val startingNetwork=if(progressive||deviceWindows||overlay!=null||picker||automatic)PlanSProgressiveNetwork.observe(context)else null
         val startingNetworkEpoch=DefaultNetworkEpoch.snapshot().generation
-        report.put("profile",trialProfile.name)
-        if(startingNetwork!=null)report.put("networkAtStart",startingNetwork.json())
+        init {
+            report.put("profile",trialProfile.name)
+            if(startingNetwork!=null)report.put("networkAtStart",startingNetwork.json())
+        }
         var result="COMPLETE"
         var measurementDeadlineReached=false
         var restored=false
@@ -1317,15 +1363,15 @@ internal object PlanRProductionBenchmark {
                 if(!startingNetwork.validated || PlanSProgressiveNetwork.observe(context)!=startingNetwork ||
                     (overlay!=null||automatic)&&DefaultNetworkEpoch.snapshot().generation!=startingNetworkEpoch)
                     throw Stopped("Active network changed; run the suite separately on the new network")
-                if((deviceWindows || overlay!=null || automatic) && (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: -1) >=
+                if((deviceWindows || overlay!=null || automatic) && app.playbackThermalStatus >=
                     PowerManager.THERMAL_STATUS_CRITICAL) throw Stopped("Device thermal status critical")
-                if (a22 != null && (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: -1) >=
+                if (a22 != null && app.playbackThermalStatus >=
                     PowerManager.THERMAL_STATUS_SEVERE) {
                     report.put("thermalPause",true)
                     throw Stopped("Device hot. Let it cool, then run remaining tests")
                 }
             }
-            app.chromeVisible=false
+            if (resumeAdmitted) app.chromeVisible=false
         }
         suspend fun await(description:String,limit:Long=60_000L,predicate:()->Boolean){
             val deadline=SystemClock.elapsedRealtime()+limit
@@ -1349,13 +1395,14 @@ internal object PlanRProductionBenchmark {
             scenarioResumeDispatchMs = null
             scenarioResumeDispatchNs = null
             scenarioSeekTargetMs = null
-            status=name
-            if (stageSession != null) {
+            status=if (a22 != null) "Step ${actions.length()+1} · $name" else name
+            val session = stageSession
+            if (session != null) {
                 report.put("lastStage",name)
                 val index = actions.length()
                 val startedWriting = SystemClock.elapsedRealtime()
                 val saved = runCatching {
-                    withContext(Dispatchers.IO) { PlanA22Zip.recordStage(context, run, stageSession, name, index) }
+                    withContext(Dispatchers.IO) { PlanA22Zip.recordStage(context, run, session, name, index) }
                 }.getOrElse {
                     if (it is CancellationException) throw it
                     false
@@ -2200,155 +2247,159 @@ internal object PlanRProductionBenchmark {
             }
             return true
         }
-        var cancellation:CancellationException?=null
-        try{
-            checkNotNull(contentId);checkNotNull(originalChannel)
-            if(a22!=null){
-                val loggingDeadline=SystemClock.elapsedRealtime()+10_000L
-                while(!DiagnosticLogs.recording&&!stopRequested&&SystemClock.elapsedRealtime()<loggingDeadline)delay(100)
-                report.put("campaignMode",a22.name).put("continuity",JSONArray())
-            }
-            guard()
-            if (launch != null && a22 != null && prior == null) campaignRunning(launch,a22,false)
-            if(a3){
-                val tv=app.isTv
-                report.put("deviceQualification",withContext(Dispatchers.IO){A3DeviceQualification.snapshot(context,tv)})
+        suspend fun executeCampaign() {
+            var cancellation:CancellationException?=null
+            try{
+                checkNotNull(contentId);checkNotNull(originalChannel)
+                if(a22!=null){
+                    val loggingDeadline=SystemClock.elapsedRealtime()+10_000L
+                    while(!DiagnosticLogs.recording&&!stopRequested&&SystemClock.elapsedRealtime()<loggingDeadline)delay(100)
+                    report.put("campaignMode",a22.name).put("continuity",JSONArray())
+                }
                 guard()
-            }
-            observerApkSha=if(overlay?.observerFeeds!=null||rendererExperiment)withContext(Dispatchers.IO){
-                if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
-                    val digest=java.security.MessageDigest.getInstance("SHA-256")
-                    java.io.File(context.applicationInfo.sourceDir).inputStream().use{input->
-                        val buffer=ByteArray(64*1024)
-                        while(true){
-                            coroutineContext.ensureActive()
-                            val count=input.read(buffer)
-                            if(count<0)break
-                            digest.update(buffer,0,count)
+                if(a3){
+                    val tv=app.isTv
+                    report.put("deviceQualification",withContext(Dispatchers.IO){A3DeviceQualification.snapshot(context,tv)})
+                    guard()
+                }
+                observerApkSha=if(overlay?.observerFeeds!=null||rendererExperiment)withContext(Dispatchers.IO){
+                    if(!context.applicationInfo.splitSourceDirs.isNullOrEmpty())null else try{
+                        val digest=java.security.MessageDigest.getInstance("SHA-256")
+                        java.io.File(context.applicationInfo.sourceDir).inputStream().use{input->
+                            val buffer=ByteArray(64*1024)
+                            while(true){
+                                coroutineContext.ensureActive()
+                                val count=input.read(buffer)
+                                if(count<0)break
+                                digest.update(buffer,0,count)
+                            }
                         }
+                        digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+                    }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+                    catch(_:Exception){null}
+                }else null
+                if(overlay?.observerFeeds!=null||rendererExperiment)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
+                guard()
+                val catalog=if(automatic)kotlinx.coroutines.withTimeout(60_000L){app.planRScenarioChannels(contentId)}
+                    else app.planRScenarioChannels(contentId)
+                guard()
+                val channels=(listOf(originalChannel)+catalog).distinct()
+                report.put("availableChannels",channels.size)
+                val tail=overlay?.replayRequiredMs(initialSpeed) ?: 90_000L
+                val anchor=prior?.optLong("anchorMs",-1)?.takeIf{it in 0..(app.durationMs-tail).coerceAtLeast(0L)}
+                    ?:minOf(originalPosition,(app.durationMs-tail).coerceAtLeast(0L))
+                report.put("anchorMs",anchor)
+                if(a22!=null){
+                    val resumeScope = JSONObject().put("sourceSha",BuildConfig.SOURCE_SHA)
+                        .put("apkSha256",observerApkSha?:JSONObject.NULL).put("device",Build.FINGERPRINT)
+                        .put("content",contentId).put("configuration",configuration).put("mode",a22.name)
+                        .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)
+                        .put("channels",JSONArray(channels.map{it.channelId?.toString()?:it.title}))
+                        .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature)
+                    val receipts=when(val admission=prepareCampaignResume(context,report,resumeScope,prior,a22,a2Pairs)) {
+                        is PlanA22Resume.Admission.Blocked -> { result=admission.reason;return }
+                        is PlanA22Resume.Admission.Continue -> admission.receipts
                     }
-                    digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
-                }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
-                catch(_:Exception){null}
-            }else null
-            if(overlay?.observerFeeds!=null||rendererExperiment)report.put("apkSha256",observerApkSha?:JSONObject.NULL)
-            guard()
-            val catalog=if(automatic)kotlinx.coroutines.withTimeout(60_000L){app.planRScenarioChannels(contentId)}
-                else app.planRScenarioChannels(contentId)
-            guard()
-            val channels=(listOf(originalChannel)+catalog).distinct()
-            report.put("availableChannels",channels.size)
-            val tail=overlay?.replayRequiredMs(initialSpeed) ?: 90_000L
-            val anchor=prior?.optLong("anchorMs",-1)?.takeIf{it in 0..(app.durationMs-tail).coerceAtLeast(0L)}
-                ?:minOf(originalPosition,(app.durationMs-tail).coerceAtLeast(0L))
-            report.put("anchorMs",anchor)
-            if(a22!=null){
-                val resumeScope = JSONObject().put("sourceSha",BuildConfig.SOURCE_SHA)
-                    .put("apkSha256",observerApkSha?:JSONObject.NULL).put("device",Build.FINGERPRINT)
-                    .put("content",contentId).put("configuration",configuration).put("mode",a22.name)
-                    .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)
-                    .put("channels",JSONArray(channels.map{it.channelId?.toString()?:it.title}))
-                    .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature)
-                val receipts=when(val admission=prepareCampaignResume(context,report,resumeScope,prior,a22,a2Pairs)) {
-                    is PlanA22Resume.Admission.Blocked -> { result=admission.reason;return }
-                    is PlanA22Resume.Admission.Continue -> admission.receipts
+                    guard()
+                    if(prior!=null) {
+                        disable();stopRequested=false
+                        report.put("profile",trial.profile.name)
+                    }
+                    report.put("sealedPairReceipts",receipts)
+                        .put("resumedPairIds",JSONArray(PlanA22Resume.ids(receipts).sorted()))
+                        .put("originalRun",prior?.optLong("run")?:JSONObject.NULL)
+                        .put("totalRequestedPairs",a2Pairs.size).put("resumedPairCount",receipts.length())
+                    // Previous APK evidence stays visible, but can never satisfy
+                    // a pair on the current APK, even on a second resume.
+                    val sealedIds = PlanA22Resume.ids(receipts)
+                    a2Pairs=a2Pairs.filterNot{it.id in sealedIds}
+                    report.put("currentRequestedPairs",JSONArray(a2Pairs.map { it.id }))
+                    // A refusal before this point must preserve the previous valid checkpoint.
+                    withContext(Dispatchers.IO) { PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS")) }
+                    resumeAdmitted=true
+                    app.layoutSheetOpen=false
+                    app.chromeVisible=false
+                    if (launch != null) campaignRunning(launch,a22,prior!=null)
+                    if(expected!=setOf(originalChannel)){
+                        selectOutcome(listOf(originalChannel),"A22_INITIAL_SINGLE")?.let{result="PARTIAL: "+it;return}
+                    }
                 }
-                guard()
-                if(prior!=null) {
-                    disable();stopRequested=false
-                    report.put("profile",trial.profile.name)
-                    app.layoutSheetOpen=false;app.chromeVisible=false
-                    if (launch != null) campaignRunning(launch,a22,true)
+                await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
+                if(automatic){
+                    if(!executeAutomatic(channels,anchor))return
                 }
-                resumeAdmitted=true
-                report.put("sealedPairReceipts",receipts)
-                    .put("resumedPairIds",JSONArray(PlanA22Resume.ids(receipts).sorted()))
-                    .put("originalRun",prior?.optLong("run")?:JSONObject.NULL)
-                    .put("totalRequestedPairs",a2Pairs.size).put("resumedPairCount",receipts.length())
-                // Previous APK evidence stays visible, but can never satisfy
-                // a pair on the current APK, even on a second resume.
-                val sealedIds = PlanA22Resume.ids(receipts)
-                a2Pairs=a2Pairs.filterNot{it.id in sealedIds}
-                report.put("currentRequestedPairs",JSONArray(a2Pairs.map { it.id }))
-                if(expected!=setOf(originalChannel)){
-                    selectOutcome(listOf(originalChannel),"A22_INITIAL_SINGLE")?.let{result="PARTIAL: "+it;return}
-                }
-            }
-            await("Initial real playback not ready"){app.planRScenarioPlaybackReady(1)}
-            if(automatic){
-                if(!executeAutomatic(channels,anchor))return
-            }
-            else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
-                ::guard,::select,::visuals,::seek,
-                observe={ cell,row,detailed->
-                    val arm=row.optInt("rendererArm",-1)
-                    if(arm>=0)await("Exact renderer activation was not observed",10_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
-                    if(arm>=0)row.put("rendererStart",app.settings.planJRuntimeStatus)
-                    observeOverlayWithCpu(app,view,context,trial,cell,row,{
+                else if(overlay!=null)PlanVOverlayComparison.run(app,overlay,overlayEntries,channels,originalVisual,anchor,rows,reported,
+                    ::guard,::select,::visuals,::seek,
+                    observe={ cell,row,detailed->
+                        val arm=row.optInt("rendererArm",-1)
+                        if(arm>=0)await("Exact renderer activation was not observed",10_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
+                        if(arm>=0)row.put("rendererStart",app.settings.planJRuntimeStatus)
+                        observeOverlayWithCpu(app,view,context,trial,cell,row,{
+                            guard()
+                            if(arm>=0&&!PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true))throw Stopped("Renderer activation changed during window")
+                        },overlay.windowMs,!detailed)
+                    },
+                    publish={ index,row->withContext(NonCancellable+Dispatchers.IO){
+                        save(context,run,JSONObject().put("kind","OVERLAY_CPU_WINDOW").put("sourceSha",BuildConfig.SOURCE_SHA)
+                            .put("run",run).put("device",Build.FINGERPRINT).put("orderSeed",run)
+                            .put("apkSha256",observerApkSha?:JSONObject.NULL).put("window",row),"-overlay-${index+1}")
+                    }},renderer={entry->entry.rendererArm?.let{arm->
                         guard()
-                        if(arm>=0&&!PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true))throw Stopped("Renderer activation changed during window")
-                    },overlay.windowMs,!detailed)
-                },
-                publish={ index,row->withContext(NonCancellable+Dispatchers.IO){
-                    save(context,run,JSONObject().put("kind","OVERLAY_CPU_WINDOW").put("sourceSha",BuildConfig.SOURCE_SHA)
-                        .put("run",run).put("device",Build.FINGERPRINT).put("orderSeed",run)
-                        .put("apkSha256",observerApkSha?:JSONObject.NULL).put("window",row),"-overlay-${index+1}")
-                }},renderer={entry->entry.rendererArm?.let{arm->
-                    guard()
-                    val vector=PlanJProfileRegistry.rendererQualification[arm].second
-                    val selection=PlanJSelection(if(app.isTv)"J-TV-07" else "J-MOB-07",vector).canonicalized()
-                    check(app.settings.applyDiagnosticPlanJSelection(rendererOwner,selection)){"Renderer trial admission failed"}
-                    expectedRenderer=selection;expectedRendererEpoch=app.settings.planJRequestEpoch
-                    await("Renderer feature did not activate",15_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
-                }})
-            else if(picker)PlanVPickerComparison.run(app,::guard,channels,anchor,actions,::seek){ selected,name,input->
-                pickerAction=input
-                try{select(selected,name)}finally{pickerAction=null}
-            }
-            else if(deviceWindows)runDeviceWindows(app,context,trial,channels,anchor,selectedOverlay,
-                rows,reported,::guard,::select,::seek)
-            else if(progressive)runProgressiveMatrix(app,context,trial,channels,anchor,selectedOverlay,
-                rows,reported,actions,::guard,::select,::coldSelect,{target->coldSingle(target)},::seek,::networkFault,{count->qualityTransition(count)})
-            else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
-                ::guard,::select,::visuals,::seek,::resume,{count->qualityTransition(count)},{visual})
-            if(a22!=null){
-                // The requested terminal behavior is to return to the catalogue.
-                // Report restoration truthfully rather than seek/rebuild an
-                // original scene that is about to be retired.
-                return
-            }
-            visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
-            seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
-            restored=expected==originalChannels.toSet()&&visual==originalVisual
-            if(automatic){
-                guard()
-                originalA2Flags.apply(app)
-                expectedA2Flags=PlanA2AutomaticRunner.Flags.read(app)
-                configuration=configurationNow()
-            }
-            if(deviceWindows&&restored){
-                val retirementOwner=checkNotNull(app.benchmarkPlaybackOwner)
-                val atReturn=sample(context,true,retirementOwner.planSOutputDisplayId())
-                val until=SystemClock.elapsedRealtime()+10_000L
-                while(SystemClock.elapsedRealtime()<until){
-                    guard()
-                    if(app.benchmarkPlaybackOwner!==retirementOwner || app.observedActiveVideoDecoders!=1)
-                        throw Stopped("Single-feed retirement owner changed")
-                    delay(250L)
+                        val vector=PlanJProfileRegistry.rendererQualification[arm].second
+                        val selection=PlanJSelection(if(app.isTv)"J-TV-07" else "J-MOB-07",vector).canonicalized()
+                        check(app.settings.applyDiagnosticPlanJSelection(rendererOwner,selection)){"Renderer trial admission failed"}
+                        expectedRenderer=selection;expectedRendererEpoch=app.settings.planJRequestEpoch
+                        await("Renderer feature did not activate",15_000L){PlanVOverlayComparison.rendererQualified(app.settings.planJRuntimeStatus,arm,overlay.rendererPair?.needsTower==true)}
+                    }})
+                else if(picker)PlanVPickerComparison.run(app,::guard,channels,anchor,actions,::seek){ selected,name,input->
+                    pickerAction=input
+                    try{select(selected,name)}finally{pickerAction=null}
                 }
-                val settled=sample(context,true,retirementOwner.planSOutputDisplayId())
-                guard()
-                report.put("singleFeedRetirement",JSONObject().put("afterRestore",atReturn.json())
-                    .put("afterTenSecondObservation",settled.json()).put("scope","PROCESS_SAMPLES_NOT_GRAPHICS_RESIDENCY_PROOF"))
-            }
-        }catch(deadline:PlanA25CampaignDeadline){
-            measurementDeadlineReached=true
-            result="PARTIAL: Plan A2.6 measurement deadline reached"
-        }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
-        catch(error:CancellationException){result="CANCELLED";cancellation=error}
-        catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
-        finally{withContext(NonCancellable){finishScenario()}}
-        cancellation?.let { throw it }
+                else if(deviceWindows)runDeviceWindows(app,context,trial,channels,anchor,selectedOverlay,
+                    rows,reported,::guard,::select,::seek)
+                else if(progressive)runProgressiveMatrix(app,context,trial,channels,anchor,selectedOverlay,
+                    rows,reported,actions,::guard,::select,::coldSelect,{target->coldSingle(target)},::seek,::networkFault,{count->qualityTransition(count)})
+                else runScenarioMatrix(app,context,trial,channels,originalVisual,anchor,rows,reported,
+                    ::guard,::select,::visuals,::seek,::resume,{count->qualityTransition(count)},{visual})
+                if(a22!=null){
+                    // The requested terminal behavior is to return to the catalogue.
+                    // Report restoration truthfully rather than seek/rebuild an
+                    // original scene that is about to be retired.
+                    return
+                }
+                visuals(originalVisual,"RESTORE_ORIGINAL_VISUALS")
+                seek(originalPosition.coerceIn(0L,app.durationMs-1L),"RESTORE_ORIGINAL_POSITION")
+                restored=expected==originalChannels.toSet()&&visual==originalVisual
+                if(automatic){
+                    guard()
+                    originalA2Flags.apply(app)
+                    expectedA2Flags=PlanA2AutomaticRunner.Flags.read(app)
+                    configuration=configurationNow()
+                }
+                if(deviceWindows&&restored){
+                    val retirementOwner=checkNotNull(app.benchmarkPlaybackOwner)
+                    val atReturn=sample(context,true,retirementOwner.planSOutputDisplayId())
+                    val until=SystemClock.elapsedRealtime()+10_000L
+                    while(SystemClock.elapsedRealtime()<until){
+                        guard()
+                        if(app.benchmarkPlaybackOwner!==retirementOwner || app.observedActiveVideoDecoders!=1)
+                            throw Stopped("Single-feed retirement owner changed")
+                        delay(250L)
+                    }
+                    val settled=sample(context,true,retirementOwner.planSOutputDisplayId())
+                    guard()
+                    report.put("singleFeedRetirement",JSONObject().put("afterRestore",atReturn.json())
+                        .put("afterTenSecondObservation",settled.json()).put("scope","PROCESS_SAMPLES_NOT_GRAPHICS_RESIDENCY_PROOF"))
+                }
+            }catch(deadline:PlanA25CampaignDeadline){
+                measurementDeadlineReached=true
+                result="PARTIAL: Plan A2.6 measurement deadline reached"
+            }catch(stopped:Stopped){result="PARTIAL: "+stopped.message.orEmpty()}
+            catch(error:CancellationException){result="CANCELLED";cancellation=error}
+            catch(error:Exception){result="PARTIAL: "+(if(error is StageTimeout)error.message else error.javaClass.simpleName).orEmpty()}
+            finally{withContext(NonCancellable){finishScenario()}}
+            cancellation?.let { throw it }
+        }
     }
 
     private suspend fun executeObservation(app:AppState,view:View){

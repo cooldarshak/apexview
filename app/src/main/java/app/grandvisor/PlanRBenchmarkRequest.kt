@@ -22,6 +22,12 @@ internal object PlanRBenchmarkRequest {
         executor = action
         request++
     }
+    // Main-thread only. A late viewer must never consume an expired request.
+    fun expire(id: Long): Boolean {
+        if (id != request || executor == null) return false
+        executor = null
+        return true
+    }
     suspend fun executeIfRequested(app: AppState, view: View) {
         val action = executor ?: return
         executor = null

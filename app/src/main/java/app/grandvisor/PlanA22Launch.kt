@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +23,15 @@ internal object PlanA22Launch {
         val context: Context = context.applicationContext
         val id: String = UUID.randomUUID().toString()
         val tapMs: Long = SystemClock.elapsedRealtime()
+        val startingSaved = CompletableDeferred<Boolean>()
+        var terminal = false
+            private set
+
+        fun accept(phase: Phase): Boolean {
+            if (terminal) return false
+            terminal = phase == Phase.BLOCKED || phase == Phase.FINISHED
+            return true
+        }
     }
 
     private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
@@ -29,15 +39,22 @@ internal object PlanA22Launch {
         private set
 
     fun record(attempt: Attempt, phase: Phase, reason: String, visible: Boolean = true) {
-        if (visible) message = reason
+        if (!attempt.accept(phase)) return
+        if (visible) {
+            message = reason
+            if (phase == Phase.BLOCKED) {
+                android.widget.Toast.makeText(attempt.context, reason, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
         val row = JSONObject().put("request", attempt.id).put("action", attempt.action.name)
             .put("tapElapsedMs", attempt.tapMs).put("eventElapsedMs", SystemClock.elapsedRealtime())
             .put("phase", phase.name).put("reason", reason)
         Log.i("PitwallPlanR", "PLAN_A22_ADMISSION $row")
         writer.launch {
-            runCatching { PlanA22Zip.recordLaunch(attempt.context, row) }.onFailure {
+            val saved = runCatching { PlanA22Zip.recordLaunch(attempt.context, row) }.onFailure {
                 Log.w("PitwallPlanR", "PLAN_A22_ADMISSION_SAVE_FAILED request=${attempt.id} type=${it.javaClass.simpleName}")
-            }
+            }.isSuccess
+            if (phase == Phase.STARTING) attempt.startingSaved.complete(saved)
         }
     }
 }
