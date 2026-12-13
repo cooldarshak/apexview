@@ -381,6 +381,23 @@ fun main(args:Array<String>) {
     check(NativeSessionShadow.nativeRecoveryAdmission(1,4,100,10,10,false,2,longArrayOf(1))==0)
     val recoveryOps=recoverySession.boundaryRows().filter { it.op==PlanA2ActivationEvidence.BoundaryOp.ORIGIN_RECOVERY_JNI }
     check(recoveryOps.sumOf{it.accepted}>=3 && recoveryOps.all { it.accepted==it.calls })
+    val referenceDecision = PlanA2ActivationEvidence.Metric.ORIGIN_RECOVERY_REFERENCE_DECISION.ordinal
+    check(recoverySession.metrics.get(referenceDecision) == 0L)
+    recoveryGate.complete(recoveryGate.acquire("fixture",::network),
+        OriginRecoveryGate.Outcome.TRANSIENT_FAILURE,network())
+    var checks = 0
+    val unwind = runCatching {
+        recoveryGate.acquire("fixture",::network,nativeAdmission=true,cancelled={
+            if (++checks == 2) error("lost owner")
+            false
+        })
+    }.exceptionOrNull()
+    check(unwind?.message == "lost owner")
+    check(recoverySession.metrics.get(referenceDecision) == 0L)
+    // A forced reference operation proves the negative guard observes real decisions.
+    val reference = recoveryGate.acquire("fixture",::network,nativeAdmission=false)
+    check(reference.probe && recoverySession.metrics.get(referenceDecision) == 1L)
+    recoveryGate.complete(reference,OriginRecoveryGate.Outcome.REACHABLE,network())
     PlanA2ActivationEvidence.end(recoverySession)
     println("A31_RECOVERY_HOST_JNI_PASS cancellation_and_restoration=true waiters=0 fallback=0")
     val candidateLines=mutableListOf<String>()

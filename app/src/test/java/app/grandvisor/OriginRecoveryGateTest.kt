@@ -19,6 +19,43 @@ class OriginRecoveryGateTest {
         gate.complete(gate.acquire(origin, ::observe), OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
     }
 
+    @Test fun cancellationAfterElectionCannotStrandAProbeOrRequireAnotherObservation() {
+        for (throwOnCheck in listOf(true, false)) {
+            val gate = OriginRecoveryGate(waitMs = 150L, cooldownMs = 0)
+            outage(gate)
+            var reads = 0
+            var checks = 0
+            val thrown = assertThrows(Exception::class.java) {
+                gate.acquire(origin, {
+                    check(++reads == 1) { "Unexpected second observation" }
+                    observe()
+                }, cancelled = {
+                    if (++checks == 2 && throwOnCheck) throw IllegalStateException("lost owner")
+                    checks == 2
+                })
+            }
+            if (throwOnCheck) assertEquals("lost owner", thrown.message)
+            else assertTrue(thrown is OriginAdmissionCancelledException)
+            assertEquals(1, reads)
+            val retry = gate.acquire(origin, ::observe)
+            assertTrue(retry.probe)
+            gate.complete(retry, OriginRecoveryGate.Outcome.REACHABLE, observe())
+            assertFalse(gate.acquire(origin, ::observe).probe)
+        }
+    }
+
+    @Test fun stalledFirstObservationCannotElectExpiredRequest() {
+        val clock = AtomicLong(1)
+        val gate = OriginRecoveryGate(clockMs = clock::get, waitMs = 50L, cooldownMs = 0)
+        outage(gate)
+        val failure = assertThrows(OriginAdmissionException::class.java) {
+            gate.acquire(origin, { clock.addAndGet(50L); observe() }, nativeAdmission = true)
+        }
+        assertEquals(OriginAdmissionReason.DEADLINE, failure.reason)
+        assertEquals(0, gate.waitingCount(origin))
+        assertTrue(gate.acquire(origin, ::observe).probe)
+    }
+
     @Test fun overloadSuppressesOnlyOptionalWorkAndExpiresOnNetworkReplacement() {
         val clock=AtomicLong(1000)
         val gate=OriginRecoveryGate(clockMs=clock::get,cooldownMs=0)

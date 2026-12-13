@@ -32,7 +32,8 @@ internal object PlanA2ActivationEvidence {
         TOWER_ROW_REPOSITION, TOWER_ASSET_CREATED_BYTES,
         MAP_LABEL_REUSED, MAP_LABEL_CREATED_BYTES, MAP_LABEL_EVICT_BYTES,
         TOWER_RANK_PACK, TOWER_RANK_PACKET_REUSE, TOWER_REFERENCE_SORT,
-        MAP_POSE_FUSED_FRAME, MAP_POSE_PACKET_FRAME, MAP_POSE_REFERENCE_FRAME
+        MAP_POSE_FUSED_FRAME, MAP_POSE_PACKET_FRAME, MAP_POSE_REFERENCE_FRAME,
+        ORIGIN_RECOVERY_REFERENCE_DECISION
     }
     /** Bounded diagnostic-only boundary clocks; payload bytes are declared
      * lengths, not allocator or total copy counts. JNI wall time includes

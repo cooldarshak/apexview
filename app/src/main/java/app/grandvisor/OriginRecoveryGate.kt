@@ -131,6 +131,7 @@ internal class OriginRecoveryGate(
             }
             // Rejected or unavailable before mutation. Fall through once.
         }
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.ORIGIN_RECOVERY_REFERENCE_DECISION)
         if (state.waiters.none{it.id==id}) {
             if (state.waiters.size >= maxWaiters) throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full",origin)
             val oldHead=state.waiters.firstOrNull()?.id
@@ -152,7 +153,6 @@ internal class OriginRecoveryGate(
         val id = ids.incrementAndGet()
         val started = clockMs()
         val deadline=if(started>Long.MAX_VALUE-waitMs)Long.MAX_VALUE else started+waitMs
-        var waited=false
         fun isCancelled()=cancelled?.invoke()==true||Thread.currentThread().isInterrupted
         try {
             while (true) {
@@ -161,7 +161,8 @@ internal class OriginRecoveryGate(
                 // while the recovery monitor is held.
                 val observed=observation()
                 val admission=synchronized(this){
-                    if(waited && clockMs()-started>=waitMs)
+                    // Network observation can consume the entire budget on the first attempt.
+                    if(clockMs()-started>=waitMs)
                         throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
                     val permit=attempt(origin,id,deadline,observed,speculative,nativeAdmission)
                     val state=origins[origin]
@@ -170,15 +171,18 @@ internal class OriginRecoveryGate(
                     Admission(permit,revision,wake)
                 }
                 admission.permit?.let { permit ->
-                    if(isCancelled()){
-                        complete(permit,Outcome.CANCELLED,observation())
-                        throw OriginAdmissionCancelledException()
+                    // Until this return, no DataSource can release the elected probe.
+                    // Never call an external observation again while unwinding a failure.
+                    try {
+                        if(isCancelled()) throw OriginAdmissionCancelledException()
+                        if (permit.probe && DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
+                            "ORIGIN_RECOVERY_PROBE admissionWaitMs=${(clockMs() - started).coerceAtLeast(0L)}")
+                        return permit
+                    } catch (failure: Throwable) {
+                        if (permit.probe) complete(permit,Outcome.CANCELLED,observed)
+                        throw failure
                     }
-                    if (permit.probe && DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
-                        "ORIGIN_RECOVERY_PROBE admissionWaitMs=${(clockMs() - started).coerceAtLeast(0L)}")
-                    return permit
                 }
-                waited=true
                 val now=clockMs()
                 val remaining=waitMs-(now-started)
                 if(remaining<=0)throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
