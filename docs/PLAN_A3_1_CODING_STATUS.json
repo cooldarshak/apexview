@@ -763,8 +763,8 @@
     },
     "A3.1-12": {
       "title": "Product parity, device qualification and conditional alternatives",
-      "coding": "PARTIAL",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "coding": "COMPLETE",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -786,20 +786,21 @@
         "96f666f96b05b3f326be71244229861f4183da5c",
         "956927121379c7f9df00ff4a7236ffca38420eeb",
         "ea89ee1cfea5877494b064ab0f6c703d1e11fbec",
-        "c6be247aa84b6c1834a37c72d9d891f3c55ac2ca"
+        "c6be247aa84b6c1834a37c72d9d891f3c55ac2ca",
+        "82f01d41f4d679dfecfb5dc56dfd614a52328f28"
       ],
-      "delivered": "Reconciled the A1 inventory, added 92 product receipt cases and checked every application JNI adapter. Compared release speed, size, ThinLTO and PGO with disjoint host media. Checked exact CMAF and slice output. The emulator gate and 34 named phone instrumentation cases include playback teardown and same-picture reentry with outstanding commentary and seek intents. The Android suite runs every marked fixture case against a chosen device and verifies both installed APK digests and the boot before and after each case. The signed candidate workflow retains the same test APK. The installed fixture runner and 92-case parity receipts passed missing, timeout, APK substitution and device isolation tests. Current tools preserve exact trace windows, scheduler and resource attribution. Four linked native ABIs and the existing profile probe provide the local comparison path. Added signed phone tap coverage and regression checks for preference handling and failed startup. The device runner detects replacement of the app process and records whether private progress survived.",
-      "remainingCode": ["Extend injected switch changes to restart and publication across supported phone, TV and receiver products."],
+      "delivered": "Reconciled the A1 inventory, added 92 product receipt cases and checked every application JNI adapter. Compared release speed, size, ThinLTO and PGO with disjoint host media. Checked exact CMAF and slice output. The emulator gate and 34 named phone instrumentation cases include playback teardown and same-picture reentry with outstanding commentary and seek intents. The Android suite runs every marked fixture case against a chosen device and verifies both installed APK digests and the boot before and after each case. The signed candidate workflow retains the same test APK. The installed fixture runner and 92-case parity receipts passed missing, timeout, APK substitution and device isolation tests. Current tools preserve exact trace windows, scheduler and resource attribution. Four linked native ABIs and the existing profile probe provide the local comparison path. Added signed phone tap coverage and regression checks for preference handling and failed startup. The device runner detects replacement of the app process and records whether private progress survived. Request the live thermal switch from the preference writer after worker registration. Keep matched policy and generation, and preserve temperature context across startup, changes, restart and publication.",
+      "remainingCode": [],
       "acceptance": "Run actual Samsung, TCL G09 and foldable routes, compare steady and endurance profiles, and retain or evaluate alternatives once a measured bottleneck warrants it.",
       "evidence": {
         "coding": {
-          "source": "c7214b7e51b3b64e944e08be570e10648578e400",
-          "receipt": "The installed fixture runner and 92-case parity receipts passed missing, timeout, APK substitution and device isolation tests. Current tools preserve exact trace windows, scheduler and resource attribution. Four linked native ABIs and the existing profile probe provide the local comparison path."
+          "source": "82f01d41f4d679dfecfb5dc56dfd614a52328f28",
+          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#thermal-policy-restart-and-publication"
         },
         "localVerification": {
-          "source": "1f24df1cb28efe1389e4b938a24b19d501fd1e8b",
-          "implementationSource": "c7214b7e51b3b64e944e08be570e10648578e400",
-          "receipt": "The installed fixture runner and 92-case parity receipts passed missing, timeout, APK substitution and device isolation tests. Current tools preserve exact trace windows, scheduler and resource attribution. Four linked native ABIs and the existing profile probe provide the local comparison path. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "source": "82f01d41f4d679dfecfb5dc56dfd614a52328f28",
+          "implementationSource": "82f01d41f4d679dfecfb5dc56dfd614a52328f28",
+          "receipt": "2,238 JVM tests passed with no skips. Phone and television Robolectric configurations exercised the manifest receiver, preference reload, stale messages, live changes and checkpoint and ZIP readback. 795 Python tests passed including switch matrix. No hardware acceptance inferred."
         }
       }
     },
