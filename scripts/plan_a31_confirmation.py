@@ -337,7 +337,7 @@ def analyze(seal, receipts, root, processor=None):
             rejected[pair_result["reason"]] += 1
             continue
         if timelines:
-            pair_result.update(scheduling=timelines,
+            pair_result.update(scheduling=timelines,cpuLimitComparison=scheduling.comparable_limits(timelines),
                 allAppCpuPoints=timelines[1]["appCpuPct"]-timelines[0]["appCpuPct"],
                 allAppCpuRelativePct=100*(timelines[1]["appCpuPct"]/timelines[0]["appCpuPct"]-1))
         workload = metrics[0].get("overlayBaseSha256")
@@ -365,9 +365,10 @@ def analyze(seal, receipts, root, processor=None):
                            stats["allAppCpuPoints"]["bootstrap95"][1] < -noise and
                            stats["allAppCpuRelativePct"]["bootstrap95"][1] <= -10)
         calibrated = all(all(r["observerCalibration"]) for r in trials)
-        rows[cell] = {"pairs": trials, "statistics": stats, "observerNoisePoints": noise,
+        stable_limits=all(r.get("cpuLimitComparison")=="MATCHED_STABLE_CEILINGS" for r in trials)
+        rows[cell] = {"pairs": trials, "statistics": stats,"matchedStableCpuLimits":stable_limits, "observerNoisePoints": noise,
                       "observerCalibrationVerified": calibrated,
-                      "allAppCalibratedResourceThresholds": calibrated and cpu_clear and all_app_clear,
+                      "allAppCalibratedResourceThresholds": calibrated and cpu_clear and all_app_clear and stable_limits,
                       "calibratedResourceThresholds": calibrated and cpu_clear,
                       "cpuResourceThresholds": cpu_clear}
         if cells[cell]["overlays"] == "BOTH":
