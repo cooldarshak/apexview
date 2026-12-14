@@ -171,22 +171,33 @@ internal object PlanA2AutomaticRunner {
                     val transitionStart=SystemClock.elapsedRealtime()
                     val transitionCpuStart=android.os.Process.getElapsedCpuTime()
                     val transitionWindow=PlanA2ActivationEvidence.beginWindow()
-                    if(sharedOverlayScene) {
-                        row.put("selectionSetup","RETAINED_RENDERER_ONLY_WORKLOAD")
-                    } else if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
-                    else {
-                        val failure=select(channels.take(pair.count),"A2_SELECT_$id")
-                        if(failure!=null){
-                            result=failure
-                            if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")continue
-                            return false
+                    var selectionCompleted = false
+                    try {
+                        if(sharedOverlayScene) {
+                            row.put("selectionSetup","RETAINED_RENDERER_ONLY_WORKLOAD")
+                        } else if(pair.count==1)coldSingle(anchor,"A2_COLD_SINGLE_$id")
+                        else {
+                            val failure=select(channels.take(pair.count),"A2_SELECT_$id")
+                            if(failure!=null){
+                                result=failure
+                                if(failure=="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")continue
+                                return false
+                            }
                         }
+                        selectionCompleted = true
+                    } finally {
+                        // Keep failed and cancelled preparation visible without
+                        // treating partial CPU time as time to readiness.
+                        val elapsed = SystemClock.elapsedRealtime() - transitionStart
+                        val cpu = android.os.Process.getElapsedCpuTime() - transitionCpuStart
+                        transitionWindow?.let { window ->
+                            PlanA2ActivationEvidence.finishWindow(window)?.let { row.put("selectionNativeWindow",it.json()) }
+                        }
+                        if (!sharedOverlayScene) row.put("selectionTransitionObservation",JSONObject()
+                            .put("scope",if (selectionCompleted) "PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT"
+                                else "PROCESS_CPU_DURING_INCOMPLETE_SELECTION")
+                            .put("elapsedMs",elapsed).put("processCpuMs",cpu))
                     }
-                    transitionWindow?.let{window->PlanA2ActivationEvidence.finishWindow(window)?.let{row.put("selectionNativeWindow",it.json())}}
-                    if(!sharedOverlayScene)row.put("selectionTransitionObservation",JSONObject()
-                        .put("scope","PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
-                        .put("elapsedMs",SystemClock.elapsedRealtime()-transitionStart)
-                        .put("processCpuMs",android.os.Process.getElapsedCpuTime()-transitionCpuStart))
                     if(pair.factor!=PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD)seek(anchor,"A2_SEEK_$id")
                     if(pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD){
                         // Same exact authorized source and anchor in both arms.
@@ -472,8 +483,8 @@ internal object PlanA2AutomaticRunner {
             val fallback=if(pair.factor==PlanA2AutomaticSchedule.Factor.NATIVE_LANE)"LANE_FALLBACK" else "ARCHIVE_MODEL_FALLBACK"
             val transitionQualified=transitionFactor&&networkStable&&identityVerified&&transitionValid&&
                 aScope!=null&&aScope==bScope&&countsA!=null&&countsB!=null&&
-                relevant.all{countsA.optLong(it)==0L}&&relevant.any{countsB.optLong(it)>0L}&&
-                countsA.optLong(fallback)==0L&&countsB.optLong(fallback)==0L
+                relevant.all{countsA.optLong(it,-1L)==0L && countsB.optLong(it,-1L)>=0L}&&relevant.any{countsB.optLong(it)>0L}&&
+                countsA.optLong(fallback,-1L)==0L&&countsB.optLong(fallback,-1L)==0L
             fun thermalStates(row:JSONObject):Set<Int> {
                 val samples=row.optJSONArray("systemSamples")?:return emptySet()
                 return (0 until samples.length()).mapNotNull{

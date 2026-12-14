@@ -24,6 +24,16 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(retry.index("app.awaitingOrdinarySelection()"), retry.index("app.bindOrdinaryReplay(true)"))
         self.assertNotIn("app.bindOrdinaryReplay(false)", retry)
 
+    def test_selection_counters_survive_recoverable_failure_and_cancellation(self):
+        runner=contents("app/src/main/java/app/grandvisor/PlanA2AutomaticRunner.kt")
+        attempt=runner.split("var selectionCompleted = false",1)[1].split("if(pair.factor!=",1)[0]
+        operation,cleanup=attempt.split("} finally {",1)
+        self.assertLess(operation.index("val failure=select("),operation.index("selectionCompleted = true"))
+        self.assertIn("PlanA2ActivationEvidence.finishWindow(window)",cleanup)
+        self.assertIn("PROCESS_CPU_DURING_INCOMPLETE_SELECTION",cleanup)
+        self.assertIn("transitionA.optString(\"scope\")==transitionScope",runner)
+        self.assertIn("countsA.optLong(fallback,-1L)==0L",runner)
+
     def test_clear_control_router_has_one_platform_consumer_per_opcode(self):
         state = contents("app/src/main/java/app/grandvisor/AppState.kt")
         for op, consumer in enumerate(("applyQualityChoice", "applyAudioChoice", "applySpeedChoice",
