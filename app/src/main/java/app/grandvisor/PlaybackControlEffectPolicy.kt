@@ -7,40 +7,31 @@ internal object PlaybackControlEffectPolicy {
     /** Cast preparation retires a clear-scene owner before route effects. */
     fun retireNativeSelection(candidate:Boolean,eligible:Boolean,op:Int):Boolean =
         candidate && (!eligible || op == 5)
-    /** Native pre-effect result, with exact route/owner safety checks. This
-     * does not call the Kotlin reference reducer or authorize any platform effect. */
+    /** Decode the synchronous, owner-fenced Rust command. Rust alone decides
+     * whether unchanged settings still require an effect (retry, remote speed,
+     * named layout). Android checks the input domain and platform permissions.
+     * In particular it must not reissue audio or tear down a healthy decoder. */
     fun nativeReceipt(op:Int,a:Int,b:Int,flags:Int,wire:Int):Decision? {
         val result=Decision.entries.getOrNull(wire-1)?:return null
+        val setting=result==Decision.APPLY || result==Decision.NO_CHANGE
         val valid=when(op){
-            1->flags and 1.inv()==0 && when(result){
-                Decision.NO_CHANGE->a==b&&flags==0
-                Decision.APPLY->a!=b||flags!=0
-                else->false
-            }
+            1->a>=0 && b>=0 && flags and 1.inv()==0 && setting
             2->a==0&&b==0&&flags and 3.inv()==0&&when(result){
                 Decision.APPLY->flags and 1!=0&&flags and 2==0
                 Decision.STALE->flags and 1==0
                 Decision.NO_CHANGE->flags and 1!=0&&flags and 2!=0
                 else->false
             }
-            3->flags and 3.inv()==0&&when(result){
-                Decision.INVALID->!Float.fromBits(b).isFinite()||Float.fromBits(b)<=0f
-                Decision.NO_CHANGE->Float.fromBits(b).isFinite()&&Float.fromBits(b)>0f&&
-                    Float.fromBits(a)==Float.fromBits(b)&&flags==0
-                Decision.APPLY->Float.fromBits(b).isFinite()&&Float.fromBits(b)>0f&&
-                    (Float.fromBits(a)!=Float.fromBits(b)||flags!=0)
-                else->false
+            3->{
+                val speed=Float.fromBits(b)
+                flags and 3.inv()==0 && if (speed.isFinite() && speed>0f) setting else result==Decision.INVALID
             }
             4->a==0&&b==0&&flags and 15.inv()==0&&when(result){
                 Decision.NO_CHANGE->flags==3
                 Decision.APPLY->flags!=3
                 else->false
             }
-            6->a>=0&&b>=0&&flags and 15.inv()==0&&when(result){
-                Decision.NO_CHANGE->a==b&&flags==0
-                Decision.APPLY->a!=b||flags!=0
-                else->false
-            }
+            6->a>=0 && b>=0 && flags and 15.inv()==0 && setting
             else->false // Cast is always platform-authoritative
         }
         return result.takeIf{valid}

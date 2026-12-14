@@ -881,6 +881,12 @@ private fun probeControlDispatch() {
             issue(6,0,1,0,1)
             issue(6,1,1,0,2)
             issue(6,1,1,8,1)
+            // The app no longer repeats setting equality after native dispatch.
+            // Qualify the full flag domains against the actual JNI session.
+            for (flags in 1..15) issue(6,1,1,flags,1)
+            for (flags in 1..3) issue(3,1f.toRawBits(),1f.toRawBits(),flags,1)
+            for (speed in listOf(-1f,0f,Float.POSITIVE_INFINITY))
+                issue(3,1f.toRawBits(),speed.toRawBits(),0,4)
             issue(4,0,0,3,2)
             val seek = ControlSeekBatch()
             seek.setAuthority(c::reduceSeek, ::retire)

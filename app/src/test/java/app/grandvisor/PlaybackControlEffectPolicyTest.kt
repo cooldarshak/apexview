@@ -68,4 +68,22 @@ class PlaybackControlEffectPolicyTest {
         assertNull(p.nativeReceipt(5,0,0,1,2))
         assertNull(p.nativeReceipt(4,0,0,16,1))
     }
+    @Test fun settingReceiptsLeaveEqualityAndRetryToTheBoundReducer() {
+        val p=PlaybackControlEffectPolicy
+        // Exercise the decoder separately from the Rust policy vectors.
+        for (op in listOf(1,3,6)) {
+            val value=if(op==3) 1f.toRawBits() else 1
+            for (prior in listOf(value,2)) {
+                assertEquals(PlaybackControlEffectPolicy.Decision.APPLY,p.nativeReceipt(op,prior,value,0,1))
+                assertEquals(PlaybackControlEffectPolicy.Decision.NO_CHANGE,p.nativeReceipt(op,prior,value,0,2))
+                for (wire in listOf(0,3,4,5)) assertNull(p.nativeReceipt(op,prior,value,0,wire))
+            }
+            assertNull(p.nativeReceipt(op,value,value,16,1))
+        }
+        assertNull(p.nativeReceipt(1,0,-1,0,1))
+        assertNull(p.nativeReceipt(6,-1,0,0,2))
+        assertNull(p.nativeReceipt(4,0,0,3,1))
+        for (speed in listOf(0f,-1f,Float.POSITIVE_INFINITY,Float.NaN))
+            assertNull(p.nativeReceipt(3,1f.toRawBits(),speed.toRawBits(),0,1))
+    }
 }
