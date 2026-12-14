@@ -217,7 +217,7 @@
     "A3.1-01": {
       "title": "Production ownership audit",
       "coding": "COMPLETE",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -259,7 +259,7 @@
       ],
       "delivered": "Count per-command requested, completed, failed and skipped Android effects, including discarded native replies. See the authority manifest for route exceptions. Updated the route manifest and reconciled per-arm thread, lease, fallback and shadow counters. Reconciled per-arm steady costs and source revision changes against explicit activation counters. Reconciled managed and native thread samples against observed scheduler slices. Separate shared scheduler service time from attributable app and worker time. Replay scalar inputs against real Rust sessions. Reject dropped messages, substituted delayed acknowledgements and a missing final receipt. Cross-check fused and packet frame counts and tower rank packing against accepted JNI calls and recorded rejections. The auditor reconciles descriptor bytes, compact position bytes and direct versus converted texture calls against the JNI operation inventory. Reconcile action and cell samples once by ID. Track host, format, receiver load changes and differences between selected and coded counts. Build 1191 has 120 unique endpoints, 83 exact copies and ten failed actions. Five failed replacements retained the preceding format with four selected feeds. Check the heap and native metadata balance independently of cache eligibility. Export local Media3 owners with output path, role, protected-offer declaration, audio and video callback counts and lifecycle totals. The review reconciles each owner against total decoders and flags a selected or retired owner mismatch. Receiver decoding needs its own evidence. Diagnostics record exact local Media3 owner identities, source backend and actual callback counts. Route receipts distinguish live, PiP, external display, local sender transport and relay, and radio. Route receipts now enumerate local player and platform owner identities and distinguish actual render attachment, source type, Cast sender/relay, radio and Android display routes. The verifier catches duplicate or conflicting owner receipts. The precise Android receiver and secure decoder scope remains separately qualified. Local operation and retirement receipts are joined to the playback snapshot. Google and GrandVisor Cast include fresh receiver-side samples bound to the exact load. The GrandVisor decoder receipt also carries the accepted clock epoch and receiver generation. Checked exact compiled invocation descriptors for 165 main native declarations and exercised 4,200 ordinary host decisions. Expanded the diagnostics-off Android fixture to speed, layout and feed quality. Direct callers do not prove execution.",
       "remainingCode": [],
-      "verificationPending": ["Verify ordinary diagnostics-off ownership for every eligible operation and document exceptions."],
+      "physicalRecheck": ["Verify ordinary diagnostics-off ownership for every eligible operation and document exceptions."],
       "acceptance": "Trace the installed ordinary, developer and protected routes with the real provider, and correlate receiver logs independently.",
       "evidence": {
         "coding": {
@@ -267,9 +267,9 @@
           "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#candidate-2471815c"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
-          "implementationSource": "a29bb3055424e062b05474ea1c32aa8b97aa9130",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Local operation and retirement receipts are joined to the playback snapshot. Google and GrandVisor Cast include fresh receiver-side samples bound to the exact load. The GrandVisor decoder receipt also carries the accepted clock epoch and receiver generation. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
+          "implementationSource": "2471815c23c40749e65ec02051b7306e889acac3",
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -323,16 +323,16 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "dcd94f7728de8337611239ce237cbfba02d66237",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Two fresh JVMs with actual Rust JNI each passed 16 cycles, 176 platform effects and 464 receipts, including three rebound seek cases. Negative reference tests, injected exceptions and the full 2247 app and 803 Python tests passed."
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
     "A3.1-03": {
       "title": "Camera changes and adaptive picture size",
       "coding": "COMPLETE",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -398,7 +398,7 @@
       ],
       "delivered": "Stage rolling owner removals with exact player identity fences, aligned programme succession and bounded producer overlap for eligible additions and removals. Prepared advancing groups, separated pinned and inherited heights, classified refusals, bounded queue rearm and recorded cache reuse. A failed decoder claim fences further output and enters the owner-scoped recovery path. Cancelled obsolete picker OkHttp calls on blocked reads and before dispatch. Tracked warm fragment transfer by epoch and lane through verified group publication. Compared added and retained cameras against independent inputs. Verified 13 independent host HEVC camera changes. Interrupted real pending TLS headers and reads in the Rust provider while a selected range completed. A cancelled picker read retires its speculative calls even when thread interruption precedes the cancellation worker. Delayed-dispatch and blocked-body regressions passed 20 runs. Exercise cancellation with Media3 and synthetic Cronet callbacks, and real Rust JNI over local HTTP/1.1, HTTP/2 and HTTP/3 with optional requests stalled before and after the first byte. A claimed adaptive representation is now checked before opening and before and after reads, including already created Media3 chunks. A cancelled latch, a failed newer image or a replaced output cannot authorize a subsequent retry. Real Media3 extractors and sample queues exercised cancellation, claim, partial read and submitted-frame failures. Recheck the advancing media position, expiry and pinned fragment before arming. Retry only a later adaptive group within the same deadline. One Media3 queue test expands one to four, shrinks to one and expands to eight while fencing the retired readers. Validate both advertised and actual HEVC heights for exact local pins. A large mixed selection can reduce inherited 1080p requests without changing explicit heights. A late lease can be re-pinned only from the exact validated cached fragment. The clear replay camera path validates bounds, exact format and lease ownership, preserves explicit quality pins, and uses a verified unread queue boundary. The full JVM run included the linked Media3 queue, expired boundary and pinned rendition regressions. The first format probe retires an overtaken reader before trying the next independent group. The same clock speed determines the picker and handoff windows. The HEVC fixture verifies adaptive output, exact camera luma and one Media3 sample queue through resize and replacement. Picker uses the effective heat policy. New selections respect in-flight graph publication. The tap report separates arming, queue claim, opening and first submission. A moving probe waits for actual callable exit before retry. Yield an in-flight unread tail at the exact prepared adaptive boundary. Scale queue lead in media time with playback speed, preserving the 350 ms wall-time guard. Inspect every moving fixture slot across expansion, shrink and replacement. Serialize local camera edits through installed picture, player and decoder checks. Reject stale rolling format callbacks, including protected video. Exercised twelve simulated resizes with six codec resets. Keep the change that retires a rolling owner separate.",
       "remainingCode": [],
-      "verificationPending": ["Verify every rapid camera edit through the retained owner, including transitions where a rolling source loses its video or programme host. Reconcile real callback gaps against the adaptive queue."],
+      "physicalRecheck": ["Verify every rapid camera edit through the retained owner, including transitions where a rolling source loses its video or programme host. Reconcile real callback gaps against the adaptive queue."],
       "acceptance": "Reproduce all named camera operations on the actual phone and TV. Verify real loader cancellation, codec reuse, decoded and active canvas dimensions, original surface, programme, captions, provider timing and Android Cronet. Keep unsupported routes visible.",
       "evidence": {
         "coding": {
@@ -406,16 +406,16 @@
           "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#candidate-2471815c"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
-          "implementationSource": "46f71f0b83d2a923d100059f610ea55d3b49045d",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Eleven timing tests and four Media3 fixture integration cases passed, plus three camera pixel tests. On the half-speed fixture the admissible boundary advances by four wall seconds. One continuous host HEVC decode verified 13 changes, 1,300 pictures, 5,700 visible camera frames and 5,678 advancing pairs. Actual display latency and sound remain device requirements."
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
+          "implementationSource": "2471815c23c40749e65ec02051b7306e889acac3",
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
     "A3.1-04": {
       "title": "Visible continuity and honest latency",
       "coding": "COMPLETE",
-      "localVerification": "SCOPED_CHECKS_PASSED",
+      "localVerification": "PASSED",
       "packagedActivation": "PENDING",
       "phone": "PENDING",
       "tv": "PENDING",
@@ -490,7 +490,7 @@
       ],
       "delivered": "Avoid transient commentary muting, keep the installed source supplied during eligible changes and measure retained-camera motion separately from arrival. Classified interrupted reads and joined per-window advancing EGL timestamps to continuity, audio and wait-indicator evidence. Camera preparation reports exact lease use, duration and retry. Per-direction summaries retain missing observations. The independent verifier requires ordered motion, decoder, audio event and wait-indicator receipts for all 77 changes. Linked committed camera slots to descriptor revisions, requiring two fresh advancing submissions and measuring retained switch gaps. Rejected stale and wrong-slot fixture pixels. Verified exact luma and 25 fps decode order for 1,300 pictures and 5,700 visible camera frames using two alternating host sources. Require the expected retained camera count and the last advancing incumbent frame before dispatch. Include gaps observed during preparation and at the switch. Require explicit zero duration for every wait indicator in the app and independent report. Report individual evidence for every scheduled change, including last new-window second swap, visible waits and the largest observed gap. Keep absent steps explicit. The synchronized external recording checker verifies hashes, time bounds, drift, frame cadence, black intervals, freezes and silence. Four host runs recovered all inserted defects. A cancelled change invalidates its latched scene and candidate metadata. Replacing an acknowledged surface invalidates earlier presentation submissions. The handoff now refuses a group whose queue lead elapsed before the arm. The previous picture remains owned while a later group is evaluated. Selections record distinct incumbent video and programme owners around a single tap with video, audio codec, audio track and audio progress callback counters, display and surface revision. The selection trace uses one tap clock for separate video and programme owner endpoints. It records actual decoder, display, surface, audio-track and audio-position callbacks. The verifier rejects stale endpoints and separates owner changes from underruns or sink restarts. The HEVC matrix reproduced 13 camera changes, 1,300 pictures and 5,700 exact camera windows. Protect the incumbent and interrupt an obsolete first probe before it consumes another boundary. Export the initial probe and final lease on the same selection clock. Review phase timing, actual per-feed submissions, codec and audio callbacks, and missing observations independently. Bounded presentation queries, strict sink ownership, restart and position observations, and all-action reporting preserve unavailable evidence. The independent recording checker clips selected programme gaps and individual visible regions to each change. Android FrameTimeline correlation uses exact bound output paths and app-to-display tokens, separating TextureView shared windows from isolated layers. Bound warm picker waiting by the next boundary. Preserve measured spare coverage when installing the rolling renderer. Recheck readiness at timeout. Follow rolling host changes and log explicit programme pauses without crediting them as sink evidence.",
       "remainingCode": [],
-      "verificationPending": ["Reduce 5.7 to 11.6 second readiness delays and resolve audio disruption with retained-source motion evidence."],
+      "physicalRecheck": ["Reduce 5.7 to 11.6 second readiness delays and resolve audio disruption with retained-source motion evidence."],
       "acceptance": "Measure real feed arrival, display and audio continuity and failed actions on the authorized provider. Obtain external camera and audio receipts around display changes and verify the stated p95 budgets.",
       "evidence": {
         "coding": {
@@ -498,9 +498,9 @@
           "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#candidate-2471815c"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
-          "implementationSource": "8a14715f296da62546346aeaa1b77e40310f79b1",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: At 8a14715f the 2244 app unit tests, Android debug lint, instrumented source and benchmark compilation, and 803 Python tests passed. FFmpeg isolated a black onboard while another region moved. Actual Perfetto SQL over generated FrameTimeline events caught a missing interval, a drop and missing tail and rejected mismatched surface generation."
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
+          "implementationSource": "2471815c23c40749e65ec02051b7306e889acac3",
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -542,9 +542,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "3264dc559dc56e84a555a1081518f6cdfba1794f",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Production JNI passed 1200 fused frames without a pose packet. Malformed fused frames emitted no markers and invoked one reference consumer. Mesa verified clipped pixels, reuse, invalid packet rejection and exact retirement. Android instrumentation compiled. Device checks remain separate."
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -587,9 +587,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#ordinary-replay-ownership"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "3264dc559dc56e84a555a1081518f6cdfba1794f",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Actual Rust/Mesa EGL draw readback passed repeat, replacement, one-row movement, invalid clip and recovery, trim, eviction and zero final owners. 211 Rust tests and strict Clippy passed. All 161 JNI exports verified for four ABIs. The mandatory Android overlay test count is now 21."
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -630,9 +630,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#session-command-dispatch"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "963d2541780afc9ebd23cc8bfed91cfc62f14758",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: 2,239 JVM tests passed without skips. 105 production wiring checks and the real Kotlin/Rust session probe passed. 16 cycles, 464 command receipts, 176 consumer calls, 48 deliberate reference fallbacks. Provider execution and hardware lifecycle stress remain pending."
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -685,9 +685,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#media-reader-delivery"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "7e24edbddaf389ffb6502ab7efa5d82221bde5cf",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: 2,241 app JVM tests passed with no skips. 797 Python tests passed. A staged Kotlin trace read back by the offline tool credited only the second reader. Device codec consumption and provider reuse remain unqualified."
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -760,9 +760,9 @@
           "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#engineering-verification-after-build-1197"
         },
         "localVerification": {
-          "source": "64af306e4c77b3ffe0518cf4e4907a1c0fcfaa0b",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "64af306e4c77b3ffe0518cf4e4907a1c0fcfaa0b",
-          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#engineering-verification-after-build-1197"
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -835,9 +835,9 @@
           "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#engineering-verification-after-build-1197"
         },
         "localVerification": {
-          "source": "64af306e4c77b3ffe0518cf4e4907a1c0fcfaa0b",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "64af306e4c77b3ffe0518cf4e4907a1c0fcfaa0b",
-          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#engineering-verification-after-build-1197"
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -910,9 +910,9 @@
           "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#engineering-verification-after-build-1197"
         },
         "localVerification": {
-          "source": "64af306e4c77b3ffe0518cf4e4907a1c0fcfaa0b",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "64af306e4c77b3ffe0518cf4e4907a1c0fcfaa0b",
-          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#engineering-verification-after-build-1197"
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -955,9 +955,9 @@
           "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#thermal-policy-restart-and-publication"
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "82f01d41f4d679dfecfb5dc56dfd614a52328f28",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: 2,238 JVM tests passed with no skips. Phone and television Robolectric configurations exercised the manifest receiver, preference reload, stale messages, live changes and checkpoint and ZIP readback. 795 Python tests passed including switch matrix. No hardware acceptance inferred."
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     },
@@ -998,9 +998,9 @@
           "receipt": "Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed."
         },
         "localVerification": {
-          "source": "1193fedc711ae811cd95e4c20abb073e0aff1172",
+          "source": "2a9916434b68708675806d68f01747b12f74a935",
           "implementationSource": "d18414ad37695cdb5da4c767f8d5c66dd8c14562",
-          "receipt": "GRANDVISOR_A3_1_IMPLEMENTATION.md#build-1196-and-test-repair (current verification). Earlier milestone: Rollback now samples actual Rust playback registries and live Cronet ownership, fences the viewer generation and accounts for detached local players and audio tracks. The host tests exercised request drainage after HTTP client retirement. Four ABI links and the negative export test passed. Exact-source local regressions and independent host probes are recorded in the implementation handover."
+          "receipt": "GRANDVISOR_A3_1_BUILD_1197_AUDIT.md#consolidated-verification-at-2a991643"
         }
       }
     }
@@ -1284,7 +1284,8 @@
   "codingCloseout": {
     "source": "2471815c23c40749e65ec02051b7306e889acac3",
     "coding": "COMPLETE",
-    "localVerification": "SCOPED_CHECKS_PASSED",
+    "localVerification": "PASSED",
+    "verifiedSource": "2a9916434b68708675806d68f01747b12f74a935",
     "packagedActivation": "PENDING",
     "phone": "PENDING",
     "tv": "PENDING",

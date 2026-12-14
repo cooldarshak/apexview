@@ -350,3 +350,19 @@ Coding coverage refers to the implemented candidate. Verification and device out
 | 04 | c5553679 removes a mute/unmute cycle on the physical commentary owner. 2471815c preserves the running capture during pure rolling batch additions. The previous MPD can replenish when memory, group and identity checks allow. No second video player is started for this overlap. | Measure retained motion, added camera readiness and audio gaps. Low memory, incompatible timelines, missing source coverage and startup timeouts can still force a hold. Media3 source installation can rebuffer even with the same video role. |
 
 Neither Rust NDK replacement nor measured latency, CPU, battery or thermal improvements are inferred from coding coverage. Platform DRM stays on Android. No new authorization or protection-mode fallback is introduced.
+
+### Consolidated verification at 2a991643
+
+The frozen tree differs from implementation 2471815c only in documentation. On 14 December all 13 coding checkpoints had local regression evidence on this tree. Earlier test receipts remain in the ledger at 2a991643.
+
+| Check | Result | Scope |
+|---|---|---|
+| Android debug JVM and instrumentation compilation | 2,306 JVM tests passed, zero skipped | Includes 19 coordinator, 18 archive camera, 11 presentation trace and 7 rolling startup wake tests. Instrumentation compiled but did not execute locally. |
+| Python discovery | 822 passed | Includes stale, missing and failed command evidence and production route wiring. |
+| Rust host | 219 passed, zero ignored | Offline locked test suite with the HEVC fixtures. |
+| Session and control JNI | Passed | 800 receipts, 464 effects, 48 deliberately exercised fallback cases, stale commands rejected and zero duplicate effects. Also 4,200 session decisions and 4,200 metadata hits. |
+| HUD and timing JNI | Passed | 1,200 fused map frames, zero Kotlin pose packet calls in that probe, tower tie and generation checks, 2,080 native timing records and 2,080 telemetry samples. |
+| Lint and macrobenchmark compilation | Passed | Zero errors, 234 warnings and 10 hints. No on-device benchmark result. |
+| Automated source inventory and compiled audit | 552 main JVM files, 66 Rust files, 3,310 compiled classes | 203 call sites for 165 of 167 native declarations. Legacy NativePlanRHttp.open and NativeProgressiveDownload.finish have no direct callers. Active alternatives are openWithRole and finishOwned. |
+
+The source scan and targeted review cannot prove runtime coverage of every operation. No phone or TV was attached. Run the installed clear and protected camera matrix, complete and resume the 20-minute campaign, and capture the eligible clear-player comparison before judging continuity, resource gains or replacement. Media3 remains the default.
