@@ -119,12 +119,20 @@ class A1ComposedRelayoutAndroidTest {
                     !state.manualSelectionCandidate && !state.settings.diagnosticLogging
             }
             inst.runOnMainSync {
-                // Observe a normal idempotent control without enabling any
+                // Observe ordinary idempotent controls without enabling any
                 // experimental route, diagnostic profile or benchmark.
                 val audit = PlanA2ActivationEvidence.begin()
                 try {
+                    val host = checkNotNull(incumbent)
+                    val installed = host.player
+                    val label = survivor.feed.sourceStream.profileLabel
                     state.chooseSpeed(state.playbackSpeed)
-                    assertEquals(1L, audit.counts.get(PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH.ordinal))
+                    state.chooseLayout(state.layoutMode)
+                    state.chooseFeedVideoQuality(survivor.id, state.settings.videoQualityForFeed(label))
+                    assertSame(installed, host.playerOrNull)
+                    assertTrue(installed.isPlaying)
+                    assertEquals(1, state.observedActiveVideoDecoders)
+                    assertEquals(3L, audit.counts.get(PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH.ordinal))
                     assertEquals(0L, audit.metrics.get(PlanA2ActivationEvidence.Metric.CONTROL_REFERENCE_DECISION.ordinal))
                     assertEquals(0L, audit.counts.get(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK.ordinal))
                 } finally { PlanA2ActivationEvidence.end(audit) }
