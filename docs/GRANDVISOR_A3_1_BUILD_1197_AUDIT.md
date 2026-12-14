@@ -338,3 +338,15 @@ Automated inventory covered 551 main JVM source files (127,696 lines) and 66 Rus
 **Local verification.** All 2,301 JVM tests and all 822 Python tests passed in the same revision with no JVM skips. Main and instrumentation Kotlin compiled. There were no Rust changes since the 219-test Rust pass. Automated coverage of 127,856 main JVM lines and 23,130 Rust lines was followed by inspection of 3,307 compiled classes. There were 203 direct call sites and the same two unused declarations. Manual review focused on the changed playback and evidence paths.
 
 **Remaining limits.** The installed DASH window is finite during replacement preparation. Its producer is retired before the new capture starts. The window can run out before a slow fetch finishes. Changing the actual host still requires a decoder transfer. Removing the audible programme or changing its authorization needs a separate programme handoff. The new branch does not establish a latency or energy improvement on the user's device. Those outcomes require new measurements.
+
+### Candidate 2471815c
+
+Coding coverage refers to the implemented candidate. Verification and device outcomes are separate. The prior Build 1197 phone result remains failed.
+
+| Checkpoint | Implementation and regression coverage | Still to establish |
+|---|---|---|
+| 01 | 118c911a links the observer of each control callback to the dispatch session. Six operations record requested, returned, failed and skipped callbacks. The host probe injects reentry and platform exceptions. The ordinary Android fixture checks idempotent controls with logging off. Missing historical metrics remain unverified. | Reconcile actual APK decisions, effects and surface output. Callback return alone cannot establish presentation. |
+| 03 | fe0734d3, 76c74ce0 and 0d7be235 stage outgoing video and audio owners against real player identity and the original selection epoch. The programme successor must share a known clock, support audio and cover the position. Producer drain precedes decoder transfer. Tests cover invalid survivors, cancellation and cleanup. | Check rapid edits and codec callbacks on authorized clear and Widevine sources. Two-to-one uses ordinary restoration or eligible finite projection. A host change can require decoder release. |
+| 04 | c5553679 removes a mute/unmute cycle on the physical commentary owner. 2471815c preserves the running capture during pure rolling batch additions. The previous MPD can replenish when memory, group and identity checks allow. No second video player is started for this overlap. | Measure retained motion, added camera readiness and audio gaps. Low memory, incompatible timelines, missing source coverage and startup timeouts can still force a hold. Media3 source installation can rebuffer even with the same video role. |
+
+Neither Rust NDK replacement nor measured latency, CPU, battery or thermal improvements are inferred from coding coverage. Platform DRM stays on Android. No new authorization or protection-mode fallback is introduced.
