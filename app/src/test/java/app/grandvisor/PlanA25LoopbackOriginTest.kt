@@ -18,6 +18,7 @@ class PlanA25LoopbackOriginTest {
                     window.sample(true,180_000)
                     window.sample(true,120_000)
                     window.sample(false,20_000)
+                    origin.codecProgress = java.util.function.LongSupplier { window.progressUs() }
                     origin.queueReader=java.util.function.Supplier { window.snapshot() }
                     fun readRange(offset: Int) {
                         val client = URI(origin.url).toURL().openConnection() as HttpURLConnection
@@ -31,9 +32,13 @@ class PlanA25LoopbackOriginTest {
                     window.sample(false,40_000)
                     origin.outputAdvanced()
                     readRange(1024)
-                    window.sample(false,60_000)
-                    assertArrayEquals(longArrayOf(20_000,if(startup)20_000 else 40_000,180_000),origin.faultQueue)
-                    assertEquals(if (startup) 0L else 1024L, origin.gapFileOffset)
+                    assertEquals(startup, origin.gapInjected)
+                    window.sample(true,660_000)
+                    window.sample(false,520_000)
+                    readRange(2048)
+                    window.sample(false,540_000)
+                    assertArrayEquals(longArrayOf(20_000,if(startup)20_000 else 520_000,if(startup)180_000 else 660_000),origin.faultQueue)
+                    assertEquals(if (startup) 0L else 2048L, origin.gapFileOffset)
                 }
             }
         } finally { fixture.delete() }

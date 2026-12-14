@@ -69,6 +69,14 @@ class PlanA25PlayerComparisonTest {
             assertNull(verify(ndk,frames))
             if (ndk) {
                 assertNull(verify(true,listOf(0L)+frames))
+                val opening = SeekTextureTrace()
+                opening.updated(1L)
+                frames.forEach { opening.updated(it*1000L) }
+                assertNull(opening.verify(true,longArrayOf(1_000_000,9_000_000),
+                    longArrayOf(8_000_000,2_000_000),LongArray(2)))
+                opening.updated(1L)
+                assertEquals("SEEK_TEXTURE_CLOCK_UNVERIFIED", opening.verify(true,
+                    longArrayOf(1_000_000,9_000_000),longArrayOf(8_000_000,2_000_000),LongArray(2)))
                 assertNotNull(verify(true,frames+0L))
             }
             assertNotNull(verify(ndk,frames,true))

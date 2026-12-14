@@ -50,6 +50,7 @@ final class SeekTextureTrace {
             if (ndk) {
                 // Normalized clips start at PTS zero. A later zero still
                 // cannot identify an advancing target frame.
+                if (stamp == 1 && i == 0) stamp = 0; // native zero-PTS marker
                 if (stamp<0 || (stamp==0 && i!=0) || stamp%1000!=0) return "SEEK_TEXTURE_CLOCK_UNVERIFIED";
                 picture=stamp/1000;
             } else {

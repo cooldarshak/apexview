@@ -606,7 +606,11 @@ mod android {
                 // timestamp explicitly so the consumer can match the exact frame
                 // even on codecs that stamp boolean releases with system time.
                 let release = if render && script.is_some() {
-                    let stamp = info.pts.checked_mul(1_000).ok_or(-14i64)?;
+                    // Zero can select an automatic surface timestamp. Reserve
+                    // one nanosecond exclusively for the opening zero-PTS frame.
+                    let stamp = if info.pts == 0 { 1 } else {
+                        info.pts.checked_mul(1_000).ok_or(-14i64)?
+                    };
                     AMediaCodec_releaseOutputBufferAtTime(codec.0, output as usize, stamp)
                 } else {
                     AMediaCodec_releaseOutputBuffer(codec.0, output as usize, render)

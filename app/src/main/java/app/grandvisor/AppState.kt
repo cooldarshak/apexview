@@ -13144,8 +13144,8 @@ class AppState(
         val selected=tiles.toList()
         val slot=selected.indexOfLast { !it.audible && it.feed.sourceStream.profileLabel!=programme }
         if(slot<0)return "NON_PROGRAMME_CAMERA_UNAVAILABLE"
-        val height=incumbent.actualSourceDimensions.values.map { it.second }.distinct().singleOrNull()
-            ?:return "COMMON_RENDITION_UNAVAILABLE"
+        val labels = selected.map { it.feed.sourceStream.profileLabel }
+        if (labels != incumbent.sourceLabels) return "REPLAY_SLOT_ORDER_CHANGED"
         val catalog=channelsOf(contentId)
         val replacement=catalog.firstOrNull{channel->selected.none{it.channel==channel}}
             ?:return "REPLACEMENT_CAMERA_UNAVAILABLE"
@@ -13154,6 +13154,8 @@ class AppState(
         if(!current())return "SELECTION_OR_ROUTE_CHANGED"
         if(offer.licenseUrl!=null || selected.any{it.feed.sourceStream.profileLabel==offer.profileLabel})
             return "CLEAR_REPLACEMENT_UNAVAILABLE"
+        val heights = ReplayProbeRenditions.replacement(labels, incumbent.actualSourceDimensions,
+            slot, offer.profileLabel) ?: return "REPLAY_SLOT_DIMENSIONS_UNAVAILABLE"
         val offers=selected.mapIndexed{index,tile->if(index==slot)offer else tile.feed.sourceStream}
         val plan=ArchiveCompositionSourcePolicy.select(offers)
         if(!plan.mayContainClearArchive)return "CLEAR_REPLACEMENT_UNAVAILABLE"
@@ -13162,8 +13164,8 @@ class AppState(
         val capture=F1ArchiveFeedCapture(userAgent,api.ascendon.orEmpty(),api.entitlement.orEmpty(),
             finiteMetadataReuse=finiteArchiveMetadataReuse)
         try {
-            capture.prepareVod(plan.feeds,positionMs,incumbent.clockLabel,height,settings.commentary,
-                preferredHeights=offers.associate{it.profileLabel to height},primaryProgramme=programme,
+            capture.prepareVod(plan.feeds,positionMs,incumbent.clockLabel,heights.values.max(),settings.commentary,
+                preferredHeights=heights,exactHeights=heights,primaryProgramme=programme,
                 startupContext=context,reservedAtlasSlots=incumbent.reservedAtlasSlots).use{next->
                 if(!current())return "SELECTION_OR_ROUTE_CHANGED"
                 return kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO){
@@ -13189,11 +13191,11 @@ class AppState(
         val labels = incumbent.sourceLabels
         val offers = tiles.map { it.feed.sourceStream }
         if (offers.map { it.profileLabel } != labels || offers.any { it.licenseUrl != null }) return null
-        val height = incumbent.actualSourceDimensions.values.map { it.second }.distinct().singleOrNull() ?: return null
+        val active = labels.map { incumbent.actualSourceDimensions[it]?.second ?: return null }
         val shared = labels.map { label -> incumbent.offeredSourceDimensions[label].orEmpty().map { it.second }.toSet() }
             .reduce { left, right -> left.intersect(right) }
-        val alternate = if (height == 1080 && 540 in shared) 540
-            else shared.filter { it > 0 && it != height }.minByOrNull { kotlin.math.abs(it - height) } ?: return null
+        val alternate = ReplayProbeRenditions.alternate(active, shared) ?: return null
+        val height = active.first { it != alternate }
         val startUs = incumbent.probeGroupStartUs(group + 1) ?: return null
         val durationUs = incumbent.probeGroupDurationUs(group + 1) ?: return null
         val plan = ArchiveCompositionSourcePolicy.select(offers)
@@ -13387,6 +13389,11 @@ class AppState(
                 catch(_:Exception) { null }
                 if(renditionHeight==null)renditionSample.delete()
                 check(admitted()){"Replay changed before probe"}
+                val sourceHeights = exactSession.sourceLabels.map {
+                    exactSession.actualSourceDimensions.getValue(it).second
+                }.toIntArray()
+                val firstRenditionHeight = sourceHeights.firstOrNull { it != renditionHeight }
+                    ?: exactSession.sourceDisplayHeight
                 val sourceIdentity = java.security.MessageDigest.getInstance("SHA-256").digest(
                         org.json.JSONArray(listOf(contentId,number,programme,org.json.JSONArray(exactSession.sourceLabels),
                             exactSession.codedWidth,exactSession.codedHeight)).toString().toByteArray()
@@ -13410,7 +13417,8 @@ class AppState(
                     .putExtra("switchSlot", switchSlot)
                     .putExtra("switchCutoverUs",switchCutoverUs)
                     .putExtra("renditionHeight",renditionHeight?:0)
-                    .putExtra("firstRenditionHeight",exactSession.sourceDisplayHeight)
+                    .putExtra("firstRenditionHeight", firstRenditionHeight)
+                    .putExtra("sourceHeights", sourceHeights)
                     .putExtra("feedCount",selected.size).putExtra("replayPositionMs",position).putExtra("group",number)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 launched=true

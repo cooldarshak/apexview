@@ -1033,6 +1033,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         int to=getIntent().getIntExtra("renditionHeight",0);
         JSONObject summary=new JSONObject().put("scope","AUTHORIZED_ADJACENT_REPLAY_GROUPS_FORCED_RENDITION_REOPEN")
             .put("fromSourceHeight",from).put("toSourceHeight",to).put("physicalPresentation","UNVERIFIED");
+        int[] heights = getIntent().getIntArrayExtra("sourceHeights");
+        if (heights != null) summary.put("originalSourceHeights",new JSONArray(heights));
         report.put("renditionChange",summary);
         if(from<=0||to<=0||from==to||!renditionRaw.isFile()){
             summary.put("result","UNAVAILABLE").put("reason","NO_ALIGNED_AUTHORIZED_ALTERNATE_RENDITION");
@@ -1385,6 +1387,16 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         ReplayBufferWindow upstream=moving?origin.getUpstream():null;
         long[] timestamps=new long[]{-1,-1,-1,upstream==null?-1:upstream.payloadStart()};
         long lease=moving&&rust?nativeQueueWindow(0,timestamps):0;
+        if (moving) {
+            // Three words query progress without sealing either client's
+            // delivery window. Freeze only at the actual interruption.
+            long[] progress = new long[3];
+            origin.setCodecProgress(() -> {
+                if (!rust) return window.progressUs();
+                if (lease <= 0 || nativeQueueWindow(lease, progress) != 1) return -1L;
+                return progress[1] - progress[0];
+            });
+        }
         if(moving)origin.setQueueReader(()->{
             if(rust){
                 if(lease<=0 || nativeQueueWindow(lease,timestamps)!=1)return null;

@@ -19,7 +19,10 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
     val faultMode: FaultMode = if (bandwidthBps == 0L) FaultMode.BYTE else FaultMode.NONE,
 ) : AutoCloseable {
     enum class FaultMode { BYTE, BEFORE_OUTPUT, DURING_OUTPUT, NONE }
+    // The second TextureView update can arrive hundreds of milliseconds
+    // apart on the two decoders. Trigger on the same relative output PTS.
     private val advancing = AtomicBoolean()
+    @Volatile var codecProgress: java.util.function.LongSupplier? = null
     @Volatile var upstream:ReplayBufferWindow?=null
     @Volatile var queueReader:java.util.function.Supplier<LongArray?>?=null
     @Volatile var queueSampleNs = -1L
@@ -160,7 +163,8 @@ internal class PlanA25LoopbackOrigin @JvmOverloads constructor(
                 val triggered = when (faultMode) {
                     FaultMode.BYTE -> filePosition == midpoint
                     FaultMode.BEFORE_OUTPUT -> delivered == 0L
-                    FaultMode.DURING_OUTPUT -> advancing.get()
+                    FaultMode.DURING_OUTPUT -> !gap.get() && advancing.get() &&
+                        (codecProgress?.asLong ?: -1L) >= 500_000L
                     FaultMode.NONE -> false
                 }
                 if (triggered && gap.compareAndSet(false, true)) {

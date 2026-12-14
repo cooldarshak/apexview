@@ -149,6 +149,13 @@ final class PlanA25ProgrammeAv {
         Observation evidence = new Observation();
         ExoPlayer player = activity.onMain(() -> {
             DefaultRenderersFactory factory = new DefaultRenderersFactory(activity) {
+                @Override protected androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory getCodecAdapterFactory() {
+                    var adapters = super.getCodecAdapterFactory();
+                    if (seek == null) return adapters;
+                    var videoAdapters = new DecoderQueueWindow(seek.textures).wrap(adapters);
+                    return configuration -> VIDEO.equals(configuration.format.sampleMimeType)
+                        ? videoAdapters.createAdapter(configuration) : adapters.createAdapter(configuration);
+                }
                 @Override protected AudioSink buildAudioSink(Context context, boolean floatOutput, boolean trackParams) {
                     AudioSink sink = super.buildAudioSink(context, false, false);
                     if (sink == null) return null;

@@ -21,6 +21,8 @@ internal class DecoderQueueWindow(private val seekTrace: SeekTextureTrace? = nul
         }
     }
 
+    @Synchronized fun progressUs(): Long = if (first < 0L) -1L else decoded - first
+
     @Synchronized fun snapshot():LongArray? = if (first<0L || accepted<0L) null
         else longArrayOf(first,decoded,accepted)
 
@@ -43,6 +45,12 @@ internal class DecoderQueueWindow(private val seekTrace: SeekTextureTrace? = nul
                 if (index>=0 && info.size>0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG==0)
                     sample(false,info.presentationTimeUs)
                 return index
+            }
+            override fun releaseOutputBuffer(index: Int, renderTimeStampNs: Long) {
+                // Frame metadata precedes the codec call. The adapter receives
+                // the final timestamp after any release-time adjustment.
+                seekTrace?.immediateRelease(renderTimeStampNs)
+                adapter.releaseOutputBuffer(index, renderTimeStampNs)
             }
             override fun releaseOutputBuffer(index: Int, render: Boolean) {
                 if (render && seekTrace != null) {
