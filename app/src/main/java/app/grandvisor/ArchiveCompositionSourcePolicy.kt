@@ -16,6 +16,14 @@ internal object ArchiveCompositionSourcePolicy {
         val feeds: List<F1DashFeedCapture.Feed>,
     )
 
+    // This is the isolated sample export gate only. Ordinary composition
+    // still verifies actual init and sample protection independently.
+    fun canPreparePlayerProbe(rolling: Boolean, sources: List<PlayInfo>): Boolean =
+        !rolling && sources.isNotEmpty() && sources.none { it.licenseUrl != null } &&
+            sources.map { it.profileGroup }.distinct().size == 1 &&
+            sources.map { it.profileLabel }.distinct().size == sources.size &&
+            select(sources).mayContainClearArchive
+
     fun select(sources: List<PlayInfo>): Selection {
         require(sources.isNotEmpty() && sources.map { it.profileGroup }.distinct().size == 1) {
             "Archive composition needs streams from the same authorized session"

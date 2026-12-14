@@ -928,7 +928,7 @@ private fun TrackDrawing(app: AppState, timing: SessionTiming, width: Float, hei
     val vector=planJ?.vector
     // The existing retained map profile can use its full native path on an
     // eligible ordinary replay. A3 factor arms still select pose independently.
-    val retainedReplayPose = app.ordinaryNativeReplay
+    val retainedReplayPose = app.ordinaryNativeHud
     val rawMode=vector?.map?.rendererMode() ?: hudPanelMode(app.settings.overlayRendererMode,app.mapOpacity,
         interactive=(app.isTv&&app.settings.mapDriverSelection)||app.arranging||
             shouldShowMapControls(app.isTv||app.layoutMode==LayoutMode.TV,app.arranging,

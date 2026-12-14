@@ -2,6 +2,13 @@ package app.grandvisor
 import org.junit.Assert.*
 import org.junit.Test
 class HudPanelEligibilityTest {
+    @Test fun timingOnlyOwnershipDoesNotRequireAccessToTheClearVideoGraph() {
+        for(bits in 0..31) {
+            fun flag(mask:Int) = bits and mask != 0
+            assertEquals(bits == 3,ordinaryTimingHud(flag(1),flag(2),flag(4),flag(8),flag(16)))
+        }
+    }
+
     @Test fun rawAdmitsSupportedFractionalPaintersButNotInteractiveOverlaps(){
         for(alpha in listOf(-.1f,1.1f,Float.NaN,Float.POSITIVE_INFINITY))
             assertEquals(HudRawIneligibility.ALPHA,hudRawIneligibility(alpha,false))

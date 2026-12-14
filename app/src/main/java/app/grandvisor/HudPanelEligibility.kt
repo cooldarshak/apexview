@@ -21,3 +21,9 @@ internal fun hudPanelMode(mode:OverlayRendererMode,opacity:Float,interactive:Boo
 internal fun ordinaryHudEligible(replay:Boolean,mode:OverlayRendererMode,raw:Boolean,atlas:Boolean,
     instancing:Boolean,damage:Boolean,swappy:Boolean):Boolean =
     replay && mode==OverlayRendererMode.GLES && !raw && !atlas && !instancing && !damage && !swappy
+
+/** The HUD consumes timing and public geometry. Clear, protected, live and
+ * direct routes share it without granting authority over any media surface. */
+internal fun ordinaryTimingHud(nativeRequested: Boolean, localViewer: Boolean, experiment: Boolean,
+                               remoteOutput: Boolean, clipOrPip: Boolean): Boolean =
+    nativeRequested && localViewer && !experiment && !remoteOutput && !clipOrPip

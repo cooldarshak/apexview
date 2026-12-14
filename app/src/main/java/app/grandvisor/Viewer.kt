@@ -706,7 +706,7 @@ internal fun ViewerLayers(
         androidx.compose.runtime.SideEffect{captureOwnership.configure(rootKey,roles)}
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalHudMediaClock provides sharedHudClock,
-        LocalReplayHud provides app.ordinaryNativeReplay,
+        LocalReplayHud provides app.ordinaryNativeHud,
         LocalPlanJScene provides localScene, LocalPlanJSurfaceStable provides surfaceReady,
         LocalPlanIHudOptions provides (localScene?.options ?: legacyOptions),
         LocalBakedViewerRevisions provides captureOwnership) {

@@ -8,6 +8,20 @@ class ArchiveCompositionSourcePolicyTest {
         PlayInfo("https://f1.test/${name}.${protocol}", "https://f1.test/license", "DASH_WV",
             profileLabel = name, profileGroup = group, authorizedHlsCandidateUrl = hls)
 
+    @Test fun diagnosticSampleAdmissionCannotChangeProtectedPlayback() {
+        val licensed = stream("main","m3u8")
+        val clearCandidate = licensed.copy(licenseUrl=null)
+        fun eligible(vararg offers: PlayInfo) =
+            ArchiveCompositionSourcePolicy.canPreparePlayerProbe(false,offers.toList())
+        assertFalse(eligible())
+        assertFalse(eligible(licensed))
+        assertFalse(eligible(clearCandidate,stream("other","m3u8")))
+        assertFalse(eligible(stream("main","mpd").copy(licenseUrl=null)))
+        assertFalse(ArchiveCompositionSourcePolicy.canPreparePlayerProbe(true,listOf(clearCandidate)))
+        assertTrue(eligible(clearCandidate))
+        assertTrue(ArchiveCompositionSourcePolicy.select(listOf(licensed)).mayContainClearArchive)
+    }
+
     @Test fun dashSelectedButAuthorizedHlsAlternativeIsProbedFirst() {
         val sources = listOf(stream("main", "mpd", "https://f1.test/main.m3u8"),
             stream("onboard", "mpd", "https://f1.test/onboard.m3u8"))

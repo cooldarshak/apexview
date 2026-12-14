@@ -191,6 +191,12 @@ class AppState(
             binding.atlas.ownsReplay(host, host.archiveSceneSession?.sourceLabels)
     }
 
+    internal val ordinaryNativeHud: Boolean
+        get() = ordinaryTimingHud(settings.nativeRustStitching, tiles.isNotEmpty() && !browsing,
+            PlanRBenchmarkRequest.running || PlanJBenchmarkRequest.running || planA23ReplayProbePreparing,
+            castingActive || castBusy || castPlaybackHandedOff || externalDisplayActive || externalDisplayRequested,
+            inPip || replayClipRunning || replayClipRequested)
+
     internal val ordinaryNativeReplay: Boolean
         get() = settings.nativeRustStitching && !PlanRBenchmarkRequest.running &&
             !PlanJBenchmarkRequest.running && !planA23ReplayProbePreparing && !inPip && !replayClipRunning && !replayClipRequested &&
@@ -13300,6 +13306,12 @@ class AppState(
         if(planA23ReplayProbePreparing||!available()||busy||planRPreparationActive||benchmarkSeekPending){
             toast("Start a local recorded replay and finish other playback actions first.");return
         }
+        fun canPrepareSample() = ArchiveCompositionSourcePolicy.canPreparePlayerProbe(
+            protectedRollingSceneActive, tiles.map { it.feed.sourceStream })
+        if (!canPrepareSample()) {
+            toast("This replay cannot supply a clear comparison sample. Playback will continue in Media3.")
+            return
+        }
         val contentId=checkNotNull(content)
         val token=java.util.UUID.randomUUID().toString()
         val sample=java.io.File(context.cacheDir,"a23-$token.fmp4")
@@ -13320,7 +13332,7 @@ class AppState(
                     val channel=first.channel
                     val neighbour=kotlinx.coroutines.withTimeout(15_000L){channelsOf(contentId)}
                         .firstOrNull { it!=channel } ?: throw IOException("No second replay feed available")
-                    check(available()&&tiles.singleOrNull()===first&&first.feed===feed&&first.channel==channel) {
+                    check(available()&&canPrepareSample()&&tiles.singleOrNull()===first&&first.feed===feed&&first.channel==channel) {
                         "Replay changed during comparison setup"
                     }
                     val requested=listOf(channel,neighbour)
