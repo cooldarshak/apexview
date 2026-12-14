@@ -137,7 +137,7 @@ class SceneAtlasFrameFenceTest {
         assertFalse(fence.relabelCompatible(old, next, 10L))
         assertTrue(fence.acknowledgeOutput(surface))
         val receipt = mutableListOf<Pair<Long, Long>>()
-        fence.compatibleSubmission = { pts, callback -> receipt += pts to callback }
+        fence.observeSplice({}) { pts, callback -> receipt += pts to callback; true }
         fence.codecFrame(old.codecFormatId, 1920, 1080, 10, 100_000, 90_000)
         assertTrue(fence.allows(surface, old.generation, 100_000, 110_000))
         assertTrue(receipt.isEmpty())
@@ -179,10 +179,27 @@ class SceneAtlasFrameFenceTest {
         assertFalse(fence.recordSubmission(surface,previous.generation,316_000L))
         assertFalse(fence.allows(surface,previous.generation,300_000L,320_000L))
         assertNull(fence.publishAdaptive("archive-grid-2",30L))
+        val splice = app.grandvisor.tiled.ArchiveVideoSplice<Any> { 5L }
+        val source = Any()
+        assertTrue(splice.arm(app.grandvisor.tiled.ArchiveVideoSplice.Spec(source,1,20L,100L,setOf(0),true)))
+        assertSame(source,splice.claimBoundary(1))
+        splice.opened(source,1,350_000L)
+        fence.observeSplice({ splice.invalidateSubmission(source) },splice::submitted)
+        // This swap predates the claimed source. It cannot pin the first PTS.
+        fence.codecFrame(target.codecFormatId,960,1080,35L,350_000L,340_000L)
+        assertTrue(fence.allows(surface,previous.generation,350_000L,360_000L))
+        assertTrue(fence.recordSubmission(surface,previous.generation,360_000L))
+        assertNull(splice.firstSubmission(source))
+        assertFalse(fence.submittedAdaptiveFrame("archive-grid-2",35L))
         fence.codecFrame(target.codecFormatId,960,1080,40L,400_000L,390_000L)
         assertTrue(fence.allows(surface,previous.generation,400_000L,410_000L))
         assertTrue(fence.recordSubmission(surface,previous.generation,410_000L))
+        assertEquals(40L,splice.firstSubmission(source))
+        splice.invalidateSubmission(Any())
+        assertEquals(40L,splice.firstSubmission(source))
         fence.detach(surface)
+        assertNull(splice.firstSubmission(source))
+        assertFalse(splice.cancelBeforeRead(source))
         val replacement=Any()
         assertTrue(fence.attach(replacement,previous.generation))
         assertTrue(fence.acknowledgeOutput(replacement))
@@ -191,7 +208,10 @@ class SceneAtlasFrameFenceTest {
         fence.codecFrame(target.codecFormatId,960,1080,50L,500_000L,490_000L)
         assertTrue(fence.allows(replacement,previous.generation,500_000L,510_000L))
         assertTrue(fence.recordSubmission(replacement,previous.generation,510_000L))
-        assertSame(target,fence.publishAdaptive("archive-grid-2",50L))
+        assertEquals(50L,splice.firstSubmission(source))
+        assertSame(target,fence.publishAdaptive("archive-grid-2",requireNotNull(splice.firstSubmission(source))))
+        fence.clearFrames()
+        assertNotNull(splice.publish(source))
     }
 
     @Test fun adaptiveShrinkUsesNewCoordinatesOnFirstNewImageWithoutChangingSurface() {
@@ -208,7 +228,7 @@ class SceneAtlasFrameFenceTest {
         val next = target.scene(960f,540f,windows)
         assertTrue(fence.stageAdaptive(previous, target, next, 20L))
         var published = 0L
-        fence.compatibleSubmission = { pts, _ -> published = pts }
+        fence.observeSplice({}) { pts, _ -> published = pts; true }
         fence.codecFrame(previous.codecFormatId,1920,1080,10L,100_000L,90_000L)
         assertTrue(fence.allows(surface, previous.generation,100_000L,110_000L))
         assertSame(old,fence.sceneForSample(old))

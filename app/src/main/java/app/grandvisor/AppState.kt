@@ -6238,7 +6238,8 @@ class AppState(
                                                     },
                                                     ready = {
                                                         host.feed.restoreSpliceFrameReadiness(previousVideoGraph,session)
-                                                        host.feed.activeVideoDecoderCount == 1 && host.feed.hasRenderedFirstFrame &&
+                                                        previousVideoGraph.localVideoSplice.firstSubmission(session) != null &&
+                                                            host.feed.activeVideoDecoderCount == 1 && host.feed.hasRenderedFirstFrame &&
                                                             player.playbackState == androidx.media3.common.Player.STATE_READY
                                                     })
                                                 if (!confirmed) throw IOException("Camera decoder receipt unavailable " +

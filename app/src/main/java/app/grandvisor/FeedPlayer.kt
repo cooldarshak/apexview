@@ -427,7 +427,9 @@ class FeedPlayer(
             val next = archiveAtlasDescriptor(spec.source, previous)
             if (!fence.stageAdaptive(previous, next, next.scene(width, height, windows), spec.startUs)) return false
         }
-        fence.compatibleSubmission = { pts, callback -> incumbent.localVideoSplice.submitted(pts, callback) }
+        fence.observeSplice({ incumbent.localVideoSplice.invalidateSubmission(spec.source) }) { pts, callback ->
+            incumbent.localVideoSplice.submitted(pts, callback)
+        }
         if (incumbent.localVideoSplice.arm(spec)) return true
         fence.cancelAdaptive()
         return false

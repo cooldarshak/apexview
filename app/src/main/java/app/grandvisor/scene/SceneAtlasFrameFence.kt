@@ -19,7 +19,15 @@ internal class SceneAtlasFrameFence {
     private var eligiblePtsUs = -1L
     private var eligibleCallbackNs = 0L
     private var compatibleFloorPtsNs = 0L
-    @Volatile var compatibleSubmission: ((Long, Long) -> Unit)? = null
+    private var compatibleSubmission: ((Long, Long) -> Boolean)? = null
+    private var invalidateSubmission: (() -> Unit)? = null
+
+    // Pair the renderer and loader receipts under the same lock as swaps.
+    @Synchronized fun observeSplice(onReset: () -> Unit, submit: (Long, Long) -> Boolean) {
+        invalidateSubmission = onReset
+        compatibleSubmission = submit
+    }
+
     private data class Change(val target: InstalledAtlasDescriptor, val scene: VideoScene, val startNs: Long, var submittedUs: Long = -1L)
     private var staged: Change? = null
     private var publishedScene: VideoScene? = null
@@ -46,11 +54,13 @@ internal class SceneAtlasFrameFence {
     @Synchronized fun install(descriptor: InstalledAtlasDescriptor?) {
         if (installed === descriptor) return
         require(descriptor == null || !descriptor.codecFormatId.isNullOrBlank())
+        invalidateSubmission?.invoke()
         installed = descriptor
         staged = null
         sampleScene = null
         publishedScene = null
         compatibleSubmission = null
+        invalidateSubmission = null
         compatibleFloorPtsNs = 0L
         submitted = 0L
         // A rollback may return to the still-attached old Surface. Its actual
@@ -84,6 +94,7 @@ internal class SceneAtlasFrameFence {
         }
         staged = null
         compatibleSubmission = null
+        invalidateSubmission = null
     }
 
     @Synchronized fun submittedAdaptiveFrame(id: String, firstUs: Long): Boolean {
@@ -103,6 +114,7 @@ internal class SceneAtlasFrameFence {
         publishedScene = change.scene
         staged = null
         compatibleSubmission = null
+        invalidateSubmission = null
         return change.target
     }
 
@@ -129,6 +141,7 @@ internal class SceneAtlasFrameFence {
         installed = next
         compatibleFloorPtsNs = firstCandidatePtsUs * 1000L
         compatibleSubmission = null
+        invalidateSubmission = null
         return true
     }
 
@@ -176,6 +189,7 @@ internal class SceneAtlasFrameFence {
         eligibleLatch = 0L
         candidateFrame = false
         sampleScene = publishedScene
+        invalidateSubmission?.invoke()
         staged?.submittedUs = -1L
         submitted = 0L
         pts.fill(Long.MIN_VALUE)
@@ -240,9 +254,11 @@ internal class SceneAtlasFrameFence {
         if (latchNs > lastSubmittedLatch) {
             lastSubmittedLatch = latchNs
             uniqueSubmissions++
-            if (candidateFrame) staged?.let { if (it.submittedUs < 0L) it.submittedUs = eligiblePtsUs }
-            if (staged == null || candidateFrame)
-                compatibleSubmission?.invoke(eligiblePtsUs, eligibleCallbackNs)
+            if (staged == null || candidateFrame) {
+                val accepted = compatibleSubmission?.invoke(eligiblePtsUs, eligibleCallbackNs) ?: true
+                if (accepted && candidateFrame)
+                    staged?.let { if (it.submittedUs < 0L) it.submittedUs = eligiblePtsUs }
+            }
         }
         submitted = generation
         return true

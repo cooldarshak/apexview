@@ -105,6 +105,14 @@ internal class ArchiveVideoSplice<T : Any>(private val nowNs: () -> Long = Syste
         return true
     }
 
+    // The claimed group and its lease survive a renderer reset. Its first
+    // swap receipt does not. Never reopen the group or affect a later owner.
+    @Synchronized fun invalidateSubmission(source: T) {
+        if (retired || pending?.source !== source || !claimed) return
+        firstSubmittedUs = -1L
+        submissionNs = 0L
+    }
+
     @Synchronized fun timing(source: T): Timing? {
         val frame = firstSubmission(source) ?: return null
         if (armNs <= 0L || claimNs < armNs || openedAtNs < claimNs || submissionNs < openedAtNs) return null
