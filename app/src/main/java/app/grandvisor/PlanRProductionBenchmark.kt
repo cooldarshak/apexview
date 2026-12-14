@@ -970,10 +970,11 @@ internal object PlanRProductionBenchmark {
         val networkStart=trial.snapshot(includeRawSamples=!compactNetwork)
         val decoderStart=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
         val positionStart=app.castFramePositionMs
-        val nativeActivationWindow=PlanA2ActivationEvidence.beginWindow()
         val begin=SystemClock.elapsedRealtime()
         val beginMonoNs=System.nanoTime()
         val cpuBegin=Process.getElapsedCpuTime()
+        // The scorer requires both counter snapshots inside playback.
+        val nativeActivationWindow=PlanA2ActivationEvidence.beginWindow()
         val frames=JSONArray()
         val system=JSONArray().put(first.json())
         val overlayWindow=PlanROverlayEvidence.begin(detailed=!lean)
@@ -994,16 +995,14 @@ internal object PlanRProductionBenchmark {
             delay(if(lean)500L else 250L)
         }
         guard()
-        val ended=SystemClock.elapsedRealtime()
-        val cpuEnd=Process.getElapsedCpuTime()
+        val boundaryReceipt = nativeBoundaryProbe?.let { NativeA3BoundaryReceipt.finish(it) }
+        nativeBoundaryProbe = null
+        val activationReceipt = nativeActivationWindow?.let { PlanA2ActivationEvidence.finishWindow(it) }
         val endMonoNs=System.nanoTime()
-        nativeBoundaryProbe?.let{window->
-            row.put("nativeBoundaryProbe",NativeA3BoundaryReceipt.finish(window))
-            nativeBoundaryProbe=null
-        }
-        nativeActivationWindow?.let{window->
-            PlanA2ActivationEvidence.finishWindow(window)?.let{row.put("nativeActivationWindow",it.json())}
-        }
+        val cpuEnd=Process.getElapsedCpuTime()
+        val ended=SystemClock.elapsedRealtime()
+        boundaryReceipt?.let { row.put("nativeBoundaryProbe", it) }
+        activationReceipt?.let { row.put("nativeActivationWindow", it.json()) }
         val final=app.planRObservationFields()
         val decoderEnd=owner.player.videoDecoderCounters?.renderedOutputBufferCount?:-1
         val rendered=if(decoderStart>=0&&decoderEnd>=decoderStart)decoderEnd-decoderStart else -1
@@ -2236,7 +2235,9 @@ internal object PlanRProductionBenchmark {
                             continuityCompletedSlots+=2
                             continuitySlice(listOf(first,first+1))
                         }
-                        a22==PlanA22CampaignMode.COMPLETE&&index==5&&!baselineStarted->baselineSlice()
+                        // Collect the six independent HUD windows before the
+                        // first destructive replacement stress sequence.
+                        a22==PlanA22CampaignMode.COMPLETE&&index==2&&!baselineStarted->baselineSlice()
                         else->true
                     }
                 })

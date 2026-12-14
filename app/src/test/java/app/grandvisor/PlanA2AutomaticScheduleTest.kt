@@ -6,6 +6,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA2AutomaticScheduleTest {
+    @Test fun build1197WindowCannotCountOutsideEventsAndCanCountNestedActivity() {
+        val evidence = PlanA2ActivationEvidence
+        for ((factor,event) in listOf(
+            PlanA2AutomaticSchedule.Factor.NATIVE_LANE to PlanA2ActivationEvidence.Event.LANE_APPLIED,
+            PlanA2AutomaticSchedule.Factor.A3_FUSED_MAP_POSE to PlanA2ActivationEvidence.Event.MAP_FUSED_DRAW
+        )) {
+            val session = evidence.begin()
+            try {
+                val start = System.nanoTime()
+                val window = checkNotNull(evidence.beginWindow())
+                evidence.mark(event)
+                val observed = checkNotNull(evidence.finishWindow(window)).json()
+                val end = System.nanoTime()
+                val row = JSONObject().put("nativeActivation", observed)
+                    .put("nativeActivationWindow", observed)
+                    .put("windowStartMonoNs", start).put("windowEndMonoNs", end)
+                assertEquals("ACTUAL_PROCESS_EVENT_OBSERVED", PlanA2AutomaticRunner.activation(row, factor, true))
+                row.put("windowStartMonoNs", observed.getLong("startMonoNs") + 1)
+                assertNotEquals("ACTUAL_PROCESS_EVENT_OBSERVED", PlanA2AutomaticRunner.activation(row, factor, true))
+                row.put("windowStartMonoNs", start).put("windowEndMonoNs", observed.getLong("endMonoNs") - 1)
+                assertNotEquals("ACTUAL_PROCESS_EVENT_OBSERVED", PlanA2AutomaticRunner.activation(row, factor, true))
+            } finally {
+                evidence.end(session)
+            }
+        }
+    }
+
     @Test fun targetedA3AlwaysRunsBothArmsOfExactlyOnePair(){
         val full=PlanA2AutomaticSchedule.focusedA3Pairs(4,123L)
         for(pair in full){
