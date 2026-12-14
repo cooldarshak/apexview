@@ -5273,8 +5273,8 @@ class AppState(
     private suspend fun awaitCameraPublication(current: () -> Boolean): Boolean {
         val fence = cameraPublication
         val owner = compositionHandoffOwner ?: compositionReleaseGateOwner
-        if (fence == null && owner == null) return current()
-        val ready = if (fence != null) {
+        val ready = if (fence == null && owner == null) current()
+        else if (fence != null) {
             val graph = singleDecoderScenePlayer?.archiveVideoGraph ?: return false
             app.grandvisor.tiled.ArchiveCameraChange.awaitPublication(fence, {
                 current() && singleDecoderScenePlayer?.archiveVideoGraph === graph
@@ -5285,7 +5285,29 @@ class AppState(
                 handoff = { compositionHandoffOwner }, release = { compositionReleaseGateOwner })
         }
         if (ready && cameraPublication == null && compositionHandoffOwner == null &&
-            compositionReleaseGateOwner == null) return true
+            compositionReleaseGateOwner == null) {
+            // Releasing the old codec and installing a graph do not prove
+            // that its replacement has produced a picture. This includes
+            // edits arriving after both transfer gates have already cleared.
+            if (castPlaybackHandedOff || castingActive || externalDisplayActive) return current()
+            val feed = protectedRollingScenePlayer ?: singleDecoderScenePlayer ?: return current()
+            val installedPlayer = feed.playerOrNull
+            val scene = currentInstalledSceneBinding()
+            val capture = playbackWork.capture
+            if (app.grandvisor.tiled.ArchiveCameraChange.awaitInstalledPicture(
+                    current = {
+                        current() && playbackWork.capture === capture &&
+                            currentInstalledSceneBinding() === scene &&
+                            (protectedRollingScenePlayer ?: singleDecoderScenePlayer) === feed &&
+                            cameraPublication == null && compositionHandoffOwner == null &&
+                            compositionReleaseGateOwner == null && installedPlayer != null &&
+                            feed.playerOrNull === installedPlayer && installedPlayer.playerError == null
+                    },
+                    firstFrame = { feed.hasRenderedFirstFrame },
+                    filling = { composedArchiveFillingBuffer },
+                    decoders = { feed.activeVideoDecoderCount },
+                )) return true
+        }
         if (current()) {
             recordPlaybackActionError("CAMERA_PUBLICATION", "Prior camera change did not settle")
             message = "Camera change could not be confirmed. The previous selection was kept."
@@ -12208,7 +12230,8 @@ class AppState(
         // While a splice is armed, canRetainFiniteHost deliberately refuses
         // immediate teardown. Queue the removal behind the same fence as the picker.
         if (((cameraPublication != null || compositionHandoffOwner != null ||
-                compositionReleaseGateOwner != null) && tiles.size > 1) ||
+                compositionReleaseGateOwner != null || composedSourceAwaitingFrame ||
+                composedArchiveFillingBuffer) && tiles.size > 1) ||
             (survivor != null && canStageDirectSurvivor(survivor)) ||
             (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
             !canRetainFiniteHost(tile.contentId,tiles.filter{it!==tile}.map{it.feed.sourceStream},tile))) {

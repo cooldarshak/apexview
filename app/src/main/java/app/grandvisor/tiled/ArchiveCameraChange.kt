@@ -91,6 +91,14 @@ internal object ArchiveCameraChange {
                 release()?.let { it === owner } != false
         }, ready = { handoff() == null && release() == null }, timeoutMs = timeoutMs)
 
+    /** A rolling release can finish before its first visible frame.
+     * A paused player can still present a picture, so do not require isPlaying. */
+    suspend fun awaitInstalledPicture(current: () -> Boolean, firstFrame: () -> Boolean,
+                                      filling: () -> Boolean, decoders: () -> Int,
+                                      timeoutMs: Long = 15_000L): Boolean =
+        awaitDecoderReceipt(current = { current() && decoders() <= 1 },
+            ready = { !filling() && decoders() == 1 && firstFrame() }, timeoutMs = timeoutMs)
+
     // EGL and player callbacks use different queues. A submitted frame
     // cannot authorize publication until the current player has caught up.
     suspend fun awaitDecoderReceipt(current: () -> Boolean, ready: () -> Boolean,

@@ -1621,6 +1621,11 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("ArchiveCameraChange.awaitPublication", transfer)
         self.assertIn("ArchiveCameraChange.awaitTransfer", transfer)
         self.assertIn("playbackWork.capture === owner", transfer)
+        self.assertIn("ArchiveCameraChange.awaitInstalledPicture",transfer)
+        self.assertIn("currentInstalledSceneBinding() === scene",transfer)
+        self.assertIn("feed.playerOrNull === installedPlayer",transfer)
+        self.assertIn("feed.hasRenderedFirstFrame",transfer)
+        self.assertIn("composedArchiveFillingBuffer",transfer)
         for request in ("currentAddition", "currentSelection", "currentSwitch"):
             self.assertEqual(1,state.count("awaitCameraPublication(::"+request+")"))
         switch = state.split("private fun switchFeed(",1)[1].split("switchJob.invokeOnCompletion",1)[0]
