@@ -1571,6 +1571,9 @@ class ProductionWiringTests(unittest.TestCase):
         finite=app.split("private fun startArchiveSingleDecoderComposition(",1)[1].split("private fun startRollingArchiveSingleDecoderComposition(",1)[0]
         self.assertIn("backendConfirmed = knownRolling || retainForFiniteProbe",finite)
         self.assertIn("protectedRollingScene?.sourceLabels == selected.map",finite)
+        self.assertIn("installed.matches(requested)) || installed.canHoldForResize(requested)",finite)
+        self.assertIn("streams.any { it === host.feed.sourceStream }",app)
+        self.assertIn("streams.any { it === audio.feed.sourceStream }",app)
         self.assertIn("val programmeClockFeed = programmeClockTile.feed",finite)
         self.assertIn("capture.prepareVod(sourcePlan.feeds, capturePosition, programmeClockFeed.sourceStream.profileLabel",finite)
         self.assertIn("previousVideoGraph?.nextPickerMediaWindow(player.currentPosition, player.playbackParameters.speed) == window",finite)

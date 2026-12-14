@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InstalledClearTileBindingTest {
+    @Test fun rollingProbeHoldsOnlyPureResizesWithTheSameSurvivingIdentities() {
+        val original = listOf(1 to "main", 2 to "ver", 3 to "ham")
+        val binding = InstalledClearTileBinding(original.map { it.second }, original)
+        assertTrue(binding.canHoldForResize(original + (4 to "had")))
+        assertTrue(binding.canHoldForResize(original.take(2)))
+        assertFalse(binding.canHoldForResize(original.take(1)))
+        assertFalse(binding.canHoldForResize(original + (4 to "ham")))
+        assertFalse(binding.canHoldForResize(original + (2 to "had")))
+        assertFalse(binding.canHoldForResize(original.dropLast(1) + listOf(4 to "ham", 5 to "had")))
+        assertFalse(binding.canHoldForResize(listOf(1 to "main", 2 to "ham")))
+        assertFalse(binding.canHoldForResize(original.take(2) + (4 to "had")))
+        assertNull(binding.source(4, "had"))
+    }
+
     @Test fun removedSurvivorCanRelayoutButRetargetedTileCannotRelabelCurrentAtlas() {
         val binding = InstalledClearTileBinding(listOf("main","nor","ver"), listOf(2 to "ver",3 to "main",4 to "nor"))
         assertEquals(0,binding.source(3,"main"))

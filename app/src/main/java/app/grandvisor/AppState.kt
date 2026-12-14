@@ -5737,8 +5737,11 @@ class AppState(
         // A known actual rolling route may retain its exact host and audio
         // master even if its original offer also contains an HLS candidate.
         val retainForFiniteProbe = sourcePlan.mayContainClearArchive && !knownRolling &&
-            !bakedQualityReplacement &&
-            protectedRollingScene?.sourceLabels == selected.map { it.feed.sourceStream.profileLabel }
+            !bakedQualityReplacement && protectedRollingScene?.binding?.tiles?.let { installed ->
+                val requested = selected.map { it.id to it.feed.sourceStream.profileLabel }
+                (protectedRollingScene?.sourceLabels == selected.map { it.feed.sourceStream.profileLabel } &&
+                    installed.matches(requested)) || installed.canHoldForResize(requested)
+            } == true
         val keepRolling=canRetainRollingHost(contentId,selected.map{it.feed.sourceStream},
             backendConfirmed = knownRolling || retainForFiniteProbe)
         if(protectedCompositionHost!=null&&!singleDecoderSceneActive&&!keepRolling)stopProtectedCompositionPresentation()
@@ -8215,7 +8218,7 @@ class AppState(
     val roomForFeeds get() = (feedSelectionLimit - tiles.size).coerceAtLeast(0)
 
     private fun canRetainRollingHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null,
-                                     backendConfirmed:Boolean=false):Boolean{
+                                     backendConfirmed:Boolean=false, prospectiveResize:Boolean=false):Boolean{
         val host=protectedCompositionHost?:return false
         val audio=protectedCompositionAudioMaster?:return false
         return settings.decoderMode==DecoderMode.SINGLE&&protectedRollingSceneActive&&composedArchiveOriginMs!=null&&
@@ -8225,12 +8228,23 @@ class AppState(
             !externalDisplayActive&&!externalDisplayRequested&&!replayClipRunning&&!replayClipRequested&&
             (changedTile==null||changedTile!==host&&changedTile!==audio&&!changedTile.audible)&&
             streams.size in 2..8&&streams.map{it.profileLabel}.distinct().size==streams.size&&
-            (backendConfirmed || !ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive)
+            (backendConfirmed || !ArchiveCompositionSourcePolicy.select(streams).mayContainClearArchive ||
+                // Before the picker commits, only admit pure additions or
+                // removals that retain both owners. Check actual tile IDs
+                // again at finite discovery after committing the selection.
+                prospectiveResize && protectedRollingScene?.let { scene ->
+                    val requested = streams.map { it.profileLabel }
+                    val installed = scene.sourceLabels
+                    streams.any { it === host.feed.sourceStream } &&
+                        streams.any { it === audio.feed.sourceStream } &&
+                        (requested.size > installed.size && requested.containsAll(installed) ||
+                            requested.size < installed.size && installed.containsAll(requested))
+                } == true)
     }
 
     private fun canRetainFiniteHost(contentId:Long,streams:List<PlayInfo>,changedTile:Tile?=null,
                                     allowSingleProjection:Boolean=false):Boolean{
-        if(canRetainRollingHost(contentId,streams,changedTile))return true
+        if(canRetainRollingHost(contentId,streams,changedTile,prospectiveResize=true))return true
         val host=protectedCompositionHost?:return false
         val atlas=clearSceneBinding?.atlas
         val retainsExactIncumbent=app.grandvisor.tiled.retainIncumbentDuringSupersession(

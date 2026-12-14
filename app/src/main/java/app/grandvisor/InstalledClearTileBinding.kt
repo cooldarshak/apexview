@@ -23,5 +23,16 @@ internal class InstalledClearTileBinding(
         byTile = installed.associate { (id, label) -> id to Source(label, indices.getValue(label)) }
     }
     fun source(id: Int, label: String): Int? = byTile[id]?.takeIf { it.label == label }?.index
+    // HLS in an offer only calls for inspection. Keep a running rolling
+    // atlas during a pure grow/shrink if every surviving tile still names
+    // its installed camera. New cameras have no old picture to present.
+    fun canHoldForResize(requested: List<Pair<Int, String>>): Boolean {
+        if (requested.size !in 2..8 || requested.size == byTile.size ||
+            requested.distinctBy { it.first }.size != requested.size ||
+            requested.distinctBy { it.second }.size != requested.size) return false
+        val retained = requested.count { (id, label) -> source(id, label) != null }
+        return retained == minOf(requested.size, byTile.size)
+    }
+
     fun matches(requested: Iterable<Pair<Int, String>>): Boolean = requested.all { (id,label) -> source(id,label) != null }
 }
