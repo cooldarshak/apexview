@@ -7508,6 +7508,7 @@ class AppState(
                 val installedVideo = host.feed.player
                 val installedAudio = audioMaster.feed.player
                 val startupJob = coroutineContext[kotlinx.coroutines.Job]
+                val alignment = app.grandvisor.tiled.RollingStartupAlignment()
                 val wake = app.grandvisor.tiled.RollingStartupWake(installedVideo, installedAudio, admit = admit@{
                     if (startupJob?.isActive != true || restored || playbackWork.capture !== capture ||
                         (compositionHandoffOwner != null && compositionHandoffOwner !== capture) || qualityRestartPending ||
@@ -7524,9 +7525,17 @@ class AppState(
                     if (index !in 0 until timeline.windowCount ||
                         timeline.getWindow(index, Timeline.Window()).isPlaceholder) return@admit false
                     if (finiteTransitionRetired) frozenFinitePosition = null
-                    composedArchiveFillingBuffer && frozenFinitePosition == null &&
-                        rollingPublication.coversProgramme(installedAudio.currentPosition, installedAudio.duration,
+                    val at = installedAudio.currentPosition
+                    val covered = composedArchiveFillingBuffer && frozenFinitePosition == null &&
+                        rollingPublication.coversProgramme(at, installedAudio.duration,
                             measuredStartupLead.minimumUs(playbackSpeed))
+                    if (covered && movingProgramme === installedAudio && playing && !browsing &&
+                        !castPlaybackHandedOff && pressurePausedFeed == null) {
+                        composedArchiveOriginMs?.let { origin ->
+                            host.feed.alignRollingStartup(at, origin, alignment)
+                        }
+                    }
+                    covered
                 }, start = {
                     composedArchiveFillingBuffer = false
                     startupReady.complete(Unit)
@@ -7538,9 +7547,12 @@ class AppState(
                 startupWake = wake
                 wake.attach()
                 if (movingProgramme === installedAudio) {
-                    // Limit the skew to a short media-time interval. If the
-                    // secure codec is still starting, hold only this owner.
-                    val graceMs = (60.0 / maxOf(1.0,playbackSpeed.toDouble())).toLong()
+                    // Spend only spare verified coverage. If startup takes
+                    // longer, hold the same programme until the ready event.
+                    val spare = ArchiveBufferPolicy.movingProgrammeBudgetMs(lastSnapshot?.outputTiming,
+                        installedAudio.currentPosition,installedAudio.duration,
+                        measuredStartupLead.minimumUs(playbackSpeed),playbackSpeed)
+                    val graceMs = alignment.waitMs(playbackSpeed, spare)
                     val remainingMs = graceMs - (android.os.SystemClock.elapsedRealtime()-movingInstallMs)
                     if (remainingMs > 0L && !startupReady.isCompleted)
                         kotlinx.coroutines.withTimeoutOrNull(remainingMs) { startupReady.await() }

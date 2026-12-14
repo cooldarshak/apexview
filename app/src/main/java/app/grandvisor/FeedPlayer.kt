@@ -2572,6 +2572,17 @@ class FeedPlayer(
         val target=runCatching{Math.subtractExact(Math.subtractExact(positionMs,originMs),offset)}.getOrNull()?:return null
         return target.takeIf{it>=0L}
     }
+    internal fun alignRollingStartup(positionMs: Long, originMs: Long,
+        alignment: app.grandvisor.tiled.RollingStartupAlignment) {
+        val target = protectedArchiveWindowPosition(positionMs, originMs) ?: return
+        val current = player.currentPosition
+        if (current < 0L || target <= current) return
+        alignment.align(target - current, canSeekBufferedPosition(target)) {
+            setSpeed(1f)
+            player.seekTo(target)
+        }
+    }
+
     internal fun canSeekBufferedProtectedArchive(positionMs:Long,originMs:Long):Boolean=
         protectedArchiveWindowPosition(positionMs,originMs)?.let(::canSeekBufferedPosition)==true
     internal fun seekBufferedProtectedArchive(positionMs:Long,originMs:Long){

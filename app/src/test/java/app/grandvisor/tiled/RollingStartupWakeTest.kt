@@ -58,4 +58,41 @@ class RollingStartupWakeTest {
         assertNull(video.listener)
         assertNull(audio.listener)
     }
+
+    @Test fun startupUsesOnlyVerifiedSpareAndOneBufferedForwardCorrection() {
+        val alignment = RollingStartupAlignment()
+        assertEquals(300L,alignment.waitMs(1f,600L))
+        assertEquals(150L,alignment.waitMs(2f,600L))
+        assertEquals(12L,alignment.waitMs(1f,12L))
+        assertEquals(0L,alignment.waitMs(Float.NaN,600L))
+        assertEquals(0L,alignment.waitMs(1f,0L))
+        for (lag in listOf(-1L,0L,60L,301L)) alignment.align(lag,true) { fail() }
+        alignment.align(150L,false) { fail() }
+        var corrections = 0
+        alignment.align(61L,true) { corrections++ }
+        alignment.align(300L,true) { corrections++ }
+        assertEquals(1,corrections)
+    }
+
+    @Test fun videoAlignmentCanReenterAndRebufferWithoutStartingTwice() {
+        val video = Owner().apply { state = Player.STATE_READY }
+        val audio = Owner().apply { state = Player.STATE_READY }
+        val alignment = RollingStartupAlignment()
+        var starts = 0
+        lateinit var wake: RollingStartupWake
+        wake = RollingStartupWake(video.player,audio.player,{
+            alignment.align(125L,true) {
+                wake.checkReady()
+                video.state = Player.STATE_BUFFERING
+            }
+            true
+        }) { starts++ }
+        wake.attach()
+        assertEquals(0,starts)
+        video.state = Player.STATE_READY
+        repeat(2) { wake.checkReady() }
+        assertEquals(1,starts)
+        assertNull(video.listener)
+        assertNull(audio.listener)
+    }
 }
