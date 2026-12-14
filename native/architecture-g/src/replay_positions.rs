@@ -27,7 +27,7 @@ impl<'a> Parser<'a> {
             }
         }
     }
-    fn integer(&mut self)->Option<i32>{
+    fn number_prefix(&mut self)->Option<&'a [u8]>{
         self.ws();
         let start=self.at;
         let negative=self.bytes.get(self.at)==Some(&b'-');
@@ -38,10 +38,40 @@ impl<'a> Parser<'a> {
         if first!=b'0'{
             while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit){self.at+=1;}
         }
-        // Negative zero could preserve a distinct floating-point bit pattern
-        // in reference JSON; decline instead of normalizing it.
-        if negative && first==b'0' {return None;}
-        std::str::from_utf8(&self.bytes[start..self.at]).ok()?.parse().ok()
+        Some(&self.bytes[start..self.at])
+    }
+    fn integer(&mut self)->Option<i32>{
+        let token=self.number_prefix()?;
+        if token==b"-0"{return None;}
+        std::str::from_utf8(token).ok()?.parse().ok()
+    }
+    // Match JSONObject.optDouble(...).toFloat(). Parsing a decimal directly
+    // as f32 would round some values differently at a half-ULP boundary.
+    fn coordinate(&mut self) -> Option<f32> {
+        let prefix = self.number_prefix()?;
+        let start = self.at - prefix.len();
+        if !matches!(self.bytes.get(self.at), Some(b'.' | b'e' | b'E')) {
+            if prefix == b"-0" { return None; }
+            return Some(std::str::from_utf8(prefix).ok()?.parse::<i32>().ok()? as f32);
+        }
+        if self.bytes.get(self.at) == Some(&b'.') {
+            self.at += 1;
+            self.digits()?;
+        }
+        if matches!(self.bytes.get(self.at), Some(b'e' | b'E')) {
+            self.at += 1;
+            if matches!(self.bytes.get(self.at), Some(b'+' | b'-')) { self.at += 1; }
+            self.digits()?;
+        }
+        if self.at - start > 64 { return None; }
+        let token = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
+        let value = token.parse::<f64>().ok()? as f32;
+        value.is_finite().then_some(value)
+    }
+    fn digits(&mut self) -> Option<()> {
+        let start = self.at;
+        while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) { self.at += 1; }
+        (self.at > start).then_some(())
     }
     fn object(&mut self, mut field:impl FnMut(&mut Self,&'a [u8])->Option<()>)->Option<()>{
         self.expect(b'{')?;
@@ -135,9 +165,9 @@ pub fn parse(bytes:&[u8],out:&mut [i64])->Option<usize>{
                             p.object(|p,key|{
                                 match key{
                                     b"Status"=>{unique(&mut bits,1)?;off=p.string()?==b"OffTrack";},
-                                    b"X"=>{unique(&mut bits,2)?;x=Some(p.integer()?);},
-                                    b"Y"=>{unique(&mut bits,4)?;y=Some(p.integer()?);},
-                                    b"Z"=>{unique(&mut bits,8)?;p.integer()?;},
+                                    b"X"=>{unique(&mut bits,2)?;x=Some(p.coordinate()?);},
+                                    b"Y"=>{unique(&mut bits,4)?;y=Some(p.coordinate()?);},
+                                    b"Z"=>{unique(&mut bits,8)?;p.coordinate()?;},
                                     _=>return None,
                                 }
                                 Some(())
@@ -146,8 +176,8 @@ pub fn parse(bytes:&[u8],out:&mut [i64])->Option<usize>{
                                 if rows>=MAX_ROWS{return None;}
                                 let i=HEADER+rows*4;
                                 out[i+1]=n as i64;
-                                out[i+2]=i64::from((x? as f32).to_bits());
-                                out[i+3]=i64::from((y? as f32).to_bits());
+                                out[i+2]=i64::from(x?.to_bits());
+                                out[i+3]=i64::from(y?.to_bits());
                                 rows+=1;
                             }
                             Some(())
@@ -188,12 +218,26 @@ mod tests{
         assert_eq!(&out[..11],&[2,2,2000,1001,44,100f32.to_bits() as i64,(-12f32).to_bits() as i64,2000,4,0,32f32.to_bits() as i64]);
     }
     #[test]
+    fn coordinates_use_json_double_then_float_and_keep_integer_fields_strict() {
+        let mut out = [0; WORDS];
+        for value in ["1.2", "-0.125", "2e2", "1.25E-1", "1.000000059604644775390626"] {
+            let json = r#"{"Position":[{"Timestamp":"1970-01-01T00:00:01Z","Entries":{"1":{"X":VALUE,"Y":-1.5,"Z":2e+0}}}]}"#.replace("VALUE",value);
+            assert_eq!(parse(json.as_bytes(),&mut out),Some(7));
+            assert_eq!(out[5],(value.parse::<f64>().unwrap() as f32).to_bits() as i64);
+            assert_eq!(out[6],(-1.5f32).to_bits() as i64);
+        }
+        for invalid in ["1.",".2","01.2","3E+","1.2e","1e999","1e40","NaN","-0"] {
+            let json = r#"{"Position":[{"Timestamp":"1970-01-01T00:00:01Z","Entries":{"1":{"X":VALUE,"Y":2}}}]}"#.replace("VALUE",invalid);
+            assert_eq!(parse(json.as_bytes(),&mut out),None);
+        }
+    }
+    #[test]
     fn unsupported_records_decline_without_committing(){
         let mut out=[0;WORDS];
         for bad in [
             br#"{"Position":[],"Position":[]}"#.as_slice(),
             br#"{"Position":[{"Timestamp":"1970-01-01T00:00:01Z","Entries":{"01":{"X":1,"Y":2}}}]}"#,
-            br#"{"Position":[{"Timestamp":"1970-01-01T00:00:01Z","Entries":{"1":{"X":1.2,"Y":2}}}]}"#,
+            br#"{"Position":[{"Timestamp":"1970-01-01T00:00:01Z","Entries":{"1":{"X":1.,"Y":2}}}]}"#,
             br#"{"Position":[{"Timestamp":"1970-01-01T00:00:01Z","Entries":{"1":{"X":1,"Y":2,"X":3}}}]}"#,
             br#"{"Position":[{"Timestamp":"1970-01-01T00:00:01Z","Entries":{"1":{"X":1,"Y":2}}},]}"#,
         ]{assert_eq!(parse(bad,&mut out),None);}

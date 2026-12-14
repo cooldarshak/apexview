@@ -48,7 +48,16 @@ fun main() {
     val poseReceipt=checkNotNull(decoder.apply(position,decoded,true))
     check(poseReceipt.samples==1&&decoded.keys==setOf("44"))
     check(decoded.getValue("44").build().at(1001L)==(100f to -12f))
-    check(decoder.apply(position.replace("\"X\":100","\"X\":100.25"),decoded,true)==null)
+    for(value in listOf("100.25","1.000000059604644775390626","-0.125","2.5e+2")){
+        val sample=position.replace(":100,",":$value,").replace(":-12,",":-12.75,")
+        val actual=mutableMapOf<String,TrackBuilder>()
+        val reference=mutableMapOf<String,TrackBuilder>()
+        checkNotNull(decoder.apply(sample,actual,true))
+        LiveTimingArchive("", "host-probe").addPositions(org.json.JSONObject(sample),reference,true)
+        check(actual.getValue("44").build().at(1001L)==reference.getValue("44").build().at(1001L))
+    }
+    val rejected=mutableMapOf<String,TrackBuilder>()
+    check(decoder.apply(position.replace(":100,",":1e900,"),rejected,true)==null && rejected.isEmpty())
     val past=TrackBuilder(true)
     val live=TrackBuilder(true)
     val referencePast=TrackBuilder()
@@ -89,7 +98,7 @@ fun main() {
     val fallback=live.build(past)
     check(fallback.timeline.handle==0L&&fallback.at(208_100L)==(2080.25f to -2081f))
     check(newer.at(208_100L)==null)
-    println("A3_RETAINED_LIVE_POSITIONS_HOST_JNI_PASS native_decode=EXACT sealed_blocks=SHARED backfill_overlap=EXACT bound_sampling=EXACT fractional=JVM_FALLBACK old_publication=IMMUTABLE")
+    println("A3_RETAINED_LIVE_POSITIONS_HOST_JNI_PASS native_decode=EXACT sealed_blocks=SHARED backfill_overlap=EXACT bound_sampling=EXACT fractional=NATIVE_EXACT overflow=REJECTED old_publication=IMMUTABLE")
     val telemetry=SpeedBuilder(true)
     val telemetryRef=SpeedBuilder()
     for(i in 0 until 2080){

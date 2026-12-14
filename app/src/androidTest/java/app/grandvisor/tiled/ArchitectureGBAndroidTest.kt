@@ -214,9 +214,19 @@ class ArchitectureGBAndroidTest {
             }
         }
         assertEquals(java.time.Instant.parse(samples.getJSONObject(1).getString("Timestamp")).toEpochMilli(),out[2])
+        for (token in listOf("1.25", "-0.125", "2.5e+2", "1.000000059604644775390626")) {
+            val fractional = json.replace("16777217", token).replace("-2147483648", "-12.75")
+            assertTrue(NativeHotPath.replayPositions(fractional, out))
+            val entry = org.json.JSONObject(fractional).getJSONArray("Position").getJSONObject(1)
+                .getJSONObject("Entries").getJSONObject("4")
+            assertEquals(entry.optDouble("X").toFloat().toRawBits(), out[9].toInt())
+            assertEquals(entry.optDouble("Y").toFloat().toRawBits(), out[10].toInt())
+        }
         val old = out.copyOf()
-        assertFalse(NativeHotPath.replayPositions(json.replace("16777217","1.25"),out))
-        assertArrayEquals(old,out)
+        for (invalid in listOf("1.", "1.25e+", "1e900")) {
+            assertFalse(NativeHotPath.replayPositions(json.replace("16777217", invalid), out))
+            assertArrayEquals(old, out)
+        }
     }
 
     @Test
