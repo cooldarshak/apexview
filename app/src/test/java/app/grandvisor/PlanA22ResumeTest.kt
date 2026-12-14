@@ -6,6 +6,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA22ResumeTest {
+    @Test fun steadyProtectionCannotChangeWithinOrAcrossWindows() {
+        for (route in listOf("DRM","CLEAR")) {
+            val scope = JSONObject().put("videoProtection",route)
+            val report = JSONObject().put("resumeScope",scope)
+            val samples = JSONArray().put(scope).put(scope)
+            val row = JSONObject().put("start",scope).put("end",scope).put("samples",samples)
+            fun result() = PlanA22Resume.windowResult(report,row,"OBSERVED")
+            assertEquals("OBSERVED",result())
+            for (other in listOf("UNKNOWN",if (route=="DRM") "CLEAR" else "DRM","")) {
+                val changed = JSONObject().put("videoProtection",other)
+                samples.put(1,changed)
+                assertEquals("VIDEO_PROTECTION_UNVERIFIED",result())
+                samples.put(1,scope)
+                for (key in listOf("start","end")) {
+                    row.put(key,changed)
+                    assertEquals("VIDEO_PROTECTION_UNVERIFIED",result())
+                    row.put(key,scope)
+                }
+            }
+            row.put("samples",JSONArray())
+            assertEquals("VIDEO_PROTECTION_UNVERIFIED",result())
+            assertEquals("WARMUP_STALLED",PlanA22Resume.windowResult(report,row,"WARMUP_STALLED"))
+        }
+    }
+
     @Test fun productionSelectionSurvivesContinuitySetupAndRecovery() {
         for(name in listOf("A22_RESET_1","A22_CONTINUITY_0_TO_1","A22_REPLACE_2",
             "A22_RAPID_RESTORE_ONE_1","A22_BASELINE_RESTORE_ONE","A31_REPLACE_RECOVERY_3",
@@ -128,6 +153,24 @@ class PlanA22ResumeTest {
         val first = scope().put("baselineWindows",windows).put("networkRouteStable",true).put("artifactIdentityVerified",true)
         fun next(saved:JSONObject,mode:PlanA22CampaignMode=PlanA22CampaignMode.COMPLETE)=scope().also {
             PlanA22Resume.inheritPhases(saved,it,mode,false)
+        }
+        for (route in listOf("DRM","CLEAR")) {
+            fun scoped() = scope().also { it.getJSONObject("resumeScope").put("videoProtection",route) }
+            fun resume(saved: JSONObject) = scoped().also {
+                PlanA22Resume.inheritPhases(saved,it,PlanA22CampaignMode.COMPLETE,false)
+            }
+            val source = JSONObject(first.toString()).put("resumeScope",scoped().getJSONObject("resumeScope"))
+            assertFalse(resume(source).getBoolean("hudPreviouslyObserved"))
+            for (i in names.indices) {
+                val format = JSONObject().put("videoProtection",route)
+                source.getJSONArray("baselineWindows").getJSONObject(i)
+                    .put("start",format).put("end",format).put("samples",JSONArray().put(format))
+            }
+            val inherited = resume(resume(source))
+            assertTrue(inherited.getBoolean("hudPreviouslyObserved"))
+            inherited.getJSONObject("previousScenarioEvidence").getJSONArray("baselineWindows")
+                .getJSONObject(0).getJSONArray("samples").getJSONObject(0).put("videoProtection","UNKNOWN")
+            assertFalse(resume(inherited).getBoolean("hudPreviouslyObserved"))
         }
         val second = next(first)
         val third = next(JSONObject(second.toString()))

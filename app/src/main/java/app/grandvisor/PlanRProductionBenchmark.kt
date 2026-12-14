@@ -2264,15 +2264,15 @@ internal object PlanRProductionBenchmark {
                 configureA2(null,false)
                 phaseFailure=PlanA22BaselineRunner.run(mode,app,channels,anchor,
                     Triple(originalVisual.first,MapMode.TRACK,true),report,::guard,::selectOutcome,::visuals,::seek,
-                    observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
-                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true,compactNetwork=true)})
+                    observe={cell,row,detailed->PlanA22Resume.windowResult(report,row,observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
+                        PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true,compactNetwork=true))})
                 saveScenarioProgress()
                 return phaseFailure==null
             }
             val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
                 ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
-                observe={cell,row,detailed->observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
-                    PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed,compactNetwork=a22!=null)},
+                observe={cell,row,detailed->PlanA22Resume.windowResult(report,row,observeOverlayWithCpu(app,view,context,trial,cell,row,::guard,
+                    PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=a3||detailed,compactNetwork=a22!=null))},
                 publish={index,row->withContext(NonCancellable+Dispatchers.IO){
                     if (a22 == null) save(context,run,JSONObject().put("kind",if(a3)"A3_AUTOMATIC_ARM" else "A2_AUTOMATIC_ARM").put("run",run)
                         .put("sourceSha",BuildConfig.SOURCE_SHA).put("device",Build.FINGERPRINT)

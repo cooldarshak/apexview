@@ -276,6 +276,34 @@ def same_pair_workload(rows, name):
     return True
 
 
+def protection_matches(report, rows):
+    """Check sampled decoder format against the campaign, including inherited arms."""
+    scope = report.get("resumeScope", {})
+    if not isinstance(scope, dict):
+        return False
+    if "videoProtection" not in scope:
+        # Old exports did not measure protection. Never infer a matched DRM
+        # campaign from a modern window with a missing scope field.
+        for row in rows:
+            samples = row.get("samples", [])
+            if not isinstance(samples, list) or any(
+                    isinstance(point, dict) and "videoProtection" in point
+                    for point in [row.get("start"), row.get("end")] + samples):
+                return False
+        return True
+    expected = scope["videoProtection"]
+    if expected not in ("CLEAR", "DRM"):
+        return False
+    for row in rows:
+        samples = row.get("samples")
+        if not isinstance(samples, list) or not samples:
+            return False
+        if any(not isinstance(point, dict) or point.get("videoProtection") != expected
+               for point in [row.get("start"), row.get("end")] + samples):
+            return False
+    return True
+
+
 def pair_report(report, name):
     rows = [r for r in report.get("cells", []) if r.get("pair") == name]
     comparisons = [c for c in report.get("comparisons", []) if c.get("pair") == name]
@@ -287,7 +315,9 @@ def pair_report(report, name):
     result["order"] = "BA" if rows[0]["candidate"] else "AB"
     a, b = sorted(zip(rows, result["arms"]), key=lambda item: item[0]["candidate"])
     control, candidate = a[1], b[1]
-    if len(comparisons) != 1 or comparisons[0].get("status") not in MATCH:
+    if not protection_matches(report, rows):
+        result["reason"] = "VIDEO_PROTECTION_UNVERIFIED"
+    elif len(comparisons) != 1 or comparisons[0].get("status") not in MATCH:
         result["reason"] = comparisons[0].get("qualificationReason") if len(comparisons) == 1 else "MISSING_COMPARISON"
     elif report.get("networkRouteStable") is not True or report.get("artifactIdentityVerified") is not True:
         result["reason"] = "IDENTITY_OR_NETWORK"
@@ -440,6 +470,8 @@ def hud_costs(report):
         return reject("MISSING_OR_DUPLICATE_WINDOW")
     if report.get("networkRouteStable") is not True or report.get("artifactIdentityVerified") is not True:
         return reject("IDENTITY_OR_NETWORK")
+    if not protection_matches(report, raw):
+        return reject("VIDEO_PROTECTION_UNVERIFIED")
     reference = rows["HUD_OFF"]
     feeds = reference.get("feeds")
     if feeds not in (1,4):

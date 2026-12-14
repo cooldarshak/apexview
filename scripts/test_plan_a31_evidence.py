@@ -49,6 +49,24 @@ def resume_fixture():
 
 
 class Audit(unittest.TestCase):
+    def test_protection_evidence_covers_every_sample_in_both_arms(self):
+        for expected, other in (("DRM", "CLEAR"), ("CLEAR", "DRM")):
+            report = fixture()
+            report["resumeScope"] = dict(videoProtection=expected)
+            arms = report["cells"]
+            for row in arms:
+                row.update(start=dict(videoProtection=expected), end=dict(videoProtection=expected),
+                           samples=[dict(videoProtection=expected)] * 2)
+            self.assertTrue(screen.protection_matches(report, arms))
+            self.assertFalse(screen.protection_matches({}, arms))
+            for point in (arms[0]["start"], arms[1]["end"], arms[1]["samples"][1]):
+                for bad in (other, None, "UNKNOWN"):
+                    point["videoProtection"] = bad
+                    self.assertEqual(screen.pair_report(report, "MAP_POSE_1")["reason"], "VIDEO_PROTECTION_UNVERIFIED")
+                point["videoProtection"] = expected
+            arms[0]["samples"] = []
+            self.assertFalse(screen.protection_matches(report, arms))
+
     def test_drm_round_keeps_all_switches_and_cannot_credit_clear_canvas(self):
         report, _ = resume_fixture()
         report["resumeScope"]["videoProtection"] = "DRM"

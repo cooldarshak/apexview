@@ -168,6 +168,24 @@ internal object PlanA22Resume {
         }.toSet()
     }
 
+    // The presentation path can be identical for clear and encrypted video.
+    // Validate the decoder format at both endpoints and every sampled point.
+    fun windowMatchesProtection(row: JSONObject, expected: String): Boolean {
+        if (expected !in setOf("CLEAR", "DRM")) return false
+        val samples = row.optJSONArray("samples") ?: return false
+        return samples.length() > 0 &&
+            row.optJSONObject("start")?.opt("videoProtection") == expected &&
+            row.optJSONObject("end")?.opt("videoProtection") == expected &&
+            (0 until samples.length()).all { samples.optJSONObject(it)?.opt("videoProtection") == expected }
+    }
+
+    fun windowResult(report: JSONObject, row: JSONObject, result: String): String {
+        val scope = report.optJSONObject("resumeScope")
+        if (result != "OBSERVED" || scope == null || !scope.has("videoProtection")) return result
+        return if (windowMatchesProtection(row, scope.optString("videoProtection"))) result
+            else "VIDEO_PROTECTION_UNVERIFIED"
+    }
+
     fun completedHud(saved: JSONObject, names: List<String>): Boolean {
         val rows = saved.optJSONArray("baselineWindows") ?: return names.isEmpty()
         if (rows.length()!=names.size || names.distinct().size!=names.size) return false
@@ -176,6 +194,7 @@ internal object PlanA22Resume {
         var feeds=0
         for ((index,name) in names.withIndex()) {
             val row=rows.optJSONObject(index) ?: return false
+            if (windowResult(saved,row,"OBSERVED") != "OBSERVED") return false
             val expected=flags[name] ?: return false
             val start=row.optLong("windowStartElapsedMs",-1)
             val end=row.optLong("windowEndElapsedMs",-1)
@@ -329,8 +348,19 @@ internal object PlanA22Resume {
             val original = it.getJSONArray("baselineWindows")
             val windows = JSONArray()
             for (i in 0 until original.length()) {
-                windows.put(project(original.getJSONObject(i),"name","result","feeds","map","tower","requestedWindowMs",
-                    "windowStartElapsedMs","windowEndElapsedMs","durationMs","cpuObservationMs","cpuMs","advancedMs","renderedBuffers"))
+                val source = original.getJSONObject(i)
+                val compact = project(source,"name","result","feeds","map","tower","requestedWindowMs",
+                    "windowStartElapsedMs","windowEndElapsedMs","durationMs","cpuObservationMs","cpuMs","advancedMs","renderedBuffers")
+                if (it.optJSONObject("resumeScope")?.has("videoProtection") == true) {
+                    for (key in listOf("start","end"))
+                        compact.put(key, project(source.getJSONObject(key),"videoProtection"))
+                    val samples = source.getJSONArray("samples")
+                    val routes = JSONArray()
+                    for (j in 0 until samples.length())
+                        routes.put(project(samples.getJSONObject(j),"videoProtection"))
+                    compact.put("samples", routes)
+                }
+                windows.put(compact)
             }
             evidence.put("baselineWindows",windows)
         }
@@ -365,6 +395,7 @@ internal object PlanA22Resume {
             val rows=receipt.optJSONArray("arms")?:continue
             if(rows.length()!=2||receipt.optLong("run",-1)<0||!receipt.optBoolean("networkStable")||
                 !receipt.optBoolean("artifactVerified"))continue
+            if ((0..1).any { windowResult(saved,rows.optJSONObject(it) ?: return@any true,"OBSERVED") != "OBSERVED" }) continue
             val comparison=PlanA2AutomaticRunner.comparisons(rows,listOf(pair),true,true).optJSONObject(0)?:continue
             if(comparison.optString("status") in qualified)out.put(receipt)
         }
