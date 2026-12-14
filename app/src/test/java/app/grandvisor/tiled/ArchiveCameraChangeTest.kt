@@ -8,6 +8,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArchiveCameraChangeTest {
+    @Test fun submittedOutputWaitsForDecoderCallbacksOnlyOnCurrentGraph() = runBlocking<Unit> {
+        var checks = 0
+        check(ArchiveCameraChange.awaitDecoderReceipt({true},{++checks == 2}))
+        check(checks == 2)
+        check(!ArchiveCameraChange.awaitDecoderReceipt({false},{error("retired player queried")}))
+        var current = true
+        check(!ArchiveCameraChange.awaitDecoderReceipt({current},{current=false;false}))
+        check(!ArchiveCameraChange.awaitDecoderReceipt({true},{false},1L))
+    }
+
     @Test fun armedSpliceMustPublishBeforeTheNextSelectionCanMutateTheGraph() = runBlocking<Unit> {
         val fence = kotlinx.coroutines.CompletableDeferred<Unit>()
         var current = true

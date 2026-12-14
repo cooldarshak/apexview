@@ -187,10 +187,8 @@ class AppState(
         return protectedRollingScene == null && !isLive &&
             !castingActive && !castBusy && !castPlaybackHandedOff &&
             !externalDisplayActive && !externalDisplayRequested &&
-            binding.atlas.sourceLabels.size > 1 &&
-            binding.atlas.owner === host &&
             isInstalledClearSceneOwner(host, binding.atlas) &&
-            host.archiveSceneSession != null
+            binding.atlas.ownsReplay(host, host.archiveSceneSession?.sourceLabels)
     }
 
     internal val ordinaryNativeReplay: Boolean
@@ -295,7 +293,7 @@ class AppState(
         if(!candidate&&!DiagnosticLogs.recording)return
         if(candidate&&!nativeSelectionCandidateEligible()){
             rustSelectionCandidateEnabled=false
-            message="Rust session authority requires an installed clear multi-feed scene; protected, live and Cast routes remain platform-owned."
+            message="Rust session authority requires an installed clear replay scene; protected, live and Cast routes remain platform-owned."
             return
         }
         if(playbackWork.pendingSeek.targetMs!=null || selectionTransitions.pending!=null){
@@ -6203,6 +6201,22 @@ class AppState(
                                                 true
                                             }
                                             if(ready==true){
+                                                val player = host.feed.player
+                                                val confirmed = app.grandvisor.tiled.ArchiveCameraChange.awaitDecoderReceipt(
+                                                    current = {
+                                                        validateSelection()
+                                                        host.feed.archiveVideoGraph === previousVideoGraph &&
+                                                            host.feed.archiveSceneSession === previousScene &&
+                                                            player.playerError == null && observedActiveVideoDecoders <= 1
+                                                    },
+                                                    ready = {
+                                                        host.feed.restoreSpliceFrameReadiness(previousVideoGraph,session)
+                                                        host.feed.activeVideoDecoderCount == 1 && host.feed.hasRenderedFirstFrame &&
+                                                            player.playbackState == androidx.media3.common.Player.STATE_READY
+                                                    })
+                                                if (!confirmed) throw IOException("Camera decoder receipt unavailable " +
+                                                    "count=$observedActiveVideoDecoders state=${player.playbackState} " +
+                                                    "frame=${host.feed.hasRenderedFirstFrame} reuse=${host.feed.archiveReuseResult}")
                                                 actionTrace?.recordCameraQueue(previousVideoGraph.localVideoSplice.timing(session))
                                                 videoSpliceReady=true
                                                 return@release
@@ -6398,10 +6412,13 @@ class AppState(
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during handoff")
                         if (videoSpliceReady) {
-                            previousVideoGraph?.let { host.feed.restoreSpliceFrameReadiness(it, session) }
-                            check(previousVideoGraph!=null && compatibleHostHandoff(session, true) &&
-                                host.feed.publishArchiveVideoSplice(previousVideoGraph,session)) {
-                                "Compatible video splice owner changed before publication"
+                            check(previousVideoGraph!=null && compatibleHostHandoff(session, true)) {
+                                "Camera host changed before publication count=$observedActiveVideoDecoders " +
+                                    "sameScene=${host.feed.archiveSceneSession === previousScene} " +
+                                    "hardware=${host.feed.activeVideoDecoderHardware} reuse=${host.feed.archiveReuseResult}"
+                            }
+                            check(host.feed.publishArchiveVideoSplice(previousVideoGraph,session)) {
+                                "Camera frame or surface receipt changed before publication"
                             }
                             val atlas=checkNotNull(host.feed.installedArchiveAtlas)
                             selected.filter { it!==host }.forEach { it.feed.suspendForArchiveComposition() }

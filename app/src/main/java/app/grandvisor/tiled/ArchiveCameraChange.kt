@@ -51,6 +51,22 @@ internal object ArchiveCameraChange {
         } == true
     }
 
+    // EGL and player callbacks use different queues. A submitted frame
+    // cannot authorize publication until the current player has caught up.
+    suspend fun awaitDecoderReceipt(current: () -> Boolean, ready: () -> Boolean,
+                                    timeoutMs: Long = 500L): Boolean {
+        if (!current()) return false
+        if (ready()) return true
+        return withTimeoutOrNull(timeoutMs) {
+            while (true) {
+                kotlinx.coroutines.delay(16L)
+                if (!current()) return@withTimeoutOrNull false
+                if (ready()) break
+            }
+            true
+        } == true
+    }
+
     const val QUEUE_LEAD_MS = 350L
     const val MAX_PREPARATIONS = 2
 

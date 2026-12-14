@@ -7,6 +7,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InstalledAtlasDescriptorTest {
+    @Test fun composedReplayKeepsAuthorityAcrossOneManyOneButRejectsStaleBindings() {
+        val host = Any()
+        val main = listOf("main")
+        val both = main + "onboard"
+        for (labels in listOf(main,both,main)) {
+            val installed = atlas(host, labels)
+            assertTrue(installed.ownsReplay(host,labels))
+            assertFalse(installed.ownsReplay(Any(),labels))
+            assertFalse(installed.ownsReplay(host,null))
+            assertFalse(installed.ownsReplay(host,if (labels == main) both else both.reversed()))
+        }
+        assertFalse(atlas(host,emptyList()).ownsReplay(host,emptyList()))
+    }
+
     @Test fun sameOwnerReplacementIsVisibleEvenWhenEncodedDimensionsMatch() {
         val host = Any()
         val old = atlas(host, listOf("main", "onboard"))

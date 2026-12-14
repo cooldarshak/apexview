@@ -28,6 +28,11 @@ internal class InstalledAtlasDescriptor(
     val sourceLabels: List<String> = Collections.unmodifiableList(ArrayList(labels))
     val sourceRects: List<VideoSourceRect> = Collections.unmodifiableList(ArrayList(rects))
 
+    // One encoded slot is a real composed replay. Direct Media3 playback
+    // has no installed atlas and cannot acquire this session authority.
+    fun ownsReplay(host: Any, installedLabels: List<String>?): Boolean =
+        owner === host && sourceLabels.isNotEmpty() && sourceLabels == installedLabels
+
     fun scene(width: Float, height: Float, windows: List<VideoWindow>): VideoScene =
         VideoScene(width, height, displayWidth, displayHeight, encodedSlots, windows,
             columns, sourceCodedWidth, sourceCodedHeight, sourceDisplayWidth, sourceDisplayHeight,
