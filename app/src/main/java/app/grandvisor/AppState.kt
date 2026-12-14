@@ -7078,7 +7078,14 @@ class AppState(
         val evidence = "content=$contentId attempt=${attempt + 1} feeds=${feeds.size}"
         android.util.Log.i("GrandVisorSingleDecoder", "F1_COMPOSITION_START $evidence path=rolling maxSourceHeight=$maxHeight tclG09=${isTclG09()} " +
             "speed=$playbackSpeed requestedStartupLeadUs=${ArchiveBufferPolicy.protectedLeadUs(playbackSpeed)}")
-        val overlap = pendingRemoval && ProtectedHevcLiveComposition.hasSpareSession() &&
+        // A pure addition preserves every already authorized input and
+        // the exact video/programme pair. A replacement can revoke an offer.
+        val additive = retainedRolling && !isTclG09() && protectedCompositionHost === host &&
+            protectedCompositionAudioMaster === audioMaster && protectedRollingScene?.let { installed ->
+                selectedTiles.size > installed.sourceLabels.size &&
+                    installed.binding.tiles.canHoldForResize(selectedTiles.map { it.id to it.feed.sourceStream.profileLabel })
+            } == true
+        val overlap = (pendingRemoval || additive) && ProtectedHevcLiveComposition.hasSpareSession() &&
             castResources.retainedCompositionGroups().isEmpty() &&
             runCatching { app.grandvisor.tiled.NativeStitchingDeviceBudget.sample(context) }.getOrNull()?.let { memory ->
                 !memory.lowRam && !memory.lowMemory && memory.jvmHeadroom >= 96L*1024*1024 &&
@@ -7815,7 +7822,10 @@ class AppState(
                     if (playbackWork.refreshing(capture)) {
                         // Do not compete for bandwidth while the incumbent
                         // already has its normal playback runway.
-                        if (protectedCompositionHost !== host || protectedCompositionAudioMaster !== audioMaster)
+                        if (protectedCompositionHost !== host || protectedCompositionAudioMaster !== audioMaster ||
+                            selectedTiles.any { it !in tiles } || selectedTiles.map { it.id to it.feed } != sourceIdentity ||
+                            selectedTiles.map(::qualityFor) != selectedQualities || castingActive || castBusy ||
+                            castPlaybackHandedOff || externalDisplayRequested || externalDisplayActive)
                             throw kotlinx.coroutines.CancellationException("Rolling refresh no longer eligible")
                         if (rollingPublication.coversProgramme(programmePosition,audioMaster.feed.player.duration,
                                 ArchiveBufferPolicy.protectedLeadUs(playbackSpeed))) {
@@ -12050,9 +12060,9 @@ class AppState(
                 layoutRequest++
             }
             if (byUser) mutedAll = false
-            tiles.forEach { it.audible = it === tile; it.feed.setAudible(false) }
-            if (bakedCastSession != null) owner.player.volume = 0f
-            else owner.setAudible(!mutedAll && !castingActive)
+            applyComposedProgramme(tiles,tile,owner,!mutedAll && !castingActive && bakedCastSession == null,
+                select = { source,selected -> source.audible=selected },
+                feed = { it.feed }, setAudible = { feed,enabled -> feed.setAudible(enabled) })
             applyCaptionPreference()
             if (restartBaked) playbackWork.scheduleCastRestart(scope) {
                 if (singleDecoderScenePlayer === owner && !castingActive) prepareFullSceneCast(false)

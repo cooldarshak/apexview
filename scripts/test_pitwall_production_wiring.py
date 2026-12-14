@@ -1542,7 +1542,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("clock !== programmeOwner || !audioMaster.audible",release)
         self.assertIn("keepRenderedRollingFallback||movingSource||retainedRolling",release)
         self.assertIn("if (!keepingVideoRole) compositionReleaseGateOwner=capture",release)
-        self.assertIn("val overlap = pendingRemoval && ProtectedHevcLiveComposition.hasSpareSession()",rolling)
+        self.assertIn("val overlap = (pendingRemoval || additive) && ProtectedHevcLiveComposition.hasSpareSession()",rolling)
         self.assertIn("geometryChanged && playbackWork.refreshing(capture)",rolling)
         self.assertLess(release.index("playbackWork.drainRollingRefresh(captureTicket)"),
                         release.index("rollingReleaseStarted=true"))
