@@ -1,5 +1,7 @@
 # GrandVisor A3.1 – Native Rust Architecture Completion
 
+**14 December 2026 update.** The [Build 1197 device audit](GRANDVISOR_A3_1_BUILD_1197_AUDIT.md) reopens ownership evidence, camera changes, continuity, player comparison, automation and measurement. Earlier completion figures describe historical local checks.
+
 **Plan A3 Revision 3** • 12 December 2026 • branch `native-rust` • Build 1191 baseline `df426e5ac4008b4ee4f9bb2da14117e121da9eb3`
 
 [A3 Revision 2](GRANDVISOR_PLAN_A3_NATIVE_RUST_REVISION_2_2026-12-10.md) remains the architectural baseline. A3.1 is its continuation. It includes the follow-ups A2 through A2.6. Existing test identifiers and ZIP formats retain their historical names to keep old runs readable. [Current device audit](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md) and [coding and acceptance ledger](PLAN_A3_1_CODING_STATUS.json) are part of this plan.

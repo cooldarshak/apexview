@@ -1,5 +1,7 @@
 # GrandVisor A3.1 implementation and verification
 
+**14 December 2026 update.** The [Build 1197 device audit](GRANDVISOR_A3_1_BUILD_1197_AUDIT.md) reopens ownership evidence, camera changes, continuity, player comparison, automation and measurement. Earlier completion figures describe historical local checks.
+
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
 
 **All 13 expanded coding checkpoints passed local verification at `1193fedc`. Build 1196 failed its emulator gate.** [Current receipts and limits](#build-1196-and-test-repair). The failed phone run remains part of the history. Packaged and physical acceptance are open. Replacement requires a reproducible Rust A/B win and the existing approval gates. The earlier 13 local passes apply to the prior scope. See the [revised criteria and ownership audit](GRANDVISOR_PLAN_A3_1.md#build-1195-audit-and-revised-acceptance-criteria). Media3 remains the playback owner. The Rust NDK player runs in the isolated comparison. Phone and TV acceptance, independent review and any promotion have separate gates.
