@@ -1219,7 +1219,7 @@ class OverlayProductionComparisonAndroidTest {
 }
 
 /** Shared offline map/tower timing data for production renderer and clear cast proof. */
-internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=TrackFlags.NONE,archiveProof:Boolean=false,sessionName:String="Qualifying"):SessionTiming {
+internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=TrackFlags.NONE,archiveProof:Boolean=false,sessionName:String="Qualifying",compactPositions:Boolean=false):SessionTiming {
             val outline = FloatArray(600) { index ->
                 val angle = (index / 2) * Math.PI * 2.0 / 300
                 if (index % 2 == 0) (cos(angle) * 5000).toFloat() else (sin(angle) * 3500).toFloat()
@@ -1236,7 +1236,17 @@ internal fun offlineHudTiming(historyProof:Boolean=true,fixtureFlags:TrackFlags=
                 val ys = FloatArray(historyTimes.size) { i ->
                     (sin(index * Math.PI * 2 / 22 + historyTimes[i] * .0004) * 3500).toFloat()
                 }
-                number to DriverTrack(historyTimes, xs, ys, historyTimes.size)
+                // Use integral source coordinates like replay records. Leave
+                // existing renderer comparison inputs byte-for-byte unchanged.
+                if (compactPositions) {
+                    for (i in xs.indices) {
+                        xs[i] = kotlin.math.round(xs[i])
+                        ys[i] = kotlin.math.round(ys[i])
+                    }
+                    val n = historyTimes.size
+                    number to DriverTrack(checkNotNull(TimingTimestamps.packed(historyTimes,n)),
+                        checkNotNull(TimingCoordinates.packed(xs,ys,n)),n)
+                } else number to DriverTrack(historyTimes, xs, ys, historyTimes.size)
             }
             val states = if (!historyProof) emptyMap() else drivers.keys.withIndex().associate { (index, number) ->
                 number to StateLog(longArrayOf(0L, 8_000L, 24_000L), arrayOf(

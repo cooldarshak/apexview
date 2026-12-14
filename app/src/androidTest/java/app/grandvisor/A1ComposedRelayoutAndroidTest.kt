@@ -71,7 +71,7 @@ class A1ComposedRelayoutAndroidTest {
                 state.settings.updateSubtitles(false)
                 state.showHelp();state.closeHelp()
                 incumbent=state.installOfflinePlanJArchiveProof(fixture.archive,
-                    offlineHudTiming(sessionName="Race"),width,height,
+                    offlineHudTiming(sessionName="Race",compactPositions=true),width,height,
                     directFixtureSources=fixture.directFixtureSources())
                 // The generic offline HUD fixture starts in CUSTOM with snap off.
                 // A free/unsaved layout can already give camera 0 the full width
@@ -129,6 +129,23 @@ class A1ComposedRelayoutAndroidTest {
                     assertEquals(0L, audit.counts.get(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK.ordinal))
                 } finally { PlanA2ActivationEvidence.end(audit) }
             }
+            // Watch the actual ViewerLayers painters with developer options
+            // and logging off. No direct calls to a native draw entry point.
+            val hudAudit = PlanA2ActivationEvidence.begin()
+            try {
+                fun events(key: PlanA2ActivationEvidence.Event) = hudAudit.counts.get(key.ordinal)
+                fun metric(key: PlanA2ActivationEvidence.Metric) = hudAudit.metrics.get(key.ordinal)
+                await("ordinary Rust map poses and tower rank") {
+                    state.ordinaryNativeHud && !state.settings.diagnosticLogging &&
+                        metric(PlanA2ActivationEvidence.Metric.MAP_POSE_FUSED_FRAME) >= 2L &&
+                        events(PlanA2ActivationEvidence.Event.MAP_FUSED_DRAW) >= 2L &&
+                        events(PlanA2ActivationEvidence.Event.TOWER_ORDER_APPLIED) > 0L
+                }
+                assertEquals(0L, metric(PlanA2ActivationEvidence.Metric.MAP_POSE_PACKET_FRAME))
+                assertEquals(0L, metric(PlanA2ActivationEvidence.Metric.MAP_POSE_REFERENCE_FRAME))
+                assertEquals(0L, metric(PlanA2ActivationEvidence.Metric.TOWER_REFERENCE_SORT))
+                assertEquals(0L, events(PlanA2ActivationEvidence.Event.TOWER_ORDER_FALLBACK))
+            } finally { PlanA2ActivationEvidence.end(hudAudit) }
             var expectedWidth=0f
             var expectedLeft=0f
             var expectedTop=0f
