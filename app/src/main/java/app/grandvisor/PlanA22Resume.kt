@@ -49,9 +49,11 @@ internal object PlanA22Resume {
         }
         if (receipts.length() == pairs.size && hudComplete &&
             current.optJSONArray("previouslyObservedContinuity")?.length() == mode.timelineOrder().size &&
-            current.optBoolean("adaptiveCanvasPreviouslyObserved") &&
+            (protectedVideo(current) || current.optBoolean("adaptiveCanvasPreviouslyObserved")) &&
             current.optBoolean("geometryPreviouslyObserved") && current.optBoolean("renditionPreviouslyObserved"))
-            return Admission.Blocked("All planned checks in the saved benchmark are already recorded. Open benchmark results.")
+            return Admission.Blocked(if (protectedVideo(current))
+                "All applicable protected checks are recorded. Use a clear replay for the adaptive canvas check."
+            else "All planned checks in the saved benchmark are already recorded. Open benchmark results.")
         return Admission.Continue(receipts)
     }
     // Android JSON serializes integral Float/Double values as integers.
@@ -74,6 +76,7 @@ internal object PlanA22Resume {
     fun matches(saved:JSONObject,current:JSONObject):Boolean {
         if(saved.optJSONObject("resumeScope")==null)return false
         val b=current.optJSONObject("resumeScope")?:return false
+        if (b.has("videoProtection") && b.optString("videoProtection") !in setOf("CLEAR","DRM")) return false
         return mismatchKeys(saved,current).isEmpty()&&b.optString("apkSha256").matches(Regex("[a-f0-9]{64}"))&&
             b.optString("sourceSha").matches(Regex("[a-f0-9]{40}"))&&b.optString("networkKey").isNotEmpty()
     }
@@ -189,7 +192,22 @@ internal object PlanA22Resume {
     private val scales=setOf(0.5,1.0,1.5)
     private val turns=setOf(0.0,45.0,90.0,180.0)
 
+    fun protectedVideo(report:JSONObject):Boolean =
+        report.optJSONObject("resumeScope")?.optString("videoProtection") == "DRM"
+
+    /** The clear canvas exercise is separate from the protected growth sequence.
+     * Only the latter can be credited by the protected continuity review. */
+    fun canvasDisposition(report:JSONObject):String = when {
+        protectedVideo(report) -> "REQUIRES_SEPARATE_CLEAR_REPLAY"
+        report.optJSONObject("resumeScope")?.let { it.has("videoProtection") &&
+            it.optString("videoProtection") != "CLEAR" } == true -> "UNVERIFIED"
+        report.optBoolean("adaptiveCanvasPreviouslyObserved") || completedCanvas(report) -> "OBSERVED_INTERNAL_ONLY"
+        else -> "UNVERIFIED"
+    }
+
     fun completedCanvas(saved:JSONObject):Boolean {
+        val scope = saved.optJSONObject("resumeScope")
+        if (scope != null && scope.has("videoProtection") && scope.optString("videoProtection") != "CLEAR") return false
         val proof=saved.optJSONObject("adaptiveCanvasSelection") ?: return false
         val actions=proof.optJSONArray("actions") ?: return false
         val planned=proof.optJSONArray("plannedCounts") ?: return false

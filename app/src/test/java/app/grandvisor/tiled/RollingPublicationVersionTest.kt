@@ -16,6 +16,23 @@ class RollingPublicationVersionTest {
         assertFalse(gate.shouldPublish(2L))
     }
 
+    @Test fun installedLeadCanReleaseStartupBeforePollingButUnpublishedLeadCannot() {
+        val gate = RollingPublicationVersion()
+        val window = CmafWindowTiming(1_000_000L,4_000_000L)
+        assertFalse(gate.coversProgramme(1000,-1,2_000_000))
+        gate.published(1,window)
+        assertTrue(gate.coversProgramme(1000,-1,2_000_000))
+        assertTrue(gate.coversProgramme(2000,-1,2_000_000))
+        assertFalse(gate.coversProgramme(999,-1,2_000_000))
+        assertFalse(gate.coversProgramme(2001,-1,2_000_000))
+        assertTrue(gate.shouldPublish(2))
+        assertFalse(gate.coversProgramme(4000,-1,1))
+        assertTrue(gate.coversProgramme(3900,4000,2_000_000))
+        assertFalse(gate.coversProgramme(Long.MAX_VALUE,-1,1))
+        gate.published(2,null)
+        assertFalse(gate.coversProgramme(1000,-1,1))
+    }
+
     @Test fun explicitSessionOrSeekResetStartsWithIndependentVersion() {
         val first = RollingPublicationVersion()
         first.published(2L)

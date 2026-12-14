@@ -322,7 +322,9 @@ internal object PlanRProductionBenchmark {
             val boot = runCatching { android.provider.Settings.Global.getInt(context.contentResolver,
                 android.provider.Settings.Global.BOOT_COUNT) }.getOrNull()?.takeIf { it >= 0 }
             report.put("resumeScope",scope.put("bootCount",boot?:JSONObject.NULL)).put("resumeSchema",31)
-            if (prior != null) PlanA22Resume.admit(prior,report,mode,pairs)
+            if (scope.optString("videoProtection") !in setOf("CLEAR","DRM"))
+                PlanA22Resume.Admission.Blocked("Wait for the replay video format before starting the benchmark. Existing results kept.")
+            else if (prior != null) PlanA22Resume.admit(prior,report,mode,pairs)
             else if (!PlanA22Resume.matches(report,report)) {
                 val missing = PlanA22Resume.mismatchKeys(report,report).joinToString().ifBlank { "APK or source identity" }
                 PlanA22Resume.Admission.Blocked("Cannot save a resumable benchmark. Missing $missing. Existing progress kept.")
@@ -2299,10 +2301,11 @@ internal object PlanRProductionBenchmark {
                 val baselineComplete=report.optBoolean("hudPreviouslyObserved") ||
                     (PlanA22Resume.completedHud(report,expectedWindows) &&
                         (a22!=PlanA22CampaignMode.COMPLETE || report.optJSONArray("baselineWindows")?.optJSONObject(0)?.optInt("feeds")==4))
+                val canvasDisposition=PlanA22Resume.canvasDisposition(report)
+                report.put("adaptiveCanvasDisposition",canvasDisposition)
                 result=when {
                     !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
-                    !report.optBoolean("adaptiveCanvasPreviouslyObserved") &&
-                        !PlanA22Resume.completedCanvas(report) ->
+                    canvasDisposition=="UNVERIFIED" ->
                         "PARTIAL: adaptive canvas continuity unavailable; "+pairResult
                     !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
                     a22==PlanA22CampaignMode.EXTENDED && report.optJSONObject("endurance")?.optString("result")!="OBSERVED_INTERNAL_ONLY"->
@@ -2312,6 +2315,7 @@ internal object PlanRProductionBenchmark {
                     !report.optBoolean("renditionPreviouslyObserved") && !PlanA22Resume.completedRendition(report) ->
                         "PARTIAL: exact rendition transition failed or unavailable; "+pairResult
                     report.optJSONArray("historicalPairIds") != null->"Follow-up: $pairResult (earlier APK results separate)"
+                    PlanA22Resume.protectedVideo(report)->"$pairResult (protected replay only, clear canvas untested)"
                     else->pairResult
                 }
             }

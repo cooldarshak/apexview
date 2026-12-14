@@ -7400,7 +7400,7 @@ class AppState(
                         host.feed.installPreparedProtectedPlayback(requireNotNull(preparedProtected),
                             startPositionMs=startPosition,playWhenReady=false,validatePrepared=::validateSelection)
                         preparedProtected=null
-                        capture.latestOutputVersion(group)?.let(rollingPublication::published)
+                        capture.latestOutputVersion(group)?.let { rollingPublication.published(it,lastSnapshot?.outputTiming) }
                         planRHostInstalledAtMs=planRInstalledAt;planRHostGeneration++
                         archiveCompositionStarting = false
                         showProtectedCompositionPresentation(host, selectedTiles,
@@ -7484,6 +7484,16 @@ class AppState(
                     if (composedFirstFrameSeen && host.feed.activeVideoDecoderHardware == "hardware NO") {
                         throw IOException("Composed playback selected a software video decoder")
                     }
+                    // The preflight window is already installed. Release only the
+                    // producer hold before the next potentially slow network poll.
+                    // syncTick still requires the video and programme owners ready.
+                    if (composedArchiveFillingBuffer && frozenFinitePosition == null &&
+                        playbackWork.capture === capture && protectedCompositionHost === host &&
+                        protectedCompositionAudioMaster === audioMaster &&
+                        rollingPublication.coversProgramme(programmePosition, audioMaster.feed.player.duration,
+                            measuredStartupLead.minimumUs(playbackSpeed))) {
+                        composedArchiveFillingBuffer = false
+                    }
                     val captureStarted=android.os.SystemClock.elapsedRealtime()
                     val snapshot = capture.captureAtPosition(group, feeds, programmePosition,
                         growingReference = growingReference(), allowGrowing = true)
@@ -7531,7 +7541,7 @@ class AppState(
                         coroutineContext.ensureActive()
                         if(playbackWork.capture!==capture || protectedCompositionHost!==host)
                             throw kotlinx.coroutines.CancellationException("Rolling publication superseded")
-                        rollingPublication.published(requireNotNull(outputVersion))
+                        rollingPublication.published(requireNotNull(outputVersion),snapshot.outputTiming)
                         recordProtectedRenditions(labels, updated.sourceGeometry)
                         if (geometryChanged) {
                             publishInstalledRollingScene(host.feed, labels, nextLayout, selectedTiles, rollingTileBinding)
@@ -7541,12 +7551,6 @@ class AppState(
                         } finally {
                             if (!handedOff) updated.zero()
                         }
-                    }
-                    if (composedArchiveFillingBuffer && frozenFinitePosition == null && ArchiveBufferPolicy.ready(snapshot.outputTiming,
-                            Math.multiplyExact(audioMaster.feed.player.currentPosition.coerceAtLeast(0L), 1000L),
-                            audioMaster.feed.player.duration.takeIf { it > 0 }?.let { Math.multiplyExact(it, 1000L) },
-                            minimumLeadUs = measuredStartupLead.minimumUs(playbackSpeed))) {
-                        composedArchiveFillingBuffer = false
                     }
                     diagnostics()
                     if (audioMaster.feed.player.playbackState == Player.STATE_ENDED) {
@@ -12933,7 +12937,7 @@ class AppState(
     internal val benchmarkPlaybackOwner get()=protectedCompositionHost?.takeIf{singleDecoderSceneActive||protectedRollingSceneActive}?.feed?:leaderTile()?.feed
     // Use the selected video format. A licence URL may cover audio only.
     internal val benchmarkVideoProtection: String
-        get() = benchmarkPlaybackOwner?.player?.videoFormat?.let {
+        get() = benchmarkPlaybackOwner?.playerOrNull?.videoFormat?.let {
             if (it.drmInitData != null) "DRM" else "CLEAR"
         } ?: "UNKNOWN"
     internal val planA26AdaptiveReady get() = benchmarkPlaybackOwner?.archiveVideoGraph?.adaptiveVideoEligible == true

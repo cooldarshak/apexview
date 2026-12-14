@@ -1784,7 +1784,15 @@ class ProductionWiringTests(unittest.TestCase):
         state=contents(prefix+"AppState.kt")
         self.assertIn("rollingPublication.shouldPublish(outputVersion)",state)
         self.assertLess(state.index("if(!host.feed.publishProtectedComposedOutput(updated, pssh))"),
-                        state.index("rollingPublication.published(requireNotNull(outputVersion))"))
+                        state.index("rollingPublication.published(requireNotNull(outputVersion),snapshot.outputTiming)"))
+        installed = state.index("rollingPublication.published(it,lastSnapshot?.outputTiming)")
+        release = state.index("rollingPublication.coversProgramme(", installed)
+        poll = state.index("capture.captureAtPosition(", installed)
+        self.assertLess(installed, release)
+        self.assertLess(release, poll)
+        self.assertIn("protectedCompositionAudioMaster === audioMaster", state[installed:release])
+        self.assertIn("composedArchiveFillingBuffer = false", state[release:poll])
+        self.assertNotIn("playWhenReady", state[release:poll])
         live=state.split("private fun startTvLiveCompositionIfEligible(",1)[1].split("private suspend fun acquireLocalCompositionWindow(",1)[0]
         self.assertLess(live.index("if (labels.distinct().size != labels.size || sessionTiles.map{it.feed.sourceStream.profileLabel}!=labels) return"),
                         live.index("stopProtectedCompositionPresentation()"))

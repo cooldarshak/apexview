@@ -193,6 +193,23 @@ class PlanA22ResumeTest {
                     .put("result","ADVANCING_SUBMISSIONS").put("windows",windows)))
     }
 
+    @Test fun protectedCampaignNeverRetriesOrCreditsTheClearOnlyCanvas() {
+        fun report(route:String)=scope().also {
+            it.getJSONObject("resumeScope").put("videoProtection",route)
+            it.put("adaptiveCanvasSelection",recordedCanvas())
+        }
+        val drm=report("DRM")
+        assertFalse(PlanA22Resume.completedCanvas(drm))
+        assertEquals("REQUIRES_SEPARATE_CLEAR_REPLAY", PlanA22Resume.canvasDisposition(drm))
+        assertEquals("REQUIRES_SEPARATE_CLEAR_REPLAY", PlanA22Resume.canvasDisposition(
+            drm.put("adaptiveCanvasPreviouslyObserved",true)))
+        assertEquals("OBSERVED_INTERNAL_ONLY",PlanA22Resume.canvasDisposition(report("CLEAR")))
+        assertEquals("UNVERIFIED",PlanA22Resume.canvasDisposition(report("UNKNOWN")))
+        assertFalse(PlanA22Resume.matches(report("UNKNOWN"),report("UNKNOWN")))
+        assertFalse(PlanA22Resume.completedCanvas(report("UNKNOWN")))
+        assertTrue(PlanA22Resume.matches(report("DRM"),report("DRM")))
+    }
+
     @Test fun protectedRoundNeedsMatchingVideoFormatsAndCannotQualifyClearCanvas() {
         fun route(name:String)=scope().also{it.getJSONObject("resumeScope").put("videoProtection",name)}
         val prior=route("DRM")
