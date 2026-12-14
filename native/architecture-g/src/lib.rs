@@ -70,6 +70,8 @@ mod rapid_seek;
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod player_probe;
+#[cfg(any(target_os = "android", test))]
+mod probe_dates;
 #[cfg(test)]
 #[path = "player_probe/queue.rs"]
 mod test_player_queue;

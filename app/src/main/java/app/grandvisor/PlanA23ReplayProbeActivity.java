@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Keep @androidx.annotation.OptIn(markerClass=UnstableApi.class)
 public final class PlanA23ReplayProbeActivity extends Activity {
     static final int ADAPTIVE_GROUP_LIMIT_BYTES=32_000_000;
+    private static native int nativeStabilizeDates(int fd);
     private static native long nativeQueueWindow(long operation,long[] out);
     private static native long[] nativePlay(int fd,long length,Surface surface,String codec,String logPath);
     private static native long[] nativeRapidSeek(int fd,long length,Surface surface,String codec,String logPath,
@@ -244,6 +245,13 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     private record NormalizedSample(int samples,long durationUs) {}
     private int normalize(File input,File output)throws Exception{
         NormalizedSample sample=normalizeTrack(input,output,"video/hevc",32_000_000,8_000_000);
+        // The platform muxer may stamp wall time into its new MP4. Normalize
+        // only the private, verified clear copy before either engine sees it.
+        // Unknown layouts keep their original bytes and full SHA-256 check.
+        try (android.os.ParcelFileDescriptor file=android.os.ParcelFileDescriptor.open(
+                output,android.os.ParcelFileDescriptor.MODE_READ_WRITE)) {
+            if (nativeStabilizeDates(file.getFd())<0) throw new IOException("Comparison sample date write failed");
+        }
         sampleDurationUs=sample.durationUs();
         return sample.samples();
     }

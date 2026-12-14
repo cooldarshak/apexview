@@ -35,6 +35,24 @@ mod android {
         sync::{atomic::{AtomicBool, AtomicI64, Ordering}, Arc, Mutex, OnceLock},
         time::{Duration, Instant},
     };
+    #[no_mangle]
+    pub extern "system" fn Java_app_grandvisor_PlanA23ReplayProbeActivity_nativeStabilizeDates(
+        _env: JNIEnv, _class: JClass, fd: jint,
+    ) -> jint {
+        use std::os::fd::BorrowedFd;
+        if fd < 0 { return -1; }
+        // SAFETY: the caller holds its private temporary-file descriptor
+        // open until this synchronous call returns. Only close our duplicate.
+        let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+        let Ok(owned) = borrowed.try_clone_to_owned() else { return -1 };
+        let mut file = std::fs::File::from(owned);
+        match super::super::probe_dates::stabilize(&mut file) {
+            Ok(true) => 1,
+            Ok(false) => 0,
+            Err(_) => -1,
+        }
+    }
+
     fn decoder_queue() -> &'static Mutex<super::queue::Queue> {
         static TRACE: OnceLock<Mutex<super::queue::Queue>> = OnceLock::new();
         TRACE.get_or_init(Mutex::default)
