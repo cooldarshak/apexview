@@ -1596,7 +1596,7 @@ internal fun PlaybackVideoCanvas(
             // particular model, not merely when a first-frame flag is set.
             if(actual==outputScene && app.installedAtlasFor(host)?.generation==scene.atlasGeneration &&
                 (protectedScene || atlas != null && app.isInstalledClearSceneOwner(host, atlas))) {
-                if (!protectedScene) app.onClearSceneSubmitted(host,scene)
+                if (protectedScene) app.onRollingSceneSubmitted(host,scene) else app.onClearSceneSubmitted(host,scene)
                 viewerOutput?.publish(presentationOwner,scene)
             }
         }

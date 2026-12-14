@@ -198,6 +198,11 @@ class AppState(
 
     // Keep automatic routing separate from the explicit one-factor benchmark flags.
     private var ordinaryArchiveOwner = false
+    private val archivePreparationOwner = ReplayPreparationOwner { active ->
+        ordinaryArchiveOwner = active
+        updateRustArchiveLaneCandidate(rustArchiveLaneCandidateEnabled)
+        updateRustArchiveCacheCandidate(rustArchiveCacheCandidateEnabled)
+    }
     private var ordinarySelectionOwner = false
 
     internal val manualSelectionCandidate get() = rustSelectionCandidateEnabled && !ordinarySelectionOwner
@@ -207,11 +212,7 @@ class AppState(
 
     internal fun bindOrdinaryReplay(active: Boolean) {
         val enable = active && ordinaryNativeReplay
-        if (enable != ordinaryArchiveOwner) {
-            ordinaryArchiveOwner = enable
-            updateRustArchiveLaneCandidate(rustArchiveLaneCandidateEnabled)
-            updateRustArchiveCacheCandidate(rustArchiveCacheCandidateEnabled)
-        }
+        archivePreparationOwner.viewer(enable)
         if (!enable && ordinarySelectionOwner) {
             if (rustSelectionCandidateEnabled) disableNativeSelection()
             ordinarySelectionOwner = false
@@ -363,9 +364,10 @@ class AppState(
         val endpoint = owner.planA31Endpoint()
         val prior = tiles.associate { it.id to previous[it.channel] }
         val scene = if (endpoint.output.startsWith("COMPOSED_")) {
-            val atlas = owner.installedArchiveAtlas ?: return null
-            val current = submittedClearScene ?: return null
-            if (!isInstalledClearSceneOwner(owner,atlas) || current.atlasGeneration != atlas.generation ||
+            val atlas = installedAtlasFor(owner) ?: return null
+            val current = (if (protectedRollingSceneActive) protectedRollingScene?.submitted else submittedClearScene)
+                ?: return null
+            if (current.atlasGeneration != atlas.generation || current.sourceRevision != atlas.sourceRevision ||
                 current != videoScene(canvasW,canvasH,atlas) || current.windows.size != tiles.size ||
                 !selectionMatchesInstalledAtlas(atlas)) return null
             current
@@ -380,8 +382,9 @@ class AppState(
     /** Resolve only against the committed selection. No names, tokens or URLs leave this method. */
     internal fun benchmarkSourceTarget(host: FeedPlayer?, requested: List<Channel>):
         app.grandvisor.scene.SelectionSwapEvidence.Target? {
-        val atlas = host?.installedArchiveAtlas ?: return null
-        if (!isInstalledClearSceneOwner(host,atlas) || tiles.size != requested.size ||
+        if (host == null || host !== benchmarkPlaybackOwner) return null
+        val atlas = installedAtlasFor(host) ?: return null
+        if (tiles.size != requested.size ||
             tiles.map { it.channel }.toSet() != requested.toSet()) return null
         val binding = bindingFor(atlas) ?: return null
         val slots = tiles.associate { tile ->
@@ -403,7 +406,16 @@ class AppState(
         val layout: app.grandvisor.tiled.ProtectedHevcSceneGeometry.Layout,
         val binding: InstalledSceneBinding,
     ) {
+        // Retain submitted geometry only, never capture secure surface pixels.
+        var submitted: app.grandvisor.scene.VideoScene? = null
         val sourceLabels: List<String> get() = descriptor.sourceLabels
+    }
+
+    internal fun onRollingSceneSubmitted(host: FeedPlayer, scene: app.grandvisor.scene.VideoScene) {
+        val rolling = protectedRollingScene ?: return
+        if (installedAtlasFor(host) === rolling.descriptor &&
+            scene.atlasGeneration == rolling.descriptor.generation &&
+            scene.sourceRevision == rolling.descriptor.sourceRevision) rolling.submitted = scene
     }
 
     private fun publishInstalledRollingScene(
@@ -3174,6 +3186,7 @@ class AppState(
         cleanup.run { cancelDeferredModeRestore() }
         cleanup.run { cancelDeferredRouteRestore() }
         cleanup.run { updateRustMapPose(false) }
+        cleanup.run { archivePreparationOwner.close() }
         cleanup.run { bindOrdinaryReplay(false) }
         cleanup.run { updateRustSelectionShadow(false) }
         cleanup.run { updateRustArchiveSchedulerShadow(false) }
@@ -6013,6 +6026,14 @@ class AppState(
             val optionalPause = if (preserveProgramme && previousScene != null && host.feed.playerOrNull?.isPlaying == true)
                 previousScene.deferOptionalForCameraChange(host.feed.player.totalBufferedDuration) else null
             try {
+                // Limit early ownership to ordinary local finite clear offers.
+                // No permissions for protected, experimental or remote routes.
+                if (settings.nativeRustStitching && !isLive && !inPip && !castingActive && !castBusy &&
+                    !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested &&
+                    !replayClipRunning && !replayClipRequested && !planA23ReplayProbePreparing &&
+                    !PlanRBenchmarkRequest.running && !PlanJBenchmarkRequest.running &&
+                    contentId in knownArchiveContentIds && selected.all { it.feed.sourceStream.licenseUrl == null })
+                    archivePreparationOwner.begin(capture)
                 startup.start(
                     preflight = {
                         // Capture the selected position once. Slow preparation must not chase an
@@ -6759,6 +6780,7 @@ class AppState(
                 android.util.Log.w("GrandVisorSingleDecoder", "ARCHIVE_VOD_FAILED stage=$failedAt " +
                     "retryable=$retryableFailure fallback=${singleDecoderFallbackTileId != null} reason=$failure")
             } finally {
+                archivePreparationOwner.finish(capture, !catalogueClosed && ordinaryNativeReplay)
                 optionalPause?.close()
                 if (reservedArchiveStartupOwner === capture) reservedArchiveStartupOwner = null
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
@@ -7264,15 +7286,14 @@ class AppState(
                         // the validated protected window during final proof.
                         if(keepRenderedRollingFallback||retainedRolling||ownsFiniteFallback()){
                             val clock = preflightClock()
-                            clock.playWhenReady=false
-                            if(retainedRolling)host.feed.playerOrNull?.playWhenReady=false
-                            if (ownsFiniteFallback()) frozenFinitePosition = clock.currentPosition.coerceAtLeast(0L)
-                            val clockUs=Math.multiplyExact(clock.currentPosition.coerceAtLeast(0L),1000L)
-                            val durationUs=clock.duration.takeIf{it>0L}
-                                ?.let{Math.multiplyExact(it,1000L)}
-                            if(!ArchiveBufferPolicy.ready(lastSnapshot?.outputTiming,clockUs,durationUs,
-                                    minimumLeadUs=measuredStartupLead.minimumUs(playbackSpeed)))
-                                throw IOException("Prepared rolling window no longer covers the handoff clock")
+                            val frozen = ArchiveBufferPolicy.freezeCoveredPosition(
+                                lastSnapshot?.outputTiming, clock.duration, measuredStartupLead.minimumUs(playbackSpeed),
+                                positionMs = { clock.currentPosition },
+                                freeze = {
+                                    clock.playWhenReady=false
+                                    if(retainedRolling)host.feed.playerOrNull?.playWhenReady=false
+                                }) ?: throw IOException("Prepared rolling window no longer covers the handoff clock")
+                            if (ownsFiniteFallback()) frozenFinitePosition = frozen
                         }
                         compositionHandoffOwner = capture
                         compositionReleaseGateOwner=capture
@@ -13027,9 +13048,10 @@ class AppState(
             .put("finiteReplayMetadataPayloadOwnership", JSONObject(finiteArchiveMetadataReuse.payloadOwnership()))
             .put("archiveSessionCacheTotals", owner?.archiveSceneSession?.let { JSONObject(it.cacheEvidence()) } ?: JSONObject.NULL)
             .put("archiveStartupTimeline", owner?.archiveSceneSession?.let { JSONObject(it.startupTimelineEvidence()) } ?: JSONObject.NULL)
-            .put("decoderLifecycle",owner?.let {
+            .put("decoderLifecycle",captionSourceFeed?.let {
                 JSONObject().put("scope","CURRENT_OWNER_CALLBACK_TOTALS")
-                    .put("videoEvents",it.videoDecoderLifecycleEvents)
+                    .put("separateProgrammeOwner",it !== owner)
+                    .put("videoEvents",owner?.videoDecoderLifecycleEvents ?: JSONObject.NULL)
                     .put("audioEvents",it.audioDecoderLifecycleEvents)
                     .put("audioUnderruns",it.observedAudioUnderruns)
                     .put("activeAudioDecoders",it.observedAudioDecoderCount)

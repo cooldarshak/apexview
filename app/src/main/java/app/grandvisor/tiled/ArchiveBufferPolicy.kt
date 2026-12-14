@@ -712,6 +712,17 @@ internal object ArchiveBufferPolicy {
         return timing.endUs - clockUs >= required
     }
 
+    // Check the moving clock before interrupting programme audio, then
+    // check the exact frozen point again before authorizing decoder release.
+    fun freezeCoveredPosition(timing: CmafWindowTiming?, durationMs: Long, minimumLeadUs: Long,
+                              positionMs: () -> Long, freeze: () -> Unit): Long? {
+        val durationUs = durationMs.takeIf { it > 0 }?.let { Math.multiplyExact(it,1000L) }
+        fun covered(ms: Long) = ms >= 0 && ready(timing,Math.multiplyExact(ms,1000L),durationUs,minimumLeadUs)
+        if (!covered(positionMs())) return null
+        freeze()
+        return positionMs().takeIf { covered(it) }
+    }
+
     fun audioMayPlay(userPlaying: Boolean, videoReady: Boolean, fillingStartupBuffer: Boolean = false) =
         userPlaying && videoReady && !fillingStartupBuffer
 }

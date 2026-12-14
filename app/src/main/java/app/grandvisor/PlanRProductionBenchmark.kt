@@ -1454,6 +1454,7 @@ internal object PlanRProductionBenchmark {
             val before=app.planRObservationFields()
             val beforeProgressive=diagnosticRun?.snapshot()
             val beforeOwner=app.benchmarkPlaybackOwner
+            val beforeProgramme=app.captionSourceFeed
             val traceCookie=++actionTraceCookie
             val traceName="PitwallPlanS:$name"
             android.os.Trace.beginAsyncSection(traceName,traceCookie)
@@ -1500,8 +1501,8 @@ internal object PlanRProductionBenchmark {
                     .put("programmeAudioContinuity",if(name.startsWith("A22_CONTINUITY_")||
                         name.startsWith("A22_REPLACE_")||name.startsWith("A22_RESTORE_AFTER_REPLACE_"))planA25AudioContinuity(
                         before.optJSONObject("decoderLifecycle"),after.optJSONObject("decoderLifecycle"),
-                        beforeOwner!=null&&beforeOwner===app.benchmarkPlaybackOwner,app.mutedAll) else JSONObject.NULL)
-                    .put("audioUnderrunDelta",if(beforeOwner!=null&&beforeOwner===app.benchmarkPlaybackOwner&&
+                        beforeProgramme!=null&&beforeProgramme===app.captionSourceFeed,app.mutedAll) else JSONObject.NULL)
+                    .put("audioUnderrunDelta",if(beforeProgramme!=null&&beforeProgramme===app.captionSourceFeed&&
                         audioBefore>=0&&audioAfter>=audioBefore)audioAfter-audioBefore else JSONObject.NULL)
                     .put("actionReadinessVerdict",readinessVerdict)
                     .put("geometryVerdict",visualEvidence?.verdict?.name ?: "NOT_EXERCISED")
@@ -1582,7 +1583,7 @@ internal object PlanRProductionBenchmark {
                 val viewportBefore = if (a22 != null) app.benchmarkViewport(previous) else null
                 correlation?.selectionEvidence = swaps
                 val motion=PlanA22MotionProbe(started)
-                motion.sample(started,priorOwner,priorFrames,priorOwner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
+                motion.sample(started,priorOwner,priorFrames,app.captionSourceFeed?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
                 try {
                     alternateSelection=channels.toSet()
                     val pickerRequest=pickerAction
@@ -1603,7 +1604,7 @@ internal object PlanRProductionBenchmark {
                             guard()
                             val owner=app.benchmarkPlaybackOwner
                             motion.sample(SystemClock.elapsedRealtime(),owner,owner?.renderedVideoFrames?:-1,
-                                owner?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
+                                app.captionSourceFeed?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
                             val ready=app.tiles.map{it.channel}.toSet()==alternateSelection&&app.planRScenarioPlaybackReady(channels.size)&&
                                 owner!=null&&
                                 (if(channels.size==1) (owner.planRFirstFrameAtMs>=started&&

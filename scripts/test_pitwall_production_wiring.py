@@ -1516,7 +1516,15 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("previousFiniteFeed?.archiveSceneSession === previousFiniteSession",rolling)
         self.assertIn("val captureClockMs = preflightClock().currentPosition",rolling)
         self.assertIn("val observedClockMs = preflightClock().currentPosition",rolling)
-        self.assertIn("if (ownsFiniteFallback()) frozenFinitePosition = clock.currentPosition",rolling)
+        release=rolling.split("releaseSources = {",1)[1].split("replaceHost = {",1)[0]
+        self.assertIn("val frozen = ArchiveBufferPolicy.freezeCoveredPosition(",release)
+        self.assertIn("positionMs = { clock.currentPosition }",release)
+        self.assertLess(release.index("if (ownsFiniteFallback()) frozenFinitePosition = frozen"),
+                        release.index("rollingReleaseStarted=true"))
+        policy=contents("app/src/main/java/app/grandvisor/tiled/ArchiveBufferPolicy.kt")
+        freeze=policy.split("fun freezeCoveredPosition(",1)[1].split("fun audioMayPlay(",1)[0]
+        self.assertLess(freeze.index("if (!covered(positionMs())) return null"),freeze.index("freeze()"))
+        self.assertLess(freeze.index("freeze()"),freeze.index("return positionMs().takeIf { covered(it) }"))
         self.assertLess(rolling.index("releaseResults.any { !it } || remaining != 0"),rolling.index("tile.feed.stopProtectedComposedPlayback(target, playWhenReady=false, enableVideo=false)"))
         self.assertLess(rolling.index("finiteTransitionRetired = true"),rolling.index("host.feed.installPreparedProtectedPlayback"))
         self.assertIn("restorePositionOverride=frozenFinitePosition",rolling)

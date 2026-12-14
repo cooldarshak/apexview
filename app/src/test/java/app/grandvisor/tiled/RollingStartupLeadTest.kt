@@ -3,6 +3,24 @@ package app.grandvisor.tiled
 import org.junit.Assert.*
 import org.junit.Test
 class RollingStartupLeadTest{
+    @Test fun protectedHandoffRejectsStaleWindowBeforePauseAndRechecksFrozenPosition(){
+        val window = CmafWindowTiming(10_000_000L,20_000_000L)
+        var freezes = 0
+        fun handoff(before:Long,after:Long):Long? {
+            var position = before
+            return ArchiveBufferPolicy.freezeCoveredPosition(window,60_000L,3_000_000L,{position}) {
+                freezes++
+                position = after
+            }
+        }
+        assertNull(handoff(9_999,10_000))
+        assertNull(handoff(17_001,17_001))
+        assertEquals(0,freezes)
+        assertNull(handoff(17_000,17_001))
+        assertEquals(16_999L,handoff(16_995,16_999))
+        assertEquals(2,freezes)
+    }
+
     @Test fun onlySustainedFastCoverageCanReduceOriginalLead(){
         val lead=RollingStartupLead()
         assertEquals(6_000_000L,lead.minimumUs(1f))
