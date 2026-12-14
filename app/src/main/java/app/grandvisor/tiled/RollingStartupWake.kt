@@ -50,9 +50,12 @@ internal class RollingStartupWake(
 internal class RollingStartupAlignment {
     private var corrected = false
 
-    fun waitMs(speed: Float, spareMs: Long): Long {
-        if (speed <= 0f || !speed.isFinite() || spareMs <= 0) return 0L
-        return minOf(spareMs, (300.0 / maxOf(1.0, speed.toDouble())).toLong())
+    // spareMs is sampled from the programme *after* installation. Only
+    // the independent video drift limit runs from the start of installation.
+    fun waitMs(speed: Float, spareMs: Long, elapsedMs: Long = 0L): Long {
+        if (speed <= 0f || !speed.isFinite() || spareMs <= 0 || elapsedMs < 0L) return 0L
+        val limitMs = (300.0 / maxOf(1.0, speed.toDouble())).toLong()
+        return minOf(spareMs, (limitMs - elapsedMs).coerceAtLeast(0L))
     }
 
     fun align(lagMs: Long, buffered: Boolean, seekVideo: () -> Unit) {

@@ -7588,12 +7588,17 @@ class AppState(
                     val spare = ArchiveBufferPolicy.movingProgrammeBudgetMs(lastSnapshot?.outputTiming,
                         installedAudio.currentPosition,installedAudio.duration,
                         measuredStartupLead.minimumUs(playbackSpeed),playbackSpeed)
-                    val graceMs = alignment.waitMs(playbackSpeed, spare)
-                    val remainingMs = graceMs - (android.os.SystemClock.elapsedRealtime()-movingInstallMs)
+                    val remainingMs = alignment.waitMs(playbackSpeed, spare,
+                        android.os.SystemClock.elapsedRealtime() - movingInstallMs)
                     if (remainingMs > 0L && !startupReady.isCompleted)
                         kotlinx.coroutines.withTimeoutOrNull(remainingMs) { startupReady.await() }
                     validateSelection()
-                    if (composedArchiveFillingBuffer && audioMaster.feed.playerOrNull === installedAudio)
+                    // A READY state may already be visible while its batched
+                    // onEvents is queued behind this timer on the main looper.
+                    wake.checkReady()
+                    validateSelection()
+                    if (composedArchiveFillingBuffer && compositionHandoffOwner === capture &&
+                        host.feed.playerOrNull === installedVideo && audioMaster.feed.playerOrNull === installedAudio)
                         installedAudio.playWhenReady = false
                     if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 }

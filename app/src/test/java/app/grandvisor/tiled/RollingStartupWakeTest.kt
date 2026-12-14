@@ -59,6 +59,17 @@ class RollingStartupWakeTest {
         assertNull(audio.listener)
     }
 
+    @Test fun freshAudioCoverageAndVideoDeadlineAreIndependent() {
+        val alignment = RollingStartupAlignment()
+        assertEquals(80L, alignment.waitMs(1f, 80L, 120L))
+        assertEquals(20L, alignment.waitMs(1f, 80L, 280L))
+        assertEquals(30L, alignment.waitMs(2f, 80L, 120L))
+        assertEquals(0L, alignment.waitMs(2f, 80L, 150L))
+        assertEquals(0L, alignment.waitMs(1f, 80L, -1L))
+        assertEquals(0L, alignment.waitMs(1f, 80L, Long.MAX_VALUE))
+        assertEquals(0L, alignment.waitMs(1f, 0L, 120L))
+    }
+
     @Test fun startupUsesOnlyVerifiedSpareAndOneBufferedForwardCorrection() {
         val alignment = RollingStartupAlignment()
         assertEquals(300L,alignment.waitMs(1f,600L))

@@ -1542,7 +1542,12 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("if (it !== audioMaster || movingProgramme == null)",rolling)
         self.assertIn("if (movingProgramme === installedAudio)",rolling)
         self.assertIn("withTimeoutOrNull(remainingMs) { startupReady.await() }",rolling)
-        self.assertIn("composedArchiveFillingBuffer && audioMaster.feed.playerOrNull === installedAudio",rolling)
+        expiry = rolling.split("withTimeoutOrNull(remainingMs) { startupReady.await() }",1)[1].split("installedAudio.playWhenReady = false",1)[0]
+        self.assertIn("wake.checkReady()",expiry)
+        self.assertIn("validateSelection()",expiry.split("wake.checkReady()",1)[1])
+        self.assertIn("host.feed.playerOrNull === installedVideo",expiry)
+        self.assertIn("audioMaster.feed.playerOrNull === installedAudio",expiry)
+        self.assertIn("composedArchiveFillingBuffer && compositionHandoffOwner === capture",expiry)
         self.assertIn("val frozen = ArchiveBufferPolicy.freezeCoveredPosition(",release)
         self.assertIn("positionMs = { clock.currentPosition }",release)
         self.assertLess(release.index("if (ownsFiniteFallback()) frozenFinitePosition = frozen"),
