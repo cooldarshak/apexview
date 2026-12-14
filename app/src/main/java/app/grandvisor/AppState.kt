@@ -7056,6 +7056,9 @@ class AppState(
         var preflightPassed = false
         var expandedVerifiedGeometry: Triple<Int, Int, Double>? = null
         var startupWake: app.grandvisor.tiled.RollingStartupWake? = null
+        var movingProgramme: Player? = null
+        var releaseBudgetMs = 0L
+        var movingInstallMs = 0L
         var preparedProtected:FeedPlayer.PreparedProtectedPlayback?=null
         var composedFirstFrameSeen = false
         var composedCodec: String? = null
@@ -7302,20 +7305,30 @@ class AppState(
                         validateGrowingClock()
                         if(!stagedFiniteOriginsReady())
                             throw IOException("Deferred finite source timelines changed before decoder release")
-                        // Freeze at the real ownership boundary, not at the
-                        // start of a potentially slow network/validation phase.
-                        // Never hand off if the advancing source has outrun
-                        // the validated protected window during final proof.
+                        // A rolling programme is an independent existing audio
+                        // renderer. Keep it moving through video release only
+                        // while the validated window still has spare lead.
                         if(keepRenderedRollingFallback||retainedRolling||ownsFiniteFallback()){
                             val clock = preflightClock()
-                            val frozen = ArchiveBufferPolicy.freezeCoveredPosition(
-                                lastSnapshot?.outputTiming, clock.duration, measuredStartupLead.minimumUs(playbackSpeed),
-                                positionMs = { clock.currentPosition },
-                                freeze = {
-                                    clock.playWhenReady=false
-                                    if(retainedRolling)host.feed.playerOrNull?.playWhenReady=false
-                                }) ?: throw IOException("Prepared rolling window no longer covers the handoff clock")
-                            if (ownsFiniteFallback()) frozenFinitePosition = frozen
+                            val lead = measuredStartupLead.minimumUs(playbackSpeed)
+                            if (!ownsFiniteFallback() && playing && !browsing && clock.isPlaying &&
+                                audioMaster.audible && clock === audioMaster.feed.playerOrNull &&
+                                host.feed !== audioMaster.feed && pressurePausedFeed == null) {
+                                releaseBudgetMs = ArchiveBufferPolicy.movingProgrammeBudgetMs(
+                                    lastSnapshot?.outputTiming,clock.currentPosition,clock.duration,lead,playbackSpeed)
+                            }
+                            if (releaseBudgetMs > 0L) {
+                                movingProgramme = clock
+                            } else {
+                                val frozen = ArchiveBufferPolicy.freezeCoveredPosition(
+                                    lastSnapshot?.outputTiming, clock.duration, lead,
+                                    positionMs = { clock.currentPosition },
+                                    freeze = {
+                                        clock.playWhenReady=false
+                                        if(retainedRolling)host.feed.playerOrNull?.playWhenReady=false
+                                    }) ?: throw IOException("Prepared rolling window no longer covers the handoff clock")
+                                if (ownsFiniteFallback()) frozenFinitePosition = frozen
+                            }
                         }
                         compositionHandoffOwner = capture
                         compositionReleaseGateOwner=capture
@@ -7327,7 +7340,17 @@ class AppState(
                                 (tile.h * context.resources.displayMetrics.density).toInt().coerceAtLeast(1))
                         }
                         val releaseResults = coroutineScope {
-                            selectedTiles.map { tile -> async { tile.feed.awaitVideoDecoderRelease(3_000L) } }.awaitAll()
+                            val releases = selectedTiles.map { tile -> async { tile.feed.awaitVideoDecoderRelease(3_000L) } }
+                            val clock = movingProgramme
+                            if (clock == null) releases.awaitAll()
+                            else kotlinx.coroutines.withTimeoutOrNull(releaseBudgetMs) { releases.awaitAll() } ?: run {
+                                // Timeout cancels only the wait. Keep the original
+                                // decoder-release jobs and their original deadlines.
+                                validateSelection()
+                                if (audioMaster.feed.playerOrNull === clock) clock.playWhenReady=false
+                                movingProgramme=null
+                                releases.awaitAll()
+                            }
                         }
                         releasedCount = (decodersBefore - selectedTiles.sumOf { it.feed.activeVideoDecoderCount }).coerceAtLeast(0)
                         val remaining = observedActiveVideoDecoders
@@ -7336,6 +7359,14 @@ class AppState(
                     },
                     replaceHost = { window ->
                         validateSelection()
+                        if (releaseBudgetMs > 0L) {
+                            val clock = audioMaster.feed.player
+                            val at = clock.currentPosition
+                            val timing = lastSnapshot?.outputTiming
+                            if (at !in 0..Long.MAX_VALUE/1000L || timing == null ||
+                                !ArchiveBufferPolicy.ready(timing,at*1000L,null,1L))
+                                throw IOException("Rolling programme advanced outside the prepared video")
+                        }
                         if (previousFiniteHost != null) {
                             check(ownsFiniteFallback() && rollingReleaseStarted && observedActiveVideoDecoders == 0)
                             val target = requireNotNull(frozenFinitePosition)
@@ -7389,9 +7420,16 @@ class AppState(
                         if (host.audible) setAudio(audioMaster)
                         composedArchiveOriginMs = requireNotNull(lastSnapshot?.outputTiming).startUs / 1000L
                         composedArchiveFillingBuffer = true
-                        // The validated picture covers this position. Hold the audio clock while
-                        // actual queued media fills the initial buffer, then resume both together.
-                        selectedTiles.forEach { it.feed.playerOrNull?.playWhenReady = false }
+                        movingProgramme?.let { clock ->
+                            check(clock === audioMaster.feed.playerOrNull)
+                            val spare = ArchiveBufferPolicy.movingProgrammeBudgetMs(lastSnapshot?.outputTiming,
+                                clock.currentPosition,clock.duration,measuredStartupLead.minimumUs(playbackSpeed),playbackSpeed)
+                            if (spare == 0L || !playing || browsing || !clock.isPlaying || pressurePausedFeed != null)
+                                movingProgramme=null
+                        }
+                        selectedTiles.forEach {
+                            if (it !== audioMaster || movingProgramme == null) it.feed.playerOrNull?.playWhenReady = false
+                        }
                         val scene = app.grandvisor.tiled.ProtectedHevcSceneGeometry.fromWindow(
                             window, labels.size, clearOutput = capture.clearOutput)
                         // The scene is validated here, but DO NOT publish it to
@@ -7408,6 +7446,7 @@ class AppState(
                         // Transfer a detached owner into the live DASH source;
                         // otherwise the startup cleanup would zero actively
                         // leased Media3 fragments after our zero-copy publisher.
+                        movingInstallMs=android.os.SystemClock.elapsedRealtime()
                         val startPosition = ((frozenFinitePosition ?: audioMaster.feed.player.currentPosition) -
                             requireNotNull(composedArchiveOriginMs)).coerceAtLeast(0L)
                         validateSelection()
@@ -7453,14 +7492,15 @@ class AppState(
                         }finally{detached?.zero();pssh?.fill(0)}
                     },
                 )
-                if (compositionHandoffOwner === capture) compositionHandoffOwner = null
+                if (movingProgramme == null && compositionHandoffOwner === capture) compositionHandoffOwner = null
+                val startupReady = kotlinx.coroutines.CompletableDeferred<Unit>()
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
                 val installedVideo = host.feed.player
                 val installedAudio = audioMaster.feed.player
                 val startupJob = coroutineContext[kotlinx.coroutines.Job]
                 val wake = app.grandvisor.tiled.RollingStartupWake(installedVideo, installedAudio, admit = admit@{
                     if (startupJob?.isActive != true || restored || playbackWork.capture !== capture ||
-                        compositionHandoffOwner != null || qualityRestartPending ||
+                        (compositionHandoffOwner != null && compositionHandoffOwner !== capture) || qualityRestartPending ||
                         protectedCompositionHost !== host || protectedCompositionAudioMaster !== audioMaster ||
                         host.feed.playerOrNull !== installedVideo || audioMaster.feed.playerOrNull !== installedAudio ||
                         tiles.map { it.id to it.feed } != sourceIdentity ||
@@ -7479,6 +7519,7 @@ class AppState(
                             measuredStartupLead.minimumUs(playbackSpeed))
                 }, start = {
                     composedArchiveFillingBuffer = false
+                    startupReady.complete(Unit)
                     if (playing && !browsing && !castPlaybackHandedOff && pressurePausedFeed !== host.feed) {
                         installedVideo.playWhenReady = true
                         installedAudio.playWhenReady = true
@@ -7486,6 +7527,18 @@ class AppState(
                 })
                 startupWake = wake
                 wake.attach()
+                if (movingProgramme === installedAudio) {
+                    // Limit the skew to a short media-time interval. If the
+                    // secure codec is still starting, hold only this owner.
+                    val graceMs = (60.0 / maxOf(1.0,playbackSpeed.toDouble())).toLong()
+                    val remainingMs = graceMs - (android.os.SystemClock.elapsedRealtime()-movingInstallMs)
+                    if (remainingMs > 0L && !startupReady.isCompleted)
+                        kotlinx.coroutines.withTimeoutOrNull(remainingMs) { startupReady.await() }
+                    validateSelection()
+                    if (composedArchiveFillingBuffer && audioMaster.feed.playerOrNull === installedAudio)
+                        installedAudio.playWhenReady = false
+                    if (compositionHandoffOwner === capture) compositionHandoffOwner = null
+                }
                 var waitingSince: Long? = null
                 var lastStage = ""
                 var lastEvidenceAt = 0L
@@ -12399,8 +12452,10 @@ class AppState(
             if (castPlaybackHandedOff) { showChrome(); return }
         }
         if (archiveCompositionStarting) {
-            // Once decoder ownership is transferring, keep the prepared
-            // clock fixed. The new host will apply the user's latest play state.
+            // A rolling programme may still be advancing during video release.
+            // Pause it immediately, but never restart a frozen clock here.
+            if (compositionHandoffOwner != null && !playing)
+                tiles.firstOrNull { it.audible }?.feed?.playerOrNull?.playWhenReady = false
             if (compositionHandoffOwner == null) {
                 val rollingHost = protectedRollingScenePlayer
                 if (rollingHost != null) {

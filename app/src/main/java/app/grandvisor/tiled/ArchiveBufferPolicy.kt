@@ -712,6 +712,22 @@ internal object ArchiveBufferPolicy {
         return timing.endUs - clockUs >= required
     }
 
+    /** Wall time available to keep the incumbent programme moving during
+     * video-only release. Reserve the entire startup lead plus 250 ms for
+     * scheduling and installation. Never rely on a shortened EOF lead. */
+    fun movingProgrammeBudgetMs(timing: CmafWindowTiming?, positionMs: Long, durationMs: Long,
+                                minimumLeadUs: Long, speed: Float): Long {
+        if (timing == null || positionMs !in 0..Long.MAX_VALUE/1000L || minimumLeadUs <= 0 ||
+            !speed.isFinite() || speed <= 0f) return 0L
+        val positionUs = positionMs * 1000L
+        if (timing.startUs > positionUs || timing.endUs <= positionUs) return 0L
+        val endUs = if (durationMs in 1..Long.MAX_VALUE/1000L) minOf(timing.endUs,durationMs*1000L)
+            else timing.endUs
+        if (endUs <= positionUs || endUs-positionUs <= minimumLeadUs) return 0L
+        val spareMs = (endUs-positionUs-minimumLeadUs)/1000.0/maxOf(1.0,speed.toDouble())
+        return (spareMs.toLong()-250L).coerceIn(0L,3_000L)
+    }
+
     // Check the moving clock before interrupting programme audio, then
     // check the exact frozen point again before authorizing decoder release.
     fun freezeCoveredPosition(timing: CmafWindowTiming?, durationMs: Long, minimumLeadUs: Long,

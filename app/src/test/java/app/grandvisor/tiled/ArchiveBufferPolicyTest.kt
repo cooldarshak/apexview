@@ -433,6 +433,23 @@ class ArchiveBufferPolicyTest {
             clock, 22_000_000, ArchiveBufferPolicy.protectedLeadUs(2f)))
     }
 
+    @Test fun movingClockSpendsOnlySurplusBeyondStartupLeadAndSchedulingMargin() {
+        fun budget(end:Long, speed:Float=1f, duration:Long=-1L, position:Long=1000L)=
+            ArchiveBufferPolicy.movingProgrammeBudgetMs(CmafWindowTiming(1_000_000L,end),
+                position,duration,6_000_000L,speed)
+        assertEquals(0L,budget(7_000_000L))
+        assertEquals(0L,budget(7_250_999L))
+        assertEquals(500L,budget(7_750_000L))
+        assertEquals(125L,budget(7_750_000L,2f))
+        assertEquals(500L,budget(7_750_000L,0.5f))
+        assertEquals(3000L,budget(15_000_000L))
+        assertEquals(0L,budget(15_000_000L,duration=6100L))
+        assertEquals(0L,budget(15_000_000L,position=999L))
+        assertEquals(0L,budget(15_000_000L,position=Long.MAX_VALUE))
+        assertEquals(0L,budget(15_000_000L,Float.NaN))
+        assertEquals(0L,budget(15_000_000L,0f))
+    }
+
     @Test fun startupFreezesTheClockUntilQueuedDataHasRealLead() {
         val clock = 27_600_000L
         val first = CmafWindowTiming(11_520_000, 28_800_000)
