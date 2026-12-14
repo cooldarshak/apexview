@@ -1212,7 +1212,7 @@ private fun TopChrome(app: AppState, cutout: Clearance) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Glyph(Icons.Rounded.Close, "Stop watching",
-                    modifier = Modifier.helpAnchor(app, "close"), onClick = app::stopAll)
+                    modifier = Modifier.helpAnchor(app, "close"), onClick = { app.requestViewerExit(CampaignExit.Source.CLOSE) })
                 Text(app.playingTitle, style = Type.headline, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
@@ -1234,7 +1234,7 @@ private fun TopChrome(app: AppState, cutout: Clearance) {
     } else {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Glyph(Icons.Rounded.Close, "Stop watching",
-                modifier = Modifier.helpAnchor(app, "close"), onClick = app::stopAll)
+                modifier = Modifier.helpAnchor(app, "close"), onClick = { app.requestViewerExit(CampaignExit.Source.CLOSE) })
             Text(app.playingTitle, style = Type.headline, maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp))

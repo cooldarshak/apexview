@@ -387,7 +387,7 @@ private fun Root(app: AppState) {
             app.mapSheetOpen -> app.mapSheetOpen = false
             watching && app.picker == null && app.arranging -> app.toggleArranging()
             watching && app.picker == null && app.isTv && app.chromeVisible -> app.chromeVisible = false
-            watching && app.picker == null -> app.stopAll()
+            watching && app.picker == null -> app.requestViewerExit(CampaignExit.Source.BACK)
             else -> app.back()
         }
     }

@@ -57,6 +57,24 @@ internal object PlanRProductionBenchmark {
     private var a3TargetCount=4
     private var a22Suite:PlanA22CampaignMode?=null
     private var a22Resume:JSONObject?=null
+    private var campaignExit: CampaignExit? = null
+
+    fun interceptViewerExit(context: android.content.Context, source: CampaignExit.Source): Boolean {
+        val exit = campaignExit
+        if (!running || !scenariosOnly || a22Suite == null || exit == null) return false
+        if (stopRequested) return true
+        val confirmed = exit.request(source, SystemClock.elapsedRealtime())
+        android.util.Log.i("PitwallPlanR", "CAMPAIGN_EXIT request=$request source=$source confirmed=$confirmed")
+        if (confirmed) {
+            stop()
+        } else {
+            val action = if (source == CampaignExit.Source.BACK) "Press Back" else "Tap Close"
+            android.widget.Toast.makeText(context, "$action again to stop and save the benchmark",
+                android.widget.Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
     private var campaignLaunch: PlanA22Launch.Attempt? = null
     private var readingCampaignCheckpoint = false
     internal val automaticProfileComparison get()=running&&!observeOnly&&!scenariosOnly
@@ -239,6 +257,7 @@ internal object PlanRProductionBenchmark {
         stopRequested=false;running=true
         observeOnly=false;observeWithTrace=false;scenariosOnly=true;progressiveScenarios=progressive;deviceWindowsOnly=deviceWindows
         overlaySuite=overlay;pickerSuite=picker;a2Suite=a2;a3Suite=a3;a3Target=a3Pair;a3TargetCount=a3Count;a22Suite=a22;a22Resume=a22Prior
+        campaignExit = a22?.let { CampaignExit() }
         campaignLaunch = launch
         if(progressive)profile=PlanRProductionProfile.PROGRESSIVE_NATIVE
         status=when{a22!=null->"Preparing Plan A2.2 "+a22.label;a3->"Preparing focused Plan A3 Rust candidate screen";a2->"Preparing automatic Plan A2 Rust screening";progressive->"Preparing automatic progressive Rust playback test"
@@ -1341,7 +1360,13 @@ internal object PlanRProductionBenchmark {
                 view.windowVisibility==View.VISIBLE,
                 view.findViewTreeLifecycleOwner()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED),
                 app.playing==expectedPlaying)
-            if(foregroundReason!=null)throw Stopped(foregroundReason)
+            if (foregroundReason != null) {
+                if (a22 != null && stopRequested) campaignExit?.confirmed?.let { source ->
+                    report.put("stopInitiator", source.name)
+                    throw Stopped("Stopped by user via ${source.name}")
+                }
+                throw Stopped(foregroundReason)
+            }
             val stopReason=when {
                 !app.settings.diagnosticLogging||!DiagnosticLogs.recording->"Diagnostic logging stopped"
                 contentId==null||originalChannel==null->"Playback route changed"

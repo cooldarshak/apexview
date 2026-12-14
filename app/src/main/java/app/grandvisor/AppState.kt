@@ -12146,6 +12146,11 @@ class AppState(
     }
 
     private val finiteArchiveMetadataReuse = app.grandvisor.tiled.FiniteArchiveMetadataReuse(nativeContext=context.applicationContext)
+    internal fun requestViewerExit(source: CampaignExit.Source) {
+        if (PlanRBenchmarkRequest.running && PlanRProductionBenchmark.interceptViewerExit(context, source)) return
+        stopAll()
+    }
+
     fun stopAll() = stopAllInternal(cancelOffer = true)
 
     private fun stopAllInternal(cancelOffer: Boolean) {
