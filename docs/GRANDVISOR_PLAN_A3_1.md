@@ -8,6 +8,27 @@
 
 **Decision.** Keep one playback session and one active video decoder. Make one Rust owner responsible for each accepted real-time operation where it improves product outcomes. Keep Android platform services and the verified Media3 path. Finish the observation and repair work below before considering a native player change. No layout redesign, second decoder, hidden parallel player, live preview or blanket language rewrite is proposed. A successful code change, an activated APK, a measured benefit and independent device acceptance are four different records.
 
+## Active scope after Build 1201
+
+This section governs current delivery. Earlier player comparison instructions and completion figures remain historical. Media3 is the production player. A3.1-09 and its Rust NDK comparison are on hold. Evaluate 12 active checkpoints and display all 13. Preserve all 156 inherited obligations and record coding, local verification, packaged activation, phone, TV and independent review separately.
+
+Build 1201 at `7121cd0c` saved and verified exports and terminal cleanup in three campaigns. Resume carried eight qualified pairs forward and reached 14/15 cumulatively. None of the six continuity arms qualified. Retain those scoped receipts and the 108/108 internal geometry checks. The remaining metadata case lacked fresh cacheable provider data. The device logs showed a provider request timeout, local admission expiry and incumbent buffer depletion. Of 114 camera actions, 102 reached ready, with median readiness of 5.73–5.78 seconds. These are readiness measurements.
+
+| Checkpoints | Active work and acceptance |
+| --- | --- |
+| 01–02 | Share a machine-readable ownership manifest between source and runtime audits. Check ordinary production callers, JNI, packaged native libraries, route eligibility and permitted fallbacks. Correlate invocation, acceptance, consumption and reference work by operation and generation. Fail unauthorized fallback or duplicate Kotlin processing. Report unexercised obligations as unverified. |
+| 03–04 | Keep one Media3 player and one video decoder through compatible single-feed and multifeed transitions. Prepare added cameras off the playback path, align them to the advancing programme and publish at a valid boundary. Preserve retained feed motion and audio, resize the actual canvas and retire removed resources. Clear failed publication fences, cancel superseded work and prevent stale publication. Verify clear and authorized protected routes separately. |
+| 05–06 | Verify accepted Rust pose, ranking, retained rendering and zero duplicate work. Profile map and tower independently and together. Keep existing CPU and memory targets and require matched evidence beyond noise. |
+| 07–08 | Complete agreed Rust timing, session, scheduling, preparation, cache and recovery ownership while preserving Android platform responsibilities. Prioritize programme refill over candidate and speculative requests. Coordinate admission and transport retries with buffer health. Reproduce segment 853 with missing headers, interrupted reads and admission expiry. Consolidate playback errors into one status based on actual progress. |
+| 09 | On hold. |
+| 10 | Add Run A3.1 qualification in Layout → Diagnostics, targeting 5–10 minutes. Check every active checkpoint, show progress and report missing evidence. Provide Run remaining A3.1 tests and a consolidated ZIP. Keep the 20-minute comparison as an advanced diagnostic for major changes, preserving 15 pairs, six continuity arms and geometry coverage. |
+| 11–12 | Measure CPU, memory, battery and thermal separately at matched workloads. Respect temperature adjustments OFF throughout app-controlled playback and diagnostics. Verify lifecycle and platform parity. Keep physical phone, TV, secure playback and endurance evidence pending until measured. |
+| 13 | Re-audit production source, fix findings and run available automated suites before one candidate build. Bind evidence to the candidate and preserve independent acceptance and rollback. |
+
+Correlate touch-down, handler acceptance or rejection, first presented acknowledgement and first correct advancing frame from the added camera. Use a monotonic timeline and separate gesture recognition, rejected taps and preparation time. Distinguish injected Android input, app-side frame evidence and physical observation. Target p95 acknowledgement within 100 ms of a completed tap and prepared camera arrival within 500 ms. Track 1→4 within 2 seconds and 1→8 or 4→8 within 2.5 seconds. Investigate video intervals over 100 ms and audio gaps over 20 ms.
+
+Checkpoint valid scenarios and sealed pairs. Validate candidate, device, replay, route, protection and settings before reuse. Retain the 20-minute wall limit with an export reserve. Report Partial when required work remains. On completion or failure, persist the result, stop benchmark playback, restore settings, return to the catalogue and notify the viewer. Export status is independent of qualification.
+
 ## Why this revision is necessary
 
 * Build 1191 really used Rust stitching and shrank the coded picture on 2 → 1. It also failed all six continuity rounds and both eight-feed pairs. A queue of work can finish with missing evidence. Report completion, coverage and qualification separately.

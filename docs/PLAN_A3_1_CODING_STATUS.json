@@ -1,5 +1,33 @@
 {
   "schema": 1,
+  "activeScope": {
+    "baselineBuild": 1201,
+    "source": "7121cd0c1ebea841b1c39cac254de8742b51e73c",
+    "onHold": [
+      "A3.1-09"
+    ],
+    "activeCheckpointCount": 12,
+    "open": {
+      "A3.1-01": "Machine-readable production ownership audit",
+      "A3.1-02": "Operation-level duplicate detection",
+      "A3.1-03": "Recovery-safe continuous feed changes",
+      "A3.1-04": "Four-stage input and presentation measurement",
+      "A3.1-05": "Map ownership and matched CPU evidence",
+      "A3.1-06": "Tower ownership and matched CPU evidence",
+      "A3.1-07": "Complete agreed session ownership",
+      "A3.1-08": "Programme-first recovery and retry",
+      "A3.1-10": "One-click qualification and granular resume",
+      "A3.1-11": "Matched resource and thermal measurements",
+      "A3.1-12": "Device parity and physical evidence",
+      "A3.1-13": "Re-audit and candidate verification"
+    },
+    "observed": {
+      "exportsAndCleanup": "3/3",
+      "qualifiedPairs": "14/15 cumulative",
+      "continuityArms": "0/6",
+      "geometryProbes": "108/108 per full attempt"
+    }
+  },
   "revision": "A3.1",
   "architecture": "A3 Revision 3",
   "branch": "native-rust",
