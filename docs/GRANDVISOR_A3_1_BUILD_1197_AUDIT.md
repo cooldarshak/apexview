@@ -216,3 +216,24 @@ Rust seek timing now ends before logging. The exported events.log includes time 
 * be6900d1 fixes the case where an authorized clear replay cache populated before the viewer attached could stay on Kotlin membership decisions until it emptied. Rust can now inherit the existing membership on the first ordinary prune. The payload and authorization scope stay in place. Protected playback is excluded from this clear metadata import.
 * 104 focused JVM tests and 106 production wiring tests passed. The JVM tests exercise the index protocol with a test backend. The Android instrumentation check needs the real library. No APK or physical result follows from these checks.
 * 0e0337c6 rechecks ordinary selection at each installed scene even when eligibility remains true across replacement. The new Android instrumentation test compiled, 107 production wiring tests and 10 ledger tests passed. All 206 non-documentation commits were assigned to checkpoints.
+
+### Startup and selection accounting follow-up
+
+The rolling route previously paused an advancing audio programme if the video renderer remained unready after 60 ms at 1×. That is an explicit source of interruption. It does not establish the cause of any individual phone incident. In a57b2ee2 the clear and protected rolling paths use up to 300 ms at 1×, bounded by speed and verified spare capacity after reserving the startup lead and scheduling margin. At readiness the video owner can correct a 61–300 ms lag once using an already buffered position on its own timeline. The audio owner never seeks for this correction. A second buffering event must return to READY before the one-shot start. An exhausted window can still pause, and a video-only seek can cost frames. Test both on an authorized device. The finite clear path uses a separate adaptive splice.
+
+31014e06 captures preparation CPU and native activity even if the selection returns early or a coroutine is cancelled. The failed interval has a distinct scope and cannot qualify as time to readiness. Process death can still prevent a final in-memory record. Missing fallback counts can no longer count as observed zero in scheduling comparisons.
+
+**Reanalysis of the older phone exports.** The ownership tool now separates selection, steady and whole-arm counters. It checks timestamps and tests whether disjoint intervals together exceed the arm totals. Across six exports, 26 recorded selection windows reduce to 25 unique windows by cell and monotonic endpoints. Six renderer-only windows have no selection CPU duration. CPU percentage is process CPU time divided by elapsed time, with 100% per core. Compare total work and time together.
+
+| Selection pair | Control elapsed / CPU ms | Candidate elapsed / CPU ms | Control → candidate CPU | Interpretation |
+|---|---:|---:|---:|---|
+| Eight-feed descriptors | 8,356 / 18,521 | 6,538 / 12,816 | 221.6 → 196.0% | Lower total CPU and elapsed time in this sample |
+| Four-feed native lane | 6,580 / 10,831 | 7,292 / 11,700 | 164.6 → 160.4% | Lower average rate but higher total CPU and longer wait |
+| Four-feed metadata | 6,353 / 10,374 | 6,553 / 10,934 | 163.3 → 166.9% | 17 candidate misses and no observed payload reuse in selection |
+| Four-feed fused map | 6,415 / 10,758 | 6,151 / 10,162 | 167.7 → 165.2% | 254 fused draws during selection. Whole-process time cannot isolate map cost |
+
+These intervals end at internal readiness. They cannot measure display latency, prove a particular camera stayed visible, isolate per-feature CPU or qualify promotion. The historical data predates all changes above.
+
+**Verification through ddbce893.** All 2,287 JVM tests passed with zero skips. All 818 Python tests passed. Android instrumentation compiled. The production Kotlin and Rust host JNI probe passed including a fresh process, with 4,200 session decisions, 4,201 FIFO events and 4,200 metadata hits per lean run. Its control test included 48 explicit fallbacks, rejected stale receipts and zero duplicate effects. The compiled verifyLateNativeMetadataOwner test also ran against the real host JNI library, checking access order, expiry, membership and unchanged payload ownership. This was a host invocation of the Android test method, with no device attached.
+
+The new diagnostic counters report the selected decision path for selection, seek, lane admission and metadata lookup. The offline report preserves absent reference counters as unmeasured. It distinguishes mixed windows from proof of duplicate work. Old exports cannot retrospectively demonstrate runtime exclusivity. Keep 01, 03 and 04 open. In particular, a cold addition can still wait for the next independently decodable group. A rolling replacement can still exhaust verified lead. These results do not justify replacing Media3, relaxing protection or claiming a fully qualified release.
