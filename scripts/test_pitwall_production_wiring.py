@@ -1547,7 +1547,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(release.index("playbackWork.drainRollingRefresh(captureTicket)"),
                         release.index("rollingReleaseStarted=true"))
         self.assertIn("val releaseOwners = if (pendingRemoval) tiles.toList() else selectedTiles",release)
-        self.assertIn("keepingVideoRole = !pendingRemoval && stillOwnsRollingVideo()",release)
+        self.assertIn("keepingVideoRole = (!pendingRemoval || successor != null) && stillOwnsRollingVideo()",release)
         self.assertIn("if (keepingVideoRole) selectedTiles.filter { it !== host } else releaseOwners",release)
         self.assertIn("selectionTransitions.authority().epoch == removalEpoch",rolling)
         commit=rolling.split("replaceHost = { window ->",1)[1]
@@ -1568,7 +1568,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("observeSelectionOwner(host.feed, trace)",rolling)
         self.assertIn("trace.bindWindowIdentities(selectedTiles.associate",rolling)
         self.assertIn("removeCommitted(tile, actionTrace)",app)
-        for cause in ("FREEZE_BEFORE_RELEASE", "RELEASE_TIMEOUT", "INSTALL_HOLD", "STARTUP_TIMEOUT"):
+        for cause in ("PROGRAMME_REPLACED", "FREEZE_BEFORE_RELEASE", "RELEASE_TIMEOUT", "INSTALL_HOLD", "STARTUP_TIMEOUT"):
             self.assertIn(f'activeTrace()?.rollingPause("{cause}")',rolling)
         self.assertIn("if (movingProgramme === installedAudio)",rolling)
         self.assertIn("withTimeoutOrNull(remainingMs) { startupReady.await() }",rolling)

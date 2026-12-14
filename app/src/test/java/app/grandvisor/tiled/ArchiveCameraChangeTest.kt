@@ -8,6 +8,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArchiveCameraChangeTest {
+    @Test fun changingProgrammeRequiresAnIndependentSurvivingSourceAndExactWindow() {
+        val tiles=listOf(1,2,3,4)
+        fun plan(remove:Set<Int>,next:Int?) =
+            ArchiveCameraChange.rollingSurvivors(tiles,remove,host=2,programme=1,successor=next)
+        assertEquals(listOf(2,3,4),plan(setOf(1),3))
+        assertEquals(listOf(3,4),plan(setOf(1,2),3))
+        assertNull(plan(setOf(1),2))
+        assertNull(plan(setOf(1),1))
+        assertNull(plan(setOf(1),5))
+        assertNull(plan(setOf(1),null))
+        assertNull(plan(setOf(2),3))
+        assertTrue(ArchiveCameraChange.sameProgrammeWindow(1000,1000,999,1000))
+        assertFalse(ArchiveCameraChange.sameProgrammeWindow(null,null,999,1000))
+        assertFalse(ArchiveCameraChange.sameProgrammeWindow(0,0,999,1000))
+        assertFalse(ArchiveCameraChange.sameProgrammeWindow(1000,1001,999,1000))
+        assertFalse(ArchiveCameraChange.sameProgrammeWindow(1000,1000,1000,1000))
+        assertFalse(ArchiveCameraChange.sameProgrammeWindow(1000,1000,-1,1000))
+    }
+
     @Test fun removingRollingHostRequiresIndependentAudioAndAnotherSilentOwner() {
         fun survivors(installed:List<Int>, retired:Set<Int>, host:Int?=2, audio:Int?=1) =
             ArchiveCameraChange.rollingSurvivors(installed,retired,host,audio)

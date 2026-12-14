@@ -16,13 +16,22 @@ internal object ArchiveCameraChange {
         decoders == 1 || (decoders == 0 && userMuted && !trackEnabled && volume == 0f)
 
     /** A removal may prepare against the installed atlas only when the
-     * original independent programme survives and another video host exists. */
-    fun rollingSurvivors(installed:List<Int>, retiring:Set<Int>, host:Int?, programme:Int?):List<Int>? {
+     * programme survives or an aligned, independently playable successor
+     * has been identified. A video-only host cannot supply its own audio. */
+    fun rollingSurvivors(installed:List<Int>, retiring:Set<Int>, host:Int?, programme:Int?,
+                         successor:Int?=null):List<Int>? {
         if (installed.size !in 3..8 || installed.distinct().size != installed.size ||
-            host == null || programme == null || host !in retiring || programme in retiring ||
+            host == null || programme == null || host == programme || host !in installed ||
             programme !in installed || !installed.containsAll(retiring)) return null
+        if (programme in retiring) {
+            if (successor == null || successor == host || successor in retiring || successor !in installed) return null
+        } else if (host !in retiring || successor != null) return null
         return installed.filterNot(retiring::contains).takeIf { it.size >= 2 }
     }
+
+    fun sameProgrammeWindow(previousStart:Long?,nextStart:Long?,position:Long,duration:Long):Boolean =
+        previousStart != null && previousStart > 0 && nextStart == previousStart &&
+            position >= 0 && position < duration
 
     enum class Block(val detail: String) {
         ROUTE("This playback mode cannot switch cameras in place"),

@@ -5411,15 +5411,19 @@ class AppState(
             if (single && !fromStart && adds.isEmpty() && replacementOffers.isEmpty() &&
                 !isLive && !needsDeferredModeRestore() && protectedRollingSceneActive &&
                 protectedCompositionAudioMaster?.let(::localProgrammeMayAdvance) == true &&
-                tiles.all { it.contentId == contentId } && freed.none { it.audible } &&
+                tiles.all { it.contentId == contentId } && tiles.singleOrNull { it.audible } === protectedCompositionAudioMaster &&
                 canRetainRollingHost(contentId,tiles.map { it.feed.sourceStream },backendConfirmed=true)) {
                 val retiring = freed.map { it.id }.toSet()
+                val successor = protectedCompositionAudioMaster?.takeIf { it in freed }?.let { old ->
+                    tiles.firstOrNull { it !in freed && it !== protectedCompositionHost &&
+                        alignedRollingProgramme(old,it) }
+                }
                 val survivors = app.grandvisor.tiled.ArchiveCameraChange.rollingSurvivors(
-                    tiles.map { it.id },retiring,protectedCompositionHost?.id,protectedCompositionAudioMaster?.id)
+                    tiles.map { it.id },retiring,protectedCompositionHost?.id,protectedCompositionAudioMaster?.id,successor?.id)
                 if (survivors != null) {
                     if (!selectionTransitions.accept(transition)) return@taskWithJob
                     playbackWork.cancelRetry()
-                    startRollingArchiveSingleDecoderComposition(contentId,0,actionTrace?.id,retiring,transition)
+                    startRollingArchiveSingleDecoderComposition(contentId,0,actionTrace?.id,retiring,transition,successor?.id)
                     return@taskWithJob
                 }
             }
@@ -6929,9 +6933,20 @@ class AppState(
             !externalDisplayActive && !replayClipRequested && !replayClipRunning && !inPip &&
             !tile.feed.isArchiveVodPlayback && !tile.feed.deferredClearOrdinarySource
 
+    private fun alignedRollingProgramme(old:Tile,next:Tile):Boolean {
+        val clock=old.feed.playerOrNull ?: return false
+        val player=next.feed.playerOrNull ?: return false
+        return old !== next && next !== protectedCompositionHost && next.contentId==old.contentId &&
+            !next.audible && next.feed.activeVideoDecoderCount==0 && player.playerError==null &&
+            !clock.isCurrentMediaItemLive && !player.isCurrentMediaItemLive &&
+            player.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO) &&
+            app.grandvisor.tiled.ArchiveCameraChange.sameProgrammeWindow(
+                old.feed.windowStartMs(),next.feed.windowStartMs(),clock.currentPosition,player.duration)
+    }
+
     /** Validate authorised archive media completely before changing any source decoder. */
     private fun startRollingArchiveSingleDecoderComposition(contentId: Long, attempt: Int, traceId: Long?,
-        retiringIds:Set<Int> = emptySet(), removalEpoch:Long? = null) {
+        retiringIds:Set<Int> = emptySet(), removalEpoch:Long? = null, successorId:Int? = null) {
         // Rolling captures can outlive the tap by hours. Keep only its ID.
         fun activeTrace() = selectionTrace?.takeIf { it.id == traceId && it.contentId == contentId }
         logStitchingEngine(NativeStitchingSelection.Path.PROTECTED)
@@ -6939,7 +6954,7 @@ class AppState(
         val selectedTiles = tiles.filter { it.contentId == contentId && it.id !in retiringIds }
         if (pendingRemoval && (selectionTransitions.authority().epoch != removalEpoch ||
             app.grandvisor.tiled.ArchiveCameraChange.rollingSurvivors(tiles.map { it.id },retiringIds,
-                protectedCompositionHost?.id,protectedCompositionAudioMaster?.id) != selectedTiles.map { it.id })) return
+                protectedCompositionHost?.id,protectedCompositionAudioMaster?.id,successorId) != selectedTiles.map { it.id })) return
         val previousLayout = layoutMode
         if (selectedTiles.size !in 2..8 || selectedTiles.size + retiringIds.size != tiles.size) {
             singleDecoderFailure = "This protected archive backend supports up to eight compatible feeds behind a hardware gate. Clear archives can use up to 24 when their picture fits the decoder."
@@ -7023,11 +7038,17 @@ class AppState(
         val retainedRolling=canRetainRollingHost(contentId,selectedTiles.map{it.feed.sourceStream},
             backendConfirmed = true)
         if (pendingRemoval && !retainedRolling) return
-        val host = protectedCompositionHost?.takeIf{retainedRolling&&it in selectedTiles}?:selectedTiles.firstOrNull { !it.audible } ?: selectedTiles.first()
-        val audioMaster = protectedCompositionAudioMaster?.takeIf{retainedRolling&&it in selectedTiles}?:selectedTiles.firstOrNull { it !== host && it.audible }
-            ?: selectedTiles.first { it !== host }
-        fun preflightClock() = if (!finiteTransitionRetired && previousFiniteFeed != null)
-            previousFiniteFeed.player else audioMaster.feed.player
+        val originalProgrammeId = protectedCompositionAudioMaster?.id
+        val successor = selectedTiles.singleOrNull { it.id==successorId }
+        val host = protectedCompositionHost?.takeIf{retainedRolling&&it in selectedTiles}
+            ?: selectedTiles.firstOrNull { !it.audible && it !== successor } ?: selectedTiles.first()
+        val audioMaster = successor ?: protectedCompositionAudioMaster?.takeIf{retainedRolling&&it in selectedTiles}
+            ?: selectedTiles.firstOrNull { it !== host && it.audible } ?: selectedTiles.first { it !== host }
+        fun preflightClock() = when {
+            pendingRemoval && successor != null -> requireNotNull(protectedCompositionAudioMaster).feed.player
+            !finiteTransitionRetired && previousFiniteFeed != null -> previousFiniteFeed.player
+            else -> audioMaster.feed.player
+        }
         // A growing HLS window must be anchored to the actual ordinary audio
         // player's timeline, not an inferred session start or the wall clock.
         // The capture rejects missing or shifted origins without publishing video.
@@ -7102,8 +7123,11 @@ class AppState(
         })
         var sourceIdentity = tiles.map { it.id to it.feed }
         fun currentRemoval() = selectionTransitions.authority().epoch == removalEpoch &&
-            protectedCompositionHost?.id?.let(retiringIds::contains) == true && protectedCompositionAudioMaster === audioMaster &&
-            audioMaster.feed === previousProgrammeFeed && audioMaster.audible &&
+            protectedCompositionHost != null && protectedCompositionAudioMaster?.let { original ->
+                original.id==originalProgrammeId && original.audible &&
+                    (if (successor != null) original.id in retiringIds && successor !== protectedCompositionHost
+                     else original === audioMaster && original.feed === previousProgrammeFeed)
+            } == true &&
             tiles.map { it.id to it.feed } == sourceIdentity &&
             !castingActive && !castBusy && !castPlaybackHandedOff && !externalDisplayActive &&
             !externalDisplayRequested && !replayClipRunning && !replayClipRequested &&
@@ -7111,6 +7135,9 @@ class AppState(
         fun validateSelection() {
             if (pendingRemoval && !currentRemoval())
                 throw kotlinx.coroutines.CancellationException("Rolling removal superseded")
+            if (pendingRemoval && successor != null &&
+                !alignedRollingProgramme(requireNotNull(protectedCompositionAudioMaster),successor))
+                throw IOException("Replacement commentary no longer shares the programme clock")
             if (playbackWork.capture !== capture || qualityRestartPending ||
                 tiles.map { it.id to it.feed } != sourceIdentity ||
                 selectedTiles.map(::qualityFor) != selectedQualities)
@@ -7153,12 +7180,12 @@ class AppState(
                 previousFiniteFeed?.player?.playWhenReady = playing && !browsing
                 return true
             }
-            if (pendingRemoval && protectedCompositionHost?.id?.let(retiringIds::contains) == true) {
+            if (pendingRemoval && protectedRollingSceneActive) {
                 if (currentRemoval()) {
                     applyVideoBudget()
                     val incumbent = requireNotNull(protectedCompositionHost).feed.player
                     incumbent.playWhenReady = playing && !browsing && pressurePausedFeed == null
-                    audioMaster.feed.player.playWhenReady = playing && !browsing && pressurePausedFeed == null
+                    preflightClock().playWhenReady = playing && !browsing && pressurePausedFeed == null
                 }
                 return true
             }
@@ -7197,8 +7224,10 @@ class AppState(
         val previousRollingAtlas = if (retainedRolling) protectedRollingScene?.descriptor else null
         fun stillOwnsRollingVideo():Boolean = previousRollingAtlas != null &&
             previousFiniteHost == null && protectedRollingScene?.descriptor === previousRollingAtlas &&
-            protectedCompositionHost === host && protectedCompositionAudioMaster === audioMaster &&
-            audioMaster.audible && audioMaster.feed.playerOrNull === programmeOwner &&
+            protectedCompositionHost === host &&
+            (if (pendingRemoval && successor != null) currentRemoval()
+             else protectedCompositionAudioMaster === audioMaster && audioMaster.audible &&
+                audioMaster.feed.playerOrNull === programmeOwner) &&
             !castingActive && !castBusy && !castPlaybackHandedOff && !externalDisplayActive &&
             !externalDisplayRequested && !replayClipRunning && !replayClipRequested &&
             observedActiveVideoDecoders == 1 && selectedTiles.none { it !== host && it.feed.activeVideoDecoderCount != 0 } &&
@@ -7485,7 +7514,10 @@ class AppState(
                                     lastSnapshot?.outputTiming, clock.duration, lead,
                                     positionMs = { clock.currentPosition },
                                     freeze = {
-                                        if (clock.playWhenReady) activeTrace()?.rollingPause("FREEZE_BEFORE_RELEASE")
+                                        if (clock.playWhenReady) {
+                                            if (successor != null) activeTrace()?.rollingPause("PROGRAMME_REPLACED")
+                                            else activeTrace()?.rollingPause("FREEZE_BEFORE_RELEASE")
+                                        }
                                         clock.playWhenReady=false
                                         if(retainedRolling)host.feed.playerOrNull?.playWhenReady=false
                                     }) ?: throw IOException("Prepared rolling window no longer covers the handoff clock")
@@ -7499,7 +7531,7 @@ class AppState(
                         // receiving the next validated DASH source. Toggling its
                         // track here would force a decoder restart even for an
                         // adaptive codec. Keep every other video role disabled.
-                        keepingVideoRole = !pendingRemoval && stillOwnsRollingVideo()
+                        keepingVideoRole = (!pendingRemoval || successor != null) && stillOwnsRollingVideo()
                         // The global release gate disables *all* video roles.
                         // Keep the handoff gate, but never arm the all-off gate
                         // or yield between the retained checks and installation.
@@ -7598,10 +7630,17 @@ class AppState(
                             protectedRollingScene = null
                         }
                         if (pendingRemoval) {
-                            // The previous player has stopped producing decoder
-                            // output. Only now detach it and publish survivors.
+                            // A surviving host may keep its track. A departing
+                            // host must already have released the only decoder.
                             validateSelection()
-                            check(observedActiveVideoDecoders == 0)
+                            if (keepingVideoRole) check(stillOwnsRollingVideo())
+                            else check(observedActiveVideoDecoders == 0)
+                            if (successor != null) {
+                                val at=preflightClock().currentPosition
+                                successor.feed.player.playWhenReady=false
+                                successor.feed.seekFromControls(at)
+                                validateSelection()
+                            }
                             val outgoing = tiles.filter { it.id in retiringIds }
                             protectedRollingScene = null
                             protectedCompositionHost = null
@@ -7621,6 +7660,11 @@ class AppState(
                                 android.util.Log.w("PitwallPlayback","ROLLING_HOST_RETIRE_FAILED type=${error.javaClass.simpleName}")
                             }
                             outgoing.forEach { it.layoutMotion?.cancel() }
+                            if (successor != null) {
+                                successor.audible=true
+                                successor.feed.setAudible(!mutedAll)
+                                protectedCompositionAudioMaster=successor
+                            }
                         }
                         if (host.audible) setAudio(audioMaster)
                         composedArchiveOriginMs = requireNotNull(lastSnapshot?.outputTiming).startUs / 1000L
@@ -12473,7 +12517,8 @@ class AppState(
         if (((cameraPublication != null || compositionHandoffOwner != null ||
                 compositionReleaseGateOwner != null || composedSourceAwaitingFrame ||
                 composedArchiveFillingBuffer || decoderChanging) && tiles.size > 1) ||
-            (tile === protectedCompositionHost && protectedRollingSceneActive && tiles.size >= 3 && !isLive) ||
+            ((tile === protectedCompositionHost || tile === protectedCompositionAudioMaster) &&
+                protectedRollingSceneActive && tiles.size >= 3 && !isLive) ||
             (survivor != null && canStageDirectSurvivor(survivor)) ||
             (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
             !canRetainFiniteHost(tile.contentId,tiles.filter{it!==tile}.map{it.feed.sourceStream},tile))) {
