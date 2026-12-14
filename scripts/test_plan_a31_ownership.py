@@ -13,6 +13,60 @@ def sample():
 
 
 class Ownership(unittest.TestCase):
+    def test_selection_and_steady_are_separate_subsets_of_the_arm(self):
+        def block(start,end,n):
+            return dict(scope="WINDOW",startMonoNs=start,endMonoNs=end,counts={"LANE_APPLIED":n},
+                        metrics={},boundaryBusyThreads=0,boundaryDroppedThreadCalls=0,
+                        boundaryThreads=[dict(operation="ARCHIVE_WORKERS_JNI",threadId=2,linuxTid=3,
+                            calls=n,accepted=n,declaredInputBytes=0,acceptedOutputBytes=0,wallNs=n)])
+        row = dict(nativeActivation=dict(block(1,10,3),sampleMonoNs=10,boundaryMetrics={}),
+                   selectionNativeWindow=block(2,4,2),nativeActivationWindow=block(5,9,1))
+        checked=arm_work(row)
+        self.assertEqual([],checked["findings"])
+        self.assertEqual(2,checked["selectionEvents"]["LANE_APPLIED"])
+        self.assertEqual(2,checked["operations"]["selection"]["ARCHIVE_WORKERS_JNI"]["calls"])
+        row["selectionNativeWindow"]=block(2,4,3)
+        issues=arm_work(row)["findings"]
+        self.assertIn("SELECTION_CALLS_EXCEED_ARM",issues)
+        self.assertIn("SELECTION_COUNTERS_EXCEED_ARM",issues)
+        row["selectionNativeWindow"]=block(2,6,3)
+        issues=arm_work(row)["findings"]
+        self.assertIn("SELECTION_STEADY_ORDER_UNPROVEN",issues)
+        self.assertNotIn("SELECTION_CALLS_EXCEED_ARM",issues)
+
+    def test_missing_and_invalid_selection_evidence_is_not_zero_work(self):
+        self.assertEqual("UNOBSERVED",arm_work(sample())["selectionCoverage"])
+        row=sample()
+        row["selectionNativeWindow"]=dict(scope="WINDOW",boundaryThreads=[None],metrics=5,counts=[1])
+        issues=arm_work(row)["findings"]
+        for code in ("INVALID_SELECTION_COUNTER","SELECTION_OUTSIDE_ARM","selection_INVALID_THREAD_ROWS"):
+            self.assertIn(code,issues)
+
+    def test_partial_cpu_is_distinct_from_time_to_readiness(self):
+        row=sample()
+        row["selectionTransitionObservation"]=dict(scope="PROCESS_CPU_DURING_INCOMPLETE_SELECTION",
+                                                    elapsedMs=250,processCpuMs=315)
+        result=arm_work(row)
+        self.assertEqual(126.0,result["selectionObservation"]["processCpuPct"])
+        self.assertIn("INCOMPLETE_SELECTION",result["findings"])
+        row["selectionTransitionObservation"]["elapsedMs"]=0
+        self.assertIsNone(arm_work(row)["selectionObservation"]["processCpuPct"])
+        row["selectionTransitionObservation"]["processCpuMs"]=False
+        self.assertIn("INVALID_SELECTION_OBSERVATION",arm_work(row)["findings"])
+
+    def test_legacy_missing_references_cannot_prove_native_only(self):
+        row=sample()
+        block=row["nativeActivation"]
+        block["counts"].update(SEEK_CANDIDATE_MATCH=2,INDEX_CANDIDATE_HIT=1,INDEX_CANDIDATE_MISS=3)
+        self.assertEqual("UNMEASURED",arm_work(row)["reducerWork"]["arm"]["seek"]["state"])
+        block["boundaryMetrics"].update(SEEK_REFERENCE_DECISION=0,INDEX_REFERENCE_LOOKUP=1,
+            SELECTION_NATIVE_DECISION=0,SELECTION_REFERENCE_DECISION=3)
+        work=arm_work(row)["reducerWork"]["arm"]
+        self.assertEqual("NATIVE_OBSERVED",work["seek"]["state"])
+        self.assertEqual("REFERENCE_OBSERVED",work["selection"]["state"])
+        self.assertEqual("MIXED_WINDOW",work["metadata"]["state"])
+        self.assertEqual(4,work["metadata"]["native"])
+
     def test_native_decisions_need_explicit_zero_reference_counts_and_complete_jni(self):
         row=sample()
         block=row["nativeActivation"]

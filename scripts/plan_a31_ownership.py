@@ -10,7 +10,7 @@ from plan_a31_routes import route_audit
 
 
 def counts(block, field):
-    return Counter({k: v for k, v in (block.get(field) or {}).items() if type(v) is int and v > 0})
+    return Counter({k: v for k, v in (block[field] if isinstance(block.get(field),dict) else {}).items() if type(v) is int and v > 0})
 
 
 def boundary_audit(scope, block, stats, totals, flags):
@@ -39,6 +39,7 @@ def boundary_audit(scope, block, stats, totals, flags):
                               callsPerSecond=event["calls"]*1e9/(finished-started),
                               wallNs=event.get("wallNs")))
     raw=block.get("boundaryMetrics" if scope=="arm" else "metrics") or {}
+    if not isinstance(raw,dict): raw={}
     full = totals.get("HUD_GL_FULL_JNI", {})
     pose = totals.get("HUD_GL_POSE_JNI", {})
     upload = totals.get("HUD_GL_UPLOAD_JNI", {})
@@ -124,6 +125,8 @@ def control_work(scope, block, totals, flags):
     """Reconcile decisions, keeping observational shadows and fallback separate."""
     raw = block.get("counts") or {}
     metrics = block.get("boundaryMetrics" if scope=="arm" else "metrics") or {}
+    if not isinstance(raw,dict): raw={}
+    if not isinstance(metrics,dict): metrics={}
     accepted = raw.get("CONTROL_CANDIDATE_MATCH")
     shadow = raw.get("CONTROL_SHADOW_MATCH")
     kotlin = metrics.get("CONTROL_REFERENCE_DECISION")
@@ -158,6 +161,35 @@ def control_work(scope, block, totals, flags):
                 calls=calls,acceptedReceipts=valid,platformEffects="UNVERIFIED")
 
 
+def reducer_work(block, scope):
+    """Report mixed windows without inferring two decisions for one request."""
+    events = block.get("counts")
+    metrics = block.get("boundaryMetrics" if scope=="arm" else "metrics")
+    def value(fields, key):
+        v = fields.get(key) if isinstance(fields,dict) else None
+        return v if type(v) is int and v>=0 else None
+    def row(native, reference):
+        if native is None or reference is None:
+            state="UNMEASURED"
+        elif native and reference:
+            state="MIXED_WINDOW"
+        elif native:
+            state="NATIVE_OBSERVED"
+        elif reference:
+            state="REFERENCE_OBSERVED"
+        else:
+            state="NO_DECISIONS"
+        return dict(native=native,reference=reference,state=state)
+    hits = value(events,"INDEX_CANDIDATE_HIT")
+    misses = value(events,"INDEX_CANDIDATE_MISS")
+    return dict(selection=row(value(metrics,"SELECTION_NATIVE_DECISION"),
+                              value(metrics,"SELECTION_REFERENCE_DECISION")),
+                admission=row(value(metrics,"LANE_NATIVE_ADMISSION"),value(metrics,"LANE_REFERENCE_ADMISSION")),
+                seek=row(value(events,"SEEK_CANDIDATE_MATCH"),value(metrics,"SEEK_REFERENCE_DECISION")),
+                metadata=row(None if hits is None or misses is None else hits+misses,
+                             value(metrics,"INDEX_REFERENCE_LOOKUP")))
+
+
 def arm_work(row):
     active = row.get("nativeActivation") or {}
     window = row.get("nativeActivationWindow") or {}
@@ -183,21 +215,74 @@ def arm_work(row):
     ops = {}
     boundary = {}
     controls = {}
-    for scope, block in (("arm", active), ("steady", window)):
+    # Selection contains the dispatch and preparation work that is often
+    # absent by the time a steady sample begins. Keep both intervals separate.
+    selection = row.get("selectionNativeWindow")
+    intervals = {"arm": active, "steady": window}
+    if isinstance(selection, dict) and selection:
+        intervals["selection"] = selection
+    elif "selectionNativeWindow" in row:
+        flags.append("INVALID_SELECTION_WINDOW")
+    for scope, block in intervals.items():
         if not block or block.get("boundaryBusyThreads") != 0 or block.get("boundaryDroppedThreadCalls") != 0:
             flags.append(scope + "_INCOMPLETE_THREAD_SNAPSHOT")
         totals = {}
-        for event in block.get("boundaryThreads", []):
+        events = block.get("boundaryThreads", [])
+        if not isinstance(events,list) or any(not isinstance(event,dict) for event in events):
+            flags.append(scope + "_INVALID_THREAD_ROWS")
+            events = [event for event in events if isinstance(event,dict)] if isinstance(events,list) else []
+            block = dict(block, boundaryThreads=events)
+        for event in events:
             op = event.get("operation")
             counters = ("calls", "accepted", "declaredInputBytes", "acceptedOutputBytes", "wallNs")
-            if (not op or not all(type(event.get(k)) is int and event[k] >= 0 for k in counters)
+            if (not isinstance(op,str) or not op or not all(type(event.get(k)) is int and event[k] >= 0 for k in counters)
                     or event["accepted"] > event["calls"]):
                 flags.append(scope + "_INVALID_COUNTER")
                 continue
             totals.setdefault(op, Counter()).update({k: event[k] for k in counters})
         ops[scope] = totals
         controls[scope] = control_work(scope,block,totals,flags)
-        boundary[scope] = boundary_audit(scope,block,metrics if scope=="arm" else steady,totals,flags)
+        boundary[scope] = boundary_audit(scope,block,metrics if scope=="arm" else counts(block,"metrics"),totals,flags)
+    observation = row.get("selectionTransitionObservation")
+    transition = None
+    if isinstance(observation,dict):
+        elapsed, cpu = observation.get("elapsedMs"), observation.get("processCpuMs")
+        phase = observation.get("scope")
+        if phase == "PROCESS_CPU_DURING_INCOMPLETE_SELECTION":
+            flags.append("INCOMPLETE_SELECTION")
+        if (phase in ("PROCESS_CPU_DURING_INCOMPLETE_SELECTION",
+                      "PROCESS_CPU_DURING_SELECTION_TO_INTERNAL_READINESS_NOT_SCANOUT")
+                and type(elapsed) is int and elapsed >= 0 and type(cpu) is int and cpu >= 0):
+            transition = dict(scope=phase, elapsedMs=elapsed, processCpuMs=cpu,
+                              processCpuPct=100*cpu/elapsed if elapsed else None)
+        else:
+            flags.append("INVALID_SELECTION_OBSERVATION")
+    elif observation is not None:
+        flags.append("INVALID_SELECTION_OBSERVATION")
+    selection_events = Counter()
+    selection_metrics = Counter()
+    if "selection" in intervals:
+        edges = [active.get("startMonoNs"), selection.get("startMonoNs"),
+                 selection.get("endMonoNs"), active.get("sampleMonoNs")]
+        enclosed = all(type(v) is int and v > 0 for v in edges) and edges == sorted(edges) and edges[1] < edges[2]
+        if not enclosed:
+            flags.append("SELECTION_OUTSIDE_ARM")
+        separate = enclosed and type(window.get("startMonoNs")) is int and edges[2] <= window["startMonoNs"]
+        if window and not separate:
+            flags.append("SELECTION_STEADY_ORDER_UNPROVEN")
+        for field in ("counts", "metrics"):
+            if not isinstance(selection.get(field), dict) or any(
+                    type(v) is not int or v < 0 for v in selection[field].values()):
+                flags.append("INVALID_SELECTION_COUNTER")
+        selection_events = counts(selection,"counts")
+        selection_metrics = counts(selection,"metrics")
+        def exceeds(part, other, total):
+            return any(v + (other.get(k,0) if separate else 0) > total.get(k,0) for k,v in part.items())
+        if exceeds(selection_events,during,campaign) or exceeds(selection_metrics,steady,metrics):
+            flags.append("SELECTION_COUNTERS_EXCEED_ARM")
+        if any(exceeds(values,ops["steady"].get(op,{}),ops["arm"].get(op,{}))
+               for op,values in ops["selection"].items()):
+            flags.append("SELECTION_CALLS_EXCEED_ARM")
     for op,values in ops["steady"].items():
         if any(v > ops["arm"].get(op,{}).get(k,0) for k,v in values.items()):
             flags.append("STEADY_CALLS_EXCEED_ARM")
@@ -229,9 +314,13 @@ def arm_work(row):
         if pair in required and not during[required[pair]]:
             flags.append("NO_STEADY_RENDER_EVENT")
     shadow = {k:v for k,v in campaign.items() if "SHADOW" in k or k in ("ARCHIVE_GROUP_MATCH","ARCHIVE_METADATA_MATCH")}
-    return dict(cell=row.get("cell"), candidate=row.get("candidate"), result=row.get("result"),
+    return dict(cell=row.get("cell"), pair=pair, feeds=row.get("feeds"),
+                selectionObservation=transition, selectionEvents=selection_events, selectionMetrics=selection_metrics,
+                selectionCoverage="PRESENT" if "selection" in intervals else "UNOBSERVED",
+                candidate=row.get("candidate"), result=row.get("result"),
                 shadowOnlyEvents=shadow, events=campaign - Counter(shadow), steadyEvents=during,
                 declaredBoundaryMetrics=metrics, steadyMetrics=steady, uploads=transferred, operations=ops, findings=sorted(set(flags)),
+                reducerWork={scope:reducer_work(block,scope) for scope,block in intervals.items()},
                 controlWork=controls,boundaryReconciliation=boundary, frameExclusiveOwnership="UNVERIFIED")
 
 

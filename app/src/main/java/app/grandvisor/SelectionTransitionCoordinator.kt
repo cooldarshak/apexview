@@ -146,6 +146,16 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         private set
     private var nativeDecisions = 0L
 
+    private fun noteReferenceDecision() {
+        referenceDecisions++
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.SELECTION_REFERENCE_DECISION)
+    }
+
+    private fun noteNativeDecision() {
+        nativeDecisions++
+        PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.SELECTION_NATIVE_DECISION)
+    }
+
     data class Authority(val mode: String, val epoch: Long, val native: Long, val reference: Long)
 
     /** Read the actual reducer binding without taking, retiring or exercising it. */
@@ -172,10 +182,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
             if(native==null)retireFailed(owner) else mismatch(owner,"BEGIN_RECEIPT")
         }
         val fallbackEpoch=if(next==null){
-            referenceDecisions++
+            noteReferenceDecision()
             Math.incrementExact(epoch)
         }else {
-            nativeDecisions++
+            noteNativeDecision()
             next
         }
         epoch = fallbackEpoch
@@ -199,7 +209,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
             PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
                 started,wire==1||wire==3,44L,4L)
             if (wire == 3) {
-                nativeDecisions++
+                noteNativeDecision()
                 restorePermitted = false
                 return false
             }
@@ -207,9 +217,9 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
                 mismatch(owner,"RESTORE_PERMISSION")
                 return false
             }
-            nativeDecisions++
+            noteNativeDecision()
         } else {
-            referenceDecisions++
+            noteReferenceDecision()
             if (!restorePermitted) return false
         }
         restorePermitted = false
@@ -228,7 +238,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(active&&!agreement&&owner!=null){
             if(valid==null)retireFailed(owner) else mismatch(owner,"ACCEPT_OWNER")
         }
-        val accepted=if(active&&agreement){nativeDecisions++;expected&&valid?.effect==2} else {referenceDecisions++;expected}
+        val accepted=if(active&&agreement){noteNativeDecision();expected&&valid?.effect==2} else {noteReferenceDecision();expected}
         if(accepted)pending = null
         if(!active)observe(2,token,if(accepted)2 else 5)
         return accepted
@@ -245,7 +255,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(active&&!agreement&&owner!=null){
             if(valid==null)retireFailed(owner) else mismatch(owner,"CANCEL_OWNER")
         }
-        val cancelled=if(active&&agreement){nativeDecisions++;expected&&valid?.effect==3} else {referenceDecisions++;expected}
+        val cancelled=if(active&&agreement){noteNativeDecision();expected&&valid?.effect==3} else {noteReferenceDecision();expected}
         if(cancelled) {
             platformTickets.fill(null)
             pending=null
@@ -278,7 +288,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         if(active&&!valid&&owner!=null){
             if(native==null)retireFailed(owner) else mismatch(owner,"PUBLISH_RECEIPT")
         }
-        if(!active||!valid)referenceDecisions++ else nativeDecisions++
+        if(!active||!valid)noteReferenceDecision() else noteNativeDecision()
         if (installed !== actual) {
             platformTickets.fill(null)
             restorePermitted = false

@@ -66,7 +66,11 @@ internal class ControlSeekBatch {
         else->false
     }
     private fun apply(op:Int,arg:Long,reference:()->NativeSeekResult):NativeSeekResult {
-        fun fallback():NativeSeekResult { referenceDecisions++;return reference() }
+        fun fallback(): NativeSeekResult {
+            referenceDecisions++
+            PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.SEEK_REFERENCE_DECISION)
+            return reference()
+        }
         val issued=++command
         val owner=binding
         fun superseded()=issued!=command || owner!=binding

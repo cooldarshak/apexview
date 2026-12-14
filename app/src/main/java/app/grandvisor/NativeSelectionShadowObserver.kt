@@ -63,7 +63,7 @@ internal class NativeSelectionShadowObserver private constructor(
                 words[3]==expectedPending && words[4]==(pendingEpoch?:0L)
             safeReport("A2_SELECTION_SHADOW trace=$trace seq=$event scope=SELECTION_ONLY epoch=$epoch op=$op arg=$arg request=$request "+
                 "expected=$effect,${epoch-baseEpoch},$id,$expectedPending,${pendingEpoch?:0L} verdict=${if(ok)"MATCH" else "UNQUALIFIED"} authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
-            PlanA2ActivationEvidence.mark(if(!ok)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else if(candidate&&op!=4)PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH else PlanA2ActivationEvidence.Event.SELECTION_SHADOW_MATCH)
+            PlanA2ActivationEvidence.mark(if(!ok)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else if(!candidate)PlanA2ActivationEvidence.Event.SELECTION_SHADOW_MATCH else if(op==4)PlanA2ActivationEvidence.Event.SELECTION_NATIVE_PUBLICATION else PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH)
             if(!ok){close();null}
             else NativeSelectionResult(words[0].toInt(),Math.addExact(baseEpoch,words[1]),
                 words[3].takeIf{it!=0L}?.let{Math.addExact(baseEpoch,it)})
@@ -112,7 +112,7 @@ internal class NativeSelectionShadowObserver private constructor(
                     else->false
                 }
                 val accepted=valid&&op!=4
-                PlanA2ActivationEvidence.mark(if(accepted)PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH else if(!valid)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else PlanA2ActivationEvidence.Event.SELECTION_SHADOW_MATCH)
+                PlanA2ActivationEvidence.mark(if(accepted)PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH else if(!valid)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else PlanA2ActivationEvidence.Event.SELECTION_NATIVE_PUBLICATION)
                 safeReport("A3_SESSION trace=$trace seq=$event op=$op arg=$arg request=$request state=${words.joinToString(",")} verdict=${if(valid)"AUTHORITATIVE" else "UNQUALIFIED"} evidence=${if(accepted)"SELECTION_CANDIDATE_MATCH" else "NONE"}")
                 if(valid)NativeSelectionResult(effect,Math.addExact(baseEpoch,words[1]),
                     words[3].takeIf{it!=0L}?.let{Math.addExact(baseEpoch,it)}) else null

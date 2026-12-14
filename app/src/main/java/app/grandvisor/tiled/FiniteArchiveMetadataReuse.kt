@@ -416,18 +416,22 @@ internal class FiniteArchiveMetadataReuse(
     private fun <T:Any> selectIndexed(kind:Int,key:Any,networkScope:Any?,required:Boolean,
                                     speculative:Boolean,prunedAt:Long,lookup:()->T?):T? {
         val mode=indexMode()
-        if(mode==IndexMode.OFF)return lookup()
+        fun referenceLookup(): T? {
+            app.grandvisor.PlanA2ActivationEvidence.record(app.grandvisor.PlanA2ActivationEvidence.Metric.INDEX_REFERENCE_LOOKUP)
+            return lookup()
+        }
+        if(mode==IndexMode.OFF)return referenceLookup()
         val index=indexObserver(mode)
         if(mode==IndexMode.CANDIDATE){
             if(index==null){
                 count(Lookup.INDEX_CANDIDATE_FALLBACK)
-                return lookup()
+                return referenceLookup()
             }
             val decision=index.lookup(kind,key,networkScope,required,speculative,false,
                 playlists.keys,inits.keys,candidate=true,prunedAt=prunedAt)
             if(decision==null){
                 count(Lookup.INDEX_CANDIDATE_FALLBACK)
-                return lookup()
+                return referenceLookup()
             }
             if(!decision){count(Lookup.INDEX_CANDIDATE_MISS);return null}
             val entry=lookup()
@@ -441,7 +445,7 @@ internal class FiniteArchiveMetadataReuse(
             count(Lookup.INDEX_CANDIDATE_HIT)
             return entry
         }
-        val validated=lookup()
+        val validated=referenceLookup()
         index?.lookup(kind,key,networkScope,required,speculative,
             validated!=null,playlists.keys,inits.keys,candidate=false,prunedAt=prunedAt)
         return validated

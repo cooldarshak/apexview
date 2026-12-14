@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SelectionTransitionCoordinatorTest {
+    @Test fun decisionMetricsCountActualReducersAndIgnoreStateReads() {
+        val owner = SelectionTransitionCoordinator<Any,String>()
+        val installed = Any()
+        val evidence = PlanA2ActivationEvidence.begin()
+        try {
+            owner.publishInstalled(installed)
+            assertTrue(owner.accept(owner.begin(installed,"replacement")))
+            assertTrue(ControlSeekBatch().offer(123L))
+            fun metric(key: PlanA2ActivationEvidence.Metric) = evidence.metrics.get(key.ordinal)
+            assertEquals(3L,metric(PlanA2ActivationEvidence.Metric.SELECTION_REFERENCE_DECISION))
+            assertEquals(0L,metric(PlanA2ActivationEvidence.Metric.SELECTION_NATIVE_DECISION))
+            assertEquals(1L,metric(PlanA2ActivationEvidence.Metric.SEEK_REFERENCE_DECISION))
+        } finally { PlanA2ActivationEvidence.end(evidence) }
+    }
+
     @Test fun platformCallbacksAreSingleUseAndCannotCrossAnIdenticalRestart() {
         val c = SelectionTransitionCoordinator<Any,String>()
         val same = Any()

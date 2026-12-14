@@ -449,14 +449,18 @@ internal class ArchiveWorkAdmission(
     }else ArchiveLaneCandidate.ACTIVE
 
     private fun enterAdmission(ticket:Long):Int {
-        return nativeLane?.candidateDecision(ArchiveLaneCandidate.ENTER,ticket) { native ->
+        val decision = nativeLane?.candidateDecision(ArchiveLaneCandidate.ENTER,ticket) { native ->
             when(native){
                 ArchiveLaneCandidate.ACTIVE -> !busy&&waiting.isEmpty()
                 ArchiveLaneCandidate.QUEUED -> (busy||waiting.isNotEmpty())&&waiting.size<maxWaiters
                 ArchiveLaneCandidate.FULL -> (busy||waiting.isNotEmpty())&&waiting.size>=maxWaiters
                 else -> false
             }
-        } ?: kotlinAdmission()
+        }
+        app.grandvisor.PlanA2ActivationEvidence.record(
+            if (decision == null) app.grandvisor.PlanA2ActivationEvidence.Metric.LANE_REFERENCE_ADMISSION
+            else app.grandvisor.PlanA2ActivationEvidence.Metric.LANE_NATIVE_ADMISSION)
+        return decision ?: kotlinAdmission()
     }
 
     private fun tryClaim(ticket:Long, localTicket:Any):Int {
