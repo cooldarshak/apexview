@@ -17,6 +17,31 @@ internal class SelectionPresentationTrace(
     private val outputCallbacksBefore:JSONObject?=null,
 ) {
     private val actionStages=PlanAActionTrace(id,-1,-1,-1,startNs)
+    // Keep pending metadata on the short-lived action. A retired player must
+    // never retain a session through an unanswered codec callback.
+    private class PendingCodec(val atlas:InstalledAtlasDescriptor,val current:()->Boolean)
+    @Volatile private var pendingCodec:PendingCodec?=null
+    @Synchronized fun expectCodec(atlas:InstalledAtlasDescriptor,current:()->Boolean) {
+        if (boundOwner != null || atlas.codecFormatId.isNullOrBlank() || pendingCodec?.atlas === atlas) return
+        if (pendingCodec != null) actionStages.end(PlanAActionTrace.Stage.CODEC,PlanAActionTrace.End.MISSED)
+        pendingCodec = PendingCodec(atlas,current).takeIf { actionStages.begin(PlanAActionTrace.Stage.CODEC) }
+    }
+    fun codecFrame(owner:Any, correlation:SceneCodecTimestampCorrelation, formatId:String?,
+                   width:Int, height:Int, ptsUs:Long) {
+        val pending = pendingCodec ?: return
+        val atlas = pending.atlas
+        if (owner !== atlas.owner || formatId != atlas.codecFormatId || ptsUs < 0L ||
+            !((width == atlas.displayWidth && height == atlas.displayHeight) ||
+              (width == atlas.codedWidth && height == atlas.codedHeight))) return
+        if (!pending.current()) return
+        val epoch = correlation.activeEpochFor(atlas) ?: return
+        synchronized(this) {
+            if (pendingCodec === pending && bindInstalledOwner(owner,atlas.generation,epoch)) {
+                pendingCodec = null
+                actionStages.end(PlanAActionTrace.Stage.CODEC,PlanAActionTrace.End.COMPLETE)
+            }
+        }
+    }
     private var boundOwner:Any?=null
     private var boundOwnerId=-1L
     @Synchronized fun bindInstalledOwner(owner:Any,atlasGeneration:Long,codecEpoch:Long):Boolean {
@@ -197,6 +222,7 @@ internal class SelectionPresentationTrace(
     private companion object { val nextOwnerId=java.util.concurrent.atomic.AtomicLong() }
 
     @Synchronized fun report(outcome: String): JSONObject {
+        if(outcome!="IN_PROGRESS") pendingCodec=null
         if(outcome!="IN_PROGRESS")actionStages.finish(when(outcome) {
             "MOVING_REQUESTED_ATLAS" -> PlanAActionTrace.End.COMPLETE
             "SUPERSEDED", "LOGGING_STOPPED", "OUTPUT_CHANGED" -> PlanAActionTrace.End.CANCELLED

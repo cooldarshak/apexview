@@ -432,7 +432,7 @@ class AppState(
         layout: app.grandvisor.tiled.ProtectedHevcSceneGeometry.Layout,
         selected:List<Tile>,
         mapping:InstalledClearTileBinding,
-    ) {
+    ): app.grandvisor.scene.InstalledAtlasDescriptor {
         val geometry = layout.geometry
         check(mapping.matches(selected.map{it.id to it.feed.sourceStream.profileLabel})) {
             "Rolling selection owner changed before publication"
@@ -448,6 +448,7 @@ class AppState(
         val binding=InstalledSceneBinding(descriptor,mapping,presentation)
         protectedRollingScene=ProtectedRollingScene(descriptor,layout,binding)
         selectionTransitions.publishInstalled(binding)
+        return descriptor
     }
     private fun sameRollingAtlasGeometry(a: app.grandvisor.tiled.ProtectedHevcSceneGeometry.Layout,
                                          b: app.grandvisor.tiled.ProtectedHevcSceneGeometry.Layout): Boolean =
@@ -7553,10 +7554,11 @@ class AppState(
                         // This state is the final activation signal, including
                         // after orientation changes and repeated seek/restarts.
                         recordProtectedRenditions(labels, window.sourceGeometry)
-                        publishInstalledRollingScene(host.feed, labels, scene, selectedTiles, rollingTileBinding)
+                        val installed = publishInstalledRollingScene(host.feed, labels, scene, selectedTiles, rollingTileBinding)
                         activeTrace()?.let { trace ->
                             trace.bindWindowIdentities(selectedTiles.associate { it.id to it.feed.sourceStream.profileLabel })
                             observeSelectionOwner(host.feed, trace)
+                            host.feed.traceRollingCodec(trace,installed)
                         }
                         singleDecoderFallbackTileId=null
                         if (finiteTransitionRetired) applyCaptionPreference()

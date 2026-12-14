@@ -83,6 +83,43 @@ class SelectionPresentationTraceTest {
         assertTrue(result.isNull("firstMovingRequestedAtlasEglMs"))
     }
 
+    @Test fun codecReceiptRequiresCurrentSourceExactAttachedAtlasAndMatchingMetadata() {
+        val owner=Any()
+        val surface=Any()
+        val correlation=app.grandvisor.scene.SceneCodecTimestampCorrelation { 0L }
+        val trace=SelectionPresentationTrace(1,42,System.nanoTime(),setOf("main"),null)
+        fun atlas(id:String)=InstalledAtlasDescriptor(owner,listOf("main"),320,180,320,184,
+            1,320,184,320,180,emptyList(),25.0,id)
+        val next=atlas("rolling")
+        var current=true
+        trace.expectCodec(atlas("old")) { true }
+        trace.expectCodec(next) { current }
+        fun frame(host:Any=owner,id:String="rolling",height:Int=184,pts:Long=0L) =
+            trace.codecFrame(host,correlation,id,320,height,pts)
+        fun stages()=trace.report("IN_PROGRESS").getJSONObject("actionStages")
+        correlation.atlasFence.install(next)
+        frame()
+        assertTrue(stages().isNull("owner"))
+        assertTrue(correlation.atlasFence.attach(surface,next.generation))
+        correlation.attach(surface)
+        frame(Any())
+        frame(id="old")
+        frame(height=182)
+        frame(pts=-1)
+        current=false
+        frame()
+        assertTrue(stages().isNull("owner"))
+        current=true
+        frame()
+        frame(height=180)
+        assertEquals(next.generation,stages().getLong("atlas"))
+        val spans=stages().getJSONArray("spans")
+        assertEquals(2,spans.length())
+        assertEquals("MISSED",spans.getJSONObject(0).getString("result"))
+        assertEquals("COMPLETE",spans.getJSONObject(1).getString("result"))
+        assertFalse(trace.observedMovement())
+    }
+
     @Test fun ownerBindingIsExactAndCannotBeRebound(){
         val trace=SelectionPresentationTrace(1,42,System.nanoTime(),setOf("main"),null)
         val owner=Any()

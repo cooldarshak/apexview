@@ -315,7 +315,7 @@ class FeedPlayer(
     private val initialStartPositionMs = startMs
     private lateinit var originalMediaItem: MediaItem
     private lateinit var drmManager: DefaultDrmSessionManager
-    private var protectedLiveDashSource: ProtectedHevcLiveDashSource? = null
+    @Volatile private var protectedLiveDashSource: ProtectedHevcLiveDashSource? = null
     // Exact installed composed MediaSource, retained only by this player.
     // A failed setMediaSource/prepare must restore the actual platform source,
     // not merely change Kotlin's archive/atlas labels back.
@@ -377,14 +377,17 @@ class FeedPlayer(
     private var archiveAudioChildren: List<Uri> = emptyList()
     private var archiveCaptionChildren: Map<String, Int> = emptyMap()
     private var archiveProgrammeLabel: String? = null
-    private data class CodecActionBinding(val trace:SelectionPresentationTrace,
-        val session:HevcArchiveVodSession, val atlas:app.grandvisor.scene.InstalledAtlasDescriptor)
-    private val codecActionBinding = java.util.concurrent.atomic.AtomicReference<CodecActionBinding?>(null)
     internal fun traceInstalledCodec(trace:SelectionPresentationTrace?, session:HevcArchiveVodSession,
                                      atlas:app.grandvisor.scene.InstalledAtlasDescriptor) {
-        if (trace == null || archiveSceneSession !== session || installedArchiveAtlas !== atlas ||
-            !trace.beginStage(PlanAActionTrace.Stage.CODEC)) return
-        codecActionBinding.set(CodecActionBinding(trace,session,atlas))
+        if (trace != null && sceneCodecCorrelation.selectionTrace === trace &&
+            archiveSceneSession === session && installedArchiveAtlas === atlas)
+            trace.expectCodec(atlas) { archiveSceneSession === session && installedArchiveAtlas === atlas }
+    }
+    internal fun traceRollingCodec(trace:SelectionPresentationTrace,
+                                   atlas:app.grandvisor.scene.InstalledAtlasDescriptor) {
+        val source = protectedLiveDashSource ?: return
+        if (sceneCodecCorrelation.selectionTrace === trace && source.codecFormatId == atlas.codecFormatId)
+            trace.expectCodec(atlas) { protectedLiveDashSource === source }
     }
     internal val installedArchiveProgrammeLabel: String? get() {
         val label = archiveProgrammeLabel ?: return null
@@ -1097,18 +1100,8 @@ class FeedPlayer(
                 presentationTimeUs: Long, releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?
             ) {
                 val now = System.nanoTime()
-                codecActionBinding.get()?.let { binding ->
-                    val atlas = binding.atlas
-                    val dimensionsMatch = (format.width == atlas.displayWidth && format.height == atlas.displayHeight) ||
-                        (format.width == atlas.codedWidth && format.height == atlas.codedHeight)
-                    if (archiveSceneSession === binding.session && installedArchiveAtlas === atlas &&
-                        format.id == atlas.codecFormatId && dimensionsMatch && presentationTimeUs >= 0L) {
-                        val epoch = sceneCodecCorrelation.activeEpochFor(atlas)
-                        if (epoch != null && binding.trace.bindInstalledOwner(this@FeedPlayer,atlas.generation,epoch) &&
-                            codecActionBinding.compareAndSet(binding,null))
-                            binding.trace.endStage(PlanAActionTrace.Stage.CODEC,PlanAActionTrace.End.COMPLETE)
-                    }
-                }
+                sceneCodecCorrelation.selectionTrace?.codecFrame(this@FeedPlayer,sceneCodecCorrelation,
+                    format.id,format.width,format.height,presentationTimeUs)
                 sceneCodecCorrelation.atlasFence.codecFrame(format.id, format.width, format.height,
                     presentationTimeUs, releaseTimeNs, now)
                 sceneCodecCorrelation.onCodecFrame(presentationTimeUs, releaseTimeNs, now, format.id)
