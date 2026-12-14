@@ -5252,6 +5252,20 @@ class AppState(
         }
     }
 
+    private suspend fun awaitCameraPublication(current: () -> Boolean): Boolean {
+        val fence = cameraPublication ?: return current()
+        val graph = singleDecoderScenePlayer?.archiveVideoGraph ?: return false
+        val ready = app.grandvisor.tiled.ArchiveCameraChange.awaitPublication(fence, {
+            current() && singleDecoderScenePlayer?.archiveVideoGraph === graph
+        })
+        if (ready && cameraPublication == null) return true
+        if (current()) {
+            recordPlaybackActionError("CAMERA_PUBLICATION", "Prior camera change did not settle")
+            message = "Camera change could not be confirmed. The previous selection was kept."
+        }
+        return false
+    }
+
     /** Resolve every replacement offer before touching the current selection.
      * The F1 PLAY mutex still owns authorization. Never stage a video decoder;
      * the final selection is committed without a suspension on the UI owner.
@@ -5319,22 +5333,8 @@ class AppState(
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!currentSelection()) return@taskWithJob
-            if (single && !fromStart && allowClearProjection) {
-                val graph = singleDecoderScenePlayer?.archiveVideoGraph
-                val fence = cameraPublication
-                if (graph != null && fence != null) {
-                    val ready = app.grandvisor.tiled.ArchiveCameraChange.awaitPublication(fence, {
-                        currentSelection() && singleDecoderScenePlayer?.archiveVideoGraph === graph
-                    })
-                    if (!ready || cameraPublication != null) {
-                        if (currentSelection()) {
-                            recordPlaybackActionError("CAMERA_PUBLICATION", "Prior camera change did not settle")
-                            message = "Camera change could not be confirmed. The previous selection was kept."
-                        }
-                        return@taskWithJob
-                    }
-                }
-            }
+            if (single && !fromStart && allowClearProjection &&
+                !awaitCameraPublication(::currentSelection)) return@taskWithJob
             val clock = leaderTile()?.feed?.player
             val start = if (castPlaybackHandedOff) {
                 if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)
@@ -6398,6 +6398,7 @@ class AppState(
                         if(programme!=(selected.firstOrNull{it.audible}?.feed?.sourceStream?.profileLabel?.takeIf{it in session.audioUris}?:session.clockLabel))
                             throw kotlinx.coroutines.CancellationException("Archive programme changed during handoff")
                         if (videoSpliceReady) {
+                            previousVideoGraph?.let { host.feed.restoreSpliceFrameReadiness(it, session) }
                             check(previousVideoGraph!=null && compatibleHostHandoff(session, true) &&
                                 host.feed.publishArchiveVideoSplice(previousVideoGraph,session)) {
                                 "Compatible video splice owner changed before publication"
@@ -8252,6 +8253,8 @@ class AppState(
                 } else message = "No feed would start.\n" + failures.joinToString("\n")
                 return@task
             }
+            if (!fromStart && requestedMode == DecoderMode.SINGLE &&
+                !awaitCameraPublication(::currentAddition)) return@task
             if (!fromStart && rejectIncompatibleProgrammeSelection(contentId,tiles.map { it.feed.sourceStream } + streams.map { it.second }))
                 return@task
 
@@ -12040,7 +12043,10 @@ class AppState(
         if (tile !in tiles) return
         if (projectFiniteArchiveSelection(tile.contentId, listOf(tile))!=null) return
         val survivor = tiles.singleOrNull { it !== tile }
-        if ((survivor != null && canStageDirectSurvivor(survivor)) ||
+        // While a splice is armed, canRetainFiniteHost deliberately refuses
+        // immediate teardown. Queue the removal behind the same fence as the picker.
+        if ((cameraPublication != null && tiles.size > 1) ||
+            (survivor != null && canStageDirectSurvivor(survivor)) ||
             (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
             !canRetainFiniteHost(tile.contentId,tiles.filter{it!==tile}.map{it.feed.sourceStream},tile))) {
             applyPickedFeedBatch(tile.contentId, listOf(tile), emptyList(), fromStart = false, actionTrace = actionTrace)

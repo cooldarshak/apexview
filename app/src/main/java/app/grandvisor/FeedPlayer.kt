@@ -447,6 +447,20 @@ class FeedPlayer(
         return true
     }
 
+    // Media3 can recreate a codec inside one stream without another first-frame
+    // callback. A fresh, matching EGL swap is stronger evidence for this frame.
+    internal fun restoreSpliceFrameReadiness(graph: HevcArchiveVodSession, candidate: HevcArchiveVodSession) {
+        if (firstFrameRendered || graph !== archiveVodSession || activeVideoDecoderCount != 1 ||
+            player.playerError != null || player.videoFormat?.id != candidate.codecFormatId) return
+        val atlas = installedArchiveAtlas ?: return
+        val pts = graph.localVideoSplice.firstSubmission(candidate) ?: return
+        if (sceneCodecCorrelation.activeEpochFor(atlas) != null &&
+            sceneCodecCorrelation.atlasFence.submittedAdaptiveFrame(candidate.codecFormatId, pts)) {
+            firstFrameRendered = true
+            playbackEvent("archive-splice-frame-restored", "ptsUs=$pts")
+        }
+    }
+
     internal fun publishArchiveVideoSplice(incumbent: HevcArchiveVodSession, candidate: HevcArchiveVodSession): Boolean {
         val previous = installedArchiveAtlas ?: return false
         if (archiveVodSession !== incumbent || archivedSpliceOutputUnavailable()) return false
@@ -1448,7 +1462,7 @@ class FeedPlayer(
                 // output surface permission to show a replacement frame.
                 val installedAtlas = sceneCodecCorrelation.atlasFence.installedDescriptor()
                 val archive = archiveVodSession
-                val expectedFormatId = archive?.codecFormatId ?: installedAtlas?.codecFormatId
+                val expectedFormatId = sceneCodecCorrelation.atlasFence.expectedOutputFormat(player.videoFormat?.id) ?: archive?.codecFormatId
                 val qualifiedArchiveCallback = expectedFormatId == null || PlanSTransitionEvidence.archiveFrameMatches(
                     expectedFormatId, player.videoFormat?.id,
                     eventTime.mediaPeriodId != null && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId)

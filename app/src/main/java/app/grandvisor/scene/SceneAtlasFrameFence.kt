@@ -86,10 +86,18 @@ internal class SceneAtlasFrameFence {
         compatibleSubmission = null
     }
 
+    @Synchronized fun submittedAdaptiveFrame(id: String, firstUs: Long): Boolean {
+        val change = staged ?: return false
+        return change.target.codecFormatId == id && firstUs >= change.startNs / 1000 &&
+            firstUs == change.submittedUs && outputAcknowledged && installed?.generation == change.target.generation
+    }
+
+    @Synchronized fun expectedOutputFormat(current: String?): String? =
+        staged?.target?.codecFormatId?.takeIf { it == current } ?: installed?.codecFormatId
+
     @Synchronized fun publishAdaptive(id: String, firstUs: Long): InstalledAtlasDescriptor? {
         val change = staged ?: return null
-        if (change.target.codecFormatId != id || firstUs < change.startNs / 1000 || firstUs != change.submittedUs ||
-            !outputAcknowledged || installed?.generation != change.target.generation) return null
+        if (!submittedAdaptiveFrame(id, firstUs)) return null
         installed = change.target
         compatibleFloorPtsNs = change.startNs
         publishedScene = change.scene
