@@ -1553,6 +1553,10 @@ class ProductionWiringTests(unittest.TestCase):
         commit=rolling.split("replaceHost = { window ->",1)[1]
         self.assertLess(commit.index("check(observedActiveVideoDecoders == 0)"),commit.index("tiles.removeAll(outgoing"))
         self.assertLess(commit.index("tiles.removeAll(outgoing"),commit.index("host.feed.installPreparedProtectedPlayback"))
+        for identity in ("protectedCompositionHost?.feed?.playerOrNull === removalVideo",
+                         "original.feed.playerOrNull === removalAudio",
+                         "successor.feed.playerOrNull === removalSuccessor"):
+            self.assertIn(identity,rolling)
         self.assertIn("if (pendingRemoval && currentRemoval() && playbackWork.capture === capture",rolling)
         self.assertIn("retiring.forEach { tile ->",release)
         self.assertIn("retiring.map { tile -> async { tile.feed.awaitVideoDecoderRelease",release)

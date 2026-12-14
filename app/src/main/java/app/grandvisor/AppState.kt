@@ -7038,7 +7038,10 @@ class AppState(
         val retainedRolling=canRetainRollingHost(contentId,selectedTiles.map{it.feed.sourceStream},
             backendConfirmed = true)
         if (pendingRemoval && !retainedRolling) return
-        val originalProgrammeId = protectedCompositionAudioMaster?.id
+        // Same tile IDs can rebind players during authorization or recovery.
+        // Do not let a suspended removal retire a replacement owner.
+        var removalVideo = if (pendingRemoval) protectedCompositionHost?.feed?.playerOrNull else null
+        var removalAudio = if (pendingRemoval) protectedCompositionAudioMaster?.feed?.playerOrNull else null
         val successor = selectedTiles.singleOrNull { it.id==successorId }
         val host = protectedCompositionHost?.takeIf{retainedRolling&&it in selectedTiles}
             ?: selectedTiles.firstOrNull { !it.audible && it !== successor } ?: selectedTiles.first()
@@ -7122,9 +7125,12 @@ class AppState(
             android.util.Log.i("GrandVisorSingleDecoder", "F1_STARTUP_STAGE path=ROLLING content=$contentId generation=$diagnosticGeneration stage=$actual elapsedMs=$elapsed")
         })
         var sourceIdentity = tiles.map { it.id to it.feed }
-        fun currentRemoval() = selectionTransitions.authority().epoch == removalEpoch &&
-            protectedCompositionHost != null && protectedCompositionAudioMaster?.let { original ->
-                original.id==originalProgrammeId && original.audible &&
+        var removalSuccessor = successor?.feed?.playerOrNull
+        fun currentRemoval() = pendingRemoval && selectionTransitions.authority().epoch == removalEpoch &&
+            removalVideo != null && protectedCompositionHost?.feed?.playerOrNull === removalVideo &&
+            (successor == null || removalSuccessor != null && successor.feed.playerOrNull === removalSuccessor) &&
+            removalAudio != null && protectedCompositionAudioMaster?.let { original ->
+                original.feed.playerOrNull === removalAudio && original.audible &&
                     (if (successor != null) original.id in retiringIds && successor !== protectedCompositionHost
                      else original === audioMaster && original.feed === previousProgrammeFeed)
             } == true &&
@@ -7648,6 +7654,9 @@ class AppState(
                             selectionTransitions.publishInstalled(null)
                             tiles.removeAll(outgoing.toSet())
                             pendingRemoval = false
+                            removalVideo = null
+                            removalAudio = null
+                            removalSuccessor = null
                             sourceIdentity = selectedTiles.map { it.id to it.feed }
                             tileMenu = null
                             if (audioHint?.let(outgoing::contains) == true) audioHint = null
