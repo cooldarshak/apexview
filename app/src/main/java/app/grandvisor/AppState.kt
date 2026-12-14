@@ -7052,6 +7052,7 @@ class AppState(
         var rollingRollbackGeneration:Long?=null
         var preflightPassed = false
         var expandedVerifiedGeometry: Triple<Int, Int, Double>? = null
+        var startupWake: app.grandvisor.tiled.RollingStartupWake? = null
         var preparedProtected:FeedPlayer.PreparedProtectedPlayback?=null
         var composedFirstFrameSeen = false
         var composedCodec: String? = null
@@ -7089,6 +7090,7 @@ class AppState(
         fun restore(replacedHost: Boolean) {
             // A newer layout/test may already own these players after cancelling this job.
             if (restored || playbackWork.capture !== capture) return
+            startupWake?.close()
             restored = true
             if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
             // The coordinator invokes rollback even if the final advancing
@@ -7450,6 +7452,37 @@ class AppState(
                 )
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
+                val installedVideo = host.feed.player
+                val installedAudio = audioMaster.feed.player
+                val startupJob = coroutineContext[kotlinx.coroutines.Job]
+                val wake = app.grandvisor.tiled.RollingStartupWake(installedVideo, installedAudio, admit = admit@{
+                    if (startupJob?.isActive != true || restored || playbackWork.capture !== capture ||
+                        compositionHandoffOwner != null || qualityRestartPending ||
+                        protectedCompositionHost !== host || protectedCompositionAudioMaster !== audioMaster ||
+                        host.feed.playerOrNull !== installedVideo || audioMaster.feed.playerOrNull !== installedAudio ||
+                        tiles.map { it.id to it.feed } != sourceIdentity ||
+                        selectedTiles.map(::qualityFor) != selectedQualities ||
+                        observedActiveVideoDecoders > 1 || host.feed.activeVideoDecoderHardware == "hardware NO"
+                    ) return@admit false
+                    // Never sample a placeholder clock while the finite audio
+                    // owner is being restored. Both actual players are READY.
+                    val timeline = installedAudio.currentTimeline
+                    val index = installedAudio.currentMediaItemIndex
+                    if (index !in 0 until timeline.windowCount ||
+                        timeline.getWindow(index, Timeline.Window()).isPlaceholder) return@admit false
+                    if (finiteTransitionRetired) frozenFinitePosition = null
+                    composedArchiveFillingBuffer && frozenFinitePosition == null &&
+                        rollingPublication.coversProgramme(installedAudio.currentPosition, installedAudio.duration,
+                            measuredStartupLead.minimumUs(playbackSpeed))
+                }, start = {
+                    composedArchiveFillingBuffer = false
+                    if (playing && !browsing && !castPlaybackHandedOff && pressurePausedFeed !== host.feed) {
+                        installedVideo.playWhenReady = true
+                        installedAudio.playWhenReady = true
+                    }
+                })
+                startupWake = wake
+                wake.attach()
                 var waitingSince: Long? = null
                 var lastStage = ""
                 var lastEvidenceAt = 0L
@@ -7461,20 +7494,8 @@ class AppState(
                         if (now - requireNotNull(waitingSince) >= 15_000L) throw IOException("Composed decoder did not render a first frame within 15 seconds")
                     } else waitingSince = null
                     composedFirstFrameSeen = host.feed.hasRenderedFirstFrame
-                    // The restored programme may initially expose a placeholder
-                    // timeline. Keep the exact admitted handoff target until the
-                    // real audio owner has reached READY, then relinquish it.
                     audioMaster.feed.problem?.let { throw IOException("Selected programme playback failed: $it") }
-                    if (finiteTransitionRetired && frozenFinitePosition != null &&
-                        audioMaster.feed.player.playbackState == Player.STATE_READY &&
-                        !audioMaster.feed.player.currentTimeline.isEmpty) {
-                        val audio = audioMaster.feed.player
-                        val timeline = audio.currentTimeline
-                        if (audio.currentMediaItemIndex in 0 until timeline.windowCount &&
-                            !timeline.getWindow(audio.currentMediaItemIndex, Timeline.Window()).isPlaceholder) {
-                            frozenFinitePosition = null
-                        }
-                    }
+                    wake.checkReady()
                     val programmePosition = frozenFinitePosition ?: audioMaster.feed.player.currentPosition.coerceAtLeast(0L)
                     host.feed.activeVideoDecoderName?.let { composedCodec = "$it (${host.feed.activeVideoDecoderHardware})" }
                     playback = when {
@@ -7494,16 +7515,6 @@ class AppState(
                     if (activeDecoders > 1) throw IOException("Composed playback allocated $activeDecoders active video decoders")
                     if (composedFirstFrameSeen && host.feed.activeVideoDecoderHardware == "hardware NO") {
                         throw IOException("Composed playback selected a software video decoder")
-                    }
-                    // The preflight window is already installed. Release only the
-                    // producer hold before the next potentially slow network poll.
-                    // syncTick still requires the video and programme owners ready.
-                    if (composedArchiveFillingBuffer && frozenFinitePosition == null &&
-                        playbackWork.capture === capture && protectedCompositionHost === host &&
-                        protectedCompositionAudioMaster === audioMaster &&
-                        rollingPublication.coversProgramme(programmePosition, audioMaster.feed.player.duration,
-                            measuredStartupLead.minimumUs(playbackSpeed))) {
-                        composedArchiveFillingBuffer = false
                     }
                     val captureStarted=android.os.SystemClock.elapsedRealtime()
                     val snapshot = capture.captureAtPosition(group, feeds, programmePosition,
@@ -7601,6 +7612,7 @@ class AppState(
             } finally {
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
+                startupWake?.close()
                 // Detached candidates retire independently, even if a later
                 // ordinary programme re-park fails. Never retire installed owners.
                 val installed=tiles.map{it.feed}.toSet()

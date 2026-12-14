@@ -1790,9 +1790,15 @@ class ProductionWiringTests(unittest.TestCase):
         poll = state.index("capture.captureAtPosition(", installed)
         self.assertLess(installed, release)
         self.assertLess(release, poll)
-        self.assertIn("protectedCompositionAudioMaster === audioMaster", state[installed:release])
+        self.assertIn("protectedCompositionAudioMaster !== audioMaster", state[installed:release])
         self.assertIn("composedArchiveFillingBuffer = false", state[release:poll])
-        self.assertNotIn("playWhenReady", state[release:poll])
+        self.assertIn("startupJob?.isActive != true", state[installed:release])
+        self.assertIn("host.feed.playerOrNull !== installedVideo", state[installed:release])
+        self.assertIn("audioMaster.feed.playerOrNull !== installedAudio", state[installed:release])
+        self.assertIn("!castPlaybackHandedOff && pressurePausedFeed !== host.feed", state[release:poll])
+        self.assertIn("installedVideo.playWhenReady = true", state[release:poll])
+        self.assertIn("installedAudio.playWhenReady = true", state[release:poll])
+        self.assertIn("startupWake?.close()", state[poll:])
         live=state.split("private fun startTvLiveCompositionIfEligible(",1)[1].split("private suspend fun acquireLocalCompositionWindow(",1)[0]
         self.assertLess(live.index("if (labels.distinct().size != labels.size || sessionTiles.map{it.feed.sourceStream.profileLabel}!=labels) return"),
                         live.index("stopProtectedCompositionPresentation()"))
