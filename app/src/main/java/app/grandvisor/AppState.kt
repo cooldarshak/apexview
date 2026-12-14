@@ -5589,7 +5589,11 @@ class AppState(
                 playbackWork.cancelRetry()
                 cancelControlSeek()
                 if (keepHost) {
-                    playbackWork.cancelCapture()
+                    // A benchmark batch can add cameras without revoking any offer.
+                    // Let prepareCapture arbitrate overlap just as for picker additions.
+                    val pureRollingAddition = single && protectedRollingSceneActive &&
+                        !fromStart && changed.isEmpty() && stagedAdds.isNotEmpty()
+                    if (!pureRollingAddition) playbackWork.cancelCapture()
                     nativeArchiveTiles = nativeArchiveTiles.filter { it !in changed }
                 } else if (protectedCompositionHost != null || archiveCompositionStarting || playbackWork.captureJob != null) {
                     restoreCompositionForSelection(keepSourceVideoDisabled=single,
