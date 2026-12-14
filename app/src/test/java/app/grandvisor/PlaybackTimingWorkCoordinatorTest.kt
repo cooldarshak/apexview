@@ -147,6 +147,31 @@ class PlaybackTimingWorkCoordinatorTest {
         assertFalse(original.matches(owner(b = Any())))
     }
 
+    @Test fun rollingSeekSurvivesOnlyTheSameLocalProgrammeAndProducer() {
+        val leader = Any()
+        val feed = Any()
+        val host = Any()
+        val producer = Any()
+        fun owner(h: Any? = host, a: Any? = Any(), f: Any = feed, cast: Any? = null) =
+            ControlSeekOwner(leader,f,h,a,cast,null,null)
+        fun accepted(before: ControlSeekOwner = owner(), after: ControlSeekOwner = owner(),
+                     active: Any? = producer, handoff: Any? = producer, installed: Any? = host,
+                     selected: Boolean = true) =
+            before.followsRollingPublication(after,producer,active,handoff,installed,selected)
+        assertTrue(accepted())
+        assertTrue(accepted(before=owner(null,null),handoff=null))
+        assertFalse(accepted(active=Any()))
+        assertFalse(accepted(active=null))
+        assertFalse(accepted(handoff=Any()))
+        assertFalse(accepted(installed=Any()))
+        assertFalse(accepted(selected=false))
+        assertFalse(accepted(before=owner(h=Any())))
+        assertFalse(accepted(after=owner(f=Any())))
+        assertFalse(accepted(after=owner(a=null)))
+        assertFalse(accepted(after=owner(cast=Any())))
+        assertFalse(accepted(before=owner(cast=Any())))
+    }
+
     @Test fun rapidQualityChoicesUseOnlyTheLatestCallbackAndStopCancelsPending() = runBlocking {
         val work = PlaybackWorkCoordinator(this)
         val committed = mutableListOf<Int>()

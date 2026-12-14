@@ -12975,6 +12975,7 @@ class AppState(
         val seekSelection = tiles.map { it.id to it.feed }
         val clearHostAtIntent = singleDecoderScenePlayer
         val captureAtIntent = playbackWork.capture.takeIf { archiveCompositionStarting }
+        val rollingProducer = playbackWork.capture.takeIf { archiveCompositionStarting || composedArchiveOriginMs != null }
         var blockedHandoff:Any? = compositionHandoffOwner
         // Cancel unrelated speculative clear archive work at the user's latest
         // scrub target, not after the 80ms coalescing delay. Media3 still seeks
@@ -12987,19 +12988,27 @@ class AppState(
         }, onTimeout = {
             message = "The replay transition did not finish. Retry the seek."
         }) { latest ->
-            val sameOwner = seekOwner.matches(currentSeekOwner())
-            // Only the exact observed clear capture may replace the atlas
-            // while this seek waits. A different selection or Cast route is
-            // never allowed to inherit the old target.
+            val currentOwner = currentSeekOwner()
+            val sameOwner = seekOwner.matches(currentOwner)
+            val rollingHost = protectedRollingScenePlayer
+            val sameRollingHandoff = !sameOwner && rollingHost != null && !isLive &&
+                composedArchiveOriginMs != null && !archiveCompositionStarting &&
+                !castingActive && !castBusy && !castPlaybackHandedOff &&
+                !externalDisplayActive && !externalDisplayRequested &&
+                playbackWork.captureJob?.isActive == true &&
+                seekOwner.followsRollingPublication(currentOwner, rollingProducer, playbackWork.capture,
+                    blockedHandoff, rollingHost, tiles.map { it.id to it.feed } == seekSelection &&
+                        installedAtlasFor(rollingHost)?.let(::selectionMatchesInstalledAtlas) == true)
+            // Finite clear replay has a separate installed archive binding.
             val expectedCapture = blockedHandoff ?: captureAtIntent
             val sameClearHandoff = expectedCapture != null && playbackWork.capture === expectedCapture &&
                 clearHostAtIntent != null && singleDecoderScenePlayer === clearHostAtIntent &&
                 tiles.map { it.id to it.feed } == seekSelection && !castingActive && !castBusy &&
                 !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested &&
                 clearHostAtIntent.installedArchiveAtlas?.let(::selectionMatchesInstalledAtlas) == true
-            if ((sameOwner && (blockedHandoff == null || playbackWork.capture === blockedHandoff)) || sameClearHandoff)
+            if ((sameOwner && (blockedHandoff == null || playbackWork.capture === blockedHandoff)) || sameClearHandoff || sameRollingHandoff)
                 seekToNow(latest)
-            else if (blockedHandoff != null && tiles.map { it.id to it.feed } == seekSelection)
+            else if ((blockedHandoff != null || rollingProducer != null) && tiles.map { it.id to it.feed } == seekSelection)
                 message = "The replay transition changed before the seek. Retry the seek."
         }
         showChrome()

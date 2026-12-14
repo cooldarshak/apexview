@@ -11,6 +11,19 @@ internal class ControlSeekOwner(
         leader === other.leader && feed === other.feed && sceneHost === other.sceneHost &&
             atlas === other.atlas && nativeCast === other.nativeCast &&
             preparingCast === other.preparingCast && bakedCast === other.bakedCast
+
+    /** A rolling window can replace its atlas while a seek waits. The same
+     * programme and producer must still own the newly published local scene. */
+    fun followsRollingPublication(now: ControlSeekOwner, producer: Any?, currentProducer: Any?,
+                                  handoff: Any?, installedHost: Any?, selectionMatches: Boolean): Boolean =
+        selectionMatches && producer != null && producer === currentProducer &&
+            (handoff == null || handoff === producer) &&
+            installedHost != null && now.sceneHost === installedHost && now.atlas != null &&
+            (sceneHost == null || sceneHost === installedHost) &&
+            leader != null && feed != null && leader === now.leader && feed === now.feed &&
+            nativeCast == null && preparingCast == null && bakedCast == null &&
+            now.nativeCast == null && now.preparingCast == null && now.bakedCast == null
+
 }
 
 /** Fixed native seek command result. Negative one denotes no target. */
