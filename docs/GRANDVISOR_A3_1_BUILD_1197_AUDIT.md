@@ -366,3 +366,11 @@ The frozen tree differs from implementation 2471815c only in documentation. On 1
 | Automated source inventory and compiled audit | 552 main JVM files, 66 Rust files, 3,310 compiled classes | 203 call sites for 165 of 167 native declarations. Legacy NativePlanRHttp.open and NativeProgressiveDownload.finish have no direct callers. Active alternatives are openWithRole and finishOwned. |
 
 The source scan and targeted review cannot prove runtime coverage of every operation. No phone or TV was attached. Run the installed clear and protected camera matrix, complete and resume the 20-minute campaign, and capture the eligible clear-player comparison before judging continuity, resource gains or replacement. Media3 remains the default.
+
+### Build 1200 follow-up
+
+The standalone Pilot built and passed after the shared decoder module fix in 7223de95. The signed phone job ran 35 emulator tests and failed one, productionViewerLayersReuseMatchesFreshClearCapture. At the first onboard tile, the capture diagnostic reported a recorded root and ready descendants without a reusable revision. The job withheld the signed phone APK.
+
+Candidate a5583dcb addresses a missing wake when the last descendant obtains its own revision after the root draw. Capture requests a fresh root draw only when the current child revision vector is complete and differs from the recorded vector. It still refuses reuse during the transition. The regression covers a late child, a successful reseal and duplicate ownership. Android instrumentation must still confirm the actual ViewerLayers failure is cleared.
+
+On the fixed source, 2,307 JVM tests passed with zero failures or skips and Android instrumentation compiled. The failed emulator case remains the next signed-candidate gate.
