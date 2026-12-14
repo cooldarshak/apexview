@@ -12,6 +12,32 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_normal_seek_requires_actual_replay_schedule_for_both_engines(self):
+        rows=pair()
+        for r in rows:
+            r.update(textureTargetsVerified=True,
+                     textureClock="MEDIA3_RENDER_TIMESTAMP" if r["arm"]=="MEDIA3" else "NDK_BUFFER_PTS",
+                     seekSteps=[dict(targetVerified=True,targetUs=i,firstTargetTexturePtsUs=i,
+                                     firstSubmittedPtsUs=i,dispatchToSubmissionMs=1) for i in (3456000,1440000)])
+        report=dict(sampleDurationUs=5760000,seekArms=rows,seekPairs=[MATCH])
+        self.assertEqual(1,len(compare(report,"seek")["matched"]))
+        report["sampleDurationUs"]=3000000
+        self.assertEqual(1,compare(report,"seek")["excluded"]["SEEK_SCHEDULE_MISMATCH"])
+        rows[1]["seekSteps"]=None
+        self.assertEqual(1,compare(report,"seek")["excluded"]["MISSING_SEEK"])
+
+    def test_interrupted_report_separates_raw_arm_slots_from_intact_receipts(self):
+        report=dict(scope="AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP",sourceSha="a"*40,
+                    apkSha256="b"*64,sampleSha256="c"*64,
+                    arms=pair()+[None,None]+[pair()[0]],pairs=[MATCH,MATCH])
+        data=audit(report)
+        self.assertEqual(2,data["principalVideoCoverage"]["savedPairs"])
+        self.assertEqual(1,data["principalVideoCoverage"]["intactPairReceipts"])
+        issues=data["coverageReconciliation"]["incompletePairReceipts"]
+        self.assertEqual(16,len(issues))
+        self.assertEqual(dict(phase="primary",pair=2,reason="MISSING_OR_DUPLICATE_ENGINE",arms=2),issues[0])
+        self.assertEqual(1,issues[1]["arms"])
+
     def test_ordinary_av_fallback_cannot_qualify_a_camera_with_audio(self):
         def rows():
             return [dict(r,cameraCutoverObserved=True,lastOldCameraPtsUs=960000,firstNewCameraPtsUs=1000000,

@@ -32,7 +32,8 @@ def evaluate(rows, pair, phase):
             or any(r.get("thermalChangedDuringArm") is not False for r in rows)):
         return "THERMAL_MISMATCH_OR_UNKNOWN"
     if phase in ("seek", "rapidSeek"):
-        if any(len(r.get("seekSteps",[])) != 2 for r in rows):
+        if any(not isinstance(r.get("seekSteps"),list) or len(r["seekSteps"]) != 2
+               or any(not isinstance(step,dict) for step in r["seekSteps"]) for r in rows):
             return "MISSING_SEEK"
         for a,b in zip(*(r["seekSteps"] for r in rows)):
             if (a.get("targetUs") != b.get("targetUs") or
@@ -167,6 +168,8 @@ def compare(report, phase, prior=()):
     initial = None
     sources = set()
     exclusions = Counter()
+    arms = [r if isinstance(r,dict) else {} for r in arms]
+    pairs = [r if isinstance(r,dict) else {} for r in pairs]
     reused_count = sum("originRun" in r for r in arms)
     declared = report.get("resumedWarmPairs",0)
     origin_count_ok = type(declared) is int and 0 <= declared <= 4 and reused_count == declared*2
@@ -192,6 +195,13 @@ def compare(report, phase, prior=()):
             reason=http_receipts(rows,phase,report.get("sampleFrames"))
         if resumed and not reason:
             reason="UNEXPECTED_PHASE_REUSE" if phase else original_pair(report,rows,i,prior)
+        if phase == "seek" and not reason:
+            # Both players agreeing on the wrong forward/back targets must
+            # not qualify. Mirror the integer schedule used by the worker.
+            duration = report.get("sampleDurationUs")
+            if (type(duration) is not int or duration <= 0 or
+                    [step["targetUs"] for step in rows[0]["seekSteps"]] != [duration*3//5, duration//4]):
+                reason = "SEEK_SCHEDULE_MISMATCH"
         if phase == "rapidSeek" and not reason:
             ends = report.get("rapidSeekGroupEndsUs") or []
             sha = report.get("rapidSeekSampleSha256") or ""
@@ -544,19 +554,28 @@ def check_coverage(report, phases, verified):
     """Independently count serialized pair records, raw arms and qualified results."""
     saved = matched = failed = unavailable = extra = missing_arms = 0
     invalid_phases = []
+    incomplete = []
+    intact = 0
     for phase in phases:
         limit = 2 if phase else 5
         pairs = report.get(phase+"Pairs" if phase else "pairs") or []
         arms = report.get(phase+"Arms" if phase else "arms") or []
-        valid = len(arms)==2*limit and len(pairs)>=limit
-        for i in range(limit):
-            if not valid:
-                break
-            a,b = arms[2*i:2*i+2]
-            valid = (all(isinstance(item,dict) for item in (a,b,pairs[i])) and
-                     (a.get("arm"),b.get("arm")) in (ENGINES,ENGINES[::-1]) and
-                     pairs[i].get("firstEngine")==a["arm"])
-        if not valid:
+        before = intact
+        for index in range(limit):
+            rows = arms[2*index:2*index+2]
+            order = tuple(r.get("arm") if isinstance(r,dict) else None for r in rows)
+            record = pairs[index] if index < len(pairs) else None
+            if not isinstance(record,dict):
+                reason = "MISSING_PAIR_RECEIPT"
+            elif order not in (ENGINES, ENGINES[::-1]):
+                reason = "MISSING_OR_DUPLICATE_ENGINE"
+            elif record.get("firstEngine") != order[0]:
+                reason = "ENGINE_ORDER_MISMATCH"
+            else:
+                intact += 1
+                continue
+            incomplete.append(dict(phase=phase or "primary", pair=index+1, reason=reason, arms=len(rows)))
+        if len(arms) != 2*limit or intact-before != limit:
             invalid_phases.append(phase or "primary")
         extra += max(0,len(pairs)-limit)
         for index, row in enumerate(pairs[:limit]):
@@ -583,6 +602,7 @@ def check_coverage(report, phases, verified):
     different = [k for k,v in counts.items() if not isinstance(claims,dict) or
                  type(claims.get(k)) != type(v) or claims[k] != v]
     return dict(serialized=counts, pairsWithoutBothArms=missing_arms,invalidArmPhases=invalid_phases,
+                intactPairReceipts=intact, incompletePairReceipts=incomplete,
                 counterCheck="NOT_EXPORTED" if claims is None else "MISMATCH" if different else "MATCH",
                 inconsistentFields=different if claims is not None else [],
                 matchedButNotIndependentlyVerified=matched-verified)
@@ -681,11 +701,13 @@ def audit(report, prior=()):
     streamed = programme_av_pairs(av,True) if identified else missing
     current = sum(len(c["matched"]) for c in comparisons.values())
     earlier = sum(len(c["verifiedEarlierPairs"]) for c in comparisons.values())
+    coverage = check_coverage(report,phases,current+earlier)
     return dict(result=report.get("result","MISSING"), reason=report.get("reason"), stage=report.get("lastStage"),
                 identified=identified, comparisons=comparisons,
-                coverageReconciliation=check_coverage(report,phases,current+earlier),
+                coverageReconciliation=coverage,
                 principalVideoCoverage=dict(plannedPairs=17,initialPairSeparate=True,plannedScoredPairs=16,
                     savedPairs=saved,missingPairs=17-saved,verifiedThisRun=current,verifiedPrior=earlier,
+                    savedPairsScope="TWO_RAW_ARM_SLOTS", intactPairReceipts=coverage["intactPairReceipts"],
                     unresolvedScoredPairs=16-current-earlier,
                     released=report.get("surfaceReleased") is True),
                 cameraScreen=camera,
