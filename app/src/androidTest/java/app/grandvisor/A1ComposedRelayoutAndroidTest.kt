@@ -172,8 +172,17 @@ class A1ComposedRelayoutAndroidTest {
                 oldWidth=survivor.w
                 assertTrue("Five-feed precondition: onboards must reserve space beside broadcast (old=$oldWidth target=$expectedWidth)",
                     oldWidth < expectedWidth-1f)
-                state.applyPickedFeedBatch(survivor.contentId,state.tiles.filter { it!==survivor },
-                    emptyList(),false)
+                // Count only the synchronous request, while the finite scene
+                // is eligible. Direct playback after publication is Android-owned.
+                val selection = PlanA2ActivationEvidence.begin()
+                try {
+                    state.applyPickedFeedBatch(survivor.contentId,state.tiles.filter { it!==survivor },
+                        emptyList(),false)
+                    assertEquals(1L,selection.metrics.get(PlanA2ActivationEvidence.Metric.SELECTION_NATIVE_DECISION.ordinal))
+                    assertEquals(0L,selection.metrics.get(PlanA2ActivationEvidence.Metric.SELECTION_REFERENCE_DECISION.ordinal))
+                    assertEquals(0L,selection.counts.get(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK.ordinal))
+                    assertFalse(state.settings.diagnosticLogging)
+                } finally { PlanA2ActivationEvidence.end(selection) }
             }
             await("ordinary composed-to-direct handoff") {
                 state.tiles.singleOrNull()===survivor && !survivor.feed.isArchiveVodPlayback &&
