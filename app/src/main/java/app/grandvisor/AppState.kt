@@ -5823,7 +5823,7 @@ class AppState(
             }
             android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_SOURCE_ROUTE=PROTECTED_CMAF " +
                 "reason=${if(knownRolling) "EXACT_RECENT_BACKEND_HINT" else "NO_AUTHORIZED_HLS_CANDIDATE"} feeds=${selected.size}")
-            startRollingArchiveSingleDecoderComposition(contentId, attempt)
+            startRollingArchiveSingleDecoderComposition(contentId, attempt, actionTrace?.id)
             return
         }
         val composedQuality = PerFeedQualityPolicy.commonDecoderQuality(selected.map { qualityFor(it) })
@@ -6818,7 +6818,8 @@ class AppState(
                             !singleDecoderSceneActive && !castingActive && !castPlaybackHandedOff && !castBusy &&
                             tiles.map { it.id to it.feed } == recoveryIds &&
                             selected.associate { it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight } == desired)
-                            startArchiveSingleDecoderComposition(contentId, attempt + 1, suppressCompactTrial = true)
+                            startArchiveSingleDecoderComposition(contentId, attempt + 1, suppressCompactTrial = true,
+                                actionTrace = actionTrace?.takeIf { it === selectionTrace })
                     }
                     return@launchCapture
                 }
@@ -6866,7 +6867,7 @@ class AppState(
                 // owner or its immutable source mapping.
                 // An unsupported rolling feed count must not first destroy
                 // a working finite host; the rolling admission reports it.
-                startRollingArchiveSingleDecoderComposition(contentId, attempt)
+                startRollingArchiveSingleDecoderComposition(contentId, attempt, actionTrace?.id)
             }else if (retryableFailure && !PlanRBenchmarkRequest.running && deferredSceneFailureToken?.let(selectionTransitions::isPending)!=true &&
                 compositionDiagnosticOwner.isOwner(startupRollbackGeneration?:diagnosticGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
@@ -6879,7 +6880,7 @@ class AppState(
                         selected.associate{it.feed.sourceStream.profileLabel to qualityFor(it).targetHeight}==desired &&
                         (!singleDecoderSceneActive||!clearHandoff.decoderReleaseStarted&&replacingActiveScene&&host.feed.archiveSceneSession===previousScene)) {
                         startArchiveSingleDecoderComposition(contentId, attempt + 1,
-                            suppressCompactTrial = suppressCompactTrial)
+                            suppressCompactTrial = suppressCompactTrial, actionTrace = actionTrace?.takeIf { it === selectionTrace })
                     }
                 }
             }
@@ -6887,7 +6888,9 @@ class AppState(
     }
 
     /** Validate authorised archive media completely before changing any source decoder. */
-    private fun startRollingArchiveSingleDecoderComposition(contentId: Long, attempt: Int = 0) {
+    private fun startRollingArchiveSingleDecoderComposition(contentId: Long, attempt: Int, traceId: Long?) {
+        // Rolling captures can outlive the tap by hours. Keep only its ID.
+        fun activeTrace() = selectionTrace?.takeIf { it.id == traceId && it.contentId == contentId }
         logStitchingEngine(NativeStitchingSelection.Path.PROTECTED)
         val selectedTiles = tiles.filter { it.contentId == contentId }
         val previousLayout = layoutMode
@@ -6943,7 +6946,7 @@ class AppState(
                 !replayClipRunning && !replayClipRequested
         }
         if(needsDeferredModeRestore() && previousFiniteHost == null) {
-            restoreDeferredOrdinaryRoute("rolling playback"){startRollingArchiveSingleDecoderComposition(contentId,attempt)}
+            restoreDeferredOrdinaryRoute("rolling playback"){startRollingArchiveSingleDecoderComposition(contentId,attempt,traceId)}
             return
         }
         // A retained finite scene may have descriptor-only ordinary sources.
@@ -7370,6 +7373,7 @@ class AppState(
                                     lastSnapshot?.outputTiming, clock.duration, lead,
                                     positionMs = { clock.currentPosition },
                                     freeze = {
+                                        if (clock.playWhenReady) activeTrace()?.rollingPause("FREEZE_BEFORE_RELEASE")
                                         clock.playWhenReady=false
                                         if(retainedRolling)host.feed.playerOrNull?.playWhenReady=false
                                     }) ?: throw IOException("Prepared rolling window no longer covers the handoff clock")
@@ -7393,7 +7397,10 @@ class AppState(
                                 // Timeout cancels only the wait. Keep the original
                                 // decoder-release jobs and their original deadlines.
                                 validateSelection()
-                                if (audioMaster.feed.playerOrNull === clock) clock.playWhenReady=false
+                                if (audioMaster.feed.playerOrNull === clock) {
+                                    if (clock.playWhenReady) activeTrace()?.rollingPause("RELEASE_TIMEOUT")
+                                    clock.playWhenReady=false
+                                }
                                 movingProgramme=null
                                 releases.awaitAll()
                             }
@@ -7473,6 +7480,8 @@ class AppState(
                             if (spare == 0L || !playing || browsing || !clock.isPlaying || pressurePausedFeed != null)
                                 movingProgramme=null
                         }
+                        if (movingProgramme == null && audioMaster.feed.playerOrNull?.playWhenReady == true)
+                            activeTrace()?.rollingPause("INSTALL_HOLD")
                         selectedTiles.forEach {
                             if (it !== audioMaster || movingProgramme == null) it.feed.playerOrNull?.playWhenReady = false
                         }
@@ -7515,6 +7524,10 @@ class AppState(
                         // after orientation changes and repeated seek/restarts.
                         recordProtectedRenditions(labels, window.sourceGeometry)
                         publishInstalledRollingScene(host.feed, labels, scene, selectedTiles, rollingTileBinding)
+                        activeTrace()?.let { trace ->
+                            trace.bindWindowIdentities(selectedTiles.associate { it.id to it.feed.sourceStream.profileLabel })
+                            observeSelectionOwner(host.feed, trace)
+                        }
                         singleDecoderFallbackTileId=null
                         if (finiteTransitionRetired) applyCaptionPreference()
                         android.util.Log.i("GrandVisorSingleDecoder",
@@ -7598,8 +7611,10 @@ class AppState(
                     wake.checkReady()
                     validateSelection()
                     if (composedArchiveFillingBuffer && compositionHandoffOwner === capture &&
-                        host.feed.playerOrNull === installedVideo && audioMaster.feed.playerOrNull === installedAudio)
+                        host.feed.playerOrNull === installedVideo && audioMaster.feed.playerOrNull === installedAudio) {
+                        if (installedAudio.playWhenReady) activeTrace()?.rollingPause("STARTUP_TIMEOUT")
                         installedAudio.playWhenReady = false
+                    }
                     if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 }
                 var waitingSince: Long? = null
@@ -7762,7 +7777,7 @@ class AppState(
                         settings.decoderMode == DecoderMode.SINGLE && tiles.map { it.id to it.feed } == originalIds &&
                         selectedTiles.map(::qualityFor)==selectedQualities &&
                         (protectedCompositionHost == null||!rollingReleaseStarted&&(retainedRolling||ownsFiniteFallback()))) {
-                        startArchiveSingleDecoderComposition(contentId, attempt + 1)
+                        startArchiveSingleDecoderComposition(contentId, attempt + 1, actionTrace = activeTrace())
                     }
                 }
             }
@@ -12259,10 +12274,10 @@ class AppState(
             (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
             !canRetainFiniteHost(tile.contentId,tiles.filter{it!==tile}.map{it.feed.sourceStream},tile))) {
             applyPickedFeedBatch(tile.contentId, listOf(tile), emptyList(), fromStart = false, actionTrace = actionTrace)
-        } else removeCommitted(tile)
+        } else removeCommitted(tile, actionTrace)
     }
 
-    private fun removeCommitted(tile:Tile,preparedSurvivor:Pair<Tile,FeedPlayer>?=null,cancelOffer:Boolean=true){
+    private fun removeCommitted(tile:Tile,actionTrace:SelectionPresentationTrace?,preparedSurvivor:Pair<Tile,FeedPlayer>?=null,cancelOffer:Boolean=true){
         if(tile !in tiles)return
         val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(listOf(tile.id),emptyList()))
         try {
@@ -12310,7 +12325,7 @@ class AppState(
             if (settings.decoderMode == DecoderMode.SINGLE && tiles.all { it.contentId == tile.contentId }) decoderMode = DecoderMode.SINGLE
             if (decoderMode == DecoderMode.SINGLE && (tiles.size >= 2 ||
                     keepFiniteHost && singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true))
-                startArchiveSingleDecoderComposition(tile.contentId, preserveProgrammeOnSelection = true)
+                startArchiveSingleDecoderComposition(tile.contentId, actionTrace = actionTrace, preserveProgrammeOnSelection = true)
             else {
                 singleDecoderFailure = null
                 tiles.forEach {

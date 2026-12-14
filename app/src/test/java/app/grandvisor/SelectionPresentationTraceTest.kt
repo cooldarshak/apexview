@@ -9,6 +9,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SelectionPresentationTraceTest {
+    @Test fun rollingCommandIsFirstOnlyAndDoesNotProveAudioOrPicture() {
+        val trace = SelectionPresentationTrace(1,42,100,setOf("main","onboard"),null)
+        trace.rollingPause("OLD",99)
+        assertTrue(trace.report("IN_PROGRESS").isNull("firstRollingPauseCommand"))
+        trace.rollingPause("RELEASE_TIMEOUT",2_000_100)
+        val snapshot = trace.report("IN_PROGRESS")
+        trace.rollingPause("INSTALL_HOLD",4_000_100)
+        for (row in listOf(snapshot, trace.report("SUPERSEDED"))) {
+            assertEquals("RELEASE_TIMEOUT",row.getString("firstRollingPauseCommand"))
+            assertEquals(2.0,row.getDouble("firstRollingPauseCommandMs"),0.0)
+            assertTrue(row.isNull("firstMovingRequestedAtlasEglMs"))
+        }
+        assertFalse(trace.observedMovement())
+    }
+
     @Test fun requiresTwoAdvancingFramesOfTheRequestedSourcesInTheSameCodecEpoch() {
         val atlas = InstalledAtlasDescriptor(Any(), listOf("main","onboard"), 128,64,128,64,
             2,64,64,64,64, emptyList(), 50.0, "new")

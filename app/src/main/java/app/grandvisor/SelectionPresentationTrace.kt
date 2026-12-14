@@ -27,6 +27,14 @@ internal class SelectionPresentationTrace(
     }
     fun beginStage(stage:PlanAActionTrace.Stage,lane:Int=0)=actionStages.begin(stage,lane)
     fun endStage(stage:PlanAActionTrace.Stage,result:PlanAActionTrace.End,lane:Int=0)=actionStages.end(stage,result,lane)
+    private var rollingPauseCause: String? = null
+    private var rollingPauseNs: Long? = null
+    // A pause command is distinct from a confirmed gap at the audio sink.
+    @Synchronized fun rollingPause(reason: String, nowNs: Long = System.nanoTime()) {
+        if (nowNs < startNs || rollingPauseNs != null) return
+        rollingPauseCause = reason
+        rollingPauseNs = nowNs
+    }
     private var lastNs = outgoing?.presentNs?.takeIf { it in 1..startNs }
     private val hasTapEdge = lastNs != null
     private var longestGapNs: Long? = null
@@ -201,6 +209,8 @@ internal class SelectionPresentationTrace(
             it<=frame.callbackNs&&prepareStart!=null&&it>=prepareStart}}
         return JSONObject().put("id", id).put("contentId", contentId).put("tapMonotonicNs", startNs)
             .put("requestedSources", org.json.JSONArray(requested.toList())).put("outcome", outcome)
+            .put("firstRollingPauseCommand", rollingPauseCause ?: JSONObject.NULL)
+            .put("firstRollingPauseCommandMs", fromTap(rollingPauseNs))
             .put("outputCallbacksBefore",outputCallbacksBefore ?: JSONObject.NULL)
             .put("nextUiFrameCallbackMs", fromTap(viewCallbackNs))
             .put("lastOutgoingEglRelativeToTapMs", fromTap(lastOutgoingNs))

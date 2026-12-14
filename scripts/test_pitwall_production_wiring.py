@@ -1540,6 +1540,13 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("clock === audioMaster.feed.playerOrNull",release)
         self.assertIn("withTimeoutOrNull(releaseBudgetMs) { releases.awaitAll() }",release)
         self.assertIn("if (it !== audioMaster || movingProgramme == null)",rolling)
+        self.assertEqual(2, app.count("startRollingArchiveSingleDecoderComposition(contentId, attempt, actionTrace?.id)"))
+        self.assertIn("it.id == traceId && it.contentId == contentId",rolling)
+        self.assertIn("observeSelectionOwner(host.feed, trace)",rolling)
+        self.assertIn("trace.bindWindowIdentities(selectedTiles.associate",rolling)
+        self.assertIn("removeCommitted(tile, actionTrace)",app)
+        for cause in ("FREEZE_BEFORE_RELEASE", "RELEASE_TIMEOUT", "INSTALL_HOLD", "STARTUP_TIMEOUT"):
+            self.assertIn(f'activeTrace()?.rollingPause("{cause}")',rolling)
         self.assertIn("if (movingProgramme === installedAudio)",rolling)
         self.assertIn("withTimeoutOrNull(remainingMs) { startupReady.await() }",rolling)
         expiry = rolling.split("withTimeoutOrNull(remainingMs) { startupReady.await() }",1)[1].split("installedAudio.playWhenReady = false",1)[0]
