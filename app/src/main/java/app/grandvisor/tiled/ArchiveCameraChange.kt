@@ -15,6 +15,15 @@ internal object ArchiveCameraChange {
     fun programmeReady(decoders: Int, userMuted: Boolean, trackEnabled: Boolean, volume: Float): Boolean =
         decoders == 1 || (decoders == 0 && userMuted && !trackEnabled && volume == 0f)
 
+    /** A removal may prepare against the installed atlas only when the
+     * original independent programme survives and another video host exists. */
+    fun rollingSurvivors(installed:List<Int>, retiring:Set<Int>, host:Int?, programme:Int?):List<Int>? {
+        if (installed.size !in 3..8 || installed.distinct().size != installed.size ||
+            host == null || programme == null || host !in retiring || programme in retiring ||
+            programme !in installed || !installed.containsAll(retiring)) return null
+        return installed.filterNot(retiring::contains).takeIf { it.size >= 2 }
+    }
+
     enum class Block(val detail: String) {
         ROUTE("This playback mode cannot switch cameras in place"),
         OWNER("The active playback session changed"),

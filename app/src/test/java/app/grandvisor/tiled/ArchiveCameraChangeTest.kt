@@ -8,6 +8,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArchiveCameraChangeTest {
+    @Test fun removingRollingHostRequiresIndependentAudioAndAnotherSilentOwner() {
+        fun survivors(installed:List<Int>, retired:Set<Int>, host:Int?=2, audio:Int?=1) =
+            ArchiveCameraChange.rollingSurvivors(installed,retired,host,audio)
+        val all=listOf(3,1,2,4)
+        assertEquals(listOf(3,1,4),survivors(all,setOf(2)))
+        assertEquals(listOf(1,4),survivors(all,setOf(2,3)))
+        assertNull(survivors(all,setOf(2,3,4)))
+        assertNull(survivors(all,setOf(2,1)))
+        assertNull(survivors(all,setOf(3)))
+        assertNull(survivors(all,setOf(2,9)))
+        assertNull(survivors(all,setOf(2),audio=5))
+        assertNull(survivors(all,setOf(2),host=null))
+        assertNull(survivors(all+1,setOf(2)))
+        assertNull(survivors(listOf(1,2),setOf(2)))
+        assertEquals(listOf(1,8),survivors((1..8).toList(),(2..7).toSet()))
+    }
+
     @Test fun nextEditWaitsForInstalledPictureEvenAfterGatesClear() = runBlocking<Unit> {
         var same = true
         var rendered = false
