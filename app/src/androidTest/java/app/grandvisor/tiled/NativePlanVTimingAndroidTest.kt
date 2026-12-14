@@ -127,6 +127,7 @@ class NativePlanVTimingAndroidTest {
         verifyTowerIntervalRetention()
         verifyCastPrediction()
         verifyNativeMetadataPayload()
+        verifyLateNativeMetadataOwner()
         val outline=floatArrayOf(0f,0f,10f,0f,10f,20f,-5f,15f)
         val packet=java.nio.ByteBuffer.allocateDirect(8+8*outline.size)
         assertTrue(NativeHotPath.prepareGeometry(outline,packet))
@@ -170,6 +171,32 @@ class NativePlanVTimingAndroidTest {
             assertNull(scope.initialization(key))
             assertEquals(0L,cache.lookupTotals()["NATIVE_METADATA_PAYLOAD_RETIRE_FAILED"])
         }finally{try{cache.clear()}finally{PlanA2ActivationEvidence.end(evidence)}}
+    }
+
+    private fun verifyLateNativeMetadataOwner() {
+        var epoch: Any? = null
+        var now = 100L
+        val cache = FiniteArchiveMetadataReuse(
+            indexMode = { if (epoch == null) FiniteArchiveMetadataReuse.IndexMode.OFF
+                          else FiniteArchiveMetadataReuse.IndexMode.CANDIDATE },
+            ordinaryIndexOwner = { epoch }, nowMs = { now })
+        val scope = cache.scope("fixture","account","entitlement")
+        val keys = (0L..8L).map { FiniteArchiveMetadataReuse.InitKey("late",it,1L) }
+        try {
+            for (i in 0..7) assertTrue(scope.rememberInit(keys[i],byteArrayOf(i.toByte()),100L+i))
+            assertNotNull(scope.initialization(keys.first()))
+            val before = cache.payloadOwnership()
+            epoch = Any()
+            assertArrayEquals(byteArrayOf(0),scope.initialization(keys.first()))
+            assertEquals(before,cache.payloadOwnership())
+            assertEquals(1L,cache.lookupTotals()["INDEX_CANDIDATE_HIT"])
+            assertTrue(scope.rememberInit(keys.last(),byteArrayOf(8),200L))
+            assertNull(scope.initialization(keys[1]))
+            now = 200L
+            assertNull(scope.initialization(keys.first()))
+            assertEquals(2L,cache.lookupTotals()["INDEX_CANDIDATE_MISS"])
+            assertEquals(0L,cache.lookupTotals()["INDEX_CANDIDATE_FALLBACK"])
+        } finally { cache.clear() }
     }
 
     private fun verifyCastPrediction(){

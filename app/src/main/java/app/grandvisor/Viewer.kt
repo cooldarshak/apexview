@@ -279,7 +279,11 @@ internal fun OrdinaryReplayOwners(app: AppState) {
         app.bindOrdinaryReplay(ordinaryReplay)
         onDispose { app.bindOrdinaryReplay(false) }
     }
-    LaunchedEffect(app, ordinaryReplay) {
+    // A transfer can retire the selection reducer and install the next
+    // clear scene between frames. Eligibility then still reads true. Retry
+    // at that exact installation, without disposing a healthy cache owner.
+    val installed = if (ordinaryReplay) app.singleDecoderScenePlayer?.installedArchiveAtlas else null
+    LaunchedEffect(app, ordinaryReplay, installed) {
         if (ordinaryReplay) {
             while (app.awaitingOrdinarySelection()) delay(100L)
             app.bindOrdinaryReplay(true)

@@ -15,6 +15,15 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_replay_rebind_follows_the_installed_scene_without_retiring_cache(self):
+        viewer = contents("app/src/main/java/app/grandvisor/Viewer.kt")
+        owner = viewer.split("fun OrdinaryReplayOwners(", 1)[1].split("@Composable", 1)[0]
+        self.assertIn("DisposableEffect(app, ordinaryReplay)", owner)
+        self.assertIn("if (ordinaryReplay) app.singleDecoderScenePlayer?.installedArchiveAtlas else null", owner)
+        retry = owner.split("LaunchedEffect(app, ordinaryReplay, installed)", 1)[1]
+        self.assertLess(retry.index("app.awaitingOrdinarySelection()"), retry.index("app.bindOrdinaryReplay(true)"))
+        self.assertNotIn("app.bindOrdinaryReplay(false)", retry)
+
     def test_clear_control_router_has_one_platform_consumer_per_opcode(self):
         state = contents("app/src/main/java/app/grandvisor/AppState.kt")
         for op, consumer in enumerate(("applyQualityChoice", "applyAudioChoice", "applySpeedChoice",
