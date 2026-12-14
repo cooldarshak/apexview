@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA22ResumeTest {
+    @Test fun productionSelectionSurvivesContinuitySetupAndRecovery() {
+        for(name in listOf("A22_RESET_1","A22_CONTINUITY_0_TO_1","A22_REPLACE_2",
+            "A22_RAPID_RESTORE_ONE_1","A22_BASELINE_RESTORE_ONE","A31_REPLACE_RECOVERY_3",
+            "A31_RECOVERY_1_2")) assertTrue(name,PlanA22CampaignMode.productionSelection(name))
+        for(name in listOf("A3_METADATA_WARM_RELEASE_1","A2_RESTORE_ONE","COLD_COMPOSITION_4"))
+            assertFalse(name,PlanA22CampaignMode.productionSelection(name))
+    }
+
     @Test fun publicationChecksEveryByteIncludingArchiveTail() {
         val bytes = ByteArray(200_000) { it.toByte() }
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)

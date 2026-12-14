@@ -1593,8 +1593,7 @@ internal object PlanRProductionBenchmark {
                             .put("compositionPreparationObserved",dispatch.preparationObserved).put("seekIssued",dispatch.seekIssued))
                         dispatch.admitted
                     } else if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels,
-                        allowClearProjection=a22!=null&&(name.startsWith("A22_CONTINUITY_")||
-                            name.startsWith("A22_REPLACE_")||name.startsWith("A22_RESTORE_AFTER_REPLACE_")))
+                        allowClearProjection=a22!=null && PlanA22CampaignMode.productionSelection(name))
                         else app.planVScenarioPickerSelect(checkNotNull(contentId),channels,pickerRequest.dwellMs,pickerRequest.warm,pickerRequest.invalidate)
                     if(!admitted) {
                         explicitActionFailure="SELECTION_NOT_ADMITTED"
@@ -1655,6 +1654,7 @@ internal object PlanRProductionBenchmark {
             return explicitActionFailure
         }
         suspend fun rapidSelect(first:List<Channel>,final:List<Channel>,target:Long,name:String):String? {
+            report.remove("lastRapidDispatch")
             rapidRequest=first to target;rapidIntermediateSelection=first.toSet();ownSeek=true
             val beforeSeek=app.benchmarkSeekDispatch
             return try{

@@ -13473,7 +13473,7 @@ class AppState(
      * No decoder handoff is forcibly superseded by diagnostics. */
     internal suspend fun planA22ScenarioRapidSelect(contentId:Long,first:List<Channel>,final:List<Channel>,seekMs:Long,guard:()->Unit):A22RapidDispatch {
         fun eligible()=PlanRBenchmarkRequest.running&&planRScenarioRouteAllowed(contentId)
-        if(!eligible()||!planRScenarioSelect(contentId,first))return A22RapidDispatch(false,false,false)
+        if(!eligible()||!planRScenarioSelect(contentId,first,allowClearProjection=true))return A22RapidDispatch(false,false,false)
         val deadline=android.os.SystemClock.elapsedRealtime()+1_000L
         while(eligible()&&busy&&!archiveCompositionStarting&&android.os.SystemClock.elapsedRealtime()<deadline){
             guard();kotlinx.coroutines.delay(20L)
@@ -13490,7 +13490,7 @@ class AppState(
         if(freed.any{it.audible})return A22RapidDispatch(false,preparing,false)
         // Seek via the normal coalescing path while preparation really exists.
         applyPickedFeedBatch(contentId,freed,final.filter{it !in current},false,
-            traceSelection(contentId,final,"A22_RAPID_SUPERSESSION"), allowClearProjection = false)
+            traceSelection(contentId,final,"A22_RAPID_SUPERSESSION"), allowClearProjection = true)
         // Batch commit deliberately cancels stale seeks belonging to the old
         // selection. Dispatch the seek against the latest admitted owner.
         val seekDeadline=android.os.SystemClock.elapsedRealtime()+5_000L

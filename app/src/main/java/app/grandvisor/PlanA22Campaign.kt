@@ -125,6 +125,11 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
         val hudWindows = listOf("AA_FIRST" to (true to true), "AA_SECOND" to (true to true),
             "HUD_OFF" to (false to false), "MAP_ONLY" to (true to false),
             "TOWER_ONLY" to (false to true), "HUD_BOTH" to (true to true))
+        // Keep continuity, its recovery, rapid restore and HUD setup on the
+        // ordinary player. Cold and metadata controls must still force a rebuild.
+        fun productionSelection(action:String):Boolean = action.startsWith("A22_") ||
+            action.startsWith("A31_RECOVERY_") || action.startsWith("A31_REPLACE_RECOVERY_")
+
         val selectionCounts = listOf(4,2,4,8,4,1,2,4,5,1)
 
         fun continuityCounts(canvas:List<Int>):List<Int> = if(canvas.isEmpty()) selectionCounts
