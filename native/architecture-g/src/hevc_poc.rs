@@ -31,6 +31,11 @@ impl Tracker {
         if kind > 21 || !(1..=7).contains(&temporal_id) || !(4..=16).contains(&poc_lsb_bits) {
             return Err(Error::Nal);
         }
+        // IRAP pictures are always temporal layer zero (HEVC 7.4.2.2).
+        // A corrupt reset must never alter the prior picture-order anchor.
+        if (16..=21).contains(&kind) && temporal_id != 1 {
+            return Err(Error::Nal);
+        }
         let idr = matches!(kind, 19 | 20);
         let max_lsb = 1i64 << poc_lsb_bits;
         let lsb = match (idr, picture.poc_lsb) {
@@ -64,11 +69,6 @@ impl Tracker {
             self.previous_msb = msb;
             self.previous_lsb = lsb;
             self.reference = true;
-        } else if idr {
-            // A malformed higher temporal ID cannot keep the old POC anchor.
-            self.previous_msb = 0;
-            self.previous_lsb = 0;
-            self.reference = false;
         }
         Ok(Identity {
             poc,
@@ -101,6 +101,18 @@ mod tests {
             slice_type: 1,
             output_flag: None,
             colour_plane: None,
+        }
+    }
+
+    #[test]
+    fn invalid_random_access_layer_preserves_the_clock() {
+        let mut tracker = Tracker::default();
+        tracker.advance(picture(1, 1, Some(10)), 8, false).unwrap();
+        let checkpoint = tracker;
+        for kind in 16..=21 {
+            let lsb = (!matches!(kind, 19 | 20)).then_some(0);
+            assert!(tracker.advance(picture(kind, 2, lsb), 8, true).is_err());
+            assert_eq!(tracker, checkpoint);
         }
     }
 

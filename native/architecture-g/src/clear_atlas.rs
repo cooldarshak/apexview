@@ -905,15 +905,22 @@ impl Source {
 /// qualify this independent single-picture probe.
 #[cfg(any(target_os="android",test))]
 fn independent_idr(bytes:&[u8],prefix:usize)->Result<bool,Error>{
-    let mut found=false;
+    let mut kind=None;
     for unit in NalUnits::new(bytes,prefix)?{
-        let (_,header)=unit?;
+        let (nal,header)=unit?;
         if header.unit_type<=31{
-            if !matches!(header.unit_type,19|20){return Ok(false);}
-            found=true;
+            if !matches!(header.unit_type,19|20) || header.layer_id!=0 ||
+                header.temporal_id_plus_one!=1 {return Ok(false);}
+            // first_slice_segment_in_pic_flag is the first RBSP bit.
+            // Exactly one base-layer picture, including its first slice.
+            let first=nal.get(2).ok_or(Error::Nal)? & 0x80 != 0;
+            if first!=kind.is_none() || kind.is_some_and(|prev| prev!=header.unit_type){
+                return Ok(false);
+            }
+            kind=Some(header.unit_type);
         }
     }
-    Ok(found)
+    Ok(kind.is_some())
 }
 
 /// JVM's Annex-B-equivalent composition strips terminal zero bytes before
@@ -1043,6 +1050,20 @@ mod progressive_payload_tests {
         assert_eq!(independent_idr(&vps,4),Ok(false));
         assert_eq!(independent_idr(&[idr,non_idr].concat(),4),Ok(false));
         assert!(independent_idr(&idr[..6],4).is_err());
+    }
+
+    #[test]
+    fn independent_unit_needs_one_complete_base_layer_picture_start(){
+        let first=[0,0,0,3,38,1,0x80];
+        let rest=[0,0,0,3,38,1,0x40];
+        let mixed=[0,0,0,3,40,1,0x40];
+        assert_eq!(independent_idr(&[first,rest].concat(),4),Ok(true));
+        assert_eq!(independent_idr(&rest,4),Ok(false));
+        assert_eq!(independent_idr(&[first,first].concat(),4),Ok(false));
+        assert_eq!(independent_idr(&[first,mixed].concat(),4),Ok(false));
+        assert_eq!(independent_idr(&[3,38,2,0x80],1),Ok(false));
+        assert_eq!(independent_idr(&[3,38,9,0x80],1),Ok(false));
+        assert!(independent_idr(&[2,38,1],1).is_err());
     }
 
     #[test]
