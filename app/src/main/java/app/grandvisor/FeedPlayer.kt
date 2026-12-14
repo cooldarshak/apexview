@@ -416,6 +416,13 @@ class FeedPlayer(
     internal fun archiveSpliceSeekSource(targetMs: Long): HevcArchiveVodSession? =
         archiveVodSession?.localVideoSplice?.sourceForSeekReset(targetMs.coerceIn(0L, Long.MAX_VALUE / 1000L) * 1000L)
 
+    internal fun hasCameraProgramme(userMuted: Boolean): Boolean {
+        val local = playerOrNull ?: return false
+        return !remotePlaybackSuspended && !parkedForArchive &&
+            app.grandvisor.tiled.ArchiveCameraChange.programmeReady(
+                activeAudioDecoders, userMuted, audioTrackEnabled, local.volume)
+    }
+
     internal fun beginArchiveVideoSplice(
         incumbent: HevcArchiveVodSession, spec: app.grandvisor.tiled.ArchiveVideoSplice.Spec<HevcArchiveVodSession>,
         width: Float, height: Float, windows: List<app.grandvisor.scene.VideoWindow>,
@@ -1920,6 +1927,8 @@ class FeedPlayer(
                 .setMaxVideoSize(Int.MAX_VALUE,Int.MAX_VALUE)
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,remotePlaybackSuspended).build()
             sceneCodecCorrelation.atlasFence.install(null)
+            // The prior rolling window may have been catching up to its clock.
+            setSpeed(1f)
             sourceBoundary.install {
                 if(startPositionMs==null)player.setMediaSource(mediaSource)
                 else player.setMediaSource(mediaSource,startPositionMs)
@@ -2567,21 +2576,21 @@ class FeedPlayer(
         protectedArchiveWindowPosition(positionMs,originMs)?.let(::canSeekBufferedPosition)==true
     internal fun seekBufferedProtectedArchive(positionMs:Long,originMs:Long){
         val target=requireNotNull(protectedArchiveWindowPosition(positionMs,originMs))
+        setSpeed(1f)
         player.seekTo(target)
     }
 
     /** The rolling composed window and the source archive do not share player positions. */
     internal fun syncComposedArchivePosition(relativeArchiveMs: Long, playing: Boolean) {
-        if (protectedLiveDashSource == null || player.currentTimeline.isEmpty) return
-        val window = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
-        val target = relativeArchiveMs - window.positionInFirstPeriodMs
-        if (player.playbackState == Player.STATE_READY && target >= 0 &&
+        if (protectedLiveDashSource == null) return
+        val target = protectedArchiveWindowPosition(relativeArchiveMs, 0L)
+        val position = player.currentPosition
+        if (target != null && position >= 0L && player.playbackState == Player.STATE_READY &&
             (player.duration <= 0 || target < player.duration)) {
-            val drift = player.currentPosition - target
-            if (kotlin.math.abs(drift) > 1_000L) player.seekTo(target)
-            else if (playing && kotlin.math.abs(drift) > 100L) setSpeed(if (drift > 0) 0.97f else 1.03f)
-            else setSpeed(1f)
-        }
+            val drift = position - target
+            setSpeed(app.grandvisor.tiled.ArchiveBufferPolicy.rollingVideoRate(drift, speed, baseSpeed, playing))
+            if (drift !in -1000L..1000L) player.seekTo(target)
+        } else setSpeed(1f)
         player.playWhenReady = playing
     }
 

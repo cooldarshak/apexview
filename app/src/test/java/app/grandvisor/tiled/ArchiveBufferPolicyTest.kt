@@ -9,6 +9,21 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class ArchiveBufferPolicyTest {
+    @Test fun rollingClockClosesShortHandoffSkewWithoutRepeatedRateChanges() {
+        fun rate(drift: Long, previous: Float = 1f, base: Float = 1f, playing: Boolean = true) =
+            ArchiveBufferPolicy.rollingVideoRate(drift, previous, base, playing)
+        assertEquals(1.03f, rate(-60), 0.00001f)
+        assertEquals(0.97f, rate(60), 0.00001f)
+        assertEquals(1f, rate(40), 0f)
+        assertEquals(0.97f, rate(40,0.97f), 0.00001f)
+        assertEquals(1f, rate(-25,1.03f), 0f)
+        assertEquals(1f, rate(26,1.03f), 0f)
+        assertEquals(1.015f, rate(-60,base=2f), 0.00001f)
+        assertEquals(1f, rate(-60,1.03f,playing=false), 0f)
+        for (jump in listOf(Long.MIN_VALUE,-1001L,1001L,Long.MAX_VALUE))
+            assertEquals(1f,rate(jump,0.97f),0f)
+    }
+
     @Test fun ampleLocalMedia3BufferAvoidsSecondSpeculativeGroupOnlyWithFreshClock() {
         val demand = ArchiveBufferPolicy.NativeDemand(1000, 30_000, 1f, true, 1000)
         assertEquals(1, ArchiveBufferPolicy.localWarmLimit(2, demand, 2000, true))

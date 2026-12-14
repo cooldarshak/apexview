@@ -10,6 +10,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Preparation never owns the running decoder. Each successive unclaimed
  * boundary gets an independent, bounded chance to obtain an exact lease. */
 internal object ArchiveCameraChange {
+    // Camera switching only. A deliberately disabled track is never proof
+    // of an advancing audio sink for continuity or qualification.
+    fun programmeReady(decoders: Int, userMuted: Boolean, trackEnabled: Boolean, volume: Float): Boolean =
+        decoders == 1 || (decoders == 0 && userMuted && !trackEnabled && volume == 0f)
+
     enum class Block(val detail: String) {
         ROUTE("This playback mode cannot switch cameras in place"),
         OWNER("The active playback session changed"),

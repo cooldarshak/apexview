@@ -5201,7 +5201,7 @@ class AppState(
         if (host in freed || tiles.any { it.contentId != contentId } ||
             bindingFor(binding.atlas) !== binding || !isInstalledClearSceneOwner(host.feed, binding.atlas) ||
             host.feed.installedArchiveProgrammeLabel != programme.feed.sourceStream.profileLabel ||
-            !host.feed.player.isPlaying || host.feed.observedAudioDecoderCount != 1 ||
+            !host.feed.player.isPlaying || !host.feed.hasCameraProgramme(mutedAll) ||
             !canRetainFiniteHost(contentId, finalOffers, allowSingleProjection = retainedHeight != null) ||
             finalOffers.size > feedSelectionLimit) return null
         val requestedFeeds = (retained.map { it.id to it.feed.sourceStream } + restored.map { it.id to it.offer })
@@ -5605,7 +5605,7 @@ class AppState(
         discardedGroup: Int? = null,
         block: (CameraBlock) -> Unit,
     ): app.grandvisor.tiled.ArchiveVideoSplice.Spec<app.grandvisor.tiled.HevcArchiveVodSession>? {
-        if (host.installedArchiveProgrammeLabel != programme || host.observedAudioDecoderCount != 1) {
+        if (host.installedArchiveProgrammeLabel != programme || !host.hasCameraProgramme(mutedAll)) {
             block(CameraBlock.AUDIO)
             return null
         }
@@ -8328,7 +8328,7 @@ class AppState(
         val owner = host.feed
         val programme = tiles.singleOrNull { it.audible }?.feed?.sourceStream?.profileLabel ?: return null
         return owner.takeIf { it.archiveVideoGraph != null && it.playerOrNull?.isPlaying == true &&
-            it.hasRenderedFirstFrame && it.observedAudioDecoderCount == 1 && it.installedArchiveProgrammeLabel == programme }
+            it.hasRenderedFirstFrame && it.hasCameraProgramme(mutedAll) && it.installedArchiveProgrammeLabel == programme }
     }
 
     private fun rejectIncompatibleProgrammeSelection(contentId: Long, offers: List<PlayInfo>): Boolean {

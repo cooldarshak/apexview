@@ -739,6 +739,19 @@ internal object ArchiveBufferPolicy {
         return positionMs().takeIf { covered(it) }
     }
 
+    // Player positions are sampled every 500 ms. Limit each correction
+    // to roughly 15 ms per tick even at accelerated replay rates. Stop
+    // before crossing the target, and never carry a nudge into a seek.
+    fun rollingVideoRate(driftMs: Long, previous: Float, base: Float, playing: Boolean): Float {
+        if (!playing || !base.isFinite() || base <= 0f || driftMs !in -1000L..1000L) return 1f
+        val step = 0.03f / maxOf(1f, base)
+        return when {
+            driftMs > 50L || (previous < 1f && driftMs > 25L) -> 1f - step
+            driftMs < -50L || (previous > 1f && driftMs < -25L) -> 1f + step
+            else -> 1f
+        }
+    }
+
     fun audioMayPlay(userPlaying: Boolean, videoReady: Boolean, fillingStartupBuffer: Boolean = false) =
         userPlaying && videoReady && !fillingStartupBuffer
 }

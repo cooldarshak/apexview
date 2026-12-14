@@ -8,6 +8,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArchiveCameraChangeTest {
+    @Test fun cameraChangeAllowsOnlyDeliberateMuteWhenDecoderIsAbsent() {
+        assertTrue(ArchiveCameraChange.programmeReady(1,false,true,1f))
+        assertTrue(ArchiveCameraChange.programmeReady(1,true,false,0f))
+        assertTrue(ArchiveCameraChange.programmeReady(0,true,false,0f))
+        assertFalse(ArchiveCameraChange.programmeReady(0,false,false,0f))
+        assertFalse(ArchiveCameraChange.programmeReady(0,true,true,0f))
+        assertFalse(ArchiveCameraChange.programmeReady(0,true,false,1f))
+        assertFalse(ArchiveCameraChange.programmeReady(2,true,false,0f))
+        assertFalse(ArchiveCameraChange.programmeReady(-1,true,false,0f))
+    }
+
     @Test fun submittedOutputWaitsForDecoderCallbacksOnlyOnCurrentGraph() = runBlocking<Unit> {
         var checks = 0
         check(ArchiveCameraChange.awaitDecoderReceipt({true},{++checks == 2}))
