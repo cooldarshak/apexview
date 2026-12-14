@@ -10,6 +10,16 @@ def source(relative):
     return (APP / relative).read_text(encoding="utf-8")
 
 class LiveOverlayWiringTest(unittest.TestCase):
+    def test_default_phone_canvas_consumes_native_pose_before_sampling(self):
+        track = source("TrackMap.kt")
+        block = track.split("val pose = rustPose?.takeIf",1)[1].split("if (movingCars != null)",1)[0]
+        self.assertIn("markerScene == null && rendererMode == OverlayRendererMode.COMPOSE",block)
+        self.assertIn("dispatchMapPose<List<OverlayMotionCar>>",block)
+        self.assertLess(block.index("motion?.drawNativePose"),block.index("motion?.carsAt"))
+        self.assertEqual(2,block.count("presentMarker(car, Offset(x,y))"))
+        self.assertNotIn("smoothDot",block.split("reference =")[0])
+        self.assertNotIn("fit.map",block.split("reference =")[0])
+
     def test_retained_map_pose_uses_one_fused_compact_sample_route(self):
         track=source("TrackMap.kt")
         frame=track.split("val moving=dispatchMapPose<List<OverlayMotionCar>>(",1)[1].split("if (moving != null)",1)[0]
@@ -152,7 +162,8 @@ class LiveOverlayWiringTest(unittest.TestCase):
         self.assertIn("val mediaTime = motion?.positionMs?.value ?: now", track)
         self.assertIn("it.carsAt(mediaTime)", track)
         self.assertIn("dotMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)", track)
-        self.assertIn("pendingMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)", track)
+        self.assertIn("val epoch = sharedClock?.epoch?.value ?: 0L", track)
+        self.assertIn("pendingMotion.beginFrame(mediaTime,epoch)", track)
         self.assertNotIn("exteriorLabels.beginFrame(mediaTime)", track)
         self.assertNotIn("exteriorLabels.block(", track)
         self.assertIn("smoothDot(car.number, fit.map(car.x, car.y))", track)

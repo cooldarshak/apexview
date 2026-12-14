@@ -1307,8 +1307,8 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
             val start = System.nanoTime()
             // Dynamic car motion reads the video clock in Draw, never Composition.
             val mediaTime = motion?.positionMs?.value ?: now
-            val movingCars = motion?.let { it.carsAt(mediaTime) }
-            pendingMotion.beginFrame(mediaTime,sharedClock?.epoch?.value?:0L)
+            val epoch = sharedClock?.epoch?.value ?: 0L
+            pendingMotion.beginFrame(mediaTime,epoch)
             val maxDotLag = 1.5.dp.toPx()
             fun smoothDot(number: String, p: Offset): Offset {
                 val point = pendingMotion.sample(number, p.x, p.y, maxDotLag)
@@ -1318,6 +1318,7 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                 // Exercise the exact media-time sampler, projection and motion
                 // damping with no foreground draw commands. Canvas invalidation
                 // still occurs; this is not a no-composition experiment.
+                val movingCars = motion?.carsAt(mediaTime)
                 movingCars?.forEach { car -> smoothDot(car.number, fit.map(car.x, car.y)) }
                 dynamicProbe.record(System.nanoTime() - start, movingCars?.size ?: 0, 0, mediaTimeMs = mediaTime)
                 return@Canvas
@@ -1342,18 +1343,35 @@ internal fun TrackDrawingContent(timing: SessionTiming, width: Float, height: Fl
                     Color(timing.drivers[number]?.color ?: android.graphics.Color.WHITE), alpha)
                 labelPaint.add(label, at, alpha)
             }
+            val radius = dotSizeDp.dp.toPx()
+            val stopRadius = radius + 4.dp.toPx()
+            val markerStroke = Stroke(2.dp.toPx())
+            fun presentMarker(car: OverlayMotionCar, p: Offset) {
+                val alpha = drawCar(timing, car.number, car.state, p, radius)
+                if (car.number == stop?.number) drawCircle(Color.White, stopRadius, p, style = markerStroke)
+                driverLabel(car.number, p, alpha)
+            }
+            // The phone default is a Compose Canvas, not the retained sprite
+            // host. Consume native positions directly in the same painter.
+            // Never advance the pose owner twice during a raw surface handoff.
+            val pose = rustPose?.takeIf { markerScene == null && rendererMode == OverlayRendererMode.COMPOSE &&
+                foregroundMode == TrackForegroundMode.FULL && !PlanIHudTrace.enabled() }
+            val movingCars = dispatchMapPose<List<OverlayMotionCar>>(
+                fused = {
+                    if (pose == null) null else motion?.drawNativePose?.invoke(mediaTime,pose,epoch,maxDotLag) { car,x,y ->
+                        presentMarker(car, Offset(x,y))
+                    }
+                },
+                sample = { motion?.carsAt(mediaTime) },
+                packet = { sample ->
+                    pose?.draw(sample,mediaTime,epoch,maxDotLag) { car,x,y ->
+                        presentMarker(car, Offset(x,y))
+                    } == true
+                },
+                reference = { sample ->
+                    for (car in sample) presentMarker(car,smoothDot(car.number, fit.map(car.x, car.y)))
+                })
             if (movingCars != null) {
-                val radius = dotSizeDp.dp.toPx()
-                val stopRadius = radius + 4.dp.toPx()
-                val stopStroke = Stroke(2.dp.toPx())
-                for (index in movingCars.indices) {
-                    val car = movingCars[index]
-                    val p = smoothDot(car.number, fit.map(car.x, car.y))
-                    val alpha = drawCar(timing, car.number, car.state, p, radius)
-                    if (car.number == stop?.number) drawCircle(Color.White, stopRadius,
-                        p, style = stopStroke)
-                    driverLabel(car.number, p, alpha)
-                }
                 if (flags.track.safetyCar) {
                     val safetyLeader = currentSafetyLeader
                     movingCars.firstOrNull { it.number == safetyLeader }?.let { car ->
