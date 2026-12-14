@@ -4935,7 +4935,17 @@ class AppState(
             PlanRProduction.current===warm.trial,warm.height,currentHeight,warm.positionMs,positionMs) &&
             promotedPickerWarm===warm && warm.receipt.isCurrent() && warm.network==DefaultNetworkEpoch.snapshot()
         try{
-            val ready=exact()&&(warm.job.isCompleted||kotlinx.coroutines.withTimeoutOrNull(200L){
+            val joinMs = warm.upcoming?.let { window ->
+                val owner = singleDecoderScenePlayer ?: return@let 0L
+                val player = owner.player
+                val at = player.currentPosition
+                val speed = player.playbackParameters.speed
+                val graph = owner.archiveVideoGraph ?: return@let 0L
+                if (graph.nextPickerMediaWindow(at, speed) != window) 0L
+                else if (!player.isPlaying || !graph.adaptiveVideoEligible) 200L
+                else PickerWarmSelectionPolicy.joinBudgetMs(window.positionMs, at, speed)
+            } ?: 200L
+            val ready=exact()&&(warm.job.isCompleted||kotlinx.coroutines.withTimeoutOrNull(joinMs){
                 warm.job.join();true
             }==true)&&!warm.job.isCancelled&&exact()
             val receipt=warm.outcome.get()
@@ -4945,7 +4955,7 @@ class AppState(
                     !ready -> "FOREGROUND_PRIORITY_CANCEL"
                     receipt==PickerWarmOutcome.STORED -> "FOREGROUND_JOINED_STORED"
                     else -> "FOREGROUND_JOINED_NO_REUSABLE_ENTRY"
-                }} outcome=${receipt.name} consumption=NOT_PROVEN")
+                }} outcome=${receipt.name} joinBudgetMs=$joinMs consumption=NOT_PROVEN")
             return if (ready && receipt == PickerWarmOutcome.STORED) PickerWarmConsumption(warm.epoch,warm.receipt,
                 warm.upcoming.takeIf { warm.receipt.hasPreparedFragment }) else null
         }finally{
@@ -13197,7 +13207,11 @@ class AppState(
         if (includeCacheEvidence) fields
             .put("routeOwners",planA31RouteOwners())
             .put("localPlaybackOwners",localPlaybackOwnerSamples())
-            .put("latestFeedSelection",selectionTrace?.report("IN_PROGRESS") ?: lastSelectionReport ?: JSONObject.NULL)
+            .put("latestFeedSelection",selectionTrace?.report("IN_PROGRESS")?.also {
+                // The action can end before the longer selection observer.
+                // Preserve a same-tap endpoint without finalizing the trace.
+                it.put("outputCallbacksAtSnapshot",planA31SelectionEndpoints())
+            } ?: lastSelectionReport ?: JSONObject.NULL)
             .put("lastPlaybackActionError",lastPlaybackActionError ?: JSONObject.NULL)
             .put("lastCompositionFailure",lastCompositionFailure ?: JSONObject.NULL)
             .put("programmeEvidence", captionSourceFeed?.planSProgrammeEvidence(

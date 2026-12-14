@@ -15,4 +15,17 @@ class PickerWarmSelectionPolicyTest {
         assertFalse(matches(position=12_501))
         assertFalse(matches(position=-1))
     }
+
+    @Test fun speculativeJoinCannotUseTheAdaptiveQueueLead() {
+        fun budget(delta:Long,speed:Float=1f) =
+            PickerWarmSelectionPolicy.joinBudgetMs(1000L+delta,1000L,speed)
+        assertEquals(0L,budget(0L))
+        assertEquals(0L,budget(551L))
+        assertEquals(50L,budget(601L))
+        assertEquals(200L,budget(751L))
+        assertEquals(0L,budget(900L,2f))
+        assertEquals(200L,budget(201L,0.25f))
+        assertEquals(0L,budget(1000L,Float.NaN))
+        assertEquals(0L,budget(1000L,0f))
+    }
 }

@@ -65,6 +65,35 @@ class Routes(unittest.TestCase):
         self.assertEqual("OUTPUT_CHANGED_OR_UNATTACHED",result["video"])
         self.assertIsNone(output_callbacks(dict(trace,tapMonotonicNs=105)))
 
+    def test_same_owner_recreation_cannot_hide_behind_one_decoder_endpoints(self):
+        player=dict(id=7,videoEvents=3,videoDecoders=1)
+        edge=dict(activeVideoDecoders=1,video=player,monoNs=104)
+        def inspect_decoder(**changes):
+            trace=dict(tapMonotonicNs=100,outputCallbacksBefore=edge,
+                       outputCallbacksAfter=dict(edge,monoNs=118,video=dict(player,**changes)))
+            return output_callbacks(trace)["decoder"]
+        self.assertEqual("NO_OBSERVED_RECREATION",inspect_decoder()["state"])
+        self.assertEqual(dict(state="RECREATION_CONSISTENT",events=4,callbackPairs=2),
+                         inspect_decoder(videoEvents=7))
+        self.assertEqual("UNBALANCED_CALLBACKS",inspect_decoder(videoEvents=4)["state"])
+        self.assertEqual("COUNTER_RESET",inspect_decoder(videoEvents=1)["state"])
+        self.assertEqual("VIDEO_OWNER_CHANGED",inspect_decoder(id=8)["state"])
+        for value in (0,2,True,None):
+            self.assertEqual("SINGLE_DECODER_ENDPOINTS_UNPROVEN",inspect_decoder(videoDecoders=value)["state"])
+
+    def test_live_snapshot_never_substitutes_for_final_receipt(self):
+        player=dict(id=3,videoEvents=1,videoDecoders=1)
+        edge=dict(activeVideoDecoders=1,video=player,monoNs=120)
+        trace=dict(id=6,tapMonotonicNs=100,outcome="IN_PROGRESS",outputCallbacksBefore=edge,
+                   outputCallbacksAtSnapshot=dict(edge,monoNs=150,video=dict(player,videoEvents=3)))
+        self.assertEqual("SAME_TAP_IN_PROGRESS",output_callbacks(trace)["scope"])
+        self.assertEqual("RECREATION_CONSISTENT",output_callbacks(trace)["decoder"]["state"])
+        self.assertIsNone(output_callbacks(dict(trace,outcome="COMPLETE")))
+        self.assertIsNone(output_callbacks(dict(trace,outputCallbacksAtSnapshot=edge)))
+        trace["outputCallbacksAfter"]=dict(edge,monoNs=200)
+        self.assertEqual("NO_OBSERVED_RECREATION",
+                         output_callbacks(dict(trace,outcome="COMPLETE"))["decoder"]["state"])
+
     def test_remote_sender_relay_and_viewer_are_distinct(self):
         owner=dict(viewerOutput="RECEIVER",castSender="PITWALL_CAST",selectionOwner="KOTLIN",
                    senderSources=["ARCHIVE_RELAY"],radioPlayer=False,radioPlaying=False,externalDisplayRequested=False)

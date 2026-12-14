@@ -259,4 +259,61 @@ class SceneAtlasFrameFenceTest {
         assertTrue(fence.attachedTo(surface, target))
         assertFalse(fence.allows(surface, previous.generation,100_000L,320_000L))
     }
+
+    @Test fun rapidResizesKeepOneSurfaceAndRequireFreshSubmissionAfterCodecReset() {
+        val owner = Any()
+        val surface = Any()
+        val fence = SceneAtlasFrameFence()
+        val route = app.grandvisor.tiled.ArchiveVideoSplice<Any> { 1L }
+        fun atlas(n:Int, revision:Int, generation:Long?) = InstalledAtlasDescriptor(
+            owner, listOf("main","VER","HAM","HAD","a","b","c","d").take(n),
+            960*n,540,960*n,544,n,960,544,960,540,emptyList(),50.0,"grid-$revision",generation)
+        fun scene(a:InstalledAtlasDescriptor) = a.scene(1920f,1080f,a.sourceLabels.indices.map {
+            VideoWindow(it+1,it,0f,0f,960f,540f,it.toFloat())
+        })
+        var installed=atlas(1,0,null)
+        val generation=installed.generation
+        fence.install(installed)
+        assertTrue(fence.attach(surface,generation))
+        assertTrue(fence.acknowledgeOutput(surface))
+        var previous:Any?=null
+        for ((index,count) in listOf(4,2,4,8,1,8,5,1,3,4,3,1).withIndex()) {
+            val group=index+1
+            val pts=group*1_000_000L
+            val next=atlas(count,group,generation)
+            val picture=scene(next)
+            val source=Any()
+            val spec=app.grandvisor.tiled.ArchiveVideoSplice.Spec(
+                source,group,pts,pts+1_000_000L,setOf(0),true)
+            assertTrue(route.arm(spec))
+            assertTrue(fence.stageAdaptive(installed,next,picture,pts))
+            assertFalse(route.arm(spec.copy(source=Any())))
+            assertSame(source,route.claimBoundary(group))
+            route.opened(source,group,pts*1000L-5000)
+            fence.observeSplice({ route.invalidateSubmission(source) },route::submitted)
+            fun submit(at:Long) {
+                val release=at*1000L
+                fence.codecFrame(next.codecFormatId,next.displayWidth,next.displayHeight,at,release,release-1000)
+                assertTrue(fence.allows(surface,generation,release,release+1000))
+                assertSame(picture,fence.sceneForSample(scene(installed)))
+                assertTrue(fence.recordSubmission(surface,generation,release+1000))
+                assertEquals(at,route.firstSubmission(source))
+            }
+            submit(pts)
+            if (index%2==0) {
+                fence.clearFrames()
+                assertNull(route.firstSubmission(source))
+                assertNull(fence.publishAdaptive(checkNotNull(next.codecFormatId),pts))
+                submit(pts+20_000)
+            }
+            val first=checkNotNull(route.firstSubmission(source))
+            assertSame(next,fence.publishAdaptive(checkNotNull(next.codecFormatId),first))
+            assertSame(previous,checkNotNull(route.publish(source)).retiredSource)
+            assertSame(source,route.active())
+            assertSame(next,fence.installedDescriptor())
+            assertEquals(count,next.encodedSlots)
+            installed=next
+            previous=source
+        }
+    }
 }

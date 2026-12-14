@@ -65,15 +65,44 @@ def sink_progress(old, new):
     return "ADVANCING"
 
 
+def decoder_interval(before, after):
+    """Same video player, with exactly one decoder at both samples.
+
+    FeedPlayer increments videoEvents on initialization and release.
+    A balanced delta is consistent with recycling a decoder. The samples
+    cannot rule out transient overlap or prove uninterrupted presentation.
+    """
+    old, new = (edge.get("video") for edge in (before, after))
+    if not all(isinstance(v,dict) and present(v.get("id")) and natural(v.get("videoEvents"))
+               for v in (old,new)):
+        return dict(state="UNOBSERVED")
+    if old["id"] != new["id"]:
+        return dict(state="VIDEO_OWNER_CHANGED")
+    if not all(type(n) is int and n == 1 for n in (
+            before.get("activeVideoDecoders"), after.get("activeVideoDecoders"),
+            old.get("videoDecoders"), new.get("videoDecoders"))):
+        return dict(state="SINGLE_DECODER_ENDPOINTS_UNPROVEN")
+    delta = new["videoEvents"]-old["videoEvents"]
+    if delta < 0:
+        return dict(state="COUNTER_RESET")
+    if delta % 2:
+        return dict(state="UNBALANCED_CALLBACKS",events=delta)
+    return dict(state="RECREATION_CONSISTENT" if delta else "NO_OBSERVED_RECREATION",
+                events=delta, callbackPairs=delta//2)
+
+
 def output_callbacks(trace):
     """Correlate sampled callbacks with this tap. Hardware playout and scanout remain separate."""
-    before, after = (trace.get(k) for k in ("outputCallbacksBefore", "outputCallbacksAfter"))
+    interim = trace.get("outcome") == "IN_PROGRESS"
+    before = trace.get("outputCallbacksBefore")
+    after = trace.get("outputCallbacksAtSnapshot" if interim else "outputCallbacksAfter")
     tap = trace.get("tapMonotonicNs")
     if not natural(tap) or not all(isinstance(f,dict) and natural(f.get("monoNs")) for f in (before,after)):
         return None
     if not tap <= before["monoNs"] < after["monoNs"]:
         return None
-    result = {"scope":"SAME_TAP_CALLBACK_ENDPOINTS", "oneDecoderEndpoints":all(
+    result = {"scope":"SAME_TAP_IN_PROGRESS" if interim else "SAME_TAP_CALLBACK_ENDPOINTS",
+              "decoder":decoder_interval(before,after), "oneDecoderEndpoints":all(
         type(f.get("activeVideoDecoders")) is int and f["activeVideoDecoders"]==1 for f in (before,after))}
     for role, fields in (("video",("videoEvents",)), ("programme",(
             "audioEvents","audioTrackEvents","audioPositionStarts","audioUnderruns","audioSinkErrors"))):
@@ -420,6 +449,11 @@ def route_audit(report):
     return dict(scope="SAMPLED_ROUTE_ENDPOINTS_ONLY", actions=actions, windows=windows,
                 copiesIgnored=duplicates, conflicts=sorted(conflicts), invalid=invalid,
                 replacementFormats=replacements,
+                decoderIntervals=Counter(a["outputCallbacks"]["decoder"]["state"] for a in actions
+                                         if (a["outputCallbacks"] or {}).get("scope")=="SAME_TAP_CALLBACK_ENDPOINTS"),
+                interimDecoderIntervals=Counter(a["outputCallbacks"]["decoder"]["state"] for a in actions
+                                                if (a["outputCallbacks"] or {}).get("scope")=="SAME_TAP_IN_PROGRESS"),
+                unmatchedDecoderIntervals=sum(a["outputCallbacks"] is None for a in actions),
                 actionOutcomes=Counter(a["result"] if isinstance(a["result"],str) else "UNKNOWN" for a in actions),
                 endpointLocalFormatProtection=Counter(a["localFormatProtection"] for a in after),
                 endpointRoutes=Counter(a["route"] for a in after),
