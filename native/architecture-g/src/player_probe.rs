@@ -515,6 +515,7 @@ mod android {
         let mut frames = 0i64;
         let mut first = -1i64;
         let mut clock: Option<(Instant, i64)> = None;
+        let mut seek_profile = crate::seek_profile::SeekProfile::default();
         let mut before_cut = None;
         let mut cut_receipt = [-1i64; 4];
         let queue_owner = decoder_queue().lock().ok().and_then(|queue| queue.owner());
@@ -586,6 +587,9 @@ mod android {
                     .map(|script| script.steps[script.applied - 1].target_us);
                 let render = info.size > 0 && info.flags & 2 == 0
                     && awaiting_target.is_none_or(|target| info.pts >= target);
+                if !render && awaiting_target.is_some() && info.size > 0 && info.flags & 2 == 0 {
+                    seek_profile.discarded_pictures = seek_profile.discarded_pictures.saturating_add(1);
+                }
                 if render {
                     if let Some(id) = queue_owner {
                         if let Ok(mut queue) = decoder_queue().lock() {
@@ -651,10 +655,11 @@ mod android {
                     }
                     if let Some(script) = script.as_mut() {
                         if let Some(dispatched) = script.pending.take() {
-                            stage("NATIVE_SEEK_TARGET_RELEASED");
+                            let elapsed = dispatched.elapsed();
                             let index = script.applied - 1;
-                            script.elapsed_ms[index] = dispatched.elapsed().as_millis() as i64;
+                            script.elapsed_ms[index] = elapsed.as_millis() as i64;
                             script.first_pts_us[index] = info.pts;
+                            stage(&seek_profile.receipt(index + 1, elapsed.as_micros(), info.pts));
                         }
                         if let Some(step) = script.steps.get(script.applied) {
                             if info.pts >= step.trigger_us {
@@ -671,15 +676,26 @@ mod android {
                                     }
                                 }
                                 let absolute = input_origin.unwrap_or(0).checked_add(step.target_us).ok_or(-26i64)?;
-                                stage("NATIVE_SEEK_FLUSH");
-                                if AMediaCodec_flush(codec.0) != 0 { return Err(-26); }
-                                stage("NATIVE_SEEK_POSITION");
+                                let before_flush_us = dispatched.elapsed().as_micros();
+                                if AMediaCodec_flush(codec.0) != 0 {
+                                    stage("NATIVE_SEEK_FLUSH_FAILED");
+                                    return Err(-26);
+                                }
+                                let after_flush_us = dispatched.elapsed().as_micros();
                                 if AMediaExtractor_seekTo(ex.0, absolute, 0) != 0
                                 {
+                                    stage("NATIVE_SEEK_POSITION_FAILED");
                                     return Err(-26);
                                 }
                                 let previous_sync = AMediaExtractor_getSampleTime(ex.0);
-                                stage(&format!("NATIVE_SEEK_PREROLL absoluteTargetUs={absolute} previousSyncUs={previous_sync}"));
+                                seek_profile = crate::seek_profile::SeekProfile {
+                                    before_flush_us,
+                                    after_flush_us,
+                                    positioned_us: dispatched.elapsed().as_micros(),
+                                    previous_sync_us: previous_sync,
+                                    absolute_target_us: absolute,
+                                    discarded_pictures: 0,
+                                };
                                 script.applied += 1;
                                 script.pending = Some(dispatched);
                                 input_done = false;

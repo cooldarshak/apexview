@@ -61,6 +61,9 @@ static NEXT_ARENA_ID: AtomicUsize = AtomicUsize::new(1);
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod jni_bridge;
+#[cfg(any(test, target_os = "android"))]
+#[path = "player_probe/seek_profile.rs"]
+mod seek_profile;
 #[cfg(test)]
 #[path = "player_probe/resize.rs"]
 mod resize_test;
