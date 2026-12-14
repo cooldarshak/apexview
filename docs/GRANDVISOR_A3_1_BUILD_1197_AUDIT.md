@@ -209,3 +209,10 @@ Rust seek timing now ends before logging. The exported events.log includes time 
 **Local verification.** 2,281 JVM tests passed without skips, 809 Python tests passed in the full run and 93 focused Python tests passed after the two new comparison tests were added. Rust passed 218 tests, Clippy with warnings denied and Android release checks for arm64-v8a, armeabi-v7a, x86 and x86_64. No APK build was requested from CI.
 
 **Remaining engineering.** 01 still needs the complete ordinary-route review including diagnostics-off paths. 03 still needs retained-owner coverage across rapid selection changes and decoder recreation. 04 still needs a solution for group-boundary waits and transfers that cannot keep audio moving. Keep all three open.
+
+### Camera transfer and warm cache follow-up
+
+* a3790689 extends the existing publication wait to a single-tile switch and a removal during transfer. A stale selection must not tear down the current video owner. The wait checks both finite and rolling publication. Physical continuity remains unverified.
+* be6900d1 fixes the case where an authorized clear replay cache populated before the viewer attached could stay on Kotlin membership decisions until it emptied. Rust can now inherit the existing membership on the first ordinary prune. The payload and authorization scope stay in place. Protected playback is excluded from this clear metadata import.
+* 104 focused JVM tests and 106 production wiring tests passed. The JVM tests exercise the index protocol with a test backend. The Android instrumentation check needs the real library. No APK or physical result follows from these checks.
+* 0e0337c6 rechecks ordinary selection at each installed scene even when eligibility remains true across replacement. The new Android instrumentation test compiled, 107 production wiring tests and 10 ledger tests passed. All 206 non-documentation commits were assigned to checkpoints.
