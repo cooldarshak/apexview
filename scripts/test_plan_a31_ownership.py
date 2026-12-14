@@ -79,6 +79,25 @@ class Ownership(unittest.TestCase):
         self.assertEqual("MISSING_COUNTERS",state())
         block["boundaryMetrics"]["CONTROL_REFERENCE_DECISION"]=0
         self.assertEqual("NATIVE_COUNTS_ONLY",state())
+        def effects():
+            return arm_work(row)["controlWork"]["arm"]["platformEffects"]
+        self.assertEqual("UNVERIFIED",effects())
+        counters=block["boundaryMetrics"].copy()
+        counters["CONTROL_DISCARDED"]=0
+        block["boundaryMetrics"],original=counters,block["boundaryMetrics"]
+        self.assertEqual("MISSING_COUNTERS",effects())
+        for op in ("QUALITY","AUDIO","SPEED","DECODER","CAST","LAYOUT"):
+            for kind in ("REQUESTED","COMPLETED","FAILED","SKIPPED"):
+                counters[f"CONTROL_{op}_{kind}"]=0
+        counters["CONTROL_SPEED_REQUESTED"]=1
+        self.assertEqual("UNRECONCILED",effects())
+        counters["CONTROL_SPEED_FAILED"]=1
+        self.assertEqual("CALLBACK_FAILED",effects())
+        counters.update(CONTROL_SPEED_FAILED=0,CONTROL_SPEED_COMPLETED=1)
+        self.assertEqual("CALLBACKS_RETURNED",effects())
+        counters["CONTROL_SPEED_SKIPPED"]=1
+        self.assertEqual("UNRECONCILED",effects())
+        block["boundaryMetrics"]=original
         block["boundaryThreads"][0]["declaredInputBytes"]=20
         self.assertEqual("UNRECONCILED",state())
         block["boundaryThreads"][0]["declaredInputBytes"]=44

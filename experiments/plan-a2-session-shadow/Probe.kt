@@ -873,6 +873,7 @@ private fun probeControlDispatch() {
         }
         check(enabled)
     }
+    val audit = PlanA2ActivationEvidence.begin()
     var reference = 0
     var effects = 0
     fun issue(op:Int, a:Int, b:Int, flags:Int, expected:Int, refs:Int=0, commands:Int=1) {
@@ -958,8 +959,15 @@ private fun probeControlDispatch() {
             c.retireSession()
         }
         check(reference==48)
+        fun sum(suffix:String) = PlanA2ActivationEvidence.Metric.entries.filter {
+            it.name.startsWith("CONTROL_") && it.name.endsWith(suffix)
+        }.sumOf { audit.metrics.get(it.ordinal) }
+        check(sum("_REQUESTED")==effects.toLong())
+        check(sum("_COMPLETED")==effects-16L && sum("_FAILED")==16L)
+        check(sum("_SKIPPED")>0L && sum("_DISCARDED")==16L)
         println("A31_CONTROL_DISPATCH_HOST_JNI_PASS cycles=16 effects=$effects receipts=$receipts explicitFallbacks=$reference stale=REJECTED duplicate=0")
     } finally {
+        PlanA2ActivationEvidence.end(audit)
         c.retireSession()
         DiagnosticLogs.recording = prior
     }

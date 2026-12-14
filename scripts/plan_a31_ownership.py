@@ -169,8 +169,31 @@ def control_work(scope, block, totals, flags):
     if state in ("UNRECONCILED","MIXED_REQUIRES_OPERATION_TRACE") or (
             state in ("MISSING_COUNTERS","INCOMPLETE_BOUNDARY") and (calls or accepted)):
         flags.append(scope+"_CONTROL_"+state)
+    # A callback return proves dispatch only. It cannot prove decoder output.
+    outcomes = {}
+    effect_state = "UNVERIFIED"
+    if "CONTROL_DISCARDED" in metrics:
+        discarded = metrics["CONTROL_DISCARDED"]
+        for op in ("QUALITY","AUDIO","SPEED","DECODER","CAST","LAYOUT"):
+            outcomes[op] = {kind: metrics.get(f"CONTROL_{op}_{kind}") for kind in
+                            ("REQUESTED","COMPLETED","FAILED","SKIPPED")}
+        if not all(type(v) is int and v >= 0 for v in
+                   [accepted,kotlin,discarded]+[n for row in outcomes.values() for n in row.values()]):
+            effect_state = "MISSING_COUNTERS"
+        elif (any(r["REQUESTED"] != r["COMPLETED"]+r["FAILED"] for r in outcomes.values()) or
+              sum(r["REQUESTED"]+r["SKIPPED"] for r in outcomes.values()) != accepted+kotlin+discarded):
+            effect_state = "UNRECONCILED"
+        elif any(r["FAILED"] for r in outcomes.values()):
+            effect_state = "CALLBACK_FAILED"
+        elif any(r["COMPLETED"] for r in outcomes.values()):
+            effect_state = "CALLBACKS_RETURNED"
+        else:
+            effect_state = "NO_EFFECT"
+        if effect_state in ("MISSING_COUNTERS","UNRECONCILED","CALLBACK_FAILED"):
+            flags.append(scope+"_CONTROL_EFFECT_"+effect_state)
     return dict(state=state,nativeDecisions=accepted,shadowMatches=shadow,referenceDecisions=kotlin,
-                calls=calls,acceptedReceipts=valid,permissions=permissions,platformEffects="UNVERIFIED")
+                calls=calls,acceptedReceipts=valid,permissions=permissions,platformEffects=effect_state,
+                callbacks=outcomes,discarded=metrics.get("CONTROL_DISCARDED"))
 
 
 def reducer_work(block, scope):

@@ -1,5 +1,7 @@
 package app.grandvisor
 
+import app.grandvisor.PlanA2ActivationEvidence.Metric
+
 /** Called on the playback owner thread. Decide before touching the platform.
  * A consumer exception propagates. It never retries via the reference policy. */
 internal class PlaybackControlRouter(
@@ -12,11 +14,36 @@ internal class PlaybackControlRouter(
     private val rustSelectionCandidateEnabled get() = candidate()
     private val rustSelectionShadowEnabled get() = shadow()
 
+    private enum class Counter(val requested:Metric, val completed:Metric, val failed:Metric, val skipped:Metric) {
+        QUALITY(Metric.CONTROL_QUALITY_REQUESTED, Metric.CONTROL_QUALITY_COMPLETED, Metric.CONTROL_QUALITY_FAILED, Metric.CONTROL_QUALITY_SKIPPED),
+        AUDIO(Metric.CONTROL_AUDIO_REQUESTED, Metric.CONTROL_AUDIO_COMPLETED, Metric.CONTROL_AUDIO_FAILED, Metric.CONTROL_AUDIO_SKIPPED),
+        SPEED(Metric.CONTROL_SPEED_REQUESTED, Metric.CONTROL_SPEED_COMPLETED, Metric.CONTROL_SPEED_FAILED, Metric.CONTROL_SPEED_SKIPPED),
+        DECODER(Metric.CONTROL_DECODER_REQUESTED, Metric.CONTROL_DECODER_COMPLETED, Metric.CONTROL_DECODER_FAILED, Metric.CONTROL_DECODER_SKIPPED),
+        CAST(Metric.CONTROL_CAST_REQUESTED, Metric.CONTROL_CAST_COMPLETED, Metric.CONTROL_CAST_FAILED, Metric.CONTROL_CAST_SKIPPED),
+        LAYOUT(Metric.CONTROL_LAYOUT_REQUESTED, Metric.CONTROL_LAYOUT_COMPLETED, Metric.CONTROL_LAYOUT_FAILED, Metric.CONTROL_LAYOUT_SKIPPED)
+    }
+
     fun dispatch(op: Int, a: Int = 0, b: Int = 0, flags: Int,
                  fallback: () -> PlaybackControlEffectPolicy.Decision,
                  apply: () -> Unit): PlaybackControlEffectPolicy.Decision {
+        val observer = PlanA2ActivationEvidence.controlObserver()
         val result = controlDecision(op, a, b, flags, fallback)
-        if (result == PlaybackControlEffectPolicy.Decision.APPLY) apply()
+        val metrics = observer?.metrics
+        val counters = if (metrics == null) null else Counter.entries.getOrNull(op - 1)
+        if (metrics == null || counters == null) {
+            if (result == PlaybackControlEffectPolicy.Decision.APPLY) apply()
+        } else if (result != PlaybackControlEffectPolicy.Decision.APPLY) {
+            metrics.incrementAndGet(counters.skipped.ordinal)
+        } else {
+            metrics.incrementAndGet(counters.requested.ordinal)
+            var completed = false
+            try {
+                apply()
+                completed = true
+            } finally {
+                metrics.incrementAndGet(if (completed) counters.completed.ordinal else counters.failed.ordinal)
+            }
+        }
         return result
     }
 
@@ -44,10 +71,14 @@ internal class PlaybackControlRouter(
             val wire = selectionTransitions.reduceControl(op,a,b,flags)
             PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
                 started,wire in 1..4,44L,4L)
-            if (wire == -1) return PlaybackControlEffectPolicy.Decision.STALE
+            if (wire == -1) {
+                PlanA2ActivationEvidence.record(Metric.CONTROL_DISCARDED)
+                return PlaybackControlEffectPolicy.Decision.STALE
+            }
             val result=PlaybackControlEffectPolicy.nativeReceipt(op,a,b,flags,wire)
             if (result != null && !nativeSelectionCandidateEligible()) {
                 disableNativeSelection()
+                PlanA2ActivationEvidence.record(Metric.CONTROL_DISCARDED)
                 return PlaybackControlEffectPolicy.Decision.STALE
             }
             if(result!=null){

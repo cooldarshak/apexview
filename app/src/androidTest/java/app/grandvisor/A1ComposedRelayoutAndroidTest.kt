@@ -133,6 +133,9 @@ class A1ComposedRelayoutAndroidTest {
                     assertTrue(installed.isPlaying)
                     assertEquals(1, state.observedActiveVideoDecoders)
                     assertEquals(3L, audit.counts.get(PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH.ordinal))
+                    assertEquals(1L, audit.metrics.get(PlanA2ActivationEvidence.Metric.CONTROL_QUALITY_SKIPPED.ordinal))
+                    assertEquals(1L, audit.metrics.get(PlanA2ActivationEvidence.Metric.CONTROL_SPEED_SKIPPED.ordinal))
+                    assertEquals(1L, audit.metrics.get(PlanA2ActivationEvidence.Metric.CONTROL_LAYOUT_SKIPPED.ordinal))
                     assertEquals(0L, audit.metrics.get(PlanA2ActivationEvidence.Metric.CONTROL_REFERENCE_DECISION.ordinal))
                     assertEquals(0L, audit.counts.get(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK.ordinal))
                 } finally { PlanA2ActivationEvidence.end(audit) }
