@@ -81,6 +81,20 @@ class F1HlsFeedCaptureTest {
         cache.clear()
     }
 
+    @Test fun movingProbeReusesValidatedManifestButReadsTheNewGroup() = runBlocking {
+        val network = network(2)
+        val capture = F1HlsFeedCapture(network.factory)
+        val session = capture.prepareVod(feeds(2), 100, "channel-0")
+        try {
+            val manifest = requireNotNull(session.preparedStaticManifest())
+            assertTrue(network.requested.none { it.endsWith("s1.m4s") })
+            session.prepare(1100)
+            assertSame(manifest, session.preparedStaticManifest())
+            assertEquals(2, network.requested.count { it.endsWith("s1.m4s") })
+            assertTrue(session.segment(1).isNotEmpty())
+        } finally { session.close(); capture.reset() }
+    }
+
     @Test fun unrelatedFutureDiscontinuityAndGapDoNotRejectTheCurrentReplayPeriod() = runBlocking {
         val original = network(2)
         val changed = original.files.mapValues { (uri, data) ->

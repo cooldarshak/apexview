@@ -995,14 +995,25 @@ internal class HevcArchiveVodSession(
         val mediaReadyMs = (System.nanoTime() - started) / 1_000_000L
         startupProbeProducerMs = mediaReadyMs
         if (app.grandvisor.DiagnosticLogs.recording) shadowForecast.observe(mediaReadyMs)
-        // Validate the complete finite manifest with Media3 before any decoder is released.
-        val parsed = synchronized(cacheLock) { checkOpen(); manifestOwner().retain() }.use { manifest ->
-            manifest.readStream { stream ->
-                androidx.media3.exoplayer.dash.manifest.DashManifestParser().parse(MANIFEST_URI, stream)
+        // A missed camera boundary changes the required media, but this
+        // session owns one immutable MPD until retirement. Never skip the
+        // fragment proof above or share a parsed manifest across sessions.
+        val pendingManifest = synchronized(cacheLock) {
+            checkOpen()
+            if (validatedStaticManifest == null) manifestOwner().retain() else null
+        }
+        if (pendingManifest != null) {
+            val parsed = pendingManifest.use { manifest ->
+                manifest.readStream { stream ->
+                    androidx.media3.exoplayer.dash.manifest.DashManifestParser().parse(MANIFEST_URI, stream)
+                }
+            }
+            require(!parsed.dynamic && parsed.periodCount == 1) { "Archive MPD must have one finite period" }
+            synchronized(cacheLock) {
+                checkOpen()
+                if (validatedStaticManifest == null) validatedStaticManifest = parsed
             }
         }
-        require(!parsed.dynamic && parsed.periodCount == 1) { "Archive MPD must have one finite period" }
-        synchronized(cacheLock) { checkOpen(); validatedStaticManifest = parsed }
         startupStage("STATIC_MPD_VALIDATED")
         if (app.grandvisor.DiagnosticLogs.recording)
             android.util.Log.i("PitwallPlanS", "S37_PART_TIMELINE units=${groups.size} advertisedPartUnits=${groups.count { it.partIndex != null }} " +
