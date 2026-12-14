@@ -43,6 +43,13 @@ class TestAutomaticProgressive(unittest.TestCase):
     def test_replacement_output_ack_requires_current_format_and_period_first(self):
         f=src("FeedPlayer.kt")
         callback=f.split("override fun onRenderedFirstFrame(",1)[1].split("if (!firstFrameLogged)",1)[0]
+        init=f.split("override fun onVideoDecoderInitialized(",1)[1].split("override fun onVideoDecoderReleased(",1)[0]
+        self.assertIn("archiveVodSession != null || protectedLiveDashSource != null",init)
+        self.assertLess(init.index("firstFrameRendered = false"),init.index("activeVideoDecoderCount++"))
+        self.assertIn("?: protectedLiveDashSource?.codecFormatId",callback)
+        rolling=src("tiled/ProtectedHevcLiveDashSource.kt")
+        self.assertIn("representationId = codecFormatId",rolling)
+        self.assertIn("UUID.randomUUID()",rolling)
         reject=callback.index("if (!qualifiedArchiveCallback)")
         acknowledge=callback.index("atlasFence.acknowledgeOutput(output)")
         self.assertLess(reject,acknowledge)

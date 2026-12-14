@@ -1433,7 +1433,9 @@ class FeedPlayer(
                 directLifecycle.recovery.resetProgress()
                 lastSampleRendered=-1;lastSampleDropped=-1
                 decoder = decoderName
-                if (archiveVodSession != null) {
+                // A rolling replacement can keep its Surface and programme.
+                // Its previous picture cannot confirm the newly created codec.
+                if (archiveVodSession != null || protectedLiveDashSource != null) {
                     firstFrameRendered = false
                     archiveVodSession?.startupStage("DECODER_INITIALIZED")
                 }
@@ -1472,7 +1474,10 @@ class FeedPlayer(
                 // output surface permission to show a replacement frame.
                 val installedAtlas = sceneCodecCorrelation.atlasFence.installedDescriptor()
                 val archive = archiveVodSession
-                val expectedFormatId = sceneCodecCorrelation.atlasFence.expectedOutputFormat(player.videoFormat?.id) ?: archive?.codecFormatId
+                // Rolling clear and Widevine MPDs both have a per-source
+                // representation ID, even before Compose installs an atlas.
+                val expectedFormatId = sceneCodecCorrelation.atlasFence.expectedOutputFormat(player.videoFormat?.id)
+                    ?: archive?.codecFormatId ?: protectedLiveDashSource?.codecFormatId
                 val qualifiedArchiveCallback = expectedFormatId == null || PlanSTransitionEvidence.archiveFrameMatches(
                     expectedFormatId, player.videoFormat?.id,
                     eventTime.mediaPeriodId != null && eventTime.mediaPeriodId == eventTime.currentMediaPeriodId)
