@@ -14,7 +14,7 @@ The Samsung Android 16 export identifies the same APK in the campaign and the pl
 | 432583014 | 270.15 s | 9 + 0 | First replacement |
 | 432864464 | 18.00 s | 9 + 0 | Playback closed in metadata warm reuse control |
 
-The last run has no conclusive initiator for closure. No fatal exception or ANR marker appeared in the supplied logs. The deadline was 1,200 seconds per attempt. Each run restored transient flags and wrote a partial result. Map automation recorded 108 positions. Physical placement still needs confirmation. Zero of six continuity arms finished. Zero of six HUD windows finished. The exact rendition transition did not run.
+A second pass located KEYCODE_BACK at 09:09:35.340, seven milliseconds before the last playback closure. This is consistent with Back navigation. The logs cannot establish whether the input was intentional. No fatal exception or ANR marker appeared in the supplied logs. The deadline was 1,200 seconds per attempt. Each run restored transient flags and wrote a partial result. Map automation recorded 108 positions. Physical placement still needs confirmation. Zero of six continuity arms finished. Zero of six HUD windows finished. The exact rendition transition did not run.
 
 All four longer attempts reached A22_REPLACE_0 after eleven ready actions each. The 44 actions had a median readiness time of 5.725 seconds and a maximum of 11.553 seconds. These include reset and selection actions. They do not measure first visible motion. All four failed replacements recorded audio sink disruption with zero explicit underruns. The audio evidence cannot measure an audible gap in milliseconds.
 
@@ -60,3 +60,69 @@ Clocked replay first updates took 377 ms twice with Media3 and 4,873 and 4,867 m
 ## Acceptance still required
 
 Exercise a real replay from one feed, repeated add/remove while a previous boundary is armed, same-size camera replacement with codec recreation and a return to one feed. Verify new and retained camera motion, measured audio progress, decoder lifecycle, payload dimensions and time to first visible change. Repeat the full and resumed campaign, retain failed checks, and verify all six continuity and HUD windows. Resolve seek timestamp provenance and matched HTTP injection before any player decision. Keep Media3 in production. Check phone and TV separately.
+
+## Follow-up engineering review on native-rust
+
+The four failures share a coded size. They did not necessarily share a display crop or codec initialization. At 09:04:12 the four feeds used 1080p and displayed 3840×2168. At 09:04:18 one replacement requested 540p. The new mixed picture displayed 3840×2176. Both pictures were coded as 3840×2176. Parameter set fingerprints changed. The previous APK did not log the Media3 discard flags. Decoder recreation is established, its exact reason remains open.
+
+| Finding | Change | How to falsify the repair |
+| --- | --- | --- |
+| Back navigation could terminate an active run | 5e5fe820 protects the first exit and records a confirmed stop | One Back stops the campaign, or a confirmed exit leaves the viewer playing |
+| Mixed input excluded the comparison. HTTP injection used different points in the two decoders | d2fcbf68 retains slot heights and aligns injection to media progress | A replacement changes a retained height, either decoder misses the trigger, or seek timestamps cannot be attributed |
+| Counters sampled outside their own intervals | dfe5cbbe encloses the start and end snapshots. It schedules all six HUD controls before replacement stress | Late activation counts as valid, or the original 11 lane operations and 693 map draws are retrospectively marked as matched |
+| Rapid commands forced a different playback path | 39571f73 uses the playback path for both rapid intents, HUD setup, reset and recovery. Cold controls remain distinct | A stale seek receipt can qualify the next round or a new layout forces an ordinary source without cause |
+| A later obsolete load could block a prepared change | faaef7d4 allows one cancellation when the entire tail is contiguous and the predecessor remains. Media3 enforces renderer read position | Any consumed sample is discarded, a queue hole qualifies or a cancellation repeats before rearming |
+| A submitted frame could precede player callbacks | 1a40a123 waits up to 500 ms on the exact current graph, retaining all publication checks | A superseded owner can publish, or a valid submitted frame still causes a decoder fallback |
+| Rolling preflight paused before checking coverage | ae5313ca checks coverage before pause and again at the frozen clock. It records geometry and uses the actual programme owner for audio | An already invalid window can pause the programme, or a silent video host is treated as the audio source |
+| Rust timing and replay ownership depended on camera count or viewer mount | 1a40a123 admits the installed single-slot graph. ae5313ca binds native queues before eligible cold capture. 468ec21d decouples timing overlays from access to clear media | A one-slot session loses authority when removing a camera, or protected video access becomes a prerequisite for the map or tower |
+
+### Clear and protected responsibilities
+
+* Clear local replay uses Media3 and a single video graph when eligible. Native composition requires Rust output. The installed binding must match the player and all ordered labels. An installed one-slot graph is eligible for session control. A direct player with no installed graph cannot supply that proof.
+* Protected rolling playback retains Android licence handling, secure output, authorized programme audio and Media3. Native protected composition works on permitted clear structures. It must reject unverified native output. The rolling handoff still has a planned freeze and release path. This is a real continuity limitation. It needs separate authorized device qualification.
+* Map poses, tower order and eligible sprite rendering use timing and geometry independent of protected pixels. The Android platform retains fonts, accessibility, window management and input. Graphics experiment arms keep their isolated controls.
+* The Rust NDK diagnostic accepts only verified clear samples. Check eligibility before attempting to add a second camera. A licensed playback session cannot be exported for this diagnostic. An unavailable comparison supplies no evidence of a Rust win.
+* Kotlin fallback and reference paths remain, including session rejection, unsupported timing records, cache failures, renderer failures and explicit controls. Correctness checks on the platform owner still apply. No claim of zero remaining Kotlin paths or of app-wide performance improvement follows from the host results.
+
+### Required device receipts
+
+Run the complete and resumed campaign on the same authorized replay with an unchanged device, build, network and quality profile. Verify one-slot start, rapid 1→4→2→1, mixed height, same-size replacement, restoration, seek, 8→1 and stale-window recovery. Record target selection to first motion, per-retained-window media timestamps and submission gaps, audio sink progression, decoder lifecycle and displayed crop separately. Run a protected replay independently and confirm secure output, advancing programme audio, subtitles, active decoder count and recovery after a failed replacement. Use timing and platform receipts only for protected playback. Do not read back protected frames. Keep unknown measurements open.
+
+
+### Clear and protected replay audit
+
+| Operation | Clear video | Protected video |
+|---|---|---|
+| Selection and timing | Finite playback can prepare a future independent group and splice it into the existing video queue. | Rolling playback checks the real clock before pausing and before decoder release. A replacement can still interrupt playback. |
+| Programme and picture measurements | Correlate submitted frames with the active source and sample the programme audio sink. | Use codec timestamps, scene metadata and the programme audio sink. No protected image, key or sample is exported. |
+| Camera benchmark | Six rounds include 77 selection requests at full capacity. The first round additionally checks the adaptive canvas. | Request the same 77 changes where supported. Exercise the ordinary secure route. A protected round cannot certify the finite clear canvas. |
+| Resume | Bind the exact video protection mode to the existing resume identity and recheck each measured transition. | Reject a different or unknown video mode. Separate new-host motion from retained-window continuity. |
+| Player comparison | Use the isolated authorized clear input. 8e205b4c reuses identical groups from the same capture and records capture failures. | Media3 retains the authorized platform path. An encrypted input cannot be passed to the clear-only NDK comparison. No replacement decision follows from clear results alone. |
+
+The selected Media3 video format identifies a DRM signal. This is insufficient to prove the security level, decoder identity, visible output or audible continuity. A licence URL alone does not establish encrypted video. Historical reports without video mode do not establish protected coverage. Current checkpoints have a new scope field so an older checkpoint without that field requires a fresh run.
+
+The post-change review tracked the production owner through AppState, both scene renderers, the active codec correlation, the continuity runner, checkpoint recovery and the offline report. The independent observer records timing only. faceac14 adds secure submissions, checks surface identity and rejects mismatched format IDs. Startup of a second host remains an interruption even if it produces moving output. Deliberately pausing the programme in the rolling release path and whole-group alignment on finite replay remain engineering limitations.
+
+### Local validation boundary
+
+The Rust suite passed 213 tests and Clippy with warnings denied. Android NDK checks covered arm64-v8a, armeabi-v7a, x86 and x86_64. The host control probe reported 464 receipts, 176 applied effects, 48 explicit fallbacks and zero duplicate effects per JVM. The native archive probe reported 4,200 session decisions, 4,201 FIFO events and 4,200 metadata hits. The clear synthetic HEVC matrix decoded 1,300 pictures across 13 changes with 5,700 camera frames and zero frozen pairs. None of these host results proves phone or TV playback, app-wide CPU savings, secure output or licence renewal.
+
+### Default phone map ownership finding
+
+The ordinary phone profile selects Compose. An eligible viewer constructed the native pose owner but only the retained marker scene dispatched to it. The Canvas read positions and applied its own projection and smoothing. The Canvas now dispatches through the same native-first owner with a callback into the existing painter. A successful fused frame skips the Kotlin sample, projection and smoothing. Empty rosters are successful results. Packet and reference paths apply only on rejection or ineligible controls. Raw surface transitions must never advance one pose owner twice. Android still paints labels, handles input and owns the secure surface.
+
+TrackMap and Laptop obtain HUD eligibility from the local timing session. OverlayTowerSampler reuses native lap and tyre indices and consumes the retained order when accepted. Sorting in the reference branch after rejection, live/unsupported records and platform label shaping cannot be counted as successful native draws. The host parity runs do not establish an on-device CPU win. Compare default phone Compose, retained tower and combined overlays on both video routes, including driver selection, safety car, rotation, map resize and label clipping.
+
+### Follow-up verification at 4f1b5cd1
+
+| Check | Result | Limit |
+|---|---|---|
+| Android JVM | 2,267 passed with no skips. The protected replay resume regression passed on the full camera sequence. | Robolectric and local fixture execution |
+| Python | 806 passed including evidence rejection and the ordinary phone painter | Contract and report checks |
+| Controller and HUD | JNI owner checks, 1,200 fused pose frames and exact 16,384-pixel host GLES parity | No measured phone or TV benefit |
+| Source inventory | Automated scan of 126,768 lines in 550 Android production files and 22,828 lines in 64 Rust files, followed by targeted caller review | Text matches are leads. This was not a manual review of every line. |
+| History | 185 of 185 non-documentation commits attributed through 4f1b5cd1 | Attribution does not establish installed activation |
+
+**Open engineering and evidence.** A3.1-01 needs diagnostics-off receipts across all intended owners, including the default Compose painter in 4f1b5cd1. A3.1-03 and 04 need a validated in-place handoff across compatible groups and a supported secure transition that keeps the programme moving. The protected observer in faceac14 and separate owner measurements in db985fd5 make interruptions observable. They do not remove the pause. A3.1-09 needs the complete matched comparison and operator-approved protected playback support before any replacement. A3.1-10 and 11 need successful complete and resumed runs with trustworthy publication, route identity and measured audio, picture and resource evidence. No build, native player promotion or physical qualification is implied by these checks.
+
+Android debug lint finished with 0 errors, 234 warnings and 10 hints. Debug instrumentation Kotlin, app benchmark Kotlin and both macrobenchmark Kotlin compilation checks passed. No connected device was available.
