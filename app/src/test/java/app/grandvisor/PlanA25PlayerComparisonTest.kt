@@ -182,6 +182,36 @@ class PlanA25PlayerComparisonTest {
         assertEquals("THERMAL_STRESS_ONLY",PlanA25PlayerComparison.rejection(arm(3),arm(3)))
     }
 
+    @Test fun repeatedSetupAndHalfPairInterruptionPreserveOriginalWarmPairOnly() {
+        fun setup()=JSONObject().put("result","IN_PROGRESS").put("probeSchema",31)
+            .put("token",java.util.UUID.randomUUID().toString()).put("sourceSha","a".repeat(40))
+            .put("sourceIdentity","b".repeat(64)).put("requestedCodec","hevc")
+            .put("device","phone").put("feedCount",4).put("group",10)
+        fun capture(s:JSONObject)=s.put("sampleSha256","c".repeat(64)).put("apkSha256","d".repeat(64))
+            .put("sampleFrames",288).put("sampleDurationUs",5760000L).put("rustFirst",true)
+        val pair=org.json.JSONArray().put(JSONObject()).put(JSONObject())
+            .put(arm().put("arm","MEDIA3").put("cohort","WARM"))
+            .put(arm().put("arm","RUST_NDK").put("cohort","WARM"))
+        val first=capture(setup()).put("result","INCOMPLETE").put("arms",pair)
+        fun restart(old:JSONObject)=setup().also {
+            it.put("pendingWarm",checkNotNull(PlanA25PlayerComparison.pendingWarm(JSONObject(old.toString()),it)))
+        }
+        val early=restart(restart(first))
+        assertFalse(early.has("arms"))
+        assertFalse(early.getJSONObject("pendingWarm").has("pendingWarm"))
+        val half=capture(early).put("arms",org.json.JSONArray().put(JSONObject()).put(JSONObject()).put(JSONObject()))
+        val next=restart(half)
+        val candidate=next.getJSONObject("pendingWarm")
+        val rows=candidate.getJSONArray("arms")
+        assertTrue(rows.isNull(0) && rows.isNull(1))
+        assertEquals(first.getString("token"),rows.getJSONObject(2).getString("originRun"))
+        assertTrue(PlanA25PlayerComparison.reusableWarmPair(rows.getJSONObject(2),rows.getJSONObject(3),false,1))
+        assertTrue(PlanA25PlayerComparison.resumeScope(candidate,capture(next)))
+        assertFalse(PlanA25PlayerComparison.resumeScope(candidate,next.put("sampleSha256","e".repeat(64))))
+        assertNull(PlanA25PlayerComparison.pendingWarm(first,setup().put("group",11)))
+        assertNull(PlanA25PlayerComparison.pendingWarm(first.put("result","COMPLETE_SCREEN_ONLY"),setup()))
+    }
+
     @Test fun balancesWarmArmOrderAfterInitialPair() {
         for (rustFirst in listOf(false, true)) {
             val pairs = PlanA25PlayerComparison.order(rustFirst, 5).toList().chunked(2)

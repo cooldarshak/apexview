@@ -1,6 +1,8 @@
 package app.grandvisor;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
+import org.json.JSONException;
 
 /** Qualification for the isolated clear video sample screen. */
 final class PlanA25PlayerComparison {
@@ -33,10 +35,60 @@ final class PlanA25PlayerComparison {
                 if (!a.toString().equals(b.toString())) return false;
             } else if (!a.equals(b)) return false;
         }
+        return validIdentity(old);
+    }
+
+    private static boolean validIdentity(JSONObject old) {
         return old.optString("sourceIdentity").matches("[0-9a-f]{64}") &&
             old.optString("sampleSha256").matches("[0-9a-f]{64}") &&
             old.optString("apkSha256").matches("[0-9a-f]{64}") &&
             old.optString("sourceSha").matches("[0-9a-f]{40}");
+    }
+
+    // Setup must not erase an earlier run's complete warm pairs. Keep one
+    // bounded, flat candidate. It is never scored until resumeScope checks
+    // the newly captured media and reusableWarmPair checks both engines.
+    static JSONObject pendingWarm(JSONObject old, JSONObject setup) throws JSONException {
+        if (old==null || !("INCOMPLETE".equals(old.optString("result")) ||
+                "IN_PROGRESS".equals(old.optString("result"))) ||
+                old.optInt("probeSchema")!=31 || setup.optInt("probeSchema")!=31 ||
+                !validRun(old.optString("token")) || !validRun(setup.optString("token")) ||
+                old.optString("token").equals(setup.optString("token"))) return null;
+        String[] identity={"sourceSha","sourceIdentity","device","requestedCodec","feedCount","group"};
+        for (String key:identity) {
+            if (old.isNull(key) || !old.opt(key).equals(setup.opt(key))) return null;
+        }
+        JSONObject saved=old.optJSONObject("pendingWarm");
+        JSONObject source=old.has("sampleSha256")?old:saved;
+        if (source==null || source.optInt("probeSchema")!=31 || !validIdentity(source) ||
+            !validRun(source.optString("token")) || source.optString("token").equals(setup.optString("token")) ||
+            !(source.opt("rustFirst") instanceof Boolean) || source.optInt("sampleFrames")<=0 ||
+            source.optLong("sampleDurationUs")<=0 ||
+            !("INCOMPLETE".equals(source.optString("result")) || "IN_PROGRESS".equals(source.optString("result"))))
+            return null;
+        for (String key:identity) if (!old.opt(key).equals(source.opt(key))) return null;
+        JSONObject candidate=new JSONObject().put("probeSchema",31).put("result","INCOMPLETE");
+        for (String key:identity) candidate.put(key,source.get(key));
+        for (String key:new String[]{"token","apkSha256","sampleSha256","sampleFrames","sampleDurationUs","rustFirst"})
+            candidate.put(key,source.get(key));
+        JSONArray latest=source.optJSONArray("arms");
+        JSONArray previous=source==old && resumeScope(saved,old) &&
+            saved.optBoolean("rustFirst")==old.optBoolean("rustFirst") ? saved.optJSONArray("arms"):null;
+        JSONArray pairs=new JSONArray();
+        for (int i=2;i<10;i+=2) {
+            // Never combine a new half-pair with an old arm. Preserve the
+            // original token when the complete pair came from an older run.
+            boolean fresh=latest!=null && latest.length()>i+1;
+            JSONArray rows=fresh?latest:previous;
+            if (rows==null || rows.optJSONObject(i)==null || rows.optJSONObject(i+1)==null) continue;
+            for (int j=i;j<i+2;j++) {
+                JSONObject arm=new JSONObject(rows.getJSONObject(j).toString());
+                if (!arm.has("originRun")) arm.put("originRun",(fresh?source:saved).getString("token"));
+                pairs.put(j,arm);
+            }
+        }
+        if (pairs.length()==0 || pairs.toString().length()>256*1024) return null;
+        return candidate.put("arms",pairs);
     }
 
     private static boolean validRun(String token) {

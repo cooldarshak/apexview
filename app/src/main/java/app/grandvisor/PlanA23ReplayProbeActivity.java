@@ -199,18 +199,21 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             failsafe.start();
             phases.enter("SETUP",SystemClock.elapsedRealtime(),20_000);
             try {
-                if (reportFile.isFile() && reportFile.length()<4_000_000)
+                if (reportFile.isFile() && reportFile.length()<=8L*1024*1024)
                     priorReport=new JSONObject(new String(new android.util.AtomicFile(reportFile).readFully(),
                         java.nio.charset.StandardCharsets.UTF_8));
             } catch (Exception ignored) { priorReport=null; }
-            checkpoint(new JSONObject().put("probeSchema",31)
+            JSONObject setup=new JSONObject().put("probeSchema",31)
                 .put("workerPid",android.os.Process.myPid()).put("startedUtcMs",System.currentTimeMillis())
                 .put("sourceIdentity",getIntent().getStringExtra("sourceIdentity"))
                 .put("result","IN_PROGRESS").put("scope","AUTHORIZED_CLEAR_REPLAY_VIDEO_AUDIO_AND_HTTP")
                 .put("token",token).put("sourceSha",BuildConfig.SOURCE_SHA).put("device",android.os.Build.FINGERPRINT)
                 .put("requestedCodec",codec).put("feedCount",getIntent().getIntExtra("feedCount",-1))
                 .put("replayPositionMs",getIntent().getLongExtra("replayPositionMs",-1)).put("group",getIntent().getIntExtra("group",-1))
-                .put("physicalPresentation","UNVERIFIED").put("promotion","NONE"));
+                .put("physicalPresentation","UNVERIFIED").put("promotion","NONE");
+            try { priorReport=PlanA25PlayerComparison.pendingWarm(priorReport,setup); }
+            catch (Exception malformed) { priorReport=null; }
+            checkpoint(setup.put("pendingWarm",priorReport));
         }catch(Exception e){
             if(!finished.get()){releaseJournal();raw.delete();finish();}
             return;
@@ -303,6 +306,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             boolean resume=PlanA25PlayerComparison.resumeScope(priorReport,report);
             JSONArray priorArms=resume?priorReport.optJSONArray("arms"):null;
             if (resume) rustFirst=priorReport.optBoolean("rustFirst",rustFirst);
+            else report.remove("pendingWarm");
             report.put("rustFirst",rustFirst).put("resumedWarmPairs",0);
             boolean[] order=PlanA25PlayerComparison.order(rustFirst,5);
             for(int i=0;i<order.length;i++){
@@ -326,6 +330,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                 report.put("pairs",pairedRows(rows,false,true)).put("lastRetiredArm",i+1);
                 checkpoint(report);
             }
+            report.remove("pendingWarm");
+            priorReport=null;
             JSONArray pairs=pairedRows(rows,false,true);
             report.put("pairs",pairs);
             JSONArray seekRows=new JSONArray();
