@@ -320,7 +320,8 @@ class AppState(
                 playbackWork.pendingSeek.setObserver(null)
             }
         }
-        val enabled=if(candidate)selectionTransitions.enableNativeCandidate(report)
+        val enabled=if(candidate && automatic)selectionTransitions.enableOrdinaryCandidate(report)
+            else if(candidate)selectionTransitions.enableNativeCandidate(report)
             else selectionTransitions.enableNativeShadow(report)
         rustSelectionCandidateEnabled=enabled&&candidate
         rustSelectionShadowEnabled=enabled&&!candidate

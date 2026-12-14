@@ -133,6 +133,18 @@ def control_work(scope, block, totals, flags):
     fallback = raw.get("SELECTION_FALLBACK")
     boundary = totals.get("CONTROL_JNI",{})
     calls,valid = boundary.get("calls",0),boundary.get("accepted",0)
+    # A delayed effect or restore permission can be issued and consumed
+    # in different windows. Never require balanced totals in one window or
+    # count permissions as additional control decisions.
+    permissions = {}
+    for key in ("EFFECT_RESERVE_JNI","EFFECT_CLAIM_JNI","RESTORE_CLAIM_JNI"):
+        if key not in totals:
+            continue
+        work = totals[key]
+        permissions[key] = dict(calls=work["calls"], validReplies=work["accepted"])
+        if (work["declaredInputBytes"] != 44*work["calls"] or
+                work["acceptedOutputBytes"] != 4*work["accepted"]):
+            flags.append(scope+"_"+key+"_UNRECONCILED")
     state = "NO_CONTROLS"
     if not all(type(v) is int and v>=0 for v in (accepted,shadow,kotlin,fallback)):
         state = "MISSING_COUNTERS"
@@ -158,7 +170,7 @@ def control_work(scope, block, totals, flags):
             state in ("MISSING_COUNTERS","INCOMPLETE_BOUNDARY") and (calls or accepted)):
         flags.append(scope+"_CONTROL_"+state)
     return dict(state=state,nativeDecisions=accepted,shadowMatches=shadow,referenceDecisions=kotlin,
-                calls=calls,acceptedReceipts=valid,platformEffects="UNVERIFIED")
+                calls=calls,acceptedReceipts=valid,permissions=permissions,platformEffects="UNVERIFIED")
 
 
 def reducer_work(block, scope):

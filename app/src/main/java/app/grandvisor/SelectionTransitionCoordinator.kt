@@ -21,10 +21,13 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
     @Synchronized fun enableNativeCandidate(report:(String)->Unit):Boolean =
         enableNative(true,report)
 
-    private fun enableNative(useCandidate:Boolean,report:(String)->Unit):Boolean {
+    @Synchronized fun enableOrdinaryCandidate(report:(String)->Unit):Boolean =
+        enableNative(true,report) { DiagnosticLogs.recording }
+
+    private fun enableNative(useCandidate:Boolean,report:(String)->Unit, traceSuccess:()->Boolean={true}):Boolean {
         if(shadow!=null)return candidate==useCandidate
         if(pending!=null)return false
-        shadow=NativeSelectionShadowObserver.open(epoch,installed,report,useCandidate)
+        shadow=NativeSelectionShadowObserver.open(epoch,installed,report,useCandidate,traceSuccess)
         candidate=shadow!=null&&useCandidate
         candidateReport=report.takeIf{candidate}
         return shadow!=null
@@ -90,15 +93,21 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
 
     @Synchronized fun reservePlaybackEffect(kind: DelayedEffect): Receipt {
         platformTickets[kind.ordinal] = null
-        reserveEffect(kind)?.let { return it }
+        if (pending == null && candidateActive()) {
+            // A refused or superseded native request may not mint a fresh
+            // platform ticket. Only a ticket stored below can be claimed.
+            return reserveEffect(kind) ?: Receipt(null, epoch, kind, 0L)
+        }
         return Receipt(null, epoch, kind, 0L).also { platformTickets[kind.ordinal] = it }
     }
 
     private fun delayedCommand(owner:NativeSelectionShadowObserver,op:Int,kind:DelayedEffect,ticket:Long):Int {
         val start=PlanA2ActivationEvidence.boundaryStart()
         val result=owner.control(epoch,op,kind.wire,(ticket ushr 32).toInt(),ticket.toInt())
-        PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
+        PlanA2ActivationEvidence.boundaryFinish(if (op == 8) PlanA2ActivationEvidence.BoundaryOp.EFFECT_RESERVE_JNI
+            else PlanA2ActivationEvidence.BoundaryOp.EFFECT_CLAIM_JNI,
             start,result==1||result==3,44L,4L)
+        if (owner !== shadow || !candidateActive()) return 0
         if(result!=1 && result!=3) mismatch(owner,"DELAYED_EFFECT_RECEIPT")
         return result
     }
@@ -110,7 +119,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val owner=shadow ?: return null
         val serial=owner.nextControlSerial() ?: run { mismatch(owner,"CONTROL_SERIAL_EXHAUSTED"); return null }
         val issuingEpoch=epoch
-        if(delayedCommand(owner,8,kind,0L)!=1) return null
+        if(delayedCommand(owner,8,kind,0L)!=1 || epoch!=issuingEpoch || pending!=null) return null
         return Receipt(owner,issuingEpoch,kind,serial)
     }
 
@@ -206,8 +215,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
             val owner = shadow ?: return false
             val started = PlanA2ActivationEvidence.boundaryStart()
             val wire = owner.control(token,7,0,0,0)
-            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
+            PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.RESTORE_CLAIM_JNI,
                 started,wire==1||wire==3,44L,4L)
+            if (owner !== shadow || pending?.epoch != token || installed !== actual || !candidateActive())
+                return false
             if (wire == 3) {
                 noteNativeDecision()
                 restorePermitted = false

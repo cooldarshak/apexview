@@ -11,6 +11,7 @@ internal class NativeSelectionShadowObserver private constructor(
     private val report:(String)->Unit,
     private val trace:Long,
     private val candidate:Boolean,
+    private val traceSuccess: () -> Boolean,
 ) {
     private val words=LongArray(NativeSessionShadow.SNAPSHOT_WORDS)
     private val seekWords=LongArray(3)
@@ -28,7 +29,7 @@ internal class NativeSelectionShadowObserver private constructor(
         val result = try {
             NativeSessionShadow.nativeSessionControl(NativeSessionShadow.VERSION,handle,epoch-baseEpoch,serial,op,a,b,flags)
         } catch (_: Exception) { 0 } catch (_: LinkageError) { 0 }
-        safeReport("A31_SESSION_CONTROL trace=$trace epoch=$epoch sequence=$serial op=$op first=$a second=$b flags=$flags wire=$result")
+        if (traceSuccess()) safeReport("A31_SESSION_CONTROL trace=$trace epoch=$epoch sequence=$serial op=$op first=$a second=$b flags=$flags wire=$result")
         return result
     }
     private var sequence=0L
@@ -61,7 +62,7 @@ internal class NativeSelectionShadowObserver private constructor(
             val ok=NativeSessionShadow.nativeCommand(NativeSessionShadow.VERSION,handle,op,arg,request,words)==1 &&
                 words[0]==effect.toLong() && words[1]==epoch-baseEpoch && words[2]==id &&
                 words[3]==expectedPending && words[4]==(pendingEpoch?:0L)
-            safeReport("A2_SELECTION_SHADOW trace=$trace seq=$event scope=SELECTION_ONLY epoch=$epoch op=$op arg=$arg request=$request "+
+            if (!ok || traceSuccess()) safeReport("A2_SELECTION_SHADOW trace=$trace seq=$event scope=SELECTION_ONLY epoch=$epoch op=$op arg=$arg request=$request "+
                 "expected=$effect,${epoch-baseEpoch},$id,$expectedPending,${pendingEpoch?:0L} verdict=${if(ok)"MATCH" else "UNQUALIFIED"} authority=${if(candidate)"CANDIDATE" else "SHADOW"}")
             PlanA2ActivationEvidence.mark(if(!ok)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else if(!candidate)PlanA2ActivationEvidence.Event.SELECTION_SHADOW_MATCH else if(op==4)PlanA2ActivationEvidence.Event.SELECTION_NATIVE_PUBLICATION else PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH)
             if(!ok){close();null}
@@ -113,7 +114,7 @@ internal class NativeSelectionShadowObserver private constructor(
                 }
                 val accepted=valid&&op!=4
                 PlanA2ActivationEvidence.mark(if(accepted)PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH else if(!valid)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else PlanA2ActivationEvidence.Event.SELECTION_NATIVE_PUBLICATION)
-                safeReport("A3_SESSION trace=$trace seq=$event op=$op arg=$arg request=$request state=${words.joinToString(",")} verdict=${if(valid)"AUTHORITATIVE" else "UNQUALIFIED"} evidence=${if(accepted)"SELECTION_CANDIDATE_MATCH" else "NONE"}")
+                if (!valid || traceSuccess()) safeReport("A3_SESSION trace=$trace seq=$event op=$op arg=$arg request=$request state=${words.joinToString(",")} verdict=${if(valid)"AUTHORITATIVE" else "UNQUALIFIED"} evidence=${if(accepted)"SELECTION_CANDIDATE_MATCH" else "NONE"}")
                 if(valid)NativeSelectionResult(effect,Math.addExact(baseEpoch,words[1]),
                     words[3].takeIf{it!=0L}?.let{Math.addExact(baseEpoch,it)}) else null
             }
@@ -148,7 +149,7 @@ internal class NativeSelectionShadowObserver private constructor(
             3->result.effect==4&&result.returned==-1L&&result.pending==-1L
             else->false
         }
-        safeReport("A3_SEEK trace=$trace seq=$event op=$op arg=$arg state=${seekWords.joinToString(",")} verdict=${if(valid)"RESULT" else "UNQUALIFIED"} scope=LATEST_TARGET_ONLY authority=CANDIDATE")
+        if (!valid || traceSuccess()) safeReport("A3_SEEK trace=$trace seq=$event op=$op arg=$arg state=${seekWords.joinToString(",")} verdict=${if(valid)"RESULT" else "UNQUALIFIED"} scope=LATEST_TARGET_ONLY authority=CANDIDATE")
         if(!valid){PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK);close();return null}
         return result
     }
@@ -199,7 +200,8 @@ internal class NativeSelectionShadowObserver private constructor(
             java.util.concurrent.TimeUnit.SECONDS,java.util.concurrent.ArrayBlockingQueue(8),
             {task->Thread(task,"A2ShadowRetire").apply{isDaemon=true}}).apply{allowCoreThreadTimeOut(true)}
 
-        fun open(epoch:Long,installed:Any?,report:(String)->Unit,candidate:Boolean=false):NativeSelectionShadowObserver? {
+        fun open(epoch:Long,installed:Any?,report:(String)->Unit,candidate:Boolean=false,
+                 traceSuccess:()->Boolean={true}):NativeSelectionShadowObserver? {
             val handle=try { NativeSessionShadow.nativeOpen(NativeSessionShadow.VERSION) }
             catch(_:Exception){0L}
             catch(_:LinkageError){0L}
@@ -208,7 +210,7 @@ internal class NativeSelectionShadowObserver private constructor(
                 runCatching { report("A2_SELECTION_SHADOW verdict=UNAVAILABLE") }
                 return null
             }
-            val observer=NativeSelectionShadowObserver(handle,epoch,report,traceIds.incrementAndGet(),candidate)
+            val observer=NativeSelectionShadowObserver(handle,epoch,report,traceIds.incrementAndGet(),candidate,traceSuccess)
             return observer.takeIf{it.observe(4,0L,installed,epoch,null,4)}
         }
     }

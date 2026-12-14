@@ -705,11 +705,31 @@ private fun probeLeanArchiveOwners() {
         val selection = SelectionTransitionCoordinator<Any,String>()
         val installed = Any()
         selection.publishInstalled(installed)
-        check(selection.enableNativeCandidate {})
+        val traces = mutableListOf<String>()
+        check(selection.enableOrdinaryCandidate { traces += it })
+        val baseline = traces.size
         repeat(2_100) { selection.cancel(selection.begin(installed,"camera")) }
+        check(traces.size == baseline)
+        check(measurement.metrics.get(PlanA2ActivationEvidence.Metric.SELECTION_NATIVE_DECISION.ordinal)==4200L)
+        check(measurement.metrics.get(PlanA2ActivationEvidence.Metric.SELECTION_REFERENCE_DECISION.ordinal)==1L)
         val authority = selection.authority()
         check(authority.mode == "RUST_CANDIDATE" && authority.native == 4_200L && authority.reference == 1L)
         selection.retireSession()
+        // A callback may supersede the exact pending owner before the
+        // destructive Android restore is applied.
+        val race = SelectionTransitionCoordinator<Any,String>()
+        race.publishInstalled(installed)
+        var next = 0L
+        check(race.enableNativeCandidate { line ->
+            if ("A31_SESSION_CONTROL" in line && " op=7 " in line && next == 0L)
+                next = race.begin(installed,"new")
+        })
+        val first = race.begin(installed,"old")
+        check(!race.claimRestore(first,installed))
+        check(next > first && race.isPending(next))
+        check(race.claimRestore(next,installed))
+        check(!race.claimRestore(next,installed))
+        race.retireSession()
         val timeout = java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
         app.grandvisor.tiled.ArchiveWorkAdmission(1).use { owner ->
             repeat(2_100) { index -> check(owner.run(timeout) { index } == index) }

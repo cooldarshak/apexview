@@ -91,6 +91,22 @@ class Ownership(unittest.TestCase):
         block["boundaryBusyThreads"]=1
         self.assertEqual("INCOMPLETE_BOUNDARY",state())
 
+    def test_permission_receipts_do_not_inflate_native_user_controls(self):
+        row=sample()
+        block=row["nativeActivation"]
+        block.update(scope="ARM",startMonoNs=1,sampleMonoNs=11)
+        block["counts"]=dict(CONTROL_CANDIDATE_MATCH=1,CONTROL_SHADOW_MATCH=0,SELECTION_FALLBACK=0)
+        block["boundaryMetrics"]["CONTROL_REFERENCE_DECISION"]=0
+        block["boundaryThreads"]=[dict(operation=op,calls=1,accepted=1,threadId=7,linuxTid=9,
+            declaredInputBytes=44,acceptedOutputBytes=4,wallNs=1) for op in
+            ("CONTROL_JNI","EFFECT_RESERVE_JNI","EFFECT_CLAIM_JNI","RESTORE_CLAIM_JNI")]
+        work=arm_work(row)["controlWork"]["arm"]
+        self.assertEqual("NATIVE_COUNTS_ONLY",work["state"])
+        self.assertEqual(1,work["calls"])
+        self.assertEqual(3,len(work["permissions"]))
+        block["boundaryThreads"][-1]["declaredInputBytes"]=20
+        self.assertIn("arm_RESTORE_CLAIM_JNI_UNRECONCILED",arm_work(row)["findings"])
+
     def test_process_counts_are_not_exclusive_or_shadow_credit(self):
         result = arm_work(sample())
         self.assertEqual([], result["findings"])
