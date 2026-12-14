@@ -13230,7 +13230,8 @@ class AppState(
      * programme group. No bearer URLs or media offers leave the playback owner. */
     private suspend fun capturePlayerRenditionProbe(
         incumbent: app.grandvisor.tiled.HevcArchiveVodSession, group: Int, programme: String?,
-        destination: java.io.File, adaptive: java.io.File, current: () -> Boolean,
+        destination: java.io.File, adaptive: java.io.File, primary: java.io.File,
+        extraGroup: Int?, extra: java.io.File, captureEvidence: JSONObject, current: () -> Boolean,
     ): Int? {
         if (programme == null || group + 1 >= incumbent.segmentCount || !current()) return null
         val labels = incumbent.sourceLabels
@@ -13260,6 +13261,9 @@ class AppState(
                 }
                 // The adaptive comparison gets the same programme groups at both exact
                 // source rungs. It can make its own choice after measuring HTTP delivery.
+                val captured = AdaptiveReplayInputs(incumbent,next,group,primary,destination,extraGroup,extra)
+                val reused = java.util.concurrent.atomic.AtomicInteger()
+                captureEvidence.put("result","TIMELINE_OR_DIRECTORY_UNAVAILABLE")
                 val groups = (group..group+2).toList()
                 if (groups.all { number ->
                         incumbent.probeGroupStartUs(number)?.let { it == next.probeGroupStartUs(number) } == true &&
@@ -13275,8 +13279,10 @@ class AppState(
                                 for ((step, number) in groups.withIndex()) {
                                     if (!current()) return false
                                     kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                                        session.copyClearProbeVideo(number,java.io.File(adaptive,"$prefix-$step.fmp4"),
-                                            PlanA23ReplayProbeActivity.ADAPTIVE_GROUP_LIMIT_BYTES.toLong())
+                                        val target = java.io.File(adaptive,"$prefix-$step.fmp4")
+                                        val limit = PlanA23ReplayProbeActivity.ADAPTIVE_GROUP_LIMIT_BYTES.toLong()
+                                        if (captured.reuse(session,number,target,limit)) reused.incrementAndGet()
+                                        else session.copyClearProbeVideo(number,target,limit)
                                     }
                                 }
                                 return true
@@ -13288,8 +13294,12 @@ class AppState(
                             }
                         } == true
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { /* Preserve the forced rendition comparison. */ }
-                    finally { if (!complete) adaptive.deleteRecursively() }
+                    catch (e: Exception) { captureEvidence.put("failureClass",e.javaClass.simpleName) }
+                    finally {
+                        captureEvidence.put("reusedExactGroups",reused.get())
+                            .put("result",if (complete) "CAPTURED" else "INCOMPLETE")
+                        if (!complete) adaptive.deleteRecursively()
+                    }
                 }
                 alternate
             }
@@ -13363,6 +13373,7 @@ class AppState(
                 check(admitted()){"Comparison needs a clear replay using one hardware decoder"}
                 val position=exactHost.player.currentPosition.coerceAtLeast(0L)
                 val number=exactSession.segmentAt(position*1000L)
+                var capturedExtraGroup:Int?=null
                 kotlinx.coroutines.withTimeout(20_000L){
                     kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO){
                         // Keep the exact clear video group isolated from
@@ -13385,7 +13396,7 @@ class AppState(
                                         }catch(_:java.io.IOException){extraSample.delete()}
                                     }
                                 }
-                                if(extraSample.isFile)break
+                                if(extraSample.isFile){capturedExtraGroup=extraGroup;break}
                             }
                         }
                     }
@@ -13432,12 +13443,21 @@ class AppState(
                 val switchBytes = rejectedBytes ?: switchSample.length()
                 if(switchDisposition!="AVAILABLE")switchSample.delete()
                 val switchCutoverUs=exactSession.probeGroupDurationUs(number)?:-1L
+                val captureEvidence=JSONObject().put("result","NO_COMPATIBLE_RENDITION")
                 val renditionHeight=try {
-                    kotlinx.coroutines.withTimeoutOrNull(25_000L) {
-                        capturePlayerRenditionProbe(exactSession,number,programme,renditionSample,adaptiveSamples,::admitted)
+                    kotlinx.coroutines.withTimeout(25_000L) {
+                        capturePlayerRenditionProbe(exactSession,number,programme,renditionSample,
+                            adaptiveSamples,sample,capturedExtraGroup,extraSample,captureEvidence,::admitted)
                     }
+                } catch(timeout:kotlinx.coroutines.TimeoutCancellationException) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    captureEvidence.put("result","CAPTURE_TIMEOUT")
+                    null
                 } catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
-                catch(_:Exception) { null }
+                catch(e:Exception) {
+                    captureEvidence.put("failureClass",e.javaClass.simpleName).put("result","CAPTURE_ERROR")
+                    null
+                }
                 if(renditionHeight==null)renditionSample.delete()
                 check(admitted()){"Replay changed before probe"}
                 val sourceHeights = exactSession.sourceLabels.map {
@@ -13459,6 +13479,7 @@ class AppState(
                     .putExtra("token",token).putExtra("codec",exactCodec)
                     .putExtra("thermalPlaybackAdaptation", settings.thermalPlaybackAdaptation)
                     .putExtra("thermalPolicyGenerationNs", VideoThermalBudget.policy.generationNs)
+                    .putExtra("adaptiveCapture",captureEvidence.toString())
                     .putExtra("audioDisposition",audioDisposition)
                     .putExtra("audioCodec",audioCodec.takeIf{audioDisposition=="AVAILABLE"})
                     .putExtra("programmeOffsetUs",programmeOffsetUs?:Long.MIN_VALUE)

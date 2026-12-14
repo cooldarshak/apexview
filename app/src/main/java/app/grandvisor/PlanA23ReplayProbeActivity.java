@@ -1097,6 +1097,8 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         JSONObject result=new JSONObject().put("scope","AUTHORIZED_ALIGNED_REPLAY_GROUPS_PACED_HTTP_COMMON_RUST_POLICY")
             .put("decoderTransitions","SEQUENTIAL_VIDEO_REOPEN").put("physicalPresentation","UNVERIFIED")
             .put("lowerSourceHeight",Math.min(firstHeight,alternateHeight)).put("higherSourceHeight",Math.max(firstHeight,alternateHeight));
+        String capture=getIntent().getStringExtra("adaptiveCapture");
+        if(capture!=null)result.put("capture",new JSONObject(capture));
         report.put("adaptiveRendition",result);
         result.put("decoderLifecycle","REOPEN_PER_GROUP").put("continuousAdaptation",false);
         AdaptiveClip[][] clips=new AdaptiveClip[2][3];
