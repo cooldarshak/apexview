@@ -5497,6 +5497,13 @@ class AppState(
                     stagedAdds.any { it.second.deferredClearOrdinarySource }))
                     throw kotlinx.coroutines.CancellationException("Deferred source owner lost incumbent")
                 val priorAudio = tiles.firstOrNull { it.audible }
+                // A rolling atlas can lose the non-audible tile that owns
+                // video. Keep the independent, unchanged programme clock.
+                val rollingProgramme = priorAudio?.takeIf {
+                    single && !keepHost && !fromStart && finalCount >= 2 &&
+                        protectedRollingSceneActive && protectedCompositionAudioMaster === it &&
+                        changed.any { tile -> tile === protectedCompositionHost } && it !in changed && localProgrammeMayAdvance(it)
+                }?.feed?.playerOrNull?.takeIf { it.isPlaying }
                 // Batch changes need the same non-destructive timeline gate
                 // as individual replacements, including when reducing to a
                 // single feed. All candidates are silent, video-disabled.
@@ -5570,7 +5577,11 @@ class AppState(
                 if (single && finalCount>=2 && !keepHost) tiles.forEach {
                     if (it !== preview) {
                         it.feed.setProtectedCompositionVideoRole(false,1,1)
-                        it.feed.playerOrNull?.playWhenReady=preview != null && it !in changed && it.audible && playing
+                        val keepProgramme = rollingProgramme != null && it === priorAudio &&
+                            it.feed.playerOrNull === rollingProgramme && localProgrammeMayAdvance(it) &&
+                            rollingProgramme.playWhenReady
+                        it.feed.playerOrNull?.playWhenReady=keepProgramme ||
+                            (preview != null && it !in changed && it.audible && playing)
                     }
                 }
                 // Retire the old players before granting their replacements
@@ -6887,6 +6898,12 @@ class AppState(
         }
     }
 
+    private fun localProgrammeMayAdvance(tile: Tile) =
+        tile.audible && playing && !browsing && pressurePausedFeed == null &&
+            !castPlaybackHandedOff && !castingActive && !castBusy && !externalDisplayRequested &&
+            !externalDisplayActive && !replayClipRequested && !replayClipRunning && !inPip &&
+            !tile.feed.isArchiveVodPlayback && !tile.feed.deferredClearOrdinarySource
+
     /** Validate authorised archive media completely before changing any source decoder. */
     private fun startRollingArchiveSingleDecoderComposition(contentId: Long, attempt: Int, traceId: Long?) {
         // Rolling captures can outlive the tap by hours. Keep only its ID.
@@ -7068,6 +7085,13 @@ class AppState(
             protectedCompositionHost==null&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&
             audioMaster.audible&&audioMaster.feed.hasRenderedFirstFrame&&
             audioMaster.feed.activeVideoDecoderCount==1&&observedActiveVideoDecoders==1
+        // Removing the video host can leave the existing programme playing
+        // with no picture. Its clock remains usable during rolling discovery.
+        val programmeOwner = audioMaster.feed.playerOrNull
+        val movingSource = !keepRenderedRollingFallback && settings.decoderMode == DecoderMode.SINGLE && protectedCompositionHost == null &&
+            previousProgramme === audioMaster && PlanRNativeFallbackPolicy.movingProgramme(
+                localProgrammeMayAdvance(audioMaster), programmeOwner?.isPlaying == true,
+                audioMaster.feed.activeVideoDecoderCount, observedActiveVideoDecoders)
         fun retainRollingFallback():Boolean{
             if (ownsFiniteFallback()) {
                 applyVideoBudget()
@@ -7084,7 +7108,11 @@ class AppState(
                 selectedTiles.filter{it!==host&&it!==audioMaster}.forEach{it.feed.playerOrNull?.playWhenReady=false}
                 return true
             }
-            if(!keepRenderedRollingFallback||settings.decoderMode!=DecoderMode.SINGLE||
+            val keepAdvancing = movingSource && programmeOwner != null &&
+                audioMaster.feed.playerOrNull === programmeOwner && PlanRNativeFallbackPolicy.movingProgramme(
+                    localProgrammeMayAdvance(audioMaster), programmeOwner.isPlaying,
+                    audioMaster.feed.activeVideoDecoderCount, observedActiveVideoDecoders)
+            if((!keepRenderedRollingFallback && !keepAdvancing)||settings.decoderMode!=DecoderMode.SINGLE||
                 protectedCompositionHost!=null||castingActive||castPlaybackHandedOff||
                 audioMaster !in tiles||!audioMaster.audible)return false
             singleDecoderFallbackTileId=audioMaster.id
@@ -7188,7 +7216,7 @@ class AppState(
         if(!retainRollingFallback()){
             selectedTiles.forEach { it.feed.playerOrNull?.playWhenReady = false }
         }else android.util.Log.i("GrandVisorSingleDecoder",
-            "ROLLING_PREFLIGHT_RENDERED_FALLBACK retained=true activeVideoDecoders=1")
+            "ROLLING_PREFLIGHT_FALLBACK retained=true movingSource=$movingSource activeVideoDecoders=$observedActiveVideoDecoders")
         archiveCompositionStarting = true
         diagnostics()
         playbackWork.launchCapture(scope,captureTicket, onRetirementFailure = {
@@ -7357,8 +7385,10 @@ class AppState(
                         // A rolling programme is an independent existing audio
                         // renderer. Keep it moving through video release only
                         // while the validated window still has spare lead.
-                        if(keepRenderedRollingFallback||retainedRolling||ownsFiniteFallback()){
+                        if(keepRenderedRollingFallback||movingSource||retainedRolling||ownsFiniteFallback()){
                             val clock = preflightClock()
+                            if (movingSource && (clock !== programmeOwner || !audioMaster.audible))
+                                throw kotlinx.coroutines.CancellationException("Programme changed during rolling preparation")
                             val lead = measuredStartupLead.minimumUs(playbackSpeed)
                             if (!ownsFiniteFallback() && playing && !browsing && clock.isPlaying &&
                                 audioMaster.audible && clock === audioMaster.feed.playerOrNull &&

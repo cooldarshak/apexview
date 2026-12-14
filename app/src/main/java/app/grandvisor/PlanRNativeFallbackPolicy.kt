@@ -4,6 +4,12 @@ package app.grandvisor
  * while the old owner is still reporting an active decoder. Audio ownership
  * is separate. Never force a new decoder when ownership is ambiguous. */
 internal object PlanRNativeFallbackPolicy {
+    // The programme can already be moving with its video track suppressed.
+    // Only give it the direct video role after all other codecs have retired.
+    fun movingProgramme(eligible: Boolean, advancing: Boolean, programmeDecoders: Int,
+                        sessionDecoders: Int): Boolean =
+        eligible && advancing && programmeDecoders in 0..1 && sessionDecoders == programmeDecoders
+
     data class Candidate(val id:Int,val activeDecoders:Int,val audible:Boolean)
     fun choose(candidates:List<Candidate>,preferred:Int?):Int? {
         if(candidates.isEmpty()||candidates.any{it.activeDecoders<0}||

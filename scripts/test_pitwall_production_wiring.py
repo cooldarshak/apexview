@@ -1538,6 +1538,11 @@ class ProductionWiringTests(unittest.TestCase):
         release=rolling.split("releaseSources = {",1)[1].split("replaceHost = {",1)[0]
         self.assertIn("!ownsFiniteFallback() && playing && !browsing && clock.isPlaying",release)
         self.assertIn("clock === audioMaster.feed.playerOrNull",release)
+        self.assertIn("clock !== programmeOwner || !audioMaster.audible",release)
+        self.assertIn("keepRenderedRollingFallback||movingSource||retainedRolling",release)
+        self.assertIn("audioMaster.feed.playerOrNull === programmeOwner",rolling)
+        self.assertIn("it.feed.playerOrNull === rollingProgramme && localProgrammeMayAdvance(it)",app)
+        self.assertIn("protectedCompositionAudioMaster === it",app)
         self.assertIn("withTimeoutOrNull(releaseBudgetMs) { releases.awaitAll() }",release)
         self.assertIn("if (it !== audioMaster || movingProgramme == null)",rolling)
         self.assertEqual(2, app.count("startRollingArchiveSingleDecoderComposition(contentId, attempt, actionTrace?.id)"))
