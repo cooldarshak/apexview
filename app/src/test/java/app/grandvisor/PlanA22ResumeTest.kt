@@ -210,6 +210,26 @@ class PlanA22ResumeTest {
         assertTrue(PlanA22Resume.matches(report("DRM"),report("DRM")))
     }
 
+    private fun rapidProof(route:String)=JSONObject().put("seekDispatchObserved",true)
+        .put("seekIssued",true).put("admitted",true).put("compositionPreparationObserved",true)
+        .put("videoProtection",route).put("seekTargetMs",2000L)
+        .put("firstPositionMs",2050L).put("lastPositionMs",2110L)
+        .put("firstElapsedMs",100L).put("lastElapsedMs",160L).put("renderedDelta",2)
+
+    @Test fun dispatchAloneCannotQualifyRapidRecoveryOnEitherRoute() {
+        for (route in listOf("CLEAR","DRM")) {
+            fun valid(p:JSONObject)=PlanA22Resume.rapidVerified(p,route)
+            assertTrue(valid(JSONObject(rapidProof(route).toString())))
+            assertFalse(valid(JSONObject().put("seekDispatchObserved",true)))
+            assertFalse(valid(rapidProof(route).put("compositionPreparationObserved",false)))
+            assertFalse(valid(rapidProof(route).put("videoProtection","UNKNOWN")))
+            assertFalse(valid(rapidProof(route).put("lastPositionMs",2050)))
+            assertFalse(valid(rapidProof(route).put("lastPositionMs",3000)))
+            assertFalse(valid(rapidProof(route).put("renderedDelta",0)))
+            assertFalse(valid(rapidProof(route).put("renderedDelta","2")))
+        }
+    }
+
     @Test fun protectedRoundNeedsMatchingVideoFormatsAndCannotQualifyClearCanvas() {
         fun route(name:String)=scope().also{it.getJSONObject("resumeScope").put("videoProtection",name)}
         val prior=route("DRM")
@@ -227,7 +247,7 @@ class PlanA22ResumeTest {
         val arm=JSONObject().put("index",0).put("candidate",false).put("result","OBSERVED_INTERNAL_ONLY")
             .put("actionStart",0).put("actionEnd",rows.length()).put("unsupportedCounts",JSONArray())
             .put("videoProtection","DRM").put("drmStartReady",true).put("adaptiveStartReady",false)
-            .put("rapidSupersession",JSONObject().put("seekDispatchObserved",true))
+            .put("rapidSupersession",rapidProof("DRM"))
         prior.put("actions",rows).put("continuity",JSONArray().put(arm))
         fun verified()=PlanA22Resume.completedContinuity(prior,mode)
         assertTrue(verified().isEmpty())

@@ -917,6 +917,47 @@ def quality_complete(report):
             receipt.get("feedCount") == 4)
 
 
+def rapid_verified(proof, protection):
+    if not isinstance(proof, dict) or proof.get("seekDispatchObserved") is not True:
+        return False
+    if protection is None:
+        return True  # historical reports without a route
+    if protection not in ("CLEAR", "DRM") or proof.get("videoProtection") != protection or not all(
+            proof.get(k) is True for k in ("admitted", "seekIssued", "compositionPreparationObserved")):
+        return False
+    values = [proof.get(k) for k in ("seekTargetMs", "firstPositionMs", "lastPositionMs",
+                                     "firstElapsedMs", "lastElapsedMs", "renderedDelta")]
+    if not all(type(v) is int and 0 <= v < 2**63 for v in values):
+        return False
+    target, first, last, start, end, frames = values
+    return (end > start and last > first and frames > 0 and
+            -250 <= first-target <= start+250 and -250 <= last-target <= end+250)
+
+
+def rapid_recovery(report):
+    """Current-run seek observations only. No extrapolation from a dispatch or inherited label."""
+    route = (report.get("resumeScope") or {}).get("videoProtection")
+    rows, times = [], []
+    for arm in report.get("continuity", []):
+        proof = arm.get("rapidSupersession")
+        if not isinstance(proof, dict):
+            continue
+        if route not in ("CLEAR", "DRM") or arm.get("videoProtection") != route:
+            reason = "ROUTE_UNVERIFIED"
+        elif proof.get("compositionPreparationObserved") is not True:
+            reason = "PREPARATION_OVERLAP_UNVERIFIED"
+        elif proof.get("seekIssued") is not True or proof.get("seekDispatchObserved") is not True:
+            reason = "DISPATCH_UNVERIFIED"
+        elif not rapid_verified(proof, route):
+            reason = "TARGET_OR_MOTION_UNVERIFIED"
+        else:
+            reason = "OBSERVED_INTERNAL_ONLY"
+            times.append(proof["lastElapsedMs"])
+        rows.append({"round": arm.get("index"), "result": reason})
+    return {"scope": "CURRENT_RUN_PLAYER_CLOCK_AND_RENDERER_ONLY", "rows": rows,
+            "dispatchToObservedMotionMs": intervals(times)}
+
+
 def valid_round(report, i):
     protection = (report.get("resumeScope") or {}).get("videoProtection")
     if i == 0 and protection != "DRM" and not adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}):
@@ -942,7 +983,7 @@ def valid_round(report, i):
     readiness = "drmStartReady" if protection == "DRM" else "adaptiveStartReady"
     return (row.get("candidate") is (False,True,True,False,False,True)[i]
             and row.get("result") == "OBSERVED_INTERNAL_ONLY" and row.get("unsupportedCounts") == []
-            and row.get(readiness) is True and (row.get("rapidSupersession") or {}).get("seekDispatchObserved") is True
+            and row.get(readiness) is True and rapid_verified(row.get("rapidSupersession"), protection)
             and labels == [name for name, _ in changes(i)])
 
 
@@ -985,6 +1026,7 @@ def audit(report, *, archive_sha256=None, prior=()):
     return {"videoProtection": (report.get("resumeScope") or {}).get("videoProtection", "UNRECORDED"),
             "run": report.get("run"), "resume":resume, "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "singleFeedRetirement": retirement_memory(report),
+            "rapidRecovery": rapid_recovery(report),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "transitionScreens": transitions,

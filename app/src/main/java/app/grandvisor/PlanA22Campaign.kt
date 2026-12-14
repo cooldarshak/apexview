@@ -333,7 +333,7 @@ internal object PlanA22ContinuityRunner {
             arm.put("continuityEvidence",continuityEvidence)
             arm.put("result",failed?:if(!adaptivePlaybackReady && !drmStart)"PARTIAL_START_UNAVAILABLE"
                 else if(unsupported.length()>0)"PARTIAL_UNSUPPORTED_COUNT"
-                else if(!arm.optJSONObject("rapidSupersession").let{it?.optBoolean("seekDispatchObserved")==true})"PARTIAL_RAPID_SEEK_UNVERIFIED"
+                else if(!PlanA22Resume.rapidVerified(arm.optJSONObject("rapidSupersession"),protection))"PARTIAL_RAPID_SEEK_UNVERIFIED"
                 else continuityEvidence.getString("result"))
                 .put("unsupportedCounts",unsupported).put("actionEnd",actions.length())
 

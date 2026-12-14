@@ -95,6 +95,29 @@ internal object PlanA22Resume {
             }
     }
 
+    // Seek dispatch can precede timeline replacement. Only reuse a round
+    // after two observations of the same playing output on the target clock.
+    fun rapidVerified(proof: JSONObject?, protection: String): Boolean {
+        if (proof == null || proof.opt("seekDispatchObserved") != true) return false
+        if (protection.isEmpty()) return true // historical reports without a route
+        if (protection !in setOf("CLEAR","DRM") || proof.optString("videoProtection") != protection ||
+            proof.opt("admitted") != true || proof.opt("seekIssued") != true ||
+            proof.opt("compositionPreparationObserved") != true) return false
+        fun value(key:String):Long = when(val v=proof.opt(key)) {
+            is Long -> v
+            is Int -> v.toLong()
+            else -> -1L
+        }
+        val target = value("seekTargetMs")
+        val first = value("firstPositionMs")
+        val last = value("lastPositionMs")
+        val start = value("firstElapsedMs")
+        val end = value("lastElapsedMs")
+        return start >= 0 && end > start && last > first && value("renderedDelta") > 0 &&
+            PlanSTransitionEvidence.positionMatches(target,first,start) &&
+            PlanSTransitionEvidence.positionMatches(target,last,end)
+    }
+
     // Re-read the measured data when deciding which work can be skipped.
     // A summary label alone cannot stand in for a completed scenario.
     fun completedContinuity(saved: JSONObject, mode: PlanA22CampaignMode): Set<Int> {
@@ -113,7 +136,7 @@ internal object PlanA22Resume {
             if (row.optString("result")!="OBSERVED_INTERNAL_ONLY" || row.opt("candidate")!=order[index] ||
                 (protection.isNotEmpty() && row.optString("videoProtection") != protection) ||
                 (if (drm) row.opt("drmStartReady")!=true else row.opt("adaptiveStartReady")!=true) || row.optJSONArray("unsupportedCounts")?.length()!=0 ||
-                row.optJSONObject("rapidSupersession")?.opt("seekDispatchObserved")!=true ||
+                !rapidVerified(row.optJSONObject("rapidSupersession"),protection) ||
                 start<0 || end<=start || end>actions.length()) return@filter false
             if (index==0 && (if (drm) canvasCounts.isNotEmpty() else !completedCanvas(saved))) return@filter false
             val growth=when {
@@ -254,7 +277,9 @@ internal object PlanA22Resume {
         val rows = source.getJSONArray("continuity")
         val row = (0 until rows.length()).mapNotNull(rows::optJSONObject).single { it.optInt("index",-1) == index }
         val copy = project(row,"index","result","candidate","adaptiveStartReady","drmStartReady","videoProtection","unsupportedCounts")
-            .put("rapidSupersession",project(row.getJSONObject("rapidSupersession"),"seekDispatchObserved"))
+            .put("rapidSupersession",project(row.getJSONObject("rapidSupersession"),"seekDispatchObserved",
+                "admitted","seekIssued","compositionPreparationObserved","videoProtection","seekTargetMs",
+                "firstPositionMs","lastPositionMs","firstElapsedMs","lastElapsedMs","renderedDelta"))
             .put("actionStart",actions.length())
         val originals = source.getJSONArray("actions")
         for (slot in row.getInt("actionStart") until row.getInt("actionEnd")) {

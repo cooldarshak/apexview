@@ -1690,9 +1690,43 @@ internal object PlanRProductionBenchmark {
             val beforeSeek=app.benchmarkSeekDispatch
             return try{
                 val outcome=selectOutcome(final,name)
-                report.optJSONObject("lastRapidDispatch")?.put("seekDispatchObserved",
-                    app.benchmarkSeekDispatch>beforeSeek&&app.benchmarkSeekTargetMs==target)
-                    ?.put("seekTargetMs",target)
+                val proof=report.optJSONObject("lastRapidDispatch")
+                if (proof!=null) {
+                    proof.put("seekTargetMs",target).put("seekDispatchObserved",false)
+                    val deadline=SystemClock.elapsedRealtime()+3_000L
+                    var baseline:FeedPlayer?=null
+                    var serial=-1L
+                    var frames=0
+                    var dispatch=-1L
+                    val protection=report.getJSONObject("resumeScope").getString("videoProtection")
+                    while (outcome==null && proof.optBoolean("seekIssued") && SystemClock.elapsedRealtime()<deadline) {
+                        guard()
+                        val owner=app.benchmarkPlaybackOwner
+                        val observed=app.benchmarkSeekDispatch>beforeSeek && app.benchmarkSeekTargetMs==target
+                        proof.put("seekDispatchObserved",observed)
+                        if (observed && owner!=null && app.tiles.map{it.channel}.toSet()==final.toSet() &&
+                            app.planRScenarioPlaybackReady(final.size) && app.benchmarkVideoProtection==protection &&
+                            app.planRSeekClockMatches(target)) {
+                            val position=app.castFramePositionMs
+                            val elapsed=SystemClock.elapsedRealtime()-app.benchmarkSeekDispatchAtMs
+                            val count=owner.renderedVideoFrames
+                            if (baseline!==owner || dispatch!=app.benchmarkSeekDispatch ||
+                                serial!=owner.planRFirstFrameSerial || count<frames) {
+                                baseline=owner
+                                dispatch=app.benchmarkSeekDispatch
+                                serial=owner.planRFirstFrameSerial
+                                frames=count
+                                proof.put("videoProtection",protection).put("firstPositionMs",position)
+                                    .put("firstElapsedMs",elapsed)
+                            } else if (count>frames && position>proof.optLong("firstPositionMs")) {
+                                proof.put("lastPositionMs",position).put("lastElapsedMs",elapsed)
+                                    .put("renderedDelta",count-frames)
+                                break
+                            }
+                        } else baseline=null
+                        delay(40L)
+                    }
+                }
                 outcome
             }
             finally{rapidRequest=null;rapidIntermediateSelection=null;seekDispatch=app.benchmarkSeekDispatch;ownSeek=false}

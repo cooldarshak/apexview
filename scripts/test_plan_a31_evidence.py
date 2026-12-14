@@ -58,7 +58,19 @@ class Audit(unittest.TestCase):
             dict(index=0, candidate=False, result="OBSERVED_INTERNAL_ONLY", unsupportedCounts=[],
                  videoProtection="DRM", drmStartReady=True, adaptiveStartReady=False,
                  rapidSupersession=dict(seekDispatchObserved=True), actionStart=0, actionEnd=len(rows))])
+        self.assertFalse(screen.valid_round(report, 0))
+        rapid = report["continuity"][0]["rapidSupersession"]
+        rapid.update(admitted=True, seekIssued=True, compositionPreparationObserved=True, videoProtection="DRM",
+                     seekTargetMs=2000, firstPositionMs=2000, lastPositionMs=2100, firstElapsedMs=10, lastElapsedMs=110,
+                     renderedDelta=3)
         self.assertTrue(screen.valid_round(report, 0))
+        self.assertEqual(110, screen.rapid_recovery(report)["dispatchToObservedMotionMs"]["median"])
+        rapid["renderedDelta"] = 0
+        self.assertEqual(0, screen.rapid_recovery(report)["dispatchToObservedMotionMs"]["n"])
+        rapid["renderedDelta"] = 3
+        for key, bad in (("renderedDelta", 0), ("firstElapsedMs", True), ("lastPositionMs", 3500),
+                         ("videoProtection", "CLEAR"), ("compositionPreparationObserved", False)):
+            self.assertFalse(screen.rapid_verified({**rapid, key: bad}, "DRM"))
         self.assertFalse(screen.audit(report)["gates"]["canvas"])
         rows[-1]["videoAfter"] = "CLEAR"
         self.assertFalse(screen.valid_round(report, 0))
