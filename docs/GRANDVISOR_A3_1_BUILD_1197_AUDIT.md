@@ -237,3 +237,50 @@ These intervals end at internal readiness. They cannot measure display latency, 
 **Verification through ddbce893.** All 2,287 JVM tests passed with zero skips. All 818 Python tests passed. Android instrumentation compiled. The production Kotlin and Rust host JNI probe passed including a fresh process, with 4,200 session decisions, 4,201 FIFO events and 4,200 metadata hits per lean run. Its control test included 48 explicit fallbacks, rejected stale receipts and zero duplicate effects. The compiled verifyLateNativeMetadataOwner test also ran against the real host JNI library, checking access order, expiry, membership and unchanged payload ownership. This was a host invocation of the Android test method, with no device attached.
 
 The new diagnostic counters report the selected decision path for selection, seek, lane admission and metadata lookup. The offline report preserves absent reference counters as unmeasured. It distinguishes mixed windows from proof of duplicate work. Old exports cannot retrospectively demonstrate runtime exclusivity. Keep 01, 03 and 04 open. In particular, a cold addition can still wait for the next independently decodable group. A rolling replacement can still exhaust verified lead. These results do not justify replacing Media3, relaxing protection or claiming a fully qualified release.
+
+### Camera ownership and decoder recreation
+
+**Which incidents can we explain?** Across the six historical exports there were 138 unique actions. Only five had comparable final before/after decoder records. Four changed video owner and one had no observed decoder recreation. The other 133 include actions without a camera selection. Neither a missing callback nor an unfinished measurement proves smooth playback. In the first four reports 83 changing selections were sampled in progress, including all four A22_REPLACE_0 failures. Earlier versions lacked a usable after count in those samples. The data cannot tell us how many of these changes reset a codec.
+
+**Changes since the last device run**
+
+| Revision | Finding and change | Verification boundary |
+| --- | --- | --- |
+| 53f8061c and ab99749f | A second edit could arrive after handoff gates cleared but before a replacement picture. Local single-decoder edits now wait for the exact installed player, scene and capture with one decoder across the session. A removal during decoder release also follows the queued path. | A submitted picture is required even if the clock is paused. Supersession or a second decoder invalidates the wait. |
+| bd9ee07d | A rolling decoder could inherit the first-frame flag from its predecessor. Reset it and match the current DASH representation and period before confirming output. | Shared clear and authorized protected rolling path. Secure surface behavior still needs Android testing. |
+| 590ca465 | Waiting for speculative picker work could consume the remaining lead before an independent frame. Bound that wait by the 200 ms cap and preserve the queue lead plus foreground work allowance. | Skipping a wait does not make an independent frame arrive sooner. Re-measure both cold and warm changes. |
+| 590ca465 | The diagnostic report can now compare decoder counters while a selection is underway. It retains separate final and interim classifications. | Even balanced init/release counts with one decoder at each endpoint are consistent with recreation. They cannot establish uninterrupted sound, motion or zero overlap. |
+| e6ae5790 | A callback could replace a bound control owner before a delayed permission was taken. Check the owner and epoch again. Separate permission receipts from commands and skip success string formatting with logging off. | Host JNI exercised 4,200 ordinary decisions, 4,201 lane events and 4,200 index hits. The control probe reported 464 receipts, 176 effects, 48 explicit unsupported fallbacks and zero duplicates. Rebound seeks were rejected. This covers only the exercised operations. |
+
+**Rapid sequence.** The host regression exercised 1 → 4 → 2 → 4 → 8 → 1 → 8 → 5 → 1 → 3 → 4 → 3 → 1 on a simulated surface. All twelve changes passed. Six simulated codec resets required a fresh submission. Duplicate claims were rejected. The test does not run a physical decoder. Retaining a rolling host still requires both the video and audible owners. A two-to-one change that retires either owner cannot be credited as seamless based on this test.
+
+### Rolling audio deadline and ordinary controls
+
+27d2abdd corrects an early pause condition shared by clear and protected rolling video. With 120 ms spent installing the video and 80 ms of remaining safe buffered playback measured afterwards, the previous calculation produced a negative wait. At 1× the new calculation allows those 80 ms. At 2× only 30 ms remain within the independent 150 ms deadline. At expiry, check both renderers directly before stopping the clock in case the READY event is still queued. Revalidate the selection, handoff and exact players after that callback. Exhaustion remains possible and requires a separate continuity measurement.
+
+49023294 extends the ordinary five-feed Android test to issue unchanged speed, layout and quality commands. Require three accepted native decisions, zero reference decisions and the original playing host with a single decoder. The offline fixture has no audio. Compiling this test cannot establish that the packaged application passed it.
+
+### Rolling measurement coverage
+
+b6822185 carries the tap through direct removal, backend discovery and automatic retry. A rolling capture retains the action ID and resolves it against the current content and trace. When the installed host changes, the current trace observes that host and checks its selected tile identities. The same advancing-picture requirements apply in both scene views. A protected device may withhold frame timestamps. Missing evidence remains unqualified.
+
+The first explicit rolling pause command and time after the tap are separate fields. FREEZE_BEFORE_RELEASE, RELEASE_TIMEOUT, INSTALL_HOLD and STARTUP_TIMEOUT identify specific application decisions. This instrumentation cannot detect every audio interruption. A missing pause command is not proof that the sink played continuously.
+
+The initial local regression run through ab99749f passed 2,290 JVM cases without skips. The first Python batch straddled the timer change. Its old source assertion failed, and the updated 108 wiring tests passed in isolation.
+
+### Source and bytecode ownership audit at b6822185
+
+The automated line scan covered 551 main JVM source files (127,526 lines) and 66 Rust files (23,086 lines) plus the rest of the tracked text. Its 642 main-source review signals include 431 fallback mentions. These include JSON default values, decoder preferences, failure messages and diagnostic counters. A keyword match does not establish a duplicate calculation.
+
+A separate inspection of 3,304 compiled debug classes resolved method calls by full owner, name and JVM descriptor. This avoids false matches between unrelated methods called open, close or nativeSeek. It found 203 distinct direct caller locations for 165 of 167 native methods, including two debug-only G0 probe methods. All 165 main declarations match native exports (162 Rust, three Swappy C++). Of those main declarations, 163 have direct compiled callers. NativePlanRHttp.open is used in Android regression tests. The app uses openWithRole. NativeProgressiveDownload.finish has no direct application invocation. The app uses finishOwned. Do not count the two unused entry points or the two debug probes as ordinary production work. A compiled caller can itself be an experiment or an unreachable branch.
+
+| Source path inspected | Ownership boundary and open evidence |
+| --- | --- |
+| ProtectedHevcLiveComposition and ProtectedHevcCmafFragmentWriter | All three AppState entry points and NativeComposedCastSession use selectProductionFeeds. The application context requires direct native output. The context-free differential fixture cannot qualify a production frame. Android retains authorized decryption, platform playback and secure display. |
+| FiniteArchiveMetadataReuse and ArchiveLaneCandidate | Rust decides admitted index hits, misses and lane grants. Lookup still retrieves the stored payload on a hit. A missing payload retires the index. Disabled or rejected candidates retain paths to reference code. Verify admission and per-request chronology on the installed application. |
+| OverlayTowerSampler and NativeMapPoseCandidate | Accepted retained order skips the Kotlin sort. Native failure or ineligibility can still reach reference ordering or pose. Ordinary local timing HUD eligibility is separate from the finite clear control gate. |
+| PlaybackControlRouter, ControlSeekBatch and AppState | The eligible finite clear session has a Rust command path. Android still checks the validity of effects, with some checks overlapping the Rust decision predicates. Direct, protected, live and remote playback cannot be claimed as users of that same clear control session. Preserve route and safety checks during further separation. |
+
+The scan and compiled references support targeted review. They are neither an exhaustive manual semantic review nor evidence that every eligible route executes Rust on device.
+
+**Verification at b6822185.** Repeated both suites with stable production and test sources. The full debug JVM fixture suite passed 2,292 tests with no errors, failures or skips. All 821 Python checks passed. Android instrumentation Kotlin compiled. No connected device or KVM is available. The 20-minute benchmark, interrupted-run recovery, protected transitions, real power measurements and NDK comparison still require device evidence. Keep Media3 in production.
