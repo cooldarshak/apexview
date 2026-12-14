@@ -27,12 +27,37 @@ internal object ArchiveCameraChange {
         SUBMISSION("The decoder did not confirm the camera change")
     }
 
+    private const val MAX_OUTPUT_MS = 18_000L
+    private const val OUTPUT_MARGIN_MS = 2_000L
+
     /** Slow playback can put the next admissible boundary over eight seconds
      * away. Wait for the actual media distance, with a bounded output margin. */
     fun outputBudgetMs(startUs: Long, nowMs: Long, speed: Float): Long {
         require(speed.isFinite() && speed > 0 && startUs >= 0 && nowMs >= 0)
         val mediaMs = (startUs / 1000 - nowMs).coerceAtLeast(0L)
-        return (mediaMs / speed.toDouble() + 2_000).toLong().coerceIn(8_000,18_000)
+        return (mediaMs / speed.toDouble() + OUTPUT_MARGIN_MS).toLong().coerceIn(8_000,MAX_OUTPUT_MS)
+    }
+
+    /** A retry may target a later IDR than the first output deadline.
+     * Never let a loader claim a group which cannot reach the renderer in
+     * time. Both attempts share one cap, below awaitPublication's 19 s. */
+    fun outputLimitMs(startedMs: Long): Long {
+        require(startedMs in 0..Long.MAX_VALUE - MAX_OUTPUT_MS)
+        return startedMs + MAX_OUTPUT_MS
+    }
+
+    fun submissionDeadlineMs(startedMs: Long, nowMs: Long, startUs: Long,
+                             positionMs: Long, speed: Float): Long? {
+        if (nowMs < startedMs || positionMs < 0 || startUs < 0 ||
+            !speed.isFinite() || speed <= 0f) return null
+        val remaining = outputLimitMs(startedMs) - nowMs
+        if (remaining <= OUTPUT_MARGIN_MS || positionMs > startUs / 1000L) return null
+        val aheadUs = startUs - positionMs * 1000L
+        if (aheadUs <= 0L) return null
+        val travel = kotlin.math.ceil(aheadUs / (1000.0 * speed))
+        if (travel > remaining - OUTPUT_MARGIN_MS) return null
+        val needed = maxOf(outputBudgetMs(startUs, positionMs, speed), travel.toLong() + OUTPUT_MARGIN_MS)
+        return nowMs + minOf(remaining, needed)
     }
 
     // The previous camera operation may have already transferred ownership
@@ -70,7 +95,7 @@ internal object ArchiveCameraChange {
     const val QUEUE_LEAD_MS = 350L
     const val MAX_PREPARATIONS = 2
 
-    /** A rearm is still part of the original output deadline. Reserve time
+    /** A rearm is still part of the original overall output cap. Reserve time
      * for the decoder queue and never refetch a discarded group. */
     fun rearmBudgetMs(deadlineMs: Long, nowMs: Long): Long {
         if (nowMs < 0 || deadlineMs <= nowMs) return 0

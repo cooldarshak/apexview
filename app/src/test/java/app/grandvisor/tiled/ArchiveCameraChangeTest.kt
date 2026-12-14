@@ -126,6 +126,21 @@ class ArchiveCameraChangeTest {
         assertFalse(ArchiveCameraChange.canArmAt(spec,1800L,1f))
     }
 
+    @Test fun retryUsesActualBoundaryWithoutExtendingTheWholeHandoff() {
+        val start = 100_000L
+        assertEquals(108_000L,ArchiveCameraChange.submissionDeadlineMs(start,start,5_760_000,0,1f))
+        // The first unread boundary was missed. The second starts after the
+        // initial eight-second deadline, even though the session is healthy.
+        assertEquals(114_000L,ArchiveCameraChange.submissionDeadlineMs(start,start+6000,11_520_000,6000,1f))
+        assertEquals(118_000L,ArchiveCameraChange.submissionDeadlineMs(start,start+12000,16_000_000,12000,1f))
+        assertNull(ArchiveCameraChange.submissionDeadlineMs(start,start+12000,16_000_001,12000,1f))
+        assertNull(ArchiveCameraChange.submissionDeadlineMs(start,start,5_760_000,0,0.25f))
+        assertNull(ArchiveCameraChange.submissionDeadlineMs(start,start,1_000_000,1000,1f))
+        assertNull(ArchiveCameraChange.submissionDeadlineMs(start,start-1,1_000_000,0,1f))
+        assertNull(ArchiveCameraChange.submissionDeadlineMs(start,start,1_000_000,0,Float.NaN))
+        assertEquals(118_000L,ArchiveCameraChange.outputLimitMs(start))
+    }
+
     @Test fun leadAndBudgetsRespectSpeedAndBounds() {
         assertEquals(525_000L, ArchiveCameraChange.queueLeadUs(1.5f))
         assertEquals(3840L, ArchiveCameraChange.preparationMs(5_760_000L, 1.5f))

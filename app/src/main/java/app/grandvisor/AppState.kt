@@ -6183,11 +6183,9 @@ class AppState(
                                 }
                                 var boundary = requireNotNull(spec)
                                 var rearmed = false
-                                val allowance = app.grandvisor.tiled.ArchiveCameraChange.outputBudgetMs(
-                                    boundary.startUs, host.feed.player.currentPosition.coerceAtLeast(0L),
-                                    host.feed.player.playbackParameters.speed)
-                                val deadline = android.os.SystemClock.elapsedRealtime() + allowance
-                                while (commonSubmitted == true && android.os.SystemClock.elapsedRealtime() < deadline &&
+                                val startedMs = android.os.SystemClock.elapsedRealtime()
+                                val outputLimit = app.grandvisor.tiled.ArchiveCameraChange.outputLimitMs(startedMs)
+                                while (commonSubmitted == true && android.os.SystemClock.elapsedRealtime() < outputLimit &&
                                     compatibleHostHandoff(session, true) && host.feed.player.isPlaying) {
                                     validateSelection()
                                     if (!app.grandvisor.tiled.ArchiveCameraChange.canArmAt(
@@ -6201,6 +6199,18 @@ class AppState(
                                         if (!session.tryRetainCachedHandoffAt(exactPositionMs)) {
                                             cameraBlock = CameraBlock.LEASE
                                             session.startupStage("CAMERA_LEASE_EXPIRED_BEFORE_ARM")
+                                            break
+                                        }
+                                        // Re-read both clocks after pinning. In particular a retry
+                                        // cannot inherit the deadline of an earlier camera group.
+                                        val position = host.feed.player.currentPosition
+                                        val speed = host.feed.player.playbackParameters.speed
+                                        val deadline = app.grandvisor.tiled.ArchiveCameraChange.submissionDeadlineMs(
+                                            startedMs, android.os.SystemClock.elapsedRealtime(), boundary.startUs, position, speed)
+                                        if (deadline == null || !app.grandvisor.tiled.ArchiveCameraChange.canArmAt(
+                                                boundary, position, speed)) {
+                                            cameraBlock = CameraBlock.DEADLINE
+                                            session.startupStage("CAMERA_OUTPUT_OUTSIDE_BUDGET")
                                             break
                                         }
                                         if (!host.feed.beginArchiveVideoSplice(previousVideoGraph, boundary, canvasW, canvasH,
@@ -6257,7 +6267,7 @@ class AppState(
                                     if(transferred)throw IOException("Compatible video splice output unconfirmed")
                                     if (!boundary.adaptive || rearmed || previousScene == null) break
                                     val remaining = app.grandvisor.tiled.ArchiveCameraChange.rearmBudgetMs(
-                                        deadline,android.os.SystemClock.elapsedRealtime())
+                                        outputLimit,android.os.SystemClock.elapsedRealtime())
                                     cameraBlock = CameraBlock.DEADLINE
                                     if (remaining == 0L) break
                                     val retry = kotlinx.coroutines.withTimeoutOrNull(remaining) {
@@ -6266,7 +6276,7 @@ class AppState(
                                             actionTrace,boundary.group) { cameraBlock = it }
                                     } ?: break
                                     if (retry.group <= boundary.group ||
-                                        android.os.SystemClock.elapsedRealtime() >= deadline) break
+                                        android.os.SystemClock.elapsedRealtime() >= outputLimit) break
                                     session.startupStage("ADAPTIVE_UNREAD_BOUNDARY_REARMED")
                                     boundary = retry
                                     rearmed = true
