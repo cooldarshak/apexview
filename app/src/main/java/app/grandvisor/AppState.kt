@@ -2770,6 +2770,7 @@ class AppState(
                 return
             }
             val token=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),emptyList()))
+            if (!selectionTransitions.isPending(token)) return
             deferredSceneFailureToken=token
             val selected=tiles.toSet()
             fun owns()=deferredSceneFailureToken==token&&selectionTransitions.isPending(token)&&tiles.toSet()==selected
@@ -2902,6 +2903,7 @@ class AppState(
         if(deferredRouteRestoreToken?.let(selectionTransitions::isPending)==true)return
         if(selectionTransitions.pending!=null){message="Wait for the current feed selection, then retry.";return}
         val token=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),emptyList()))
+        if (!selectionTransitions.isPending(token)) return
         deferredRouteRestoreToken=token;deferredRouteRestoreIsCast=reason=="Cast"
         val selected=tiles.toSet()
         fun owns()=deferredRouteRestoreToken==token&&selectionTransitions.isPending(token)&&tiles.toSet()==selected&&routeCurrent()
@@ -2957,6 +2959,7 @@ class AppState(
             deferredModeForTileTest==forTileTest && deferredModePersistsPreference==persistPreference)return
         cancelDeferredModeRestore()
         val token=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),emptyList()))
+        if (!selectionTransitions.isPending(token)) return
         deferredModeRestoreToken=token;deferredModeForTileTest=forTileTest
         deferredModePersistsPreference=persistPreference
         val selected=tiles.toSet()
@@ -5234,6 +5237,7 @@ class AppState(
 
         val transition = if (pendingOffer) null else
             selectionTransitions.begin(binding, BatchSelectionIntent(freed.map { it.id }, emptyList()))
+        if (transition != null && !selectionTransitions.isPending(transition)) return emptyList()
         val staged = mutableListOf<Tile>()
         try {
             restored.forEach { hidden ->
@@ -5350,6 +5354,7 @@ class AppState(
         val plan = FeedSelectionBatch.plan(freed, adds)
         val transition = selectionTransitions.begin(currentInstalledSceneBinding(),
             BatchSelectionIntent(freed.map { it.id }, adds.toList()))
+        if (!selectionTransitions.isPending(transition)) return
         val selectionJob = taskWithJob("Updating selected feeds", playbackOffer = true) {
             fun currentSelection() = selectionTransitions.isPending(transition) &&
                 snapshot == tiles.map { it.id to it.feed } &&
@@ -8491,6 +8496,7 @@ class AppState(
         val selection=tiles.map{Triple(it.id,it.feed,it.channel)}
         val requestedMode=settings.decoderMode
         val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),picks))
+        if (!selectionTransitions.isPending(transition)) return
         val addJob=task("Starting feeds", playbackOffer = true) {
             fun currentAddition()=selectionTransitions.isPending(transition)&&
                 selection==tiles.map{Triple(it.id,it.feed,it.channel)}&&requestedMode==settings.decoderMode
@@ -9674,6 +9680,7 @@ class AppState(
         val requestedChannel = tile.channel
         val requestedMode=settings.decoderMode
         val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(listOf(tile.id),listOf(channel)))
+        if (!selectionTransitions.isPending(transition)) { directCandidate?.close(); return }
         val switchJob = taskWithJob("Switching to ${channel.title}", playbackOffer = true) {
             fun currentSwitch()=selectionTransitions.isPending(transition)&&tile in tiles&&
                 tile.feed===requestedOwner&&tile.channel==requestedChannel&&settings.decoderMode==requestedMode
@@ -12339,6 +12346,7 @@ class AppState(
     private fun removeCommitted(tile:Tile,actionTrace:SelectionPresentationTrace?,preparedSurvivor:Pair<Tile,FeedPlayer>?=null,cancelOffer:Boolean=true){
         if(tile !in tiles)return
         val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(listOf(tile.id),emptyList()))
+        if (!selectionTransitions.isPending(transition)) return
         try {
             endArrange()
             if(cancelOffer)playbackWork.cancelOffer()

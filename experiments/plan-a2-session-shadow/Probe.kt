@@ -406,6 +406,30 @@ fun main(args:Array<String>) {
     recoveryGate.complete(reference,OriginRecoveryGate.Outcome.REACHABLE,network())
     PlanA2ActivationEvidence.end(recoverySession)
     println("A31_RECOVERY_HOST_JNI_PASS cancellation_and_restoration=true waiters=0 fallback=0")
+    for (operation in 1..3) {
+        val nested=SelectionTransitionCoordinator<Any,String>()
+        nested.publishInstalled(old)
+        var reenter=false
+        var replacement=-1L
+        check(nested.enableNativeCandidate { line ->
+            if (reenter && " op=$operation " in line && "verdict=AUTHORITATIVE" in line) {
+                reenter=false
+                replacement=nested.begin(old,"replacement")
+            }
+        })
+        val before=nested.referenceDecisions
+        val original=nested.begin(old,"first")
+        reenter=true
+        when(operation) {
+            1 -> check(nested.begin(old,"obsolete") < 0L)
+            2 -> check(!nested.accept(original))
+            3 -> nested.cancel(original)
+        }
+        check(replacement>original && nested.pending?.request=="replacement")
+        check(nested.accept(replacement) && nested.referenceDecisions==before)
+        nested.retireSession()
+    }
+    println("A31_REENTRANT_SELECTION_HOST_JNI_PASS begin=true accept=true cancel=true")
     val candidateLines=mutableListOf<String>()
     val candidateSelection=SelectionTransitionCoordinator<Any,String>()
     candidateSelection.publishInstalled(old)

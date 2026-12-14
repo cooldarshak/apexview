@@ -185,7 +185,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val nextRequest=if(usedCandidate)Math.incrementExact(requestSerial) else 0L
         if(usedCandidate)requestSerial=nextRequest
         val owner=shadow
+        val priorEpoch=epoch
         val native=if(usedCandidate)owner?.reduce(1,0L,actual,nextRequest) else null
+        // Never return the newer request's epoch to a superseded caller.
+        if (epoch != priorEpoch || usedCandidate && owner !== shadow) return -1L
         val next=native?.takeIf{it.effect==1&&it.epoch>epoch&&it.pendingEpoch==it.epoch}?.epoch
         if(usedCandidate&&next==null&&owner!=null){
             if(native==null)retireFailed(owner) else mismatch(owner,"BEGIN_RECEIPT")
@@ -237,41 +240,46 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         return true
     }
 
-    /** A requested selection can be accepted while the old atlas remains visible. */
-    @Synchronized fun accept(token: Long): Boolean {
-        val expected=pending?.epoch == token
+    /** Only the outstanding Android payload can be consumed. Rust decides
+     * accept/cancel on an eligible session. A reporting callback may install
+     * another request before JNI dispatch returns, including on failure. */
+    private fun completeRequest(op:Int, token:Long):Boolean {
+        val payload=pending
         val active=candidateActive()
         val owner=if(active)shadow else null
-        val native=if(active)owner?.reduce(2,token,installed) else null
-        val valid=native?.takeIf{it.epoch==epoch&&
-            ((it.effect==2&&it.pendingEpoch==null)||(it.effect==5&&it.pendingEpoch==pending?.epoch))}
-        val agreement=valid?.let{(it.effect==2)==expected}==true
-        if(active&&!agreement&&owner!=null){
-            if(valid==null)retireFailed(owner) else mismatch(owner,"ACCEPT_OWNER")
+        val receipt=owner?.reduce(op,token,installed)
+        if (pending !== payload || owner != null && shadow !== owner) return false
+        if (owner != null) {
+            val committed=receipt?.effect==op
+            val valid=receipt != null && receipt.epoch==epoch &&
+                (if (committed) payload?.epoch==token && receipt.pendingEpoch==null
+                 else receipt.effect==5 && payload?.epoch!=token && receipt.pendingEpoch==payload?.epoch)
+            if (valid) {
+                noteNativeDecision()
+                if (committed) {
+                    if (op==3) platformTickets.fill(null)
+                    pending=null
+                }
+                return committed
+            }
+            if (receipt==null) retireFailed(owner)
+            else mismatch(owner,if(op==2)"ACCEPT_OWNER" else "CANCEL_OWNER")
+            if (pending !== payload || shadow != null) return false
         }
-        val accepted=if(active&&agreement){noteNativeDecision();expected&&valid?.effect==2} else {noteReferenceDecision();expected}
-        if(accepted)pending = null
-        if(!active)observe(2,token,if(accepted)2 else 5)
-        return accepted
-    }
-
-    @Synchronized fun cancel(token: Long) {
-        val expected=pending?.epoch == token
-        val active=candidateActive()
-        val owner=if(active)shadow else null
-        val native=if(active)owner?.reduce(3,token,installed) else null
-        val valid=native?.takeIf{it.epoch==epoch&&
-            ((it.effect==3&&it.pendingEpoch==null)||(it.effect==5&&it.pendingEpoch==pending?.epoch))}
-        val agreement=valid?.let{(it.effect==3)==expected}==true
-        if(active&&!agreement&&owner!=null){
-            if(valid==null)retireFailed(owner) else mismatch(owner,"CANCEL_OWNER")
-        }
-        val cancelled=if(active&&agreement){noteNativeDecision();expected&&valid?.effect==3} else {noteReferenceDecision();expected}
-        if(cancelled) {
-            platformTickets.fill(null)
+        noteReferenceDecision()
+        val consumed=payload?.epoch==token
+        if(consumed) {
+            if (op==3) platformTickets.fill(null)
             pending=null
         }
-        if(!active)observe(3,token,if(cancelled)3 else 5)
+        if(!active)observe(op,token,if(consumed)op else 5)
+        return consumed
+    }
+
+    @Synchronized fun accept(token: Long):Boolean = completeRequest(2,token)
+
+    @Synchronized fun cancel(token: Long) {
+        completeRequest(3,token)
     }
 
     @Synchronized fun cancelPending() {

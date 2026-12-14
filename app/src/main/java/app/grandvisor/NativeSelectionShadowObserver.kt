@@ -114,9 +114,11 @@ internal class NativeSelectionShadowObserver private constructor(
                 }
                 val accepted=valid&&op!=4
                 PlanA2ActivationEvidence.mark(if(accepted)PlanA2ActivationEvidence.Event.SELECTION_CANDIDATE_MATCH else if(!valid)PlanA2ActivationEvidence.Event.SELECTION_FALLBACK else PlanA2ActivationEvidence.Event.SELECTION_NATIVE_PUBLICATION)
-                if (!valid || traceSuccess()) safeReport("A3_SESSION trace=$trace seq=$event op=$op arg=$arg request=$request state=${words.joinToString(",")} verdict=${if(valid)"AUTHORITATIVE" else "UNQUALIFIED"} evidence=${if(accepted)"SELECTION_CANDIDATE_MATCH" else "NONE"}")
-                if(valid)NativeSelectionResult(effect,Math.addExact(baseEpoch,words[1]),
+                // The reporter can re-enter this observer and overwrite words.
+                val receipt = if(valid)NativeSelectionResult(effect,Math.addExact(baseEpoch,words[1]),
                     words[3].takeIf{it!=0L}?.let{Math.addExact(baseEpoch,it)}) else null
+                if (!valid || traceSuccess()) safeReport("A3_SESSION trace=$trace seq=$event op=$op arg=$arg request=$request state=${words.joinToString(",")} verdict=${if(valid)"AUTHORITATIVE" else "UNQUALIFIED"} evidence=${if(accepted)"SELECTION_CANDIDATE_MATCH" else "NONE"}")
+                receipt
             }
         }catch(error:Exception){
             PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
