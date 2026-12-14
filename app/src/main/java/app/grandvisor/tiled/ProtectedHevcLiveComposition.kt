@@ -275,6 +275,10 @@ internal object ProtectedHevcLiveComposition {
         publishPendingIndex()
     }
 
+    // An overlapping local preflight must never evict a Cast or other
+    // composition group. The coordinator permits only one retiring producer.
+    fun hasSpareSession():Boolean = sessionIndex.size < MAX_SESSIONS
+
     @Synchronized
     /** Production entry point: a missing memory-admission context can never
      * accidentally select the JVM-only differential fixture route. */
@@ -282,9 +286,14 @@ internal object ProtectedHevcLiveComposition {
         group: String, labels: List<String>, nativeContext: android.content.Context,
         sourceTileIndices: List<Int> = List(labels.size) { 0 },
         fullPictures: Boolean = false, localNativeHeader: Boolean = false,
-        castNativeHeader: Boolean = false,
+        castNativeHeader: Boolean = false, requireFreeSlot:Boolean = false,
     ) {
         require(localNativeHeader || castNativeHeader)
+        // Admission was sampled before the IO dispatch. Recheck under
+        // the same lock as insertion, so another session cannot be evicted.
+        if (requireFreeSlot) check(sessions.size < MAX_SESSIONS && group !in sessions) {
+            "Composition slot changed before rolling preparation"
+        }
         selectFeeds(group, labels, sourceTileIndices, fullPictures, localNativeHeader,
             nativeHeaderRequested = true, castNativeHeader = castNativeHeader,
             nativeContext = nativeContext.applicationContext)

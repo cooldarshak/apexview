@@ -253,6 +253,96 @@ class PlaybackTimingWorkCoordinatorTest {
         withTimeout(1500) { blocked.await(); extra.await(); nextReset.await() }
     }
 
+    @Test fun rollingRefreshStopsAndDrainsBeforeVideoTransfer() = runBlocking {
+        for (failure in listOf(false,true)) {
+            val work=PlaybackWorkCoordinator(this)
+            val history=mutableListOf<String>()
+            val started=CompletableDeferred<Unit>()
+            fun source(name:String)=object:app.grandvisor.tiled.CmafCaptureLifecycle{
+                override fun reset(){
+                    history += "reset-$name"
+                    if (failure && name=="old") error("failed retirement")
+                }
+            }
+            val old=source("old")
+            val first=work.prepareCapture(old)
+            work.launchCapture(this,first) {
+                work.allowRollingRefresh(first)
+                started.complete(Unit)
+                try { awaitCancellation() } finally {
+                    assertFalse(work.refreshing(old))
+                    history += "stopped"
+                }
+            }
+            started.await()
+            val next=work.prepareCapture(source("new"),refreshInstalled=true)
+            work.launchCapture(this,next) {
+                assertTrue(work.refreshing(old))
+                history += "prepared"
+                try {
+                    work.drainRollingRefresh(next)
+                    history += "transfer"
+                } catch (error:IllegalStateException) {
+                    assertTrue(failure)
+                    history += "blocked"
+                }
+            }
+            withTimeout(2000L) { while("reset-new" !in history) yield() }
+            assertEquals(listOf("prepared","stopped","reset-old",if(failure)"blocked" else "transfer","reset-new"),history)
+        }
+    }
+
+    @Test fun cancellationBeforeFirstDispatchDrainsBothProducers() = runBlocking {
+        val work=PlaybackWorkCoordinator(this)
+        val history=mutableListOf<String>()
+        fun source(name:String)=object:app.grandvisor.tiled.CmafCaptureLifecycle{
+            override fun reset() { history += name }
+        }
+        val first=work.prepareCapture(source("first"))
+        val ready=CompletableDeferred<Unit>()
+        work.launchCapture(this,first) {
+            work.allowRollingRefresh(first)
+            ready.complete(Unit)
+            awaitCancellation()
+        }
+        ready.await()
+        val second=work.prepareCapture(source("second"),refreshInstalled=true)
+        work.launchCapture(this,second) { fail("must not run") }
+        requireNotNull(work.captureJob).cancel()
+        withTimeout(2000L) { while("second" !in history) yield() }
+        assertEquals(listOf("first","second"),history)
+        work.cancelCapture()
+    }
+
+    @Test fun thirdRequestCannotNestRollingRefreshOrSkipEitherRetirement() = runBlocking {
+        val work=PlaybackWorkCoordinator(this)
+        val history=mutableListOf<String>()
+        fun source(name:String)=object:app.grandvisor.tiled.CmafCaptureLifecycle{
+            override fun reset() { history += name }
+        }
+        val old=source("old")
+        val next=source("next")
+        suspend fun start(item:app.grandvisor.tiled.CmafCaptureLifecycle) {
+            val started=CompletableDeferred<Unit>()
+            val ticket=work.prepareCapture(item,refreshInstalled=true)
+            work.launchCapture(this@runBlocking,ticket) {
+                work.allowRollingRefresh(ticket)
+                started.complete(Unit)
+                awaitCancellation()
+            }
+            started.await()
+        }
+        start(old)
+        start(next)
+        assertTrue(work.refreshing(old))
+        val last=work.prepareCapture(source("last"),refreshInstalled=true)
+        assertFalse(work.refreshing(old))
+        assertFalse(work.refreshing(next))
+        work.launchCapture(this,last) { history += "installed" }
+        withTimeout(2000L) { while("last" !in history) yield() }
+        assertEquals(listOf("old","next","installed","last"),history)
+    }
+
     @Test fun captureIsRetiredOnlyAfterItsOldWorkerStopsAndReplacementWaits() = runBlocking {
         val work = PlaybackWorkCoordinator(this)
         val firstStarted = CompletableDeferred<Unit>()

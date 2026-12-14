@@ -75,7 +75,8 @@ class ProductionWiringTests(unittest.TestCase):
         invalidate=state.split("private fun invalidateCatalogue(",1)[1].split("private fun catalogueCurrent",1)[0]
         self.assertLess(invalidate.index("cataloguePageLoads.clear()"),invalidate.index("catalogueFlights.invalidate()"))
         self.assertLess(invalidate.index("catalogueFlights.invalidate()"),invalidate.index("retiredHome?.cancel()"))
-        self.assertEqual(3,state.count("val captureTicket=playbackWork.prepareCapture(capture)"))
+        self.assertEqual(2,state.count("val captureTicket=playbackWork.prepareCapture(capture)"))
+        self.assertEqual(1,state.count("val captureTicket=playbackWork.prepareCapture(capture,refreshInstalled=overlap)"))
         self.assertEqual(3,state.count("if(!playbackWork.ownsCapture(captureTicket))return"))
         self.assertEqual(3,state.count("playbackWork.launchCapture(scope,captureTicket"))
         publisher=contents("app/src/main/java/app/grandvisor/cast/CastTimingPublisher.kt")
@@ -1541,6 +1542,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("clock !== programmeOwner || !audioMaster.audible",release)
         self.assertIn("keepRenderedRollingFallback||movingSource||retainedRolling",release)
         self.assertIn("if (!keepingVideoRole) compositionReleaseGateOwner=capture",release)
+        self.assertIn("val overlap = pendingRemoval && ProtectedHevcLiveComposition.hasSpareSession()",rolling)
+        self.assertIn("geometryChanged && playbackWork.refreshing(capture)",rolling)
+        self.assertLess(release.index("playbackWork.drainRollingRefresh(captureTicket)"),
+                        release.index("rollingReleaseStarted=true"))
         self.assertIn("val releaseOwners = if (pendingRemoval) tiles.toList() else selectedTiles",release)
         self.assertIn("keepingVideoRole = !pendingRemoval && stillOwnsRollingVideo()",release)
         self.assertIn("if (keepingVideoRole) selectedTiles.filter { it !== host } else releaseOwners",release)

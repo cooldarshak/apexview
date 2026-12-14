@@ -27,6 +27,8 @@ internal class PlaybackWorkCoordinator(
         val cleanup = CompletableDeferred<Boolean>()
         val ticket=CaptureTicket()
         var job: Job? = null
+        var refreshable = false
+        var refreshing:Capture? = null
     }
 
     private var currentCapture: Capture? = null
@@ -47,14 +49,43 @@ internal class PlaybackWorkCoordinator(
         private set
     val pendingSeek = ControlSeekBatch()
 
-    fun prepareCapture(source: CmafCaptureLifecycle, afterDrain: () -> Unit = {}):CaptureTicket {
+    /** Only an installed rolling archive can refresh its existing MPD while
+     * the next local group prepares. No previous cleanup barrier is skipped
+     * unless the exact running owner itself already passed that barrier. */
+    fun allowRollingRefresh(ticket:CaptureTicket) {
+        currentCapture?.takeIf { it.ticket===ticket && it.refreshing==null }?.refreshable=true
+    }
+
+    fun refreshing(source:CmafCaptureLifecycle):Boolean =
+        currentCapture?.refreshing?.source === source
+
+    private fun stopRefresh(owner:Capture) {
+        val old=owner.refreshing ?: return
+        owner.refreshing=null
+        retireCapture(old)
+    }
+
+    suspend fun drainRollingRefresh(ticket:CaptureTicket) {
+        val owner=currentCapture?.takeIf { it.ticket===ticket }
+            ?: throw kotlinx.coroutines.CancellationException("Rolling capture superseded")
+        if (owner.refreshing==null) return
+        stopRefresh(owner)
+        check(owner.previousCleanup?.await()==true) { "Rolling source retirement failed" }
+        if(currentCapture!==owner) throw kotlinx.coroutines.CancellationException("Rolling transfer superseded")
+    }
+
+    fun prepareCapture(source: CmafCaptureLifecycle, refreshInstalled:Boolean=false,
+                       afterDrain: () -> Unit = {}):CaptureTicket {
         val old=currentCapture
         val owner=Capture(source,latestCleanup,afterDrain)
         // A cancellation completion may synchronously start an even newer
         // capture. Install the exact successor and its drain chain first.
+        if (refreshInstalled && old != null && old.source !== source &&
+            old.refreshable && old.job?.isActive==true && latestCleanup===old.cleanup)
+            owner.refreshing=old
         currentCapture=owner
         latestCleanup=owner.cleanup
-        old?.let(::retireCapture)
+        if (owner.refreshing==null) old?.let(::retireCapture)
         return owner.ticket
     }
     fun ownsCapture(ticket:CaptureTicket)=currentCapture?.ticket===ticket
@@ -65,17 +96,24 @@ internal class PlaybackWorkCoordinator(
         check(owner.job == null)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val retired = owner.previousCleanup?.await() != false
+                val retired = owner.refreshing != null || owner.previousCleanup?.await() != false
                 if (currentCapture === owner) {
                     if (retired) work() else onRetirementFailure()
                 }
             } finally {
+                stopRefresh(owner)
                 if (currentCapture === owner) currentCapture = null
             }
         }
         owner.job = job
-        job.invokeOnCompletion { drain(owner) }
+        job.invokeOnCompletion {
+            // Cancellation before first dispatch skips the coroutine finally.
+            // Do not wait on a predecessor that nobody has stopped.
+            stopRefresh(owner)
+            drain(owner)
+        }
         if(!job.start()){
+            stopRefresh(owner)
             if(currentCapture===owner)currentCapture=null
             return false
         }
@@ -101,6 +139,7 @@ internal class PlaybackWorkCoordinator(
         retireCapture(old)
     }
     private fun retireCapture(old:Capture) {
+        stopRefresh(old)
         val job = old.job
         if (job == null) drain(old) else job.cancel()
     }

@@ -7078,7 +7078,13 @@ class AppState(
         val evidence = "content=$contentId attempt=${attempt + 1} feeds=${feeds.size}"
         android.util.Log.i("GrandVisorSingleDecoder", "F1_COMPOSITION_START $evidence path=rolling maxSourceHeight=$maxHeight tclG09=${isTclG09()} " +
             "speed=$playbackSpeed requestedStartupLeadUs=${ArchiveBufferPolicy.protectedLeadUs(playbackSpeed)}")
-        val captureTicket=playbackWork.prepareCapture(capture) {
+        val overlap = pendingRemoval && ProtectedHevcLiveComposition.hasSpareSession() &&
+            castResources.retainedCompositionGroups().isEmpty() &&
+            runCatching { app.grandvisor.tiled.NativeStitchingDeviceBudget.sample(context) }.getOrNull()?.let { memory ->
+                !memory.lowRam && !memory.lowMemory && memory.jvmHeadroom >= 96L*1024*1024 &&
+                    app.grandvisor.tiled.NativeStitchingDeviceBudget.fragmentHeadroom(memory) >= 64L*1024*1024
+            } == true
+        val captureTicket=playbackWork.prepareCapture(capture,refreshInstalled=overlap) {
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
         if(!playbackWork.ownsCapture(captureTicket))return
@@ -7340,10 +7346,11 @@ class AppState(
                             validateGrowingClock()
                         }
                         // Registration shares the protected composition monitor.
-                        // It must occur after the previous capture drains, off UI.
+                        // Only the exact outgoing rolling producer may still
+                        // refresh. Reserve a separate group without eviction.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
                             ProtectedHevcLiveComposition.selectProductionFeeds(group, labels, fullPictures = mixedRequested,
-                                localNativeHeader = true, nativeContext = context)
+                                localNativeHeader = true, nativeContext = context, requireFreeSlot = overlap)
                         }
                         validateSelection()
                         val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
@@ -7444,6 +7451,8 @@ class AppState(
                         }
                     },
                     releaseSources = {
+                        validateSelection()
+                        playbackWork.drainRollingRefresh(captureTicket)
                         validateSelection()
                         validateGrowingClock()
                         if(!stagedFiniteOriginsReady())
@@ -7769,6 +7778,7 @@ class AppState(
                     }
                     if (compositionHandoffOwner === capture) compositionHandoffOwner = null
                 }
+                playbackWork.allowRollingRefresh(captureTicket)
                 var waitingSince: Long? = null
                 var lastStage = ""
                 var lastEvidenceAt = 0L
@@ -7802,6 +7812,19 @@ class AppState(
                     if (composedFirstFrameSeen && host.feed.activeVideoDecoderHardware == "hardware NO") {
                         throw IOException("Composed playback selected a software video decoder")
                     }
+                    if (playbackWork.refreshing(capture)) {
+                        // Do not compete for bandwidth while the incumbent
+                        // already has its normal playback runway.
+                        if (protectedCompositionHost !== host || protectedCompositionAudioMaster !== audioMaster)
+                            throw kotlinx.coroutines.CancellationException("Rolling refresh no longer eligible")
+                        if (rollingPublication.coversProgramme(programmePosition,audioMaster.feed.player.duration,
+                                ArchiveBufferPolicy.protectedLeadUs(playbackSpeed))) {
+                            kotlinx.coroutines.delay(150L)
+                            continue
+                        }
+                        if (compositionLowMemory())
+                            throw kotlinx.coroutines.CancellationException("Rolling refresh under memory pressure")
+                    }
                     val captureStarted=android.os.SystemClock.elapsedRealtime()
                     val snapshot = capture.captureAtPosition(group, feeds, programmePosition,
                         growingReference = growingReference(), allowGrowing = true)
@@ -7821,7 +7844,8 @@ class AppState(
                         var handedOff = false
                         try {
                         coroutineContext.ensureActive()
-                        if(playbackWork.capture!==capture || protectedCompositionHost!==host)
+                        if (protectedCompositionHost !== host ||
+                            playbackWork.capture !== capture && !playbackWork.refreshing(capture))
                             throw kotlinx.coroutines.CancellationException("Rolling publication superseded")
                         // A rolling adaptive rendition can change atlas geometry.
                         // Capture source rectangles before publishing zeroes the window;
@@ -7837,6 +7861,8 @@ class AppState(
                             }
                         }
                         val geometryChanged = protectedRollingScene?.layout?.let { sameRollingAtlasGeometry(it, nextLayout) } != true
+                        if (geometryChanged && playbackWork.refreshing(capture))
+                            throw kotlinx.coroutines.CancellationException("Retiring producer cannot replace the atlas")
                         val pssh = capture.widevinePssh()
                         handedOff = true
                         if (geometryChanged) {
@@ -7847,10 +7873,11 @@ class AppState(
                         } else if(!host.feed.publishProtectedComposedOutput(updated, pssh))
                             throw kotlinx.coroutines.CancellationException("Rolling source owner replaced")
                         coroutineContext.ensureActive()
-                        if(playbackWork.capture!==capture || protectedCompositionHost!==host)
+                        if (protectedCompositionHost !== host ||
+                            playbackWork.capture !== capture && !playbackWork.refreshing(capture))
                             throw kotlinx.coroutines.CancellationException("Rolling publication superseded")
                         rollingPublication.published(requireNotNull(outputVersion),snapshot.outputTiming)
-                        recordProtectedRenditions(labels, updated.sourceGeometry)
+                        if (playbackWork.capture === capture) recordProtectedRenditions(labels, updated.sourceGeometry)
                         if (geometryChanged) {
                             publishInstalledRollingScene(host.feed, labels, nextLayout, selectedTiles, rollingTileBinding)
                             android.util.Log.i("GrandVisorSingleDecoder", "F1_PROTECTED_SCENE_GEOMETRY_CHANGED atlas=" +
