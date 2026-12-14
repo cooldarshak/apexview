@@ -87,7 +87,11 @@ internal class BakedViewerRevisions {
     fun invalidate(){recorded=null;recordedGeneration=-1L}
     fun recorded(){recordedGeneration=generation;recorded=current()}
     fun revision():List<Long>?=if(captureReady())current()?.takeIf{it==recorded}else null
-    fun diagnostic():String="generation=$generation recorded=$recordedGeneration overflow=$overflow expected=$expected unresolved="+
+    /** A child may finish independently after the parent recorded. Once
+     * every owner has a revision, a new root draw can seal that exact vector.
+     * Unknown or missing owners must never cause repeated recording attempts. */
+    fun canReseal():Boolean = captureReady() && current()?.let { it != recorded } == true
+    fun diagnostic():String="generation=$generation recorded=$recordedGeneration overflow=$overflow expected=$expected topologyValid=${validatedTopology()!=null} sealed=${recorded!=null} unresolved="+
         children.values.filter{try{it.read()==null}catch(_:RuntimeException){true}}.map{child->child.role+(child.diagnostic?.let{read->":"+runCatching{read()}.getOrDefault("diagnostic-unavailable")}?:"")}
 }
 internal val LocalBakedViewerRevisions=compositionLocalOf<BakedViewerRevisions?>{null}

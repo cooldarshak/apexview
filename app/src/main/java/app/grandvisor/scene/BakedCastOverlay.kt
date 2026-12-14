@@ -62,7 +62,14 @@ internal class BakedCastOverlay(
         if ((!exactRevisionReuse && viewerRevisions==null) || !hasRecordedFrame()) return null
         // Root-only reuse is reserved for the direct immutable fixture. A
         // supplied provider returning null means incomplete child coverage.
-        val descendants = if(viewerRevisions!=null) viewerRevisions.revision()?:return null
+        val descendants = if (viewerRevisions != null) {
+            val sealed = viewerRevisions.revision()
+            if (sealed == null) {
+                if (viewerRevisions.canReseal()) requestRecording()
+                return null
+            }
+            sealed
+        }
             else transitiveRevision?.let { it() ?: return null } ?: emptyList()
         if(descendants.size>MAX_BAKED_VISUAL_OWNERS+1) return null
         return BakedOverlayRevision(revision,descendants.toList())

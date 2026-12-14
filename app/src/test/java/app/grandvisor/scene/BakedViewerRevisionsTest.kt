@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BakedViewerRevisionsTest {
+    @Test fun completedLateChildCanRequestAResealButUnknownTopologyCannot() {
+        val tree = BakedViewerRevisions()
+        var revision: Long? = null
+        tree.configure(listOf(640, 480), setOf("map"))
+        assertTrue(tree.add(Any(), "map") { revision })
+        tree.recorded()
+        assertTrue(tree.captureReady())
+        assertNull(tree.revision())
+        assertFalse(tree.canReseal())
+
+        revision = 1L
+        assertNull(tree.revision())
+        assertTrue(tree.canReseal())
+        tree.recorded()
+        assertNotNull(tree.revision())
+        assertFalse(tree.canReseal())
+
+        assertTrue(tree.addSupplemental(Any(), "map") { 2L })
+        tree.recorded()
+        assertNull(tree.revision())
+        assertFalse(tree.canReseal())
+    }
+
     @Test fun missingUnknownOrChangedChildCannotReuse() {
         val tree=BakedViewerRevisions()
         var map=1L
