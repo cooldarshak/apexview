@@ -1,8 +1,20 @@
 import unittest
-from plan_a31_taps import audit, tap, launches, picker_publication, picker_delivery
+from plan_a31_taps import retained_motion, audit, tap, launches, picker_publication, picker_delivery
 
 
 class ManualActions(unittest.TestCase):
+    def test_retained_windows_require_distinct_ids_and_real_advances(self):
+        def read(**feeds):
+            return retained_motion(dict(retainedEglByFeed=feeds),["main","board"])
+        sample=dict(tileId=1,advancingPairs=2,confirmedSegments=1,lastAdvancingMs=180,longestObservedGapMs=130)
+        self.assertEqual("UNOBSERVED",read()["state"])
+        self.assertEqual(1,read(main=sample)["over100ms"])
+        unknown=dict(tileId=2,advancingPairs=0,confirmedSegments=0)
+        self.assertEqual("PARTIAL",read(main=sample,board=unknown)["state"])
+        self.assertEqual("INVALID",read(main=sample,board=sample)["state"])
+        for change in (dict(advancingPairs=True),dict(confirmedSegments=3),dict(lastAdvancingMs=50)):
+            self.assertEqual("INVALID",read(main=dict(sample,**change))["state"])
+
     def test_picker_transfer_needs_matching_owner_group_and_valid_byte_count(self):
         receipt=dict(scope="EXACT_PROMOTED_PICKER_RECEIPT",cacheEpoch=1,receipt=3,fragments=1,preparedFragment=True)
         output=dict(scope="VERIFIED_GROUP_CACHE_PUBLICATION",cacheEpoch=1,receipt=3,bytes=4096,

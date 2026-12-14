@@ -8,7 +8,7 @@ from itertools import product
 import math
 import re
 import statistics
-from plan_a31_taps import motion_time, queue_times, picker_publication, picker_delivery
+from plan_a31_taps import retained_motion, motion_time, queue_times, picker_publication, picker_delivery
 import zipfile
 from pathlib import Path
 
@@ -392,6 +392,7 @@ def latency_groups(report):
             pickerDeliveryStates=Counter(),pickerCompletedReads=0,pickerReadBytes=0,pickerReusedInputBytes=0,
             pickerFragmentConsumers=0,pickerNativeInputBytes=0,pickerReferenceInputBytes=0,pickerStates=Counter(),
             over100ms=0,missingMotion=0,rearms=0,missedBoundaries=0,
+            retainedStates=Counter(),retainedLongestMs=[],retainedOver100ms=0,
             startupMissedBoundaries=0,startupProbeMs=[],handoffPreparationMs=[],
             queueArmToClaimMs=[],queueClaimToOpenMs=[],queueOpenToSubmissionMs=[],invalidQueueReceipts=0,
             appearanceTargetMs=500 if cache == "EXACT_CACHE_HIT" else
@@ -442,6 +443,12 @@ def latency_groups(report):
                     entry["queue"+field[0].upper()+field[1:]+"Ms"].append(value)
             else:
                 entry["invalidQueueReceipts"] += 1
+        retained = retained_motion(trace,requested)
+        entry["retainedStates"][retained["state"]] += 1
+        if retained["state"] == "OBSERVED":
+            entry["retainedLongestMs"].append(retained["longestMs"])
+        if retained.get("over100ms",0):
+            entry["retainedOver100ms"] += 1
         moving = motion_time(trace,requested) if (isinstance(requested,list) and len(requested)==new and
                  all(isinstance(k,str) and k for k in requested)) else None
         if row.get("result") == "READY" and after.get("feedCount") == new and number(moving):
@@ -449,7 +456,7 @@ def latency_groups(report):
         else:
             entry["missingMotion"] += 1
     for entry in groups.values():
-        for metric in ("feedback","appearance","gaps","startupProbeMs","handoffPreparationMs",
+        for metric in ("feedback","appearance","gaps","retainedLongestMs","startupProbeMs","handoffPreparationMs",
                        "queueArmToClaimMs","queueClaimToOpenMs","queueOpenToSubmissionMs"):
             entry[metric] = intervals(entry[metric])
             entry[metric]["missing"] = entry["attempts"] - entry[metric]["n"]

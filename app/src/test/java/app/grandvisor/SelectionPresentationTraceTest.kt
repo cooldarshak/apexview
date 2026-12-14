@@ -161,6 +161,30 @@ class SelectionPresentationTraceTest {
         assertFalse(trace.observedMovement())
     }
 
+    @Test fun oldPartialAtlasCannotSupplyTheFinalCameraTimestamp() {
+        fun atlas(id:String)=InstalledAtlasDescriptor(Any(),listOf("main","board"),128,64,128,64,
+            2,64,64,64,64,emptyList(),50.0,id)
+        val trace=SelectionPresentationTrace(7,42,1L,setOf("main","board"),null)
+        trace.bindWindowIdentities(mapOf(2 to "main",3 to "board"))
+        val main=VideoWindow(2,0,0f,0f,64f,64f,0f)
+        val board=VideoWindow(3,1,64f,0f,64f,64f,0f)
+        val old=atlas("old")
+        val next=atlas("next")
+        fun pair(a:InstalledAtlasDescriptor,epoch:Long,windows:List<VideoWindow>) {
+            val scene=a.scene(128f,64f,windows)
+            for (time in epoch*10..epoch*10+1)
+                trace.presented(a,scene,FrameIdentity(epoch,time,time,time,a.codecFormatId),time)
+        }
+        pair(old,1,listOf(main))
+        pair(next,2,listOf(main,board))
+        pair(old,3,listOf(main))
+        val result=trace.report("MOVING_REQUESTED_ATLAS").getJSONObject("firstMovingFrameByFeed")
+        for (label in listOf("main","board")) {
+            assertEquals(next.generation,result.getJSONObject(label).getLong("atlasGeneration"))
+            assertEquals(2L,result.getJSONObject(label).getLong("codecEpoch"))
+        }
+    }
+
     @Test fun removalQualifiesOnlyRequestedVisibleSurvivorOnStillInstalledAtlas() {
         val atlas = InstalledAtlasDescriptor(Any(), listOf("board","main"), 128,64,128,64,
             2,64,64,64,64, emptyList(), 50.0, "incumbent")

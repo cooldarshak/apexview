@@ -87,6 +87,35 @@ def picker_delivery(trace):
                 leaseWaitMs=(clocks[2]-clocks[1])/1e6, readMs=(clocks[3]-clocks[2])/1e6)
 
 
+def retained_motion(row, sources):
+    """Summarize observed EGL intervals without inferring continuous display."""
+    feeds = row.get("retainedEglByFeed")
+    if not feeds:
+        return dict(state="UNOBSERVED")
+    if not isinstance(feeds, dict) or not isinstance(sources, list):
+        return dict(state="INVALID")
+    ids, gaps = set(), []
+    for label, sample in feeds.items():
+        if label not in sources or not isinstance(sample, dict):
+            return dict(state="INVALID")
+        tile, pairs, segments = (sample.get(k) for k in ("tileId","advancingPairs","confirmedSegments"))
+        gap, last = sample.get("longestObservedGapMs"), sample.get("lastAdvancingMs")
+        if (not all(type(v) is int and v >= 0 for v in (tile,pairs,segments)) or
+                tile in ids or segments > pairs or bool(pairs) != bool(segments)):
+            return dict(state="INVALID")
+        ids.add(tile)
+        if pairs == 0:
+            if gap is not None or last is not None:
+                return dict(state="INVALID")
+            continue
+        if not valid(gap) or not valid(last) or not 0 < gap <= last:
+            return dict(state="INVALID")
+        gaps.append(gap)
+    return dict(state="OBSERVED" if len(gaps)==len(feeds) else "PARTIAL",
+                requested=len(feeds), observed=len(gaps), longestMs=max(gaps,default=None),
+                over100ms=sum(gap>100 for gap in gaps))
+
+
 def tap(row):
     action, stamp = row.get("id"), row.get("tapMonotonicNs")
     sources = row.get("requestedSources") or []
@@ -126,6 +155,7 @@ def tap(row):
                 out.update(preparedToCodecMs=out["codecMs"]-ready, boundaryGroup=lease.get("group"),
                            readyMs=ready, retained=lease.get("retainedCacheHit"))
     queue_times(row,out)
+    out["retainedMotion"]=retained_motion(row,sources)
     out["motionMs"]=motion_time(row,sources,duration)
     return out
 
@@ -160,6 +190,8 @@ def motion_time(row,sources,duration=math.inf):
             all(type(t) is int and t >= 0 for t in (epoch,generation,row.get("firstMovingCodecPtsUs"))) and
             type(row.get("qualifiedEglFrames")) is int and row["qualifiedEglFrames"] >= 2 and
             all(type(per_feed[k].get("atlasGeneration")) is int and per_feed[k]["atlasGeneration"] == generation
+                and ("codecEpoch" not in per_feed[k] or (type(per_feed[k]["codecEpoch"]) is int and
+                     per_feed[k]["codecEpoch"] == epoch))
                 and type(per_feed[k].get("programmePtsUs")) is int and per_feed[k]["programmePtsUs"] >= 0
                 for k in sources) and
             all(valid(t) and t <= duration for t in [motion,*times])):

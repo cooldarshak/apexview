@@ -236,7 +236,15 @@ internal class SelectionPresentationTrace(
             checkedScene = scene
         }
         for (label in matchedWindows) {
-            if (label in firstAdvancingWindows) continue
+            // An earlier partial scene can contain surviving cameras.
+            // Do not let its timestamps stand in for the final atlas.
+            if (firstMovingNs != null) break
+            val confirmed=firstAdvancingWindows[label]
+            if (confirmed != null) {
+                if (confirmed.atlas === atlas && confirmed.epoch == identity.generation &&
+                    confirmed.ptsUs <= identity.ptsUs) continue
+                firstAdvancingWindows.remove(label)
+            }
             val prior = windowCandidates[label]
             if (prior == null || prior.atlas !== atlas || prior.epoch != identity.generation || identity.ptsUs < prior.ptsUs)
                 windowCandidates[label] = WindowFrame(atlas, identity.generation, identity.ptsUs, nowNs)
@@ -303,7 +311,8 @@ internal class SelectionPresentationTrace(
             .put("firstMovingFrameByFeed", JSONObject().also { receipt ->
                 firstAdvancingWindows.forEach { (label, frame) ->
                     receipt.put(label, JSONObject().put("tapToEglMs", fromTap(frame.elapsedNs))
-                        .put("programmePtsUs", frame.ptsUs).put("atlasGeneration", frame.atlas.generation))
+                        .put("programmePtsUs", frame.ptsUs).put("atlasGeneration", frame.atlas.generation)
+                        .put("codecEpoch",frame.epoch))
                 }
             })
             .put("firstRequestedDirectCodecCallbackMs",fromTap(directFrame?.callbackNs))
