@@ -41,6 +41,11 @@ internal object PlanA31Continuity {
                 name == "A22_RESTORE_AFTER_REPLACE_$index" -> { restored = true; 4 }
                 else -> continue
             }
+            if (arm.has("videoProtection")) {
+                val expected = arm.optString("videoProtection")
+                if (expected !in listOf("CLEAR","DRM") || row.optString("videoBefore") != expected ||
+                    row.optString("videoAfter") != expected) issue(name,"VIDEO_PROTECTION_CHANGED_OR_UNKNOWN")
+            }
             val kept = if (match == null) 3 else minOf(priorCount,count)
             priorCount = count
             checked++

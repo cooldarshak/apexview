@@ -49,6 +49,24 @@ def resume_fixture():
 
 
 class Audit(unittest.TestCase):
+    def test_drm_round_keeps_all_switches_and_cannot_credit_clear_canvas(self):
+        report, _ = resume_fixture()
+        report["resumeScope"]["videoProtection"] = "DRM"
+        rows = [dict(action=name, videoBefore="DRM", videoAfter="DRM") for name, _ in screen.changes(0)]
+        self.assertEqual(17, len(rows))
+        report.update(actions=rows, adaptiveCanvasSelection=canvas_fixture(), continuity=[
+            dict(index=0, candidate=False, result="OBSERVED_INTERNAL_ONLY", unsupportedCounts=[],
+                 videoProtection="DRM", drmStartReady=True, adaptiveStartReady=False,
+                 rapidSupersession=dict(seekDispatchObserved=True), actionStart=0, actionEnd=len(rows))])
+        self.assertTrue(screen.valid_round(report, 0))
+        self.assertFalse(screen.audit(report)["gates"]["canvas"])
+        rows[-1]["videoAfter"] = "CLEAR"
+        self.assertFalse(screen.valid_round(report, 0))
+        self.assertIn("VIDEO_PROTECTION_CHANGED_OR_UNKNOWN", screen.switch_audit(report)["rows"][16]["issues"])
+        rows[-1].pop("videoAfter")
+        self.assertFalse(screen.valid_round(report, 0))
+
+
     def test_resume_needs_original_sealed_pair_and_keeps_independent_durations(self):
         prior, report = resume_fixture()
         report["resumeScope"]["speed"] = 1.0

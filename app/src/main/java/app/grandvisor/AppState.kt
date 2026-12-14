@@ -12931,6 +12931,11 @@ class AppState(
     }
     internal val benchmarkSeekPending get()=playbackWork.pendingSeek.targetMs!=null
     internal val benchmarkPlaybackOwner get()=protectedCompositionHost?.takeIf{singleDecoderSceneActive||protectedRollingSceneActive}?.feed?:leaderTile()?.feed
+    // Use the selected video format. A licence URL may cover audio only.
+    internal val benchmarkVideoProtection: String
+        get() = benchmarkPlaybackOwner?.player?.videoFormat?.let {
+            if (it.drmInitData != null) "DRM" else "CLEAR"
+        } ?: "UNKNOWN"
     internal val planA26AdaptiveReady get() = benchmarkPlaybackOwner?.archiveVideoGraph?.adaptiveVideoEligible == true
 
     internal fun planA26PrepareAdaptiveReplay(targetMs: Long): Boolean {
@@ -13072,6 +13077,7 @@ class AppState(
             .put("presentationPath", if (castingActive || castPlaybackHandedOff) "REMOTE" else owner?.planSOutputPath() ?: "UNATTACHED")
             .put("outputDisplayId", owner?.planSOutputDisplayId() ?: JSONObject.NULL)
             .put("installedAtlasGeneration", installedAtlas?.generation ?: JSONObject.NULL)
+            .put("videoProtection", benchmarkVideoProtection)
             .put("adaptiveArchive", planA26AdaptiveReady)
             .put("activeSourceHeights", JSONArray(tiles.map { tile ->
                 actualSourceRendition(tile.feed.sourceStream.profileLabel)?.second ?: -1
@@ -13316,7 +13322,7 @@ class AppState(
         if(planA23ReplayProbePreparing||!available()||busy||planRPreparationActive||benchmarkSeekPending){
             toast("Start a local recorded replay and finish other playback actions first.");return
         }
-        fun canPrepareSample() = ArchiveCompositionSourcePolicy.canPreparePlayerProbe(
+        fun canPrepareSample() = benchmarkVideoProtection == "CLEAR" && ArchiveCompositionSourcePolicy.canPreparePlayerProbe(
             protectedRollingSceneActive, tiles.map { it.feed.sourceStream })
         if (!canPrepareSample()) {
             toast("This replay cannot supply a clear comparison sample. Playback will continue in Media3.")
@@ -13366,7 +13372,7 @@ class AppState(
                 val exactSession=checkNotNull(exactHost.archiveSceneSession){"Clear replay sample unavailable"}
                 val exactCodec=checkNotNull(exactHost.activeVideoDecoderName)
                 val selected=tiles.map{it.id to it.feed}
-                fun admitted()=available()&&singleDecoderScenePlayer===exactHost&&exactHost.archiveSceneSession===exactSession&&
+                fun admitted()=available()&&canPrepareSample()&&singleDecoderScenePlayer===exactHost&&exactHost.archiveSceneSession===exactSession&&
                     exactHost.activeVideoDecoderHardware=="hardware YES"&&observedActiveVideoDecoders==1&&
                     selected.size>=2&&tiles.map{it.id to it.feed}==selected&&tiles.all{it.feed.sourceStream.licenseUrl==null}&&
                     !busy&&!planRPreparationActive&&!benchmarkSeekPending

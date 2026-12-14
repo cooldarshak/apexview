@@ -180,7 +180,12 @@ internal object PlanA22ContinuityRunner {
                 checkpoint(index)
                 return resetFailure
             }
-            val adaptiveRequested = minOf(channels.size,app.feedSelectionLimit) >= 2 && app.planA26PrepareAdaptiveReplay(anchor)
+            val protection = report.getJSONObject("resumeScope").getString("videoProtection")
+            val drmStart = protection == "DRM" && app.benchmarkVideoProtection == protection &&
+                app.planRScenarioPlaybackReady(1)
+            arm.put("videoProtection",protection).put("drmStartReady",drmStart)
+            val adaptiveRequested = protection == "CLEAR" && app.benchmarkVideoProtection == protection &&
+                minOf(channels.size,app.feedSelectionLimit) >= 2 && app.planA26PrepareAdaptiveReplay(anchor)
             val adaptivePlaybackReady = adaptiveRequested && kotlinx.coroutines.withTimeoutOrNull(15_000L) {
                 // Installing the source clears the preparation flag before MediaCodec
                 // is ready. Wait for the submitted frame from the adaptive graph.
@@ -198,6 +203,8 @@ internal object PlanA22ContinuityRunner {
                 .put("result", if (canvasReady) "READY" else "UNAVAILABLE")
                 .put("reason", when {
                     canvasReady -> JSONObject.NULL
+                    drmStart -> "DRM_VIDEO_REQUIRES_SECURE_PATH"
+                    protection == "UNKNOWN" -> "VIDEO_FORMAT_UNVERIFIED"
                     adaptivePlaybackReady -> "FEED_LIMIT_CHANGED_BEFORE_CANVAS_TEST"
                     adaptiveRequested -> "ADAPTIVE_FRAME_NOT_READY_BEFORE_DEADLINE"
                     else -> "ADAPTIVE_STARTUP_NOT_ADMITTED"
@@ -213,7 +220,10 @@ internal object PlanA22ContinuityRunner {
             val unsupported=org.json.JSONArray()
             var replacementDone=false
             var renditionChecked=false
-            val counts = PlanA22CampaignMode.continuityCounts(canvasCounts)
+            // Exercise the same add/remove sequence on DRM video, without
+            // requesting a clear-only source or treating it as adaptive proof.
+            val growth = if (index == 0 && drmStart) PlanA22CampaignMode.adaptiveProofCounts(8) else canvasCounts
+            val counts = PlanA22CampaignMode.continuityCounts(growth)
             for((selectionIndex,n) in counts.withIndex()){
                 if(n>channels.size||n>app.feedSelectionLimit||n in incompatibleCounts){unsupported.put(n);continue}
                 val mixed = index == 0 && selectionIndex < 3 && canvasReady
@@ -296,7 +306,7 @@ internal object PlanA22ContinuityRunner {
                     renditionChecked = true
                     testExactRendition(n)
                 }
-                if(n==4&&channels.size>=5&&!replacementDone&&selectionIndex>=canvasCounts.lastIndex){
+                if(n==4&&channels.size>=5&&!replacementDone&&selectionIndex>=growth.lastIndex){
                     replacementDone=true
                     val replaced=channels.take(3)+channels[4]
                     val replacedFailure=select(replaced,"A22_REPLACE_$index")
@@ -321,7 +331,7 @@ internal object PlanA22ContinuityRunner {
             }
             val continuityEvidence = PlanA31Continuity.review(arm,actions,counts,channels.size>=5)
             arm.put("continuityEvidence",continuityEvidence)
-            arm.put("result",failed?:if(!adaptivePlaybackReady)"PARTIAL_ADAPTIVE_START_UNAVAILABLE"
+            arm.put("result",failed?:if(!adaptivePlaybackReady && !drmStart)"PARTIAL_START_UNAVAILABLE"
                 else if(unsupported.length()>0)"PARTIAL_UNSUPPORTED_COUNT"
                 else if(!arm.optJSONObject("rapidSupersession").let{it?.optBoolean("seekDispatchObserved")==true})"PARTIAL_RAPID_SEEK_UNVERIFIED"
                 else continuityEvidence.getString("result"))

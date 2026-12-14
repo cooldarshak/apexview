@@ -757,7 +757,14 @@ def switch_audit(report):
             kept = min(previous, count) if name.startswith("A22_CONTINUITY_") else 3
             previous = count
             action = observed[slot] if slot < len(observed) else {}
-            rows.append(switch_screen(action, name, count, kept))
+            row = switch_screen(action, name, count, kept)
+            scope = report.get("resumeScope") or {}
+            if "videoProtection" in scope:
+                expected_route = scope["videoProtection"]
+                if (expected_route not in ("CLEAR", "DRM") or action.get("videoBefore") != expected_route or
+                        action.get("videoAfter") != expected_route):
+                    row["issues"].append("VIDEO_PROTECTION_CHANGED_OR_UNKNOWN")
+            rows.append(row)
         screens.extend(rows)
         rounds.append(dict(index=index, planned=len(group), observed=len(observed),
                            verified=sum(not r["issues"] for r in rows),
@@ -788,6 +795,7 @@ def valid_scope(report):
     return (report.get("resumeSchema") == 31 and report.get("campaignMode") == "COMPLETE" and
             type(report.get("run")) is int and report["run"] > 0 and
             all(scope.get(k) is not None for k in fields) and scope["mode"] == "COMPLETE" and
+            ("videoProtection" not in scope or scope["videoProtection"] in ("CLEAR", "DRM")) and
             isinstance(scope["networkKey"], str) and scope["networkKey"].strip() != "" and
             isinstance(scope["channels"], list) and len(scope["channels"]) >= 8 and
             all(isinstance(scope[k], str) and re.fullmatch("[a-f0-9]{%d}" % n, scope[k]) and
@@ -910,7 +918,8 @@ def quality_complete(report):
 
 
 def valid_round(report, i):
-    if i == 0 and not adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}):
+    protection = (report.get("resumeScope") or {}).get("videoProtection")
+    if i == 0 and protection != "DRM" and not adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}):
         return False
     if i == 1 and not quality_complete(report):
         return False
@@ -924,9 +933,16 @@ def valid_round(report, i):
         return False
     labels = [a["action"] for a in actions[start:end] if (a.get("action") or "").startswith(
         ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
+    if protection is not None:
+        if protection not in ("CLEAR", "DRM") or row.get("videoProtection") != protection:
+            return False
+        if any(a.get("videoBefore") != protection or a.get("videoAfter") != protection
+               for a in actions[start:end] if a.get("action") in labels):
+            return False
+    readiness = "drmStartReady" if protection == "DRM" else "adaptiveStartReady"
     return (row.get("candidate") is (False,True,True,False,False,True)[i]
             and row.get("result") == "OBSERVED_INTERNAL_ONLY" and row.get("unsupportedCounts") == []
-            and row.get("adaptiveStartReady") is True and (row.get("rapidSupersession") or {}).get("seekDispatchObserved") is True
+            and row.get(readiness) is True and (row.get("rapidSupersession") or {}).get("seekDispatchObserved") is True
             and labels == [name for name, _ in changes(i)])
 
 
@@ -948,7 +964,8 @@ def audit(report, *, archive_sha256=None, prior=()):
         "hud": hud["qualified"] and hud.get("feeds") == 4,
         "geometry": geometry_complete(geometry),
         "restoredCanvases": restored_canvases_complete(geometry),
-        "canvas": adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}),
+        "canvas": (report.get("resumeScope") or {}).get("videoProtection", "CLEAR") == "CLEAR"
+                  and adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}),
         "quality": quality_complete(report),
         "advancingWindows": switch_summary["ordered"] and switch_summary["verified"] == switch_summary["planned"],
         "publication": bool(re.fullmatch("[0-9a-f]{64}", archive_sha256 or "")) and
@@ -965,7 +982,8 @@ def audit(report, *, archive_sha256=None, prior=()):
     gates["retirementSnapshot"] = restored["observedZeroAfterStop"]
     gates["rollbackRequests"] = all(restored[k] for k in ("flags","renderer","terminalStop"))
     gates["cleanupReturnAndNotification"] = gates["publication"] and terminal_actions(report,receipt)
-    return {"run": report.get("run"), "resume":resume, "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
+    return {"videoProtection": (report.get("resumeScope") or {}).get("videoProtection", "UNRECORDED"),
+            "run": report.get("run"), "resume":resume, "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "singleFeedRetirement": retirement_memory(report),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},

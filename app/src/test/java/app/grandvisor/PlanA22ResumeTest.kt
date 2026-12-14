@@ -193,6 +193,37 @@ class PlanA22ResumeTest {
                     .put("result","ADVANCING_SUBMISSIONS").put("windows",windows)))
     }
 
+    @Test fun protectedRoundNeedsMatchingVideoFormatsAndCannotQualifyClearCanvas() {
+        fun route(name:String)=scope().also{it.getJSONObject("resumeScope").put("videoProtection",name)}
+        val prior=route("DRM")
+        assertFalse(PlanA22Resume.matches(prior,route("CLEAR")))
+        assertFalse(PlanA22Resume.matches(prior,scope()))
+        val rows=JSONArray()
+        val mode=PlanA22CampaignMode.COMPLETE
+        var last=1
+        val growth=PlanA22CampaignMode.adaptiveProofCounts(8)
+        PlanA22CampaignMode.continuityCounts(growth).forEachIndexed { index,count ->
+            rows.put(action("A22_CONTINUITY_0_TO_$count",count,minOf(last,count)))
+            last=count
+            if(index==growth.size) rows.put(action("A22_REPLACE_0",4,3)).put(action("A22_RESTORE_AFTER_REPLACE_0",4,3))
+        }
+        val arm=JSONObject().put("index",0).put("candidate",false).put("result","OBSERVED_INTERNAL_ONLY")
+            .put("actionStart",0).put("actionEnd",rows.length()).put("unsupportedCounts",JSONArray())
+            .put("videoProtection","DRM").put("drmStartReady",true).put("adaptiveStartReady",false)
+            .put("rapidSupersession",JSONObject().put("seekDispatchObserved",true))
+        prior.put("actions",rows).put("continuity",JSONArray().put(arm))
+        fun verified()=PlanA22Resume.completedContinuity(prior,mode)
+        assertTrue(verified().isEmpty())
+        for(i in 0 until rows.length()) rows.getJSONObject(i).put("videoBefore","DRM").put("videoAfter","DRM")
+        assertEquals(setOf(0),verified())
+        assertFalse(PlanA22Resume.completedCanvas(prior))
+        arm.put("drmStartReady",false)
+        assertTrue(verified().isEmpty())
+        arm.put("drmStartReady",true)
+        rows.getJSONObject(1).put("videoAfter","CLEAR")
+        assertTrue(verified().isEmpty())
+    }
+
     @Test fun followupRechecksChangedPlaybackAndKeepsSameBuildReceipts() {
         val prior=scope().put("networkRouteStable",true).put("artifactIdentityVerified",true)
             .put("adaptiveCanvasSelection",recordedCanvas())

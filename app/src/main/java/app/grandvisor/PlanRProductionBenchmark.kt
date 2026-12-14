@@ -1498,6 +1498,8 @@ internal object PlanRProductionBenchmark {
                 val audioAfter=after.optJSONObject("decoderLifecycle")?.optLong("audioUnderruns",-1)?:-1
                 actions.put(JSONObject().put("action",name).put("result",outcome)
                     .put("actionId","$run:$traceCookie")
+                    .put("videoBefore",before.optString("videoProtection","UNKNOWN"))
+                    .put("videoAfter",after.optString("videoProtection","UNKNOWN"))
                     .put("programmeAudioContinuity",if(name.startsWith("A22_CONTINUITY_")||
                         name.startsWith("A22_REPLACE_")||name.startsWith("A22_RESTORE_AFTER_REPLACE_"))planA25AudioContinuity(
                         before.optJSONObject("decoderLifecycle"),after.optJSONObject("decoderLifecycle"),
@@ -1582,6 +1584,21 @@ internal object PlanRProductionBenchmark {
                 val previous = if (a22 == null) emptyMap() else app.tiles.associate { it.channel to it.id }
                 val viewportBefore = if (a22 != null) app.benchmarkViewport(previous) else null
                 correlation?.selectionEvidence = swaps
+                // A rolling replacement can install another host. Measure its
+                // first motion separately. Never stitch two owners' timestamps
+                // into the original decoder's continuity proof.
+                var replacementOwner:FeedPlayer? = null
+                var replacementSwaps:SelectionSwapEvidence? = null
+                fun observeReplacement(owner:FeedPlayer?) {
+                    if (swaps == null || owner === replacementOwner) return
+                    replacementOwner?.sceneCodecCorrelation?.let {
+                        if (it.selectionEvidence === replacementSwaps) it.selectionEvidence = null
+                    }
+                    replacementOwner = owner?.takeUnless { it === priorOwner }
+                    replacementSwaps = replacementOwner?.let {
+                        SelectionSwapEvidence(startedNs).also { probe -> it.sceneCodecCorrelation.selectionEvidence = probe }
+                    }
+                }
                 val motion=PlanA22MotionProbe(started)
                 motion.sample(started,priorOwner,priorFrames,app.captionSourceFeed?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
                 try {
@@ -1603,6 +1620,7 @@ internal object PlanRProductionBenchmark {
                         while(true) {
                             guard()
                             val owner=app.benchmarkPlaybackOwner
+                            observeReplacement(owner)
                             motion.sample(SystemClock.elapsedRealtime(),owner,owner?.renderedVideoFrames?:-1,
                                 app.captionSourceFeed?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
                             val ready=app.tiles.map{it.channel}.toSet()==alternateSelection&&app.planRScenarioPlaybackReady(channels.size)&&
@@ -1622,18 +1640,28 @@ internal object PlanRProductionBenchmark {
                             delay(50L)
                         }
                     }
-                    if (swaps != null && explicitActionFailure == null && app.benchmarkPlaybackOwner === priorOwner) {
+                    if (swaps != null && explicitActionFailure == null) {
                         val until = SystemClock.elapsedRealtime() + 250L
-                        while (!swaps.advanced(app.benchmarkSourceTarget(priorOwner,channels)) && SystemClock.elapsedRealtime() < until) {
+                        while (SystemClock.elapsedRealtime() < until) {
                             guard()
+                            val owner = app.benchmarkPlaybackOwner
+                            observeReplacement(owner)
+                            val observer = if (owner === priorOwner) swaps else replacementSwaps
+                            if (observer?.advanced(app.benchmarkSourceTarget(owner,channels)) == true) break
                             delay(16L)
                         }
                     }
                 } finally {
                     if (correlation?.selectionEvidence === swaps) correlation?.selectionEvidence = null
+                    val newHost = replacementOwner
+                    val newFrames = replacementSwaps
+                    observeReplacement(null)
                     motionEvidence=motion.json(SystemClock.elapsedRealtime()).also { evidence ->
                         if (a22 != null) evidence.put("viewportBefore",viewportBefore ?: JSONObject.NULL)
                             .put("viewportAfter",app.benchmarkViewport(previous) ?: JSONObject.NULL)
+                        if (newHost != null && newFrames != null && app.benchmarkPlaybackOwner === newHost)
+                            evidence.put("replacementHostMotion",newFrames.report(
+                                app.benchmarkSourceTarget(newHost,channels),emptyMap()))
                         if (swaps != null) evidence.put("eglWindowEvidence",
                             swaps.report(app.benchmarkSourceTarget(priorOwner,channels),
                                 app.tiles.associate { it.id to previous[it.channel] }))
@@ -2333,6 +2361,7 @@ internal object PlanRProductionBenchmark {
                 report.put("anchorMs",anchor)
                 if(a22!=null){
                     val resumeScope = JSONObject().put("sourceSha",BuildConfig.SOURCE_SHA)
+                        .put("videoProtection",app.benchmarkVideoProtection)
                         .put("apkSha256",observerApkSha?:JSONObject.NULL).put("device",Build.FINGERPRINT)
                         .put("content",contentId).put("configuration",configuration).put("mode",a22.name)
                         .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)

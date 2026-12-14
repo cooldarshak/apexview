@@ -98,6 +98,8 @@ internal object PlanA22Resume {
         val rows = saved.optJSONArray("continuity") ?: return emptySet()
         val actions = saved.optJSONArray("actions") ?: return emptySet()
         val order = mode.timelineOrder()
+        val protection = saved.optJSONObject("resumeScope")?.optString("videoProtection").orEmpty()
+        val drm = protection == "DRM"
         val canvas = saved.optJSONObject("adaptiveCanvasSelection")?.optJSONArray("plannedCounts")
         val canvasCounts = (1 until (canvas?.length() ?: 0)).map { canvas?.optInt(it,-1) ?: -1 }
         return order.indices.filter { index ->
@@ -106,17 +108,24 @@ internal object PlanA22Resume {
             val start = row.optInt("actionStart",-1)
             val end = row.optInt("actionEnd",-1)
             if (row.optString("result")!="OBSERVED_INTERNAL_ONLY" || row.opt("candidate")!=order[index] ||
-                row.opt("adaptiveStartReady")!=true || row.optJSONArray("unsupportedCounts")?.length()!=0 ||
+                (protection.isNotEmpty() && row.optString("videoProtection") != protection) ||
+                (if (drm) row.opt("drmStartReady")!=true else row.opt("adaptiveStartReady")!=true) || row.optJSONArray("unsupportedCounts")?.length()!=0 ||
                 row.optJSONObject("rapidSupersession")?.opt("seekDispatchObserved")!=true ||
                 start<0 || end<=start || end>actions.length()) return@filter false
-            if (index==0 && !completedCanvas(saved)) return@filter false
-            val counts=PlanA22CampaignMode.continuityCounts(if(index==0) canvasCounts else emptyList())
+            if (index==0 && (if (drm) canvasCounts.isNotEmpty() else !completedCanvas(saved))) return@filter false
+            val growth=when {
+                index!=0 -> emptyList()
+                drm -> PlanA22CampaignMode.adaptiveProofCounts(8)
+                else -> canvasCounts
+            }
+            val counts=PlanA22CampaignMode.continuityCounts(growth)
             val slice=JSONArray()
             for (i in start until end) slice.put(actions.opt(i))
             // Include replacement and return to the original four on every full round.
             val snapshot=JSONObject().put("index",index).put("actionStart",0)
+            if (protection.isNotEmpty()) snapshot.put("videoProtection",protection)
             val expected=mutableListOf<String>()
-            val restoreAt=if(index==0) canvasCounts.size else 0
+            val restoreAt=growth.size
             for ((ordinal,n) in counts.withIndex()) {
                 expected.add("A22_CONTINUITY_${index}_TO_$n")
                 if (ordinal==restoreAt) {
@@ -226,7 +235,7 @@ internal object PlanA22Resume {
     private fun copyRound(source: JSONObject, index: Int, rounds: JSONArray, actions: JSONArray) {
         val rows = source.getJSONArray("continuity")
         val row = (0 until rows.length()).mapNotNull(rows::optJSONObject).single { it.optInt("index",-1) == index }
-        val copy = project(row,"index","result","candidate","adaptiveStartReady","unsupportedCounts")
+        val copy = project(row,"index","result","candidate","adaptiveStartReady","drmStartReady","videoProtection","unsupportedCounts")
             .put("rapidSupersession",project(row.getJSONObject("rapidSupersession"),"seekDispatchObserved"))
             .put("actionStart",actions.length())
         val originals = source.getJSONArray("actions")
@@ -237,7 +246,7 @@ internal object PlanA22Resume {
                 !action.optString("action").startsWith("A22_RESTORE_AFTER_REPLACE_")) continue
             val motion = action.getJSONObject("motionEvidence")
             val egl = motion.getJSONObject("eglWindowEvidence")
-            actions.put(project(action,"action","result","uiVisibilityDurationMs")
+            actions.put(project(action,"action","result","uiVisibilityDurationMs","videoBefore","videoAfter")
                 .put("programmeAudioContinuity",project(action.getJSONObject("programmeAudioContinuity"),"result"))
                 .put("motionEvidence",project(motion,"peakActiveVideoDecoders","ownerChanges")
                     .put("eglWindowEvidence",project(egl,"result","sourceRevision","expectedRevision","windows"))))
@@ -290,7 +299,7 @@ internal object PlanA22Resume {
             } ?: continue
             // The first two rounds exercise dependent actions. A prior
             // success from another round cannot cover a failed retry.
-            if ((index == 0 && source !== canvas) || (index == 1 && source !== quality)) continue
+            if ((index == 0 && source !== canvas && source.optJSONObject("resumeScope")?.optString("videoProtection") != "DRM") || (index == 1 && source !== quality)) continue
             copyRound(source,index,rounds,actions)
             indices.put(index)
         }
