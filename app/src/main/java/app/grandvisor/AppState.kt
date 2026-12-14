@@ -5270,12 +5270,21 @@ class AppState(
     }
 
     private suspend fun awaitCameraPublication(current: () -> Boolean): Boolean {
-        val fence = cameraPublication ?: return current()
-        val graph = singleDecoderScenePlayer?.archiveVideoGraph ?: return false
-        val ready = app.grandvisor.tiled.ArchiveCameraChange.awaitPublication(fence, {
-            current() && singleDecoderScenePlayer?.archiveVideoGraph === graph
-        })
-        if (ready && cameraPublication == null) return true
+        val fence = cameraPublication
+        val owner = compositionHandoffOwner ?: compositionReleaseGateOwner
+        if (fence == null && owner == null) return current()
+        val ready = if (fence != null) {
+            val graph = singleDecoderScenePlayer?.archiveVideoGraph ?: return false
+            app.grandvisor.tiled.ArchiveCameraChange.awaitPublication(fence, {
+                current() && singleDecoderScenePlayer?.archiveVideoGraph === graph
+            })
+        } else {
+            app.grandvisor.tiled.ArchiveCameraChange.awaitTransfer(checkNotNull(owner),
+                current = { current() && playbackWork.capture === owner },
+                handoff = { compositionHandoffOwner }, release = { compositionReleaseGateOwner })
+        }
+        if (ready && cameraPublication == null && compositionHandoffOwner == null &&
+            compositionReleaseGateOwner == null) return true
         if (current()) {
             recordPlaybackActionError("CAMERA_PUBLICATION", "Prior camera change did not settle")
             message = "Camera change could not be confirmed. The previous selection was kept."
@@ -5350,7 +5359,7 @@ class AppState(
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!currentSelection()) return@taskWithJob
-            if (single && !fromStart && allowClearProjection &&
+            if (single && !fromStart &&
                 !awaitCameraPublication(::currentSelection)) return@taskWithJob
             val clock = leaderTile()?.feed?.player
             val start = if (castPlaybackHandedOff) {
@@ -6636,8 +6645,8 @@ class AppState(
                 )
                 optionalPause?.close()
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
-                finishCameraPublication()
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
+                finishCameraPublication()
                 var previousLog = ""
                 var lastEvidenceAt = 0L
                 var readySince: Long? = null
@@ -6804,8 +6813,8 @@ class AppState(
                 optionalPause?.close()
                 if (reservedArchiveStartupOwner === capture) reservedArchiveStartupOwner = null
                 if (compositionHandoffOwner === capture) compositionHandoffOwner = null
-                finishCameraPublication()
                 if(compositionReleaseGateOwner===capture)compositionReleaseGateOwner=null
+                finishCameraPublication()
                 if (compactTrialPreparationOwner === capture) compactTrialPreparationOwner = null
                 if (playbackWork.capture === capture) {
                     archiveCompositionStarting = false
@@ -9545,6 +9554,8 @@ class AppState(
             val stream = streamFor(tile.contentId, channel, failures, standalone = isTclG09() && tiles.size == 1, actionTrace = actionTrace)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if(!currentSwitch())return@taskWithJob
+            if (requestedMode == DecoderMode.SINGLE && !awaitCameraPublication(::currentSwitch))
+                return@taskWithJob
             if (!tile.audible && tile !== protectedCompositionHost && rejectIncompatibleProgrammeSelection(tile.contentId,
                     tiles.map { if (it === tile) stream else it.feed.sourceStream })) return@taskWithJob
             val old = requestedOwner
@@ -12183,7 +12194,8 @@ class AppState(
         val survivor = tiles.singleOrNull { it !== tile }
         // While a splice is armed, canRetainFiniteHost deliberately refuses
         // immediate teardown. Queue the removal behind the same fence as the picker.
-        if ((cameraPublication != null && tiles.size > 1) ||
+        if (((cameraPublication != null || compositionHandoffOwner != null ||
+                compositionReleaseGateOwner != null) && tiles.size > 1) ||
             (survivor != null && canStageDirectSurvivor(survivor)) ||
             (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
             !canRetainFiniteHost(tile.contentId,tiles.filter{it!==tile}.map{it.feed.sourceStream},tile))) {

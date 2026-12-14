@@ -1596,6 +1596,22 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("protectedLiveDashSource = previousProtected",install)
         self.assertLess(install.index("player.prepare()"),install.index("previousProtected?.release()"))
 
+    def test_switch_and_removal_wait_for_video_ownership_before_retiring_players(self):
+        state = contents("app/src/main/java/app/grandvisor/AppState.kt")
+        transfer = state.split("private suspend fun awaitCameraPublication(",1)[1].split("return false\n    }",1)[0]
+        self.assertIn("ArchiveCameraChange.awaitPublication", transfer)
+        self.assertIn("ArchiveCameraChange.awaitTransfer", transfer)
+        self.assertIn("playbackWork.capture === owner", transfer)
+        for request in ("currentAddition", "currentSelection", "currentSwitch"):
+            self.assertEqual(1,state.count("awaitCameraPublication(::"+request+")"))
+        switch = state.split("private fun switchFeed(",1)[1].split("switchJob.invokeOnCompletion",1)[0]
+        self.assertLess(switch.index("awaitCameraPublication"),switch.index("val clock ="))
+        self.assertLess(switch.index("awaitCameraPublication"),switch.index("old.release()"))
+        remove = state.split("private fun removeSelected(",1)[1].split("private fun removeCommitted",1)[0]
+        for gate in ("cameraPublication", "compositionHandoffOwner", "compositionReleaseGateOwner"):
+            self.assertIn(gate+" != null", remove)
+        self.assertIn("applyPickedFeedBatch(",remove)
+
     def test_camera_selection_retains_submitted_geometry_and_requires_explicit_restart(self):
         app=contents("app/src/main/java/app/grandvisor/AppState.kt")
         scene=app.split("internal fun videoScene(",1)[1].split("private fun logStitchingEngine",1)[0]

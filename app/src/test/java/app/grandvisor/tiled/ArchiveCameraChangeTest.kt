@@ -8,6 +8,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArchiveCameraChangeTest {
+    @Test fun rollingSwitchWaitsForBothGatesAndRejectsAnotherProducer() = runBlocking<Unit> {
+        val owner = Any()
+        var handoff: Any? = owner
+        var release: Any? = owner
+        var current = true
+        suspend fun waitForOwner(ms: Long = 1000) = ArchiveCameraChange.awaitTransfer(
+            owner, { current }, { handoff }, { release }, ms)
+        val waiting = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { waitForOwner() }
+        handoff = null
+        kotlinx.coroutines.delay(32L)
+        assertFalse(waiting.isCompleted)
+        release = null
+        assertTrue(waiting.await())
+        release = owner
+        val stale = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { waitForOwner() }
+        handoff = Any()
+        assertFalse(stale.await())
+        handoff = owner
+        assertFalse(waitForOwner(1L))
+        handoff = null
+        release = null
+        current = false
+        assertFalse(waitForOwner())
+    }
+
     @Test fun cameraChangeAllowsOnlyDeliberateMuteWhenDecoderIsAbsent() {
         assertTrue(ArchiveCameraChange.programmeReady(1,false,true,1f))
         assertTrue(ArchiveCameraChange.programmeReady(1,true,false,0f))

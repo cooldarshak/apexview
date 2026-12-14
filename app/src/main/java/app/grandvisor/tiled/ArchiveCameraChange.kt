@@ -81,6 +81,16 @@ internal object ArchiveCameraChange {
         } == true
     }
 
+    /** Rolling and cold transfers do not have a splice publication. Wait
+     * only for the captured owner to retire both gates. A later producer
+     * cannot inherit the old selection or its release permission. */
+    suspend fun awaitTransfer(owner: Any, current: () -> Boolean, handoff: () -> Any?,
+                              release: () -> Any?, timeoutMs: Long = 19_000L): Boolean =
+        awaitDecoderReceipt(current = {
+            current() && handoff()?.let { it === owner } != false &&
+                release()?.let { it === owner } != false
+        }, ready = { handoff() == null && release() == null }, timeoutMs = timeoutMs)
+
     // EGL and player callbacks use different queues. A submitted frame
     // cannot authorize publication until the current player has caught up.
     suspend fun awaitDecoderReceipt(current: () -> Boolean, ready: () -> Boolean,
