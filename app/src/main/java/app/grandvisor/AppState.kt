@@ -5316,7 +5316,10 @@ class AppState(
                     },
                     firstFrame = { feed.hasRenderedFirstFrame },
                     filling = { composedArchiveFillingBuffer },
-                    decoders = { feed.activeVideoDecoderCount },
+                    decoders = {
+                        val total = observedActiveVideoDecoders
+                        if (total == 1) feed.activeVideoDecoderCount else total
+                    },
                 )) return true
         }
         if (current()) {
@@ -12240,9 +12243,13 @@ class AppState(
         val survivor = tiles.singleOrNull { it !== tile }
         // While a splice is armed, canRetainFiniteHost deliberately refuses
         // immediate teardown. Queue the removal behind the same fence as the picker.
+        val decoderChanging = !castPlaybackHandedOff && !castingActive && !externalDisplayActive &&
+            (protectedRollingScenePlayer ?: singleDecoderScenePlayer)?.let {
+                it.activeVideoDecoderCount != 1 || observedActiveVideoDecoders != 1
+            } == true
         if (((cameraPublication != null || compositionHandoffOwner != null ||
                 compositionReleaseGateOwner != null || composedSourceAwaitingFrame ||
-                composedArchiveFillingBuffer) && tiles.size > 1) ||
+                composedArchiveFillingBuffer || decoderChanging) && tiles.size > 1) ||
             (survivor != null && canStageDirectSurvivor(survivor)) ||
             (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
             !canRetainFiniteHost(tile.contentId,tiles.filter{it!==tile}.map{it.feed.sourceStream},tile))) {

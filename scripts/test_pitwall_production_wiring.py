@@ -1635,6 +1635,9 @@ class ProductionWiringTests(unittest.TestCase):
         for gate in ("cameraPublication", "compositionHandoffOwner", "compositionReleaseGateOwner"):
             self.assertIn(gate+" != null", remove)
         self.assertIn("applyPickedFeedBatch(",remove)
+        self.assertIn("decoderChanging",remove)
+        self.assertIn("observedActiveVideoDecoders",transfer)
+        self.assertIn("feed.activeVideoDecoderCount",transfer)
 
     def test_camera_selection_retains_submitted_geometry_and_requires_explicit_restart(self):
         app=contents("app/src/main/java/app/grandvisor/AppState.kt")
