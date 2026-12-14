@@ -368,6 +368,17 @@ class FeedPlayer(
         )
     internal fun rollingAtlasRepresentationId(): String = checkNotNull(protectedLiveDashSource).codecFormatId
 
+    internal fun canKeepRollingVideoRole(atlas:app.grandvisor.scene.InstalledAtlasDescriptor,
+                                         nextClear:Boolean):Boolean {
+        val current = playerOrNull ?: return false
+        return atlas.owner === this && sceneCodecCorrelation.atlasFence.installedDescriptor() === atlas &&
+            protectedLiveDashSource?.canKeepVideoRole(atlas.codecFormatId,nextClear) == true &&
+            videoOn && !videoSuppressedByProtectedComposition && !remotePlaybackSuspended &&
+            activeVideoDecoderCount == 1 && activeVideoDecoderHardware != "hardware NO" &&
+            current.playerError == null && current.playbackState == Player.STATE_READY &&
+            current.currentMediaItem?.mediaId == atlas.codecFormatId && current.videoFormat?.id == atlas.codecFormatId
+    }
+
     internal fun commitRollingAtlas(descriptor: app.grandvisor.scene.InstalledAtlasDescriptor) {
         check(descriptor.owner === this && descriptor.codecFormatId == rollingAtlasRepresentationId())
         sceneCodecCorrelation.atlasFence.install(descriptor)

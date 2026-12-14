@@ -6,6 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RollingStartupWakeTest {
+    @Test fun rollingRoleCannotCrossSourceProtectionOrRetirement() {
+        for (clear in listOf(true,false)) {
+            val source=ProtectedHevcLiveDashSource(clear)
+            val id=source.codecFormatId
+            assertTrue(source.canKeepVideoRole(id,clear))
+            assertFalse(source.canKeepVideoRole(null,clear))
+            assertFalse(source.canKeepVideoRole("previous",clear))
+            assertFalse(source.canKeepVideoRole(id,!clear))
+            source.release()
+            assertFalse(source.canKeepVideoRole(id,clear))
+        }
+    }
+
     private class Owner {
         var state = Player.STATE_BUFFERING
         var listener: Player.Listener? = null

@@ -7052,8 +7052,10 @@ class AppState(
             ProtectedHevcLiveComposition.clearSelection(group, discardInitialization = true)
         }
         if(!playbackWork.ownsCapture(captureTicket))return
+        var keepingVideoRole=false
         val startup = ArchiveCompositionStartup(stage = { stage, elapsed ->
-            android.util.Log.i("GrandVisorSingleDecoder", "F1_STARTUP_STAGE path=ROLLING content=$contentId generation=$diagnosticGeneration stage=$stage elapsedMs=$elapsed")
+            val actual = if (keepingVideoRole && stage == "SOURCES_RELEASED") "VIDEO_ROLE_RETAINED" else stage
+            android.util.Log.i("GrandVisorSingleDecoder", "F1_STARTUP_STAGE path=ROLLING content=$contentId generation=$diagnosticGeneration stage=$actual elapsedMs=$elapsed")
         })
         var sourceIdentity = selectedTiles.map { it.id to it.feed }
         fun validateSelection() {
@@ -7129,6 +7131,17 @@ class AppState(
         var terminalReason: String? = null
         var retryableFailure = false
         var restored = false
+        // Retain only an exact, independently audible rolling pair. Never
+        // transfer this permission to a different player, MPD or DRM mode.
+        val previousRollingAtlas = if (retainedRolling) protectedRollingScene?.descriptor else null
+        fun stillOwnsRollingVideo():Boolean = previousRollingAtlas != null &&
+            previousFiniteHost == null && protectedRollingScene?.descriptor === previousRollingAtlas &&
+            protectedCompositionHost === host && protectedCompositionAudioMaster === audioMaster &&
+            audioMaster.audible && audioMaster.feed.playerOrNull === programmeOwner &&
+            !castingActive && !castBusy && !castPlaybackHandedOff && !externalDisplayActive &&
+            !externalDisplayRequested && !replayClipRunning && !replayClipRequested &&
+            observedActiveVideoDecoders == 1 && selectedTiles.none { it !== host && it.feed.activeVideoDecoderCount != 0 } &&
+            host.feed.canKeepRollingVideoRole(previousRollingAtlas,capture.clearOutput)
         var rollingReleaseStarted=false
         var rollingRollbackGeneration:Long?=null
         var preflightPassed = false
@@ -7412,16 +7425,25 @@ class AppState(
                             }
                         }
                         compositionHandoffOwner = capture
-                        compositionReleaseGateOwner=capture
-                        rollingReleaseStarted=true
                         val decodersBefore = selectedTiles.sumOf { it.feed.activeVideoDecoderCount }
-                        selectedTiles.forEach { tile ->
+                        // The output is already owned by the single renderer
+                        // receiving the next validated DASH source. Toggling its
+                        // track here would force a decoder restart even for an
+                        // adaptive codec. Keep every other video role disabled.
+                        keepingVideoRole = stillOwnsRollingVideo()
+                        // The global release gate disables *all* video roles.
+                        // Keep the handoff gate, but never arm the all-off gate
+                        // or yield between the retained checks and installation.
+                        if (!keepingVideoRole) compositionReleaseGateOwner=capture
+                        rollingReleaseStarted=true
+                        val retiring = if (keepingVideoRole) selectedTiles.filter { it !== host } else selectedTiles
+                        retiring.forEach { tile ->
                             tile.feed.setProtectedCompositionVideoRole(false,
                                 (tile.w * context.resources.displayMetrics.density).toInt().coerceAtLeast(1),
                                 (tile.h * context.resources.displayMetrics.density).toInt().coerceAtLeast(1))
                         }
-                        val releaseResults = coroutineScope {
-                            val releases = selectedTiles.map { tile -> async { tile.feed.awaitVideoDecoderRelease(3_000L) } }
+                        val releaseResults = if (keepingVideoRole) emptyList<Boolean>() else coroutineScope {
+                            val releases = retiring.map { tile -> async { tile.feed.awaitVideoDecoderRelease(3_000L) } }
                             val clock = movingProgramme
                             if (clock == null) releases.awaitAll()
                             else kotlinx.coroutines.withTimeoutOrNull(releaseBudgetMs) { releases.awaitAll() } ?: run {
@@ -7438,11 +7460,16 @@ class AppState(
                         }
                         releasedCount = (decodersBefore - selectedTiles.sumOf { it.feed.activeVideoDecoderCount }).coerceAtLeast(0)
                         val remaining = observedActiveVideoDecoders
-                        android.util.Log.i("GrandVisorSingleDecoder", "F1_COMPOSITION_HANDOFF $evidence releases=$releasedCount activeVideoDecoders=$remaining")
-                        if (releaseResults.any { !it } || remaining != 0) throw IOException("Source video decoder release was not confirmed")
+                        android.util.Log.i("GrandVisorSingleDecoder", "F1_COMPOSITION_HANDOFF $evidence releases=$releasedCount activeVideoDecoders=$remaining retainedVideoRole=$keepingVideoRole")
+                        if (keepingVideoRole) {
+                            if (!stillOwnsRollingVideo()) throw IOException("Rolling video role lost during handoff")
+                        } else if (releaseResults.any { !it } || remaining != 0)
+                            throw IOException("Source video decoder release was not confirmed")
                     },
                     replaceHost = { window ->
                         validateSelection()
+                        if (keepingVideoRole && !stillOwnsRollingVideo())
+                            throw IOException("Retained rolling video owner changed before installation")
                         if (releaseBudgetMs > 0L) {
                             val clock = audioMaster.feed.player
                             val at = clock.currentPosition

@@ -618,6 +618,11 @@ internal class ProtectedDashResourceStore(
 
 internal class ProtectedHevcLiveDashSource(private val clearOutput: Boolean = false,
                                           clock: RollingAtlasClock? = null) {
+    // Matching protection only admits reuse of the video role. Each new MPD
+    // still needs full fragment, capability and DRM validation.
+    @Synchronized internal fun canKeepVideoRole(installedId:String?, nextClear:Boolean):Boolean =
+        !released && installedId == codecFormatId && clearOutput == nextClear
+
     internal val codecFormatId = "grandvisor-protected-grid-" + UUID.randomUUID().toString()
     private val resources = ProtectedDashResourceStore()
     private val media3DeliveredBytes=java.util.concurrent.atomic.AtomicLong()
