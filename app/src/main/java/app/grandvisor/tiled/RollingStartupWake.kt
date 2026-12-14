@@ -49,6 +49,17 @@ internal class RollingStartupWake(
  * chase an unbuffered timestamp or extend the installed window's budget. */
 internal class RollingStartupAlignment {
     private var corrected = false
+    private var checkedRecovery = false
+
+    /** A buffered video-only correction can briefly re-enter BUFFERING right
+     * at the first deadline. Re-sample actual drift once. Never renew the
+     * budget for an uncorrected startup, a second seek or an unknown clock. */
+    fun correctionWaitMs(speed:Float, spareMs:Long, lagMs:Long?):Long {
+        if (!corrected || checkedRecovery) return 0L
+        checkedRecovery = true
+        if (lagMs == null || lagMs !in 0L..299L || !speed.isFinite() || speed <= 0f) return 0L
+        return minOf(spareMs.coerceAtLeast(0L), ((300L-lagMs)/maxOf(1.0,speed.toDouble())).toLong())
+    }
 
     // spareMs is sampled from the programme *after* installation. Only
     // the independent video drift limit runs from the start of installation.

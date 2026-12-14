@@ -98,6 +98,19 @@ class RollingStartupWakeTest {
         assertEquals(1,corrections)
     }
 
+    @Test fun onlyOneBufferedCorrectionCanUseActualRemainingDrift() {
+        fun afterSeek() = RollingStartupAlignment().also { it.align(210L,true) {} }
+        assertEquals(0L,RollingStartupAlignment().correctionWaitMs(1f,500L,20L))
+        val once=afterSeek()
+        assertEquals(110L,once.correctionWaitMs(2f,500L,80L))
+        assertEquals(0L,once.correctionWaitMs(1f,500L,0L))
+        assertEquals(12L,afterSeek().correctionWaitMs(1f,12L,100L))
+        assertEquals(0L,afterSeek().correctionWaitMs(Float.NaN,500L,0L))
+        assertEquals(0L,afterSeek().correctionWaitMs(1f,0L,0L))
+        for (lag in listOf(null,-1L,300L,Long.MAX_VALUE))
+            assertEquals(0L,afterSeek().correctionWaitMs(1f,500L,lag))
+    }
+
     @Test fun videoAlignmentCanReenterAndRebufferWithoutStartingTwice() {
         val video = Owner().apply { state = Player.STATE_READY }
         val audio = Owner().apply { state = Player.STATE_READY }

@@ -2581,6 +2581,16 @@ class FeedPlayer(
         val target=runCatching{Math.subtractExact(Math.subtractExact(positionMs,originMs),offset)}.getOrNull()?:return null
         return target.takeIf{it>=0L}
     }
+    internal fun rollingCorrectionLagMs(positionMs:Long,originMs:Long):Long? {
+        val source = protectedLiveDashSource ?: return null
+        if (player.currentMediaItem?.mediaId != source.codecFormatId ||
+            player.playbackState != Player.STATE_BUFFERING || player.playerError != null) return null
+        val target = protectedArchiveWindowPosition(positionMs,originMs) ?: return null
+        val current = player.currentPosition
+        if (current < 0L || target < current || target >= player.bufferedPosition) return null
+        return target-current
+    }
+
     internal fun alignRollingStartup(positionMs: Long, originMs: Long,
         alignment: app.grandvisor.tiled.RollingStartupAlignment) {
         val target = protectedArchiveWindowPosition(positionMs, originMs) ?: return

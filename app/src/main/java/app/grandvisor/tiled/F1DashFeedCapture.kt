@@ -162,7 +162,7 @@ internal class F1DashFeedCapture(
     suspend fun captureNext(group: String, feeds: List<Feed>): Snapshot = withContext(Dispatchers.IO) {
         require(group.isNotBlank()) { "Composition group is required" }
         require(feeds.size in 2..8) {
-            "Live protected HEVC composition supports two to six selected feeds"
+            "Live protected HEVC composition supports two to eight selected feeds"
         }
         require(feeds.map { it.label }.distinct().size == feeds.size &&
             feeds.all { it.label.isNotBlank() && it.manifestUrl.isNotBlank() }) {
@@ -279,7 +279,7 @@ internal class F1DashFeedCapture(
     ): Snapshot = withContext(Dispatchers.IO) {
         require(group.isNotBlank()) { "Composition group is required" }
         require(feeds.size in 2..8) {
-            "Protected archive HEVC composition supports two to six selected feeds"
+            "Protected archive HEVC composition supports two to eight selected feeds"
         }
         require(playbackPositionMs >= 0L) { "Archive playback position cannot be negative" }
         require(feeds.map { it.label }.distinct().size == feeds.size &&

@@ -7674,6 +7674,21 @@ class AppState(
                     // onEvents is queued behind this timer on the main looper.
                     wake.checkReady()
                     validateSelection()
+                    if (!startupReady.isCompleted && compositionHandoffOwner === capture &&
+                        host.feed.playerOrNull === installedVideo && audioMaster.feed.playerOrNull === installedAudio &&
+                        installedAudio.isPlaying && playing && !browsing && pressurePausedFeed == null) {
+                        val at = installedAudio.currentPosition
+                        val lag = composedArchiveOriginMs?.let { host.feed.rollingCorrectionLagMs(at,it) }
+                        val recovery = alignment.correctionWaitMs(playbackSpeed,
+                            ArchiveBufferPolicy.movingProgrammeBudgetMs(lastSnapshot?.outputTiming,at,
+                                installedAudio.duration,measuredStartupLead.minimumUs(playbackSpeed),playbackSpeed),lag)
+                        if (recovery > 0L) {
+                            kotlinx.coroutines.withTimeoutOrNull(recovery) { startupReady.await() }
+                            validateSelection()
+                            wake.checkReady()
+                            validateSelection()
+                        }
+                    }
                     if (composedArchiveFillingBuffer && compositionHandoffOwner === capture &&
                         host.feed.playerOrNull === installedVideo && audioMaster.feed.playerOrNull === installedAudio) {
                         if (installedAudio.playWhenReady) activeTrace()?.rollingPause("STARTUP_TIMEOUT")
@@ -14172,7 +14187,12 @@ class AppState(
             // A splice advances the same playback clock while waiting for
             // the boundary. Keep HUD timing current without changing playback.
             val incumbent=singleDecoderScenePlayer
-            if(videoSplicePreview?.atlas===incumbent?.installedArchiveAtlas&&incumbent!=null){
+            val programme = protectedCompositionAudioMaster?.feed?.playerOrNull
+            if (composedArchiveOriginMs != null && programme?.isPlaying == true &&
+                leader.playerOrNull === programme) {
+                positionMs = programme.currentPosition
+                durationMs = programme.duration.takeIf { it > 0L } ?: 0L
+            } else if(videoSplicePreview?.atlas===incumbent?.installedArchiveAtlas&&incumbent!=null){
                 positionMs=incumbent.player.currentPosition
                 durationMs=incumbent.player.duration.takeIf{it>0L}?:0L
             }
