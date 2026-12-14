@@ -284,3 +284,11 @@ A separate inspection of 3,304 compiled debug classes resolved method calls by f
 The scan and compiled references support targeted review. They are neither an exhaustive manual semantic review nor evidence that every eligible route executes Rust on device.
 
 **Verification at b6822185.** Repeated both suites with stable production and test sources. The full debug JVM fixture suite passed 2,292 tests with no errors, failures or skips. All 821 Python checks passed. Android instrumentation Kotlin compiled. No connected device or KVM is available. The 20-minute benchmark, interrupted-run recovery, protected transitions, real power measurements and NDK comparison still require device evidence. Keep Media3 in production.
+
+### Surviving programme after rolling video host removal
+
+5cb5af31 addresses a preflight pause outside the decoder timeout. The rolling video and audible programme can belong to different tiles. With the video-host tile removed, the programme may still be playing normally with zero video decoders. Requiring a previously rendered picture on that audio player would stop every source during the next preparation. Batch removal now preserves the same moving programme through retirement. The new camera preparation can assign the direct video role to that programme only if no other decoder owns it. It follows the same release deadline and validated coverage checks as the rendered path. Explicit pause, remote output, replaced owners, pressure and competing decoders are excluded.
+
+This is a continuity improvement for the application command path. Changing the physical video host can still require another codec initialization. Keep 03 and 04 open pending retained video ownership and actual motion and sound evidence. The new branch does not convert protected content into clear media or add another video decoder.
+
+**Verification at 5cb5af31.** Full fixture rerun passed all 2,293 JVM and 821 Python tests. No JVM tests skipped. Android test Kotlin compiled. The repeated source scan covered 127,562 main JVM lines and 23,086 Rust lines. Rechecking the compiled invocation sites gave the same 203 locations and the same two methods without direct production callers. No packaged or physical result was inferred.
