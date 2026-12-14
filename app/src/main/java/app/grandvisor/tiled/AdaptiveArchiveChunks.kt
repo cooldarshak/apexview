@@ -67,10 +67,18 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
                 val boundary = graph.localVideoSplice.discardFrom()
                 if (boundary != null && loadingChunk is MediaChunk &&
                     queue.size >= 2 && queue.last() === loadingChunk &&
-                    loadingChunk.chunkIndex == boundary.toLong() &&
+                    loadingChunk.chunkIndex >= boundary.toLong() &&
                     queue[queue.lastIndex-1].nextChunkIndex == loadingChunk.chunkIndex &&
-                    loadingChunk.startTimeUs > playbackPositionUs && !loadingChunk.isLoadCompleted)
-                    return true
+                    loadingChunk.startTimeUs > playbackPositionUs && !loadingChunk.isLoadCompleted) {
+                    if (loadingChunk.chunkIndex == boundary.toLong()) return true
+                    // The target may already be queued while a later group is
+                    // loading. Yield only if the full obsolete tail is present,
+                    // still ahead of playback and preceded by retained media.
+                    val first = getPreferredQueueSize(playbackPositionUs, queue)
+                    if (first in 1 until queue.lastIndex &&
+                        (first..queue.lastIndex).all { queue[it-1].nextChunkIndex == queue[it].chunkIndex } &&
+                        graph.localVideoSplice.yieldLaterLoad(boundary)) return true
+                }
                 return current.shouldCancelLoad(playbackPositionUs, loadingChunk, queue)
             }
 

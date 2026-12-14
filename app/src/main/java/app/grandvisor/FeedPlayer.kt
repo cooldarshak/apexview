@@ -1357,6 +1357,7 @@ class FeedPlayer(
                     "inputPixels=${format.width}x${format.height} composed=${archiveVodSession != null || protectedLiveDashSource != null}")
                 playbackEvent("codec-owner-format", "decoder=$decoder count=$activeVideoDecoderCount " +
                     "coded=${format.width}x${format.height} fps=${format.frameRate} " +
+                    "reuse=${decoderReuseEvaluation?.result} discardReasons=${decoderReuseEvaluation?.discardReasons} " +
                     "declaredMaxInputBytes=${format.maxInputSize} actualCodecBytes=NOT_MEASURED")
                 captureVideoProfile(format, C.TRACK_TYPE_VIDEO, "video-input")
             }

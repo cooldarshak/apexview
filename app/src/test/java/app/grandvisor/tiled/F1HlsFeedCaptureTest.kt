@@ -944,6 +944,18 @@ seg.m4s
             assertEquals(2 * retained,samples.writeIndex)
             assertTrue(root.localVideoSplice.arm(change))
             assertEquals(1,source.getPreferredQueueSize(1_000_000L,queue))
+            if (continued.isNotEmpty()) {
+                // A later load can hold up discarding the ready boundary. Build
+                // the old tail without consuming the armed replacement.
+                val laterHolder = androidx.media3.exoplayer.source.chunk.ChunkHolder()
+                source.getNextChunk(info,queue.last().endTimeUs,queue,laterHolder)
+                val later = laterHolder.chunk as androidx.media3.exoplayer.source.chunk.MediaChunk
+                val full = queue + later
+                assertFalse(source.shouldCancelLoad(change.startUs,later,full))
+                assertFalse(source.shouldCancelLoad(1_000_000L,later,full.drop(1)))
+                assertTrue(source.shouldCancelLoad(1_000_000L,later,full))
+                assertFalse(source.shouldCancelLoad(1_000_000L,later,full))
+            }
             if (interrupt=="BEFORE_CLAIM") {
                 assertTrue(root.localVideoSplice.cancelBeforeRead(expanded))
                 assertEquals(queue.size,source.getPreferredQueueSize(1_000_000L,queue))

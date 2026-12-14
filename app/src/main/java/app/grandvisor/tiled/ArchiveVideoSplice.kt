@@ -6,6 +6,7 @@ import java.io.IOException
  * requires a submitted frame from the exact new boundary. */
 internal class ArchiveVideoSplice<T : Any>(private val nowNs: () -> Long = System::nanoTime) {
     data class Timing(val group:Int,val armed:Long,val claimed:Long,val opened:Long,val submitted:Long,val ptsUs:Long)
+    private var yieldedLaterLoad = false
     private var armNs = 0L
     private var claimNs = 0L
     private var submissionNs = 0L
@@ -44,6 +45,7 @@ internal class ArchiveVideoSplice<T : Any>(private val nowNs: () -> Long = Syste
     @Synchronized fun arm(spec: Spec<T>): Boolean {
         if (retired || pending != null || spec.source === published?.source || (!spec.adaptive && spec.group <= highestOpened) ||
             spec.startUs <= publishedSeekFloorUs || spec.startUs >= spec.endUs || spec.retainedSlots.isEmpty()) return false
+        yieldedLaterLoad = false
         armNs = nowNs()
         pending = spec
         return true
@@ -53,6 +55,14 @@ internal class ArchiveVideoSplice<T : Any>(private val nowNs: () -> Long = Syste
     // already consumed. Ask it to trim the unread tail at a prepared keyframe.
     @Synchronized fun discardFrom(): Int? =
         pending?.takeIf { it.adaptive && !claimed }?.group
+
+    // Media3 can immediately request another load after cancellation, before
+    // reevaluating its buffered queue. Never loop cancelling that new load.
+    @Synchronized fun yieldLaterLoad(boundary: Int): Boolean {
+        if (yieldedLaterLoad || discardFrom() != boundary) return false
+        yieldedLaterLoad = true
+        return true
+    }
 
     @Synchronized fun claimBoundary(group: Int): T? {
         val change = pending ?: return null
