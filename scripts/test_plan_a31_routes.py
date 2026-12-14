@@ -32,6 +32,19 @@ def frame(**extra):
 
 
 class Routes(unittest.TestCase):
+    def test_graph_name_and_licence_offer_are_not_decoder_protection(self):
+        rolling = frame(route="PROTECTED_REPLAY", videoProtection="CLEAR", protectedOffer=True)
+        drm = dict(rolling, elapsedMs=20, monoNs=200, videoProtection="DRM")
+        self.assertEqual("CLEAR", snapshot(rolling)["localFormatProtection"])
+        self.assertEqual("UNKNOWN", snapshot(frame(route="PROTECTED_REPLAY"))["localFormatProtection"])
+        self.assertEqual("UNKNOWN", snapshot(dict(drm, localActiveVideoDecoders=0))["localFormatProtection"])
+        self.assertEqual("REMOTE_UNVERIFIED", snapshot(dict(drm, route="GOOGLE_CAST"))["localFormatProtection"])
+        self.assertIn("CLEAR_GRAPH_WITH_DRM_FORMAT", snapshot(frame(videoProtection="DRM"))["findings"])
+        window = series([rolling, drm])
+        self.assertEqual({"CLEAR": 1, "DRM": 1}, window["localFormatProtection"])
+        self.assertEqual(1, window["changes"]["LOCAL_FORMAT_PROTECTION_CHANGED"])
+        self.assertNotIn("LOCAL_FORMAT_PROTECTION_CHANGED", transitions(rolling, frame()))
+
     def test_programme_restart_is_distinct_from_unchanged_video_owner(self):
         owner=dict(id=5,videoEvents=3,audioEvents=1,audioTrackEvents=1,audioPositionStarts=2,
                    audioUnderruns=0,audioSinkErrors=0,audioTracks=1,playing=True,

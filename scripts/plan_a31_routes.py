@@ -188,11 +188,25 @@ def pitwall_receiver_decoder(frame, flags):
     return {k: receipt[k] for k in (*keys, "scope")}
 
 
+def local_format_protection(frame):
+    """PROTECTED_REPLAY names a rolling graph that can also carry clear output.
+    Inspect the active local format only. No receiver or secure-surface inference.
+    """
+    if not isinstance(frame, dict):
+        return "UNKNOWN"
+    if frame.get("route") in ("GOOGLE_CAST", "PITWALL_CAST"):
+        return "REMOTE_UNVERIFIED"
+    if frame.get("decoderMode") != "SINGLE" or not present(frame.get("localActiveVideoDecoders")) or frame["localActiveVideoDecoders"] != 1:
+        return "UNKNOWN"
+    value = frame.get("videoProtection")
+    return value if value in ("CLEAR", "DRM") else "UNKNOWN"
+
+
 def snapshot(frame):
     """Keep route, configured mode, active decoders and installed output separate."""
     flags = []
     if not isinstance(frame, dict) or not frame:
-        return dict(route="UNKNOWN", findings=["MISSING_SNAPSHOT"])
+        return dict(route="UNKNOWN", localFormatProtection="UNKNOWN", findings=["MISSING_SNAPSHOT"])
     route = frame.get("route")
     mode = frame.get("decoderMode")
     feeds = frame.get("feedCount")
@@ -263,7 +277,10 @@ def snapshot(frame):
     routing = route_owners(frame,flags)
     receiver_media = google_receiver_media(frame, flags)
     receiver_decoder = pitwall_receiver_decoder(frame, flags)
-    return dict(route=route, routeOwners=routing, feeds=feeds, localDecoders=video, codedSlots=slots, generation=generation,
+    protection = local_format_protection(frame)
+    if route == "CLEAR_FINITE" and protection == "DRM":
+        flags.append("CLEAR_GRAPH_WITH_DRM_FORMAT")
+    return dict(route=route, localFormatProtection=protection, routeOwners=routing, feeds=feeds, localDecoders=video, codedSlots=slots, generation=generation,
                 localOwners=list(owners.values()) if owners is not None else None,
                 metadataBytes=accounted, googleReceiverMedia=receiver_media, pitwallReceiverDecoder=receiver_decoder,
                 findings=flags)
@@ -276,6 +293,9 @@ def transitions(before, after):
               ("feedCount", "SELECTION_SIZE_CHANGED"), ("route", "ROUTE_CHANGED"),
               ("installedAtlasCodecFormatId", "INSTALLED_FORMAT_CHANGED"))
     result = [label for name, label in fields if name in before and name in after and before[name] != after[name]]
+    first, last = map(local_format_protection, (before, after))
+    if {first, last} == {"CLEAR", "DRM"}:
+        result.append("LOCAL_FORMAT_PROTECTION_CHANGED")
     earlier, later = (local_owners(f,[]) for f in (before,after))
     if earlier is not None and later is not None:
         if earlier.keys() != later.keys():
@@ -321,12 +341,13 @@ def transitions(before, after):
 
 def series(samples):
     """A counter reset breaks the chain. Do not bridge a missing sample."""
-    routes, flags, events = Counter(), Counter(), Counter()
+    routes, flags, events, formats = Counter(), Counter(), Counter(), Counter()
     previous = None
     observed = 0
     for frame in samples:
         state = snapshot(frame)
         routes[state["route"]] += 1
+        formats[state["localFormatProtection"]] += 1
         flags.update(state["findings"])
         observed += int(state.get("metadataBytes") is not None)
         if not isinstance(frame, dict) or not natural(frame.get("elapsedMs")) or not natural(frame.get("monoNs")):
@@ -339,7 +360,7 @@ def series(samples):
             else:
                 events.update(transitions(previous, frame))
         previous = frame
-    return dict(samples=len(samples), routes=routes, findings=flags, changes=events,
+    return dict(samples=len(samples), routes=routes, localFormatProtection=formats, findings=flags, changes=events,
                 reconciledMetadataSamples=observed)
 
 
@@ -400,6 +421,7 @@ def route_audit(report):
                 copiesIgnored=duplicates, conflicts=sorted(conflicts), invalid=invalid,
                 replacementFormats=replacements,
                 actionOutcomes=Counter(a["result"] if isinstance(a["result"],str) else "UNKNOWN" for a in actions),
+                endpointLocalFormatProtection=Counter(a["localFormatProtection"] for a in after),
                 endpointRoutes=Counter(a["route"] for a in after),
                 endpointFindings=Counter(k for a in after for k in a["findings"]),
                 metadataEndpoints=sum(a.get("metadataBytes") is not None for a in after),
