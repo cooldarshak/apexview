@@ -286,14 +286,13 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }
             }
             val offersReadyMs = offersReady.get()
-            val (selected, playlists, inits) = loadFittingVod(ladders.map { it.first }, preferredHeight, minimumHeight,
+            val (selected, playlists, inits, probeIndexes) = loadFittingVod(ladders.map { it.first }, preferredHeight, minimumHeight,
                 positionMs, clockLabel, preferredHeights, startupWorkers, ladders.mapNotNull { it.second },
                 allowLocalCompatibleRung, exactHeights)
             val atlasSlots = if (expandReservedAtlas && reservedAtlasSlots == 2 && selected.size == 1)
                 expandedArchiveReservation(productionContext, selected.single().format, inits.single().report) ?: reservedAtlasSlots
             else reservedAtlasSlots
             val videoReadyMs = android.os.SystemClock.elapsedRealtime()
-            val probeIndexes = probeSegmentIndexes(selected, playlists, positionMs, clockLabel)
             playlists.forEachIndexed { index, playlist ->
                 val active = playlist.segments[probeIndexes[index]]
                 require(!active.hasGapTag && active.initializationSegment != null) {
@@ -301,6 +300,9 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }
                 // Reject invalid media at the requested position, not a different HLS period
                 // that happens to exist hours later in the complete VOD playlist.
+                // These totals describe the whole race, not the admission
+                // decision. Avoid two complete scans per camera in normal use.
+                if (!app.grandvisor.DiagnosticLogs.recording) return@forEachIndexed
                 val gapCount = playlist.segments.count { it.hasGapTag }
                 val discontinuityCount = playlist.segments.count { it.relativeDiscontinuitySequence != active.relativeDiscontinuitySequence }
                 android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_VOD_PLAYLIST_BOUNDARIES " +
@@ -518,6 +520,13 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         return playlist
     }
 
+    // Preserve the exact segment used for the admitted init, including
+    // after a rejected rendition has forced another selection attempt.
+    private data class FittedVod(
+        val offers: List<Offer>, val playlists: List<HlsMediaPlaylist>,
+        val initializations: List<Init>, val probes: List<Int>,
+    )
+
     private suspend fun loadFittingVod(
         perFeed: List<List<Offer>>, preferredHeight: Int, minimumHeight: Int,
         positionMs: Long, clockLabel: String,
@@ -526,7 +535,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         preparedIndividual: List<Pair<Offer, HlsMediaPlaylist>>,
         allowLocalCompatibleRung: Boolean,
         exactHeights: Map<String, Int>,
-    ): Triple<List<Offer>, List<HlsMediaPlaylist>, List<Init>> {
+    ): FittedVod {
         var offers = perFeed
         val independent = preparedIndividual.isNotEmpty()
         val manualHeight = preferredHeights.values.distinct().singleOrNull()?.takeIf { it > 0 }
@@ -589,7 +598,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 HevcArchiveAtlasPlan.chooseUniform(perFeed.size, shape.width, shape.height, shape.ctbSize, maximumOutputWidth, HevcArchiveAtlasPlan.MAX_CODED_HEIGHT) != null
             }
             val withinLocalCap=!allowLocalCompatibleRung||manualHeight==null||sizes.all{it.displayHeight<=manualHeight}
-            if (fits&&withinLocalCap) return Triple(selected, playlists, inits)
+            if (fits&&withinLocalCap) return FittedVod(selected, playlists, inits, probes)
             if (independent || manualHeight != null && !allowLocalCompatibleRung) throw PermanentCaptureException(
                 "Selected per-feed HEVC renditions cannot form one decoder-safe atlas. " +
                     "Source SPS/PPS tile boundaries or codec parameters are incompatible: " +
