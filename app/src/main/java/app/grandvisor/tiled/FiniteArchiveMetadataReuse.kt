@@ -16,6 +16,7 @@ internal class FiniteArchiveMetadataReuse(
     private val indexFactory:()->MetadataIndexShadow={MetadataIndexShadow()},
     private val memoryLedger:app.grandvisor.MediaMemoryAccounting=app.grandvisor.MediaMemoryAccounting.process,
     private val nativeContext:android.content.Context?=null,
+    private val ordinaryIndexOwner:()->Any?={ null },
     private val nowMs:()->Long={android.os.SystemClock.elapsedRealtime()}
 ){
     internal enum class IndexMode { OFF, SHADOW, CANDIDATE }
@@ -161,8 +162,46 @@ internal class FiniteArchiveMetadataReuse(
         if(indexShadow==null)return
         synchronized(this){indexShadow?.close();indexShadow=null}
     }
-    // Attach only to a real empty cache; an existing live index would
-    // otherwise produce a misleading comparison on enable.
+    // Diagnostics attach only to an empty cache. Ordinary playback can
+    // inherit authorized metadata fetched before the viewer was mounted.
+    private var importedOwner: Any? = null
+    private fun adoptOrdinaryIndex() {
+        if (indexShadow != null || playlists.isEmpty() && inits.isEmpty()) return
+        val owner = ordinaryIndexOwner() ?: return
+        if (owner === importedOwner || indexMode() != IndexMode.CANDIDATE) return
+        importedOwner = owner
+        val index = indexFactory()
+        var installed = false
+        try {
+            if (!index.ownedMutations) return
+            // Iterate in access order without calling get() or reading any
+            // media bytes. Rust rebuilds its own membership and expiry state.
+            var size = 0
+            var earliest = Long.MAX_VALUE
+            fun accepts(result: MetadataIndexShadow.Mutation?, expires: Long): Boolean {
+                earliest = minOf(earliest, expires)
+                size++
+                return result != null && result.retired.isEmpty() &&
+                    result.survivors == size && result.nextExpiry == earliest
+            }
+            for ((key, entry) in playlists) {
+                if (!accepts(index.putOwned(1,key,entry.rawScope,entry.expires,entry.weight,entry.unusedWarmup),
+                        entry.expires)) return
+            }
+            for ((key, entry) in inits) {
+                if (!accepts(index.putOwned(2,key,entry.networkScope,entry.expires,1,entry.unusedWarmup),
+                        entry.expires)) return
+            }
+            if (owner !== ordinaryIndexOwner() || indexMode() != IndexMode.CANDIDATE) return
+            nextMetadataExpiry = earliest
+            indexShadow = index
+            installed = true
+        } finally {
+            if (!installed) index.close()
+        }
+    }
+
+    // No live membership reconstruction in manual or shadow comparisons.
     private fun indexObserver(mode:IndexMode=indexMode()):MetadataIndexShadow? {
         if(mode==IndexMode.OFF){
             indexShadow?.close();indexShadow=null;return null
@@ -275,6 +314,7 @@ internal class FiniteArchiveMetadataReuse(
     @Volatile private var generation=0L
     private fun clearLocked(){
         generation++
+        importedOwner = null
         indexShadow?.close();indexShadow=null
         auth?.fill(0);auth=null
         playlists.values.forEach(::retirePlaylist);playlists.clear()
@@ -550,6 +590,7 @@ internal class FiniteArchiveMetadataReuse(
         return true
     }
     private fun prune():Long{
+        adoptOrdinaryIndex()
         if(nativeMetadataBytes>0L&&indexMode()!=IndexMode.CANDIDATE)retireNativeMetadataLocked()
         val now=nowMs()
         val expired=fragments.entries.iterator()

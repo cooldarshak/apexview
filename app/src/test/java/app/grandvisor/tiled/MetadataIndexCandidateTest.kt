@@ -70,6 +70,58 @@ class MetadataIndexCandidateTest {
             removed.forEachIndexed{i,id->out[3+i]=id};return true
         }
     }
+    @Test fun ordinaryOwnerAdoptsAuthorizedWarmMetadataInAccessOrderOnce() {
+        val backend=OwnedBackend()
+        var owner: Any?=null
+        var now=100L
+        val cache=FiniteArchiveMetadataReuse(indexMode={
+            if(owner==null)FiniteArchiveMetadataReuse.IndexMode.OFF else FiniteArchiveMetadataReuse.IndexMode.CANDIDATE
+        },indexFactory={MetadataIndexShadow(backend)},ordinaryIndexOwner={owner},nowMs={now})
+        val scope=cache.scope("ua","auth","entitlement")
+        val keys=(0L..8L).map{FiniteArchiveMetadataReuse.InitKey("fixture",it,1)}
+        for(i in 0..7)assertTrue(scope.rememberInit(keys[i],byteArrayOf(i.toByte()),100L+i))
+        assertNotNull(scope.initialization(keys.first()))
+        val original=cache.payloadOwnership()
+        owner=Any()
+        assertArrayEquals(byteArrayOf(0),scope.initialization(keys.first()))
+        assertEquals(original,cache.payloadOwnership())
+        assertEquals(listOf(201L,202L,203L,204L,205L,206L,207L,200L),backend.entries.values.toList())
+        assertTrue(scope.rememberInit(keys[8],byteArrayOf(8),100))
+        assertNull(scope.initialization(keys[1]))
+        assertNotNull(scope.initialization(keys[0]))
+        assertEquals(9,backend.ownedPuts)
+        assertEquals(0,backend.legacyPuts)
+        assertEquals(0L,cache.lookupTotals()["INDEX_CANDIDATE_FALLBACK"])
+        now=200
+        assertNull(scope.initialization(keys[0]))
+        assertEquals(1,backend.ownedPrunes)
+        cache.clear()
+        assertNull(scope.initialization(keys[2]))
+    }
+
+    @Test fun rejectedWarmImportRetainsBytesAndDoesNotRetryUntilAnotherOwner() {
+        val backend=OwnedBackend()
+        var owner: Any?=null
+        var opens=0
+        val cache=FiniteArchiveMetadataReuse(indexMode={
+            if(owner==null)FiniteArchiveMetadataReuse.IndexMode.OFF else FiniteArchiveMetadataReuse.IndexMode.CANDIDATE
+        },indexFactory={opens++;MetadataIndexShadow(backend)},ordinaryIndexOwner={owner},nowMs={100L})
+        val scope=cache.scope("ua","auth","entitlement")
+        val key=FiniteArchiveMetadataReuse.InitKey("fixture",0L,1L)
+        assertTrue(scope.rememberInit(key,byteArrayOf(9),100))
+        owner=Any()
+        backend.reject=true
+        repeat(2){assertArrayEquals(byteArrayOf(9),scope.initialization(key))}
+        assertEquals(1,opens)
+        assertEquals(2L,cache.lookupTotals()["INDEX_CANDIDATE_FALLBACK"])
+        backend.reject=false
+        owner=Any()
+        assertNotNull(scope.initialization(key))
+        assertEquals(2,opens)
+        assertEquals(1L,cache.lookupTotals()["INDEX_CANDIDATE_HIT"])
+        cache.clear()
+    }
+
     @Test fun ownedNativeMutationReceiptsRetireExactPayloadWithoutLegacyEviction(){
         var now=100L
         val backend=OwnedBackend()

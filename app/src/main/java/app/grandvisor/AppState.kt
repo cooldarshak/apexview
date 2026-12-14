@@ -203,9 +203,10 @@ class AppState(
             nativeSelectionCandidateEligible()
 
     // Keep automatic routing separate from the explicit one-factor benchmark flags.
-    private var ordinaryArchiveOwner = false
+    @Volatile private var ordinaryArchiveEpoch: Any? = null
+    private val ordinaryArchiveOwner get() = ordinaryArchiveEpoch != null
     private val archivePreparationOwner = ReplayPreparationOwner { active ->
-        ordinaryArchiveOwner = active
+        ordinaryArchiveEpoch = if (active) Any() else null
         updateRustArchiveLaneCandidate(rustArchiveLaneCandidateEnabled)
         updateRustArchiveCacheCandidate(rustArchiveCacheCandidateEnabled)
     }
@@ -12295,7 +12296,8 @@ class AppState(
         } finally { selectionTransitions.cancel(transition) }
     }
 
-    private val finiteArchiveMetadataReuse = app.grandvisor.tiled.FiniteArchiveMetadataReuse(nativeContext=context.applicationContext)
+    private val finiteArchiveMetadataReuse = app.grandvisor.tiled.FiniteArchiveMetadataReuse(
+        nativeContext=context.applicationContext, ordinaryIndexOwner={ ordinaryArchiveEpoch })
     internal fun requestViewerExit(source: CampaignExit.Source) {
         if (PlanRBenchmarkRequest.running && PlanRProductionBenchmark.interceptViewerExit(context, source)) return
         stopAll()
