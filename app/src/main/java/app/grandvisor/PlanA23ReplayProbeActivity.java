@@ -1333,7 +1333,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
     }
 
     private PlanA25RustStream openRustStream(PlanA25LoopbackOrigin origin,long size) {
-        if(origin==null)return null;
+        // Direct NDK range requests preserve the extractor's metadata offset.
+        // Descriptor read-ahead can span payload still waiting for publication.
+        if(origin==null || origin.getPublication()!=null)return null;
         try { return new PlanA25RustStream(this,origin.getUrl(),size,origin.getUpstream()); }
         catch(IOException unavailable) {
             android.util.Log.i("PitwallPlayerProbe","Rust seekable input unavailable before any reads; using NDK source",unavailable);

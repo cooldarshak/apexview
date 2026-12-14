@@ -45,17 +45,23 @@ impl LoopbackReader {
         while copied < bytes {
             self.active(closed)?;
             let position = offset + copied;
-            let start = position / BLOCK * BLOCK;
-            if let Some(index) = self.blocks.iter().position(|(cached, _)| *cached == start) {
+            if let Some(index) = self.blocks.iter().position(|(cached, data)| {
+                position >= *cached && position - *cached < data.len()
+            }) {
                 let block = self.blocks.remove(index).ok_or_else(invalid_response)?;
                 self.blocks.push_front(block);
             } else {
-                let end = (start + BLOCK).min(self.size);
+                // MP4 extractors seek directly to trailing metadata. Rounding
+                // that request down can wait for the last unpublished frames.
+                let start = if position < BLOCK { 0 } else { position };
+                let end = self.blocks.iter().map(|(offset, _)| *offset)
+                    .filter(|offset| *offset > position).min().unwrap_or(self.size)
+                    .min(start + BLOCK);
                 if self.blocks.len() == 2 { self.blocks.pop_back(); }
                 let block = self.fetch(start, end, closed)?;
                 self.blocks.push_front((start, block));
             }
-            let (_, block) = self.blocks.front().ok_or_else(invalid_response)?;
+            let (start, block) = self.blocks.front().ok_or_else(invalid_response)?;
             let within = position - start;
             let count = (bytes - copied).min(block.len() - within);
             output[copied..copied + count].copy_from_slice(&block[within..within + count]);
@@ -167,6 +173,28 @@ fn invalid_response() -> io::Error { io::ErrorKind::InvalidData.into() }
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn trailing_metadata_does_not_request_unpublished_video() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let offset = BLOCK + 4096;
+        let origin = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let request = BufReader::new(&socket).lines().map(Result::unwrap)
+                .take_while(|line| !line.is_empty()).collect::<Vec<_>>();
+            let range = format!("{offset}-{}", offset + 3);
+            assert!(request.contains(&format!("Range: bytes={range}")));
+            write!(socket, "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes {range}/{}\r\n\r\nmoov", offset + 4).unwrap();
+        });
+        let url = format!("http://127.0.0.1:{port}/82d17bc4-8a79-4b23-83ab-7d654a123000.mp4");
+        let mut reader = LoopbackReader::new(&url, offset + 4).unwrap();
+        let mut bytes = [0; 4];
+        reader.read_at(offset, &mut bytes, &AtomicBool::new(false)).unwrap();
+        assert_eq!(&bytes, b"moov");
+        assert_eq!(reader.available_at(offset as u64 - 1), 0);
+        origin.join().unwrap();
+    }
 
     #[test]
     fn resumes_truncated_input_at_the_first_missing_byte() {
