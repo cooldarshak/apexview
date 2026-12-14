@@ -385,14 +385,17 @@ public final class PlanA23ReplayProbeActivity extends Activity {
             }else report.put("secondSample",new JSONObject().put("availability","NO_CACHED_NEIGHBOUR"));
             JSONObject remoteSeek=sync.optJSONObject("httpSeek");
             boolean superseded=sync.optBoolean("seekMatched") && remoteSeek!=null && remoteSeek.optBoolean("seekMatched");
+            boolean cameraWithAudio=PlanA25PlayerComparison.cameraWithProgramme(cutover,sync);
             JSONArray gaps=new JSONArray().put("PLAYER_OWNED_LIVE_PROVIDER_ABR").put("DRM").put("CAST");
             if(!superseded)gaps.put("SYNCHRONIZED_AV_RAPID_SEEK");
+            if(!cameraWithAudio)gaps.put("CAMERA_CUTOVER_WITH_PROGRAMME");
             report.put("playerCapabilityGaps",gaps);
             report.put("productionRouteCoverage",new JSONObject()
                 .put("clearAdaptiveReplay",adaptive.optString("result"))
                 .put("clockedPublication",clocked?"MATCHED_SCREEN_ONLY":"UNVERIFIED")
                 .put("synchronizedRapidAvSeek",superseded?"MATCHED_LOCAL_AND_HTTP_SCREEN_ONLY":"UNVERIFIED")
                 .put("liveProviderAdaptivePlayback","PRODUCTION_PROVIDER_RUNTIME_UNAVAILABLE")
+                .put("cameraCutoverWithProgramme",cameraWithAudio?"MATCHED_LOCAL_AND_HTTP_SCREEN_ONLY":"UNVERIFIED")
                 .put("protectedPlayback","MEDIA3_SECURE_CODEC_AND_LICENCE_PATH_ONLY")
                 .put("cast","PRODUCTION_RECEIVER_PATH_ONLY")
                 .put("promotionEligible",false));
@@ -410,7 +413,7 @@ public final class PlanA23ReplayProbeActivity extends Activity {
                     qualified&=transportPairs.getJSONObject(i).optString("status").equals("MATCHED_SCREEN_ONLY");
             JSONObject coverage=PlanA25PlayerComparison.coverage(report);
             qualified &= PlanA25PlayerComparison.completeVideoCoverage(coverage);
-            qualified &= clocked;
+            qualified &= clocked && cameraWithAudio;
             report.put("principalVideoCoverage",coverage)
                 .put("result",qualified?"COMPLETE_SCREEN_ONLY":"COMPLETE_WITH_UNVERIFIED_PAIRS");
             phase("Retiring output",10000);
@@ -569,8 +572,12 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         PlanA25ProgrammeAv.Fixture sample=null;
         if(cutoverUs>=0&&switchNormalized.isFile()){
             try {
+                String cameraVideoSha=sha(switchNormalized);
+                if(!cameraVideoSha.equals(report.getJSONObject("cameraCutover").optString("sha256")))
+                    throw new IOException("The camera sample changed before programme capture");
                 sample=PlanA25ProgrammeAv.mux(switchNormalized,programmeRaw,programmeAv,offset);
                 if(sample.videoEndUs()<=cutoverUs)throw new IOException("Missing replacement camera coverage");
+                summary.put("cameraVideoSha256",cameraVideoSha);
             } catch(Exception rejected) {
                 sample=null;
                 programmeAv.delete();
@@ -619,7 +626,9 @@ public final class PlanA23ReplayProbeActivity extends Activity {
         if(eligible)remote.put("result",remoteMatch?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
         programmeAv.delete();
         summary.put("result",matched&&streamed&&rebased&&remoteMatch?"MATCHED_PROGRAMME_AV_SCREEN":"UNVERIFIED_PROGRAMME_AV_PAIRS");
-        summary.put("cameraCutoverWithProgramme",cutoverUs<0?"UNAVAILABLE":matched?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
+        summary.put("cameraCutoverWithProgramme",cutoverUs<0?"UNAVAILABLE":
+            PlanA25PlayerComparison.cameraWithProgramme(report.getJSONObject("cameraCutover"),summary)
+                ?"MATCHED_SCREEN_ONLY":"UNVERIFIED");
         checkpoint(report);
         return summary;
     }

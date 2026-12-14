@@ -5,6 +5,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA25PlayerComparisonTest {
+    @Test fun ordinaryProgrammeAndVideoOnlyCannotJointlyCertifyAnAudibleCameraSwitch() {
+        val digest = "b".repeat(64)
+        val camera = JSONObject().put("result","MATCHED_CAMERA_CUTOVER_SCREEN")
+            .put("boundaryUs",1_000_000L).put("sha256",digest)
+        fun arms(first:Boolean) = org.json.JSONArray().also { a ->
+            PlanA25PlayerComparison.order(first,2).forEach { rust ->
+                a.put(JSONObject().put("arm",if (rust) "RUST_NDK" else "MEDIA3")
+                    .put("result","OBSERVED").put("cameraCutoverObserved",true)
+                    .put("sinkUnderruns",0).put("lastOldCameraPtsUs",980000L)
+                    .put("firstNewCameraPtsUs",1000000L).put("releaseRequestGapUs",20000L)
+                    .put("elapsedMs",2000L).put("firstNewCameraReleaseRequestMs",1020L))
+            }
+        }
+        val remote=arms(false)
+        val av=JSONObject().put("result","MATCHED_PROGRAMME_AV_SCREEN")
+            .put("arms",arms(true)).put("http",JSONObject().put("arms",remote))
+        fun matched()=PlanA25PlayerComparison.cameraWithProgramme(camera,av)
+        assertFalse(matched())
+        av.put("cameraCutoverUs",1_000_000L).put("cameraVideoSha256","c".repeat(64))
+        assertFalse(matched())
+        av.put("cameraVideoSha256",digest)
+        assertTrue(matched())
+        remote.getJSONObject(3).put("sinkUnderruns",1)
+        assertFalse(matched())
+        remote.getJSONObject(3).put("sinkUnderruns",0).put("releaseRequestGapUs",2_000_000)
+        assertFalse(matched())
+        remote.getJSONObject(3).put("releaseRequestGapUs",20000L).remove("cameraCutoverObserved")
+        assertFalse(matched())
+    }
+
     private fun arm(thermal: Int = 1) = JSONObject()
         .put("result", "OBSERVED")
         .put("decoderInitializations",1)

@@ -1,5 +1,5 @@
 import unittest
-from plan_a31_player import streamed_seek, transition_pairs, audio_seek, audit, compare, evaluate, faults, programme_av_pairs
+from plan_a31_player import camera_with_programme, streamed_seek, transition_pairs, audio_seek, audit, compare, evaluate, faults, programme_av_pairs
 
 
 def pair():
@@ -12,6 +12,29 @@ MATCH = dict(firstEngine="RUST_NDK",status="MATCHED_SCREEN_ONLY")
 
 
 class Player(unittest.TestCase):
+    def test_ordinary_av_fallback_cannot_qualify_a_camera_with_audio(self):
+        def rows():
+            return [dict(r,cameraCutoverObserved=True,lastOldCameraPtsUs=960000,firstNewCameraPtsUs=1000000,
+                         releaseRequestGapUs=40000,firstNewCameraReleaseRequestMs=980) for r in pair()+pair()[::-1]]
+        camera=dict(boundaryUs=1000000,sha256="a"*64)
+        av=dict(arms=rows(),http=dict(arms=rows()),cameraCutoverUs=1000000,cameraVideoSha256="a"*64)
+        def check():
+            return camera_with_programme(camera,av,*[dict(matched=True)]*3)
+        self.assertTrue(check()["matched"])
+        for key, invalid in (("cameraVideoSha256","b"*64),("cameraCutoverUs",None),("cameraCutoverUs",999999)):
+            old=av[key]
+            av[key]=invalid
+            self.assertFalse(check()["matched"])
+            av[key]=old
+        for section in (av,av["http"]):
+            for key, invalid in (("cameraCutoverObserved",False),("lastOldCameraPtsUs",1000000),
+                                 ("firstNewCameraPtsUs",999999),("releaseRequestGapUs",9809999),
+                                 ("firstNewCameraReleaseRequestMs",1001)):
+                old=section["arms"][2][key]
+                section["arms"][2][key]=invalid
+                self.assertFalse(check()["matched"])
+                section["arms"][2][key]=old
+
     def test_publication_requires_real_motion_on_both_orders_and_exact_bytes(self):
         rows=pair()+pair()[::-1]
         for row in rows:

@@ -237,6 +237,37 @@ final class PlanA25PlayerComparison {
             videoToAudioUs <= 120_000L && firstSinkMs >= 0;
     }
 
+    // A plain programme fixture can still test A/V and seeks if the camera
+    // mux fails. It cannot stand in for a switch while audio is advancing.
+    static boolean cameraWithProgramme(JSONObject camera, JSONObject av) {
+        long boundary=camera.optLong("boundaryUs",-1);
+        String digest=camera.optString("sha256");
+        if(boundary<200_000 || boundary>9_000_000 || av.optLong("cameraCutoverUs",-1)!=boundary ||
+            !digest.matches("[0-9a-f]{64}") || !digest.equals(av.optString("cameraVideoSha256")) ||
+            !"MATCHED_CAMERA_CUTOVER_SCREEN".equals(camera.optString("result")) ||
+            !"MATCHED_PROGRAMME_AV_SCREEN".equals(av.optString("result"))) return false;
+        for(JSONObject section:new JSONObject[]{av,av.optJSONObject("http")}) {
+            org.json.JSONArray arms=section==null?null:section.optJSONArray("arms");
+            if(arms==null || arms.length()!=4) return false;
+            JSONObject first=arms.optJSONObject(0);
+            if(first==null) return false;
+            boolean rustFirst="RUST_NDK".equals(first.optString("arm"));
+            boolean[] expected=order(rustFirst,2);
+            for(int i=0;i<4;i++){
+                JSONObject row=arms.optJSONObject(i);
+                if(row==null || !(expected[i]?"RUST_NDK":"MEDIA3").equals(row.optString("arm")) ||
+                    !"OBSERVED".equals(row.optString("result")) || row.optLong("sinkUnderruns",-1)!=0 ||
+                    !Boolean.TRUE.equals(row.opt("cameraCutoverObserved"))) return false;
+                long release=row.optLong("firstNewCameraReleaseRequestMs",-1);
+                long gap=row.optLong("releaseRequestGapUs",-1);
+                if(release>row.optLong("elapsedMs",-1) || gap/1000>release ||
+                    !cutoverObserved(boundary,new long[]{row.optLong("lastOldCameraPtsUs",-1),
+                        row.optLong("firstNewCameraPtsUs",-1),gap,release})) return false;
+            }
+        }
+        return true;
+    }
+
     static boolean cutoverObserved(long boundaryUs, long[] receipt) {
         return receipt.length == 4 && receipt[0] >= 0 && receipt[0] < boundaryUs &&
             boundaryUs - receipt[0] <= SEEK_TOLERANCE_US &&

@@ -396,6 +396,37 @@ def programme_av_pairs(section, streamed=False):
                 scope="INTERNAL_PCM_AND_TEXTURE_RECEIPTS",physicalPresentation="UNVERIFIED")
 
 
+def camera_with_programme(camera, av, camera_screen, local, streamed):
+    """A successful ordinary A/V fallback cannot prove camera/audio continuity."""
+    def reject(reason):
+        return dict(matched=False, reason=reason, physicalPresentation="UNVERIFIED")
+    if not all(r.get("matched") is True for r in (camera_screen, local, streamed)):
+        return reject("UNVERIFIED_CAMERA_OR_AV_PAIRS")
+    boundary = camera.get("boundaryUs")
+    if (type(boundary) is not int or not 200_000 <= boundary <= 9_000_000 or
+            type(av.get("cameraCutoverUs")) is not int or av["cameraCutoverUs"] != boundary):
+        return reject("CAMERA_BOUNDARY_UNVERIFIED")
+    digest = camera.get("sha256")
+    if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest) or av.get("cameraVideoSha256") != digest:
+        return reject("CAMERA_VIDEO_IDENTITY_UNVERIFIED")
+    gaps = {}
+    for key, section in (("local", av), ("http", av.get("http") or {})):
+        arms = section.get("arms") or []
+        if len(arms) != 4 or any(sum(r.get("arm") == e for r in arms) != 2 for e in ENGINES):
+            return reject("COMBINED_ARM_COUNT_UNVERIFIED")
+        for row in arms:
+            old, new, gap, release = (row.get(k) for k in (
+                "lastOldCameraPtsUs", "firstNewCameraPtsUs", "releaseRequestGapUs", "firstNewCameraReleaseRequestMs"))
+            if (row.get("cameraCutoverObserved") is not True or
+                    any(type(v) is not int or v < 0 for v in (old,new,gap,release)) or
+                    not 0 < boundary-old <= 120_000 or not 0 <= new-boundary <= 120_000 or
+                    not number(row.get("elapsedMs")) or release > row["elapsedMs"] or gap > release*1000+999):
+                return reject("COMBINED_CUTOVER_RECEIPT_UNVERIFIED")
+        gaps[key] = {e: intervals([r["releaseRequestGapUs"] for r in arms if r["arm"] == e]) for e in ENGINES}
+    return dict(matched=True, releaseGapUs=gaps, scope="VIDEO_RELEASE_AND_PROGRAMME_SINK_ONLY",
+                physicalPresentation="UNVERIFIED")
+
+
 def audio_seek(section, combined=False):
     scope="CLEAR_LOCAL_AV_SINK_AND_VIDEO_SUBMISSION" if combined else "CLEAR_LOCAL_AUDIO_ONLY"
     label="COMBINED_AV" if combined else "AUDIO_ONLY"
@@ -644,6 +675,10 @@ def audit(report, prior=()):
     phases = ("","seek","rapidSeek","http","httpRecovery","httpStartup","httpMoving")
     comparisons = {p or "primary":compare(report,p,prior) for p in phases} if identified else {}
     saved = sum(min(c["plannedArms"],c["savedArms"])//2 for c in comparisons.values())
+    missing = dict(matched=False,reason="MISSING_IDENTITY")
+    camera = transition_pairs(report) if identified else missing
+    local = programme_av_pairs(av) if identified else missing
+    streamed = programme_av_pairs(av,True) if identified else missing
     current = sum(len(c["matched"]) for c in comparisons.values())
     earlier = sum(len(c["verifiedEarlierPairs"]) for c in comparisons.values())
     return dict(result=report.get("result","MISSING"), reason=report.get("reason"), stage=report.get("lastStage"),
@@ -653,15 +688,17 @@ def audit(report, prior=()):
                     savedPairs=saved,missingPairs=17-saved,verifiedThisRun=current,verifiedPrior=earlier,
                     unresolvedScoredPairs=16-current-earlier,
                     released=report.get("surfaceReleased") is True),
-                cameraScreen=transition_pairs(report) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
+                cameraScreen=camera,
+                cameraWithProgramme=camera_with_programme(report.get("cameraCutover") or {}, av, camera, local, streamed)
+                    if identified else missing,
                 resizeScreen=transition_pairs(report,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 secondary={p:(report.get(p) or {}).get("result","MISSING") for p in SCOPES},
                 continuousResize=((report.get("adaptiveRendition") or {}).get("continuousDecoder") or {}).get("result","MISSING"),
                 programmeSeek=audio_seek(report.get("programmeAudio") or {}) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 combinedSeek=audio_seek(av,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 localAv=faults(av), streamedAv=faults(av.get("http") or {}),
-                localAvPairs=programme_av_pairs(av) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
-                streamedAvPairs=programme_av_pairs(av,True) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
+                localAvPairs=local,
+                streamedAvPairs=streamed,
                 streamedCombinedSeek=streamed_seek(av) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 publicationScreen=publication(report) if identified else dict(matched=False,reason="MISSING_IDENTITY"),
                 missingCapabilities=report.get("playerCapabilityGaps"),
