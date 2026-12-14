@@ -7,6 +7,27 @@ class SelectionSwapEvidenceTest {
     private val scene = VideoScene(1f,1f,8,4,2,
         listOf(VideoWindow(7,0,0f,0f,1f,1f,0f),VideoWindow(8,1,0f,0f,1f,1f,1f)),atlasGeneration=3,sourceRevision=1)
 
+    @Test fun submittedTimingRequiresExactSurfaceAndRepresentationWithoutPixelAccess() {
+        val correlation=SceneCodecTimestampCorrelation { 100L }
+        val owner=Any()
+        correlation.attach(owner)
+        val probe=SelectionSwapEvidence(1000)
+        correlation.selectionEvidence=probe
+        val target=SelectionSwapEvidence.Target(1,mapOf(7 to 0,8 to 1))
+        fun submit(n:Long, input:Any, model:VideoScene) {
+            val time=n*20_000_000L
+            correlation.onCodecFrame(n*20_000L,time+100_000L,time-100_000L)
+            correlation.onTextureLatched(owner,time,time+200_000L)
+            correlation.observeSelectionSubmission(model,4,time+300_000L,input,time+200_000L)
+        }
+        submit(1,Any(),scene)
+        submit(2,owner,scene.copy(codecFormatId="unrelated"))
+        submit(3,owner,scene)
+        assertFalse(probe.advanced(target))
+        submit(4,owner,scene)
+        assertTrue(probe.advanced(target))
+    }
+
     @Test fun sameDecoderAndSameSlotRequireTwoFreshSubmissionsAfterReplacement() {
         val probe = SelectionSwapEvidence(1000)
         val target = SelectionSwapEvidence.Target(2,mapOf(7 to 0,8 to 1))

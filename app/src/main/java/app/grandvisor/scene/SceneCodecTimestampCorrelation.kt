@@ -147,6 +147,16 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
         }
         return false
     }
+    // Clear and secure renderers already correlate codec timestamps and
+    // latched frames. Pass only the model and timing to the selection observer.
+    // No image access, presentation queries or clear-only test callbacks.
+    fun observeSelectionSubmission(scene:VideoScene, surfaceEpoch:Long, swapNs:Long, owner:Any?, latchNs:Long) {
+        val probe = selectionEvidence ?: return
+        val identity = frameIdentity(owner,latchNs)
+        if (identity != null && scene.codecFormatId != null && identity.formatId != scene.codecFormatId) return
+        probe.observe(scene,surfaceEpoch,swapNs,identity)
+    }
+
     @Synchronized fun frameIdentity(owner:Any?,latchNs:Long):FrameIdentity? {
         if(owner==null||owner!==surfaceOwner||!active||latchNs<=0L||latchNs<epochStartedNs)return null
         for(i in 0 until minOf(matchSequence,CAPACITY.toLong()).toInt()){
