@@ -15,6 +15,7 @@ internal class SelectionPresentationTrace(
     outgoing: SceneCodecTimestampCorrelation.Presented?,
     val tapElapsedMs:Long?=null,
     private val outputCallbacksBefore:JSONObject?=null,
+    retainedAtTap:Map<Int,String> = emptyMap(),
 ) {
     private val actionStages=PlanAActionTrace(id,-1,-1,-1,startNs)
     // Keep pending metadata on the short-lived action. A retired player must
@@ -143,6 +144,52 @@ internal class SelectionPresentationTrace(
         }
     }
 
+    // A retained camera can still be moving before the final mapping
+    // exists. Track its real tile and source independently of the arrival
+    // receipt. Cross an epoch only after another advancing pair.
+    private class Retained(val id:Int,val label:String) {
+        var atlas:InstalledAtlasDescriptor?=null
+        var epoch=-1L
+        var pts=-1L
+        var firstNs=0L
+        var lastNs=0L
+        var advances=0L
+        var longestNs=0L
+        var segments=0
+        var confirmed=false
+        fun observe(current:InstalledAtlasDescriptor, scene:VideoScene,
+                    frame:SceneCodecTimestampCorrelation.FrameIdentity, now:Long) {
+            if (frame.ptsUs < 0L || scene.windows.none {
+                    it.id==id && current.sourceLabels.getOrNull(it.source)==label
+                }) {
+                atlas=null
+                return
+            }
+            if (atlas !== current || epoch != frame.generation || frame.ptsUs < pts) {
+                atlas=current
+                epoch=frame.generation
+                pts=frame.ptsUs
+                firstNs=now
+                confirmed=false
+                return
+            }
+            if (frame.ptsUs==pts) return
+            if (!confirmed) {
+                if (lastNs>0L) longestNs=maxOf(longestNs,firstNs-lastNs)
+                lastNs=firstNs
+                segments++
+                confirmed=true
+            }
+            longestNs=maxOf(longestNs,now-lastNs)
+            lastNs=now
+            pts=frame.ptsUs
+            advances++
+        }
+    }
+    private val retained=retainedAtTap.mapNotNull { (id,label) ->
+        if(label in requested) Retained(id,label) else null
+    }
+
     private var checkedScene: VideoScene? = null
     private var requestedVisible = false
     private data class WindowFrame(val atlas: InstalledAtlasDescriptor, val epoch: Long, val ptsUs: Long, val elapsedNs: Long)
@@ -167,6 +214,7 @@ internal class SelectionPresentationTrace(
         }
         lastNs = nowNs
         observed++
+        retained.forEach { it.observe(atlas,scene,identity,nowNs) }
         // Qualify the sources actually included in this swap. A replacement may
         // reuse a tile ID while its previous atlas is still moving.
         val expected = expectedWindows
@@ -244,6 +292,14 @@ internal class SelectionPresentationTrace(
             .put("firstMovingCodecEpoch",firstMovingEpoch ?: JSONObject.NULL)
             .put("firstMovingCodecPtsUs",firstMovingPtsUs ?: JSONObject.NULL)
             .put("firstMovingAtlasGeneration",firstMovingAtlasGeneration ?: JSONObject.NULL)
+            .put("retainedEglByFeed",JSONObject().also { rows ->
+                retained.forEach { feed ->
+                    rows.put(feed.label,JSONObject().put("tileId",feed.id)
+                        .put("advancingPairs",feed.advances).put("confirmedSegments",feed.segments)
+                        .put("lastAdvancingMs",fromTap(feed.lastNs.takeIf { it>0L }))
+                        .put("longestObservedGapMs",if(feed.advances>0)feed.longestNs/1_000_000.0 else JSONObject.NULL))
+                }
+            })
             .put("firstMovingFrameByFeed", JSONObject().also { receipt ->
                 firstAdvancingWindows.forEach { (label, frame) ->
                     receipt.put(label, JSONObject().put("tapToEglMs", fromTap(frame.elapsedNs))

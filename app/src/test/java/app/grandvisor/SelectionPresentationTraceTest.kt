@@ -134,6 +134,33 @@ class SelectionPresentationTraceTest {
         assertFalse(trace.bindInstalledOwner(owner,2,3))
     }
 
+    @Test fun retainedCameraMeasuresMotionBeforeBindingAndRequiresNewEpochConfirmation() {
+        val atlas = InstalledAtlasDescriptor(Any(),listOf("main","board"),128,64,128,64,
+            2,64,64,64,64,emptyList(),50.0,"rolling")
+        val trace=SelectionPresentationTrace(7,42,1L,setOf("main","next"),null,
+            retainedAtTap=mapOf(2 to "main",3 to "board"))
+        fun frame(ms:Long,pts:Long,epoch:Long=1L,slot:Int=0) {
+            val scene=atlas.scene(128f,64f,listOf(VideoWindow(2,slot,0f,0f,64f,64f,0f)))
+            val time=ms*1_000_000L
+            trace.presented(atlas,scene,FrameIdentity(epoch,time,pts,time,"rolling"),time)
+        }
+        fun rows()=trace.report("IN_PROGRESS").getJSONObject("retainedEglByFeed")
+        frame(10,42)
+        frame(30,42)
+        assertTrue(rows().getJSONObject("main").isNull("longestObservedGapMs"))
+        frame(50,62)
+        frame(70,82,slot=1)
+        frame(90,102)
+        frame(210,1,epoch=2)
+        assertEquals(1L,rows().getJSONObject("main").getLong("advancingPairs"))
+        frame(230,21,epoch=2)
+        val record=rows().getJSONObject("main")
+        assertEquals(160.0,record.getDouble("longestObservedGapMs"),0.0)
+        assertEquals(2,record.getInt("confirmedSegments"))
+        assertFalse(rows().has("board"))
+        assertFalse(trace.observedMovement())
+    }
+
     @Test fun removalQualifiesOnlyRequestedVisibleSurvivorOnStillInstalledAtlas() {
         val atlas = InstalledAtlasDescriptor(Any(), listOf("board","main"), 128,64,128,64,
             2,64,64,64,64, emptyList(), 50.0, "incumbent")

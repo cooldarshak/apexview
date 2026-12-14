@@ -5031,7 +5031,9 @@ class AppState(
                 ?: channel.channelId?.let { "channel-$it" } ?: "default-channel"
         }.toSet()
         val trace = SelectionPresentationTrace(++selectionTraceSerial, contentId, System.nanoTime(), labels,
-            owner?.planSPresentation(),android.os.SystemClock.elapsedRealtime(),planA31SelectionEndpoints())
+            owner?.planSPresentation(),android.os.SystemClock.elapsedRealtime(),planA31SelectionEndpoints(),
+            tiles.filter { it.contentId == contentId && it.channel in channels }
+                .associate { it.id to it.feed.sourceStream.profileLabel })
         selectionTrace = trace
         selectionCacheBaseline = finiteArchiveMetadataReuse.lookupTotals()
         observeSelectionOwner(owner,trace)
