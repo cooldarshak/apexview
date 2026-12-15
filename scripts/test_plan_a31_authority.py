@@ -1,8 +1,11 @@
+import hashlib
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
-from plan_a31_authority import check_source, load_manifest, reconcile
+from plan_a31_authority import check_runtime, check_source, load_manifest, reconcile
 from plan_a31_taps import input_stages, read
 
 
@@ -30,6 +33,46 @@ class OwnershipManifestTest(unittest.TestCase):
         self.assertEqual(rejected["findings"][0]["findings"],
                          ["DUPLICATE_REFERENCE_WORK", "UNAUTHORIZED_FALLBACK"])
         self.assertEqual(rejected["findings"][1]["findings"], ["DUPLICATE_RECEIPT"])
+
+    def test_exported_receipts_are_bound_to_the_checked_apk(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "candidate.apk"
+            apk.write_bytes(b"candidate fixture")
+            archive = root / "campaign.zip"
+            identity = {"sourceSha": "a" * 40, "apkSha256": hashlib.sha256(apk.read_bytes()).hexdigest()}
+            log = ("A31_OWNER session=fixture operation=selection.begin owner=1 generation=3 ticket=3 "
+                   "sequence=1 invoked=true accepted=true consumed=true reference=false route=ORDINARY reason=NONE\n")
+            with ZipFile(archive, "w") as output:
+                output.writestr("build-identity.json", json.dumps(identity))
+                output.writestr("a31-ownership-manifest.json", json.dumps(self.manifest))
+                output.writestr("logs/segment-0.log", log)
+            result = check_runtime(self.manifest, [archive], apk)
+            self.assertEqual(result["packageBinding"], "APK_HASH_MATCHES_EXPORTS")
+            self.assertEqual(result["operations"]["selection.begin"]["consumed"], 1)
+            result = check_runtime(self.manifest, [archive])
+            self.assertEqual(result["packageBinding"], "UNVERIFIED")
+            self.assertEqual(result["evidenceInputs"][0]["status"], "DECLARED_APK_ONLY")
+            raw = root / "physical.log"
+            raw.write_text("")
+            result = check_runtime(self.manifest, [archive, raw], apk)
+            self.assertEqual(result["packageBinding"], "UNVERIFIED")
+            self.assertEqual(result["evidenceInputs"][1]["reason"], "RAW_LOG_WITHOUT_BUILD_IDENTITY")
+            apk.write_bytes(b"different candidate fixture")
+            result = check_runtime(self.manifest, [archive], apk)
+            self.assertEqual(result["status"], "FAIL")
+            self.assertEqual(result["evidenceInputs"][0]["reason"], "EXPORTED_APK_MISMATCH")
+            self.assertEqual(result["operations"]["selection.begin"]["status"], "UNEXERCISED")
+
+    def test_matching_apk_with_different_exported_inventory_fails(self):
+        with TemporaryDirectory() as directory:
+            archive = Path(directory) / "campaign.zip"
+            with ZipFile(archive, "w") as output:
+                output.writestr("build-identity.json", json.dumps({"sourceSha": "a" * 40, "apkSha256": "b" * 64}))
+                output.writestr("a31-ownership-manifest.json", "{}")
+            result = check_runtime(self.manifest, [archive])
+            self.assertEqual(result["packageBinding"], "FAIL")
+            self.assertEqual(result["evidenceInputs"][0]["reason"], "EXPORTED_OWNERSHIP_MANIFEST_MISMATCH")
 
     def test_input_timeline_keeps_gesture_handler_and_submission_separate(self):
         row = {"tapMonotonicNs": 1_003_000_000, "outputCallbacksAfter": {"monoNs": 2_003_000_000},

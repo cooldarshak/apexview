@@ -442,6 +442,10 @@ The active ledger tracks all 12 active checkpoints, carries all 156 inherited ob
 
 Run the packaged audit with `python3 scripts/plan_a31_authority.py --apk app-debug.apk --logs GrandVisor-A31-RUN.zip`. To automate the visible short action on an attached debug device, use `scripts/plan_a31_device_run.py` with `--action QUALIFICATION` or `--action QUALIFICATION_REMAINING`. The tool verifies publication, cleanup and package identity separately from the scenario results.
 
+The host ownership audit checks each campaign export's APK SHA-256 against the supplied APK before counting its receipts. An exported ownership manifest must match the audited inventory when present. Raw logs remain available for review with package binding unverified. A matching export still requires a device run, ordinary-route coverage and independent acceptance.
+
+Build 1208 emits unified ownership records for selection begin, accept and cancel, map pose, tower rank and origin admission. Other manifest operations still need correlation through their existing diagnostics and actual platform effects. The unified receipt audit leaves those operations unexercised until it can reconcile their invocation, consumption and fallback evidence.
+
 Local verification covered 2,322 Android unit tests, Android instrumentation compilation, app and macrobenchmark compilation, Android lint with zero errors, 220 Rust tests, strict Clippy, and 826 Python cases with five skips. The session probe exercised ranked recovery across JNI and verified retirement, stale effects and reference counters. Local inspection found the ten required JNI exports in all four Android libraries. The offline Cast receiver pixel proof passed. These results leave installed runtime activation and independent physical acceptance open.
 
 ### Build 1208 package verification

@@ -2,6 +2,7 @@
 """Check the app's ownership manifest against source, APK symbols and runtime receipts."""
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -127,17 +128,70 @@ def reconcile(manifest, lines):
                 key: dict(counts[key]) if key in counts else {"status": "UNEXERCISED"} for key in operations}}
 
 
-def log_lines(paths):
+def archive_binding(archive, manifest, apk_sha256):
+    identities = [entry for entry in archive.infolist() if entry.filename == "build-identity.json"]
+    if not identities:
+        return {"status": "UNVERIFIED", "reason": "NO_EXPORTED_BUILD_IDENTITY"}
+    if len(identities) != 1 or identities[0].file_size > 4096:
+        return {"status": "FAIL", "reason": "INVALID_EXPORTED_BUILD_IDENTITY"}
+    try:
+        identity = json.loads(archive.read(identities[0]))
+    except ValueError:
+        return {"status": "FAIL", "reason": "INVALID_EXPORTED_BUILD_IDENTITY"}
+    if not isinstance(identity, dict) or any(
+        not isinstance(identity.get(key), str) or not re.fullmatch(f"[0-9a-f]{{{length}}}", identity[key])
+        for key, length in (("sourceSha", 40), ("apkSha256", 64))
+    ):
+        return {"status": "FAIL", "reason": "INVALID_EXPORTED_BUILD_IDENTITY"}
+    exported = {key: identity[key] for key in ("sourceSha", "apkSha256")}
+    if apk_sha256 is not None and identity["apkSha256"] != apk_sha256:
+        return {**exported, "status": "FAIL", "reason": "EXPORTED_APK_MISMATCH"}
+    manifests = [entry for entry in archive.infolist() if entry.filename == "a31-ownership-manifest.json"]
+    if manifests:
+        try:
+            valid = (len(manifests) == 1 and manifests[0].file_size <= 128 * 1024
+                     and json.loads(archive.read(manifests[0])) == manifest)
+        except ValueError:
+            valid = False
+        if not valid:
+            return {**exported, "status": "FAIL", "reason": "EXPORTED_OWNERSHIP_MANIFEST_MISMATCH"}
+    return {**exported, "status": "APK_HASH_MATCHES_EXPORT" if apk_sha256 else "DECLARED_APK_ONLY"}
+
+
+def log_lines(paths, manifest, apk_sha256, inputs):
     for path in paths:
         if is_zipfile(path):
             with ZipFile(path) as archive:
+                binding = archive_binding(archive, manifest, apk_sha256)
+                inputs.append({"name": path.name, **binding})
+                if binding["status"] == "FAIL":
+                    continue
                 for entry in archive.infolist():
                     if entry.filename.endswith((".log", ".log.txt")) and entry.file_size <= 256 * 1024 * 1024:
                         with archive.open(entry) as stream:
                             yield from (line.decode(errors="replace") for line in stream)
         else:
+            inputs.append({"name": path.name, "status": "UNVERIFIED", "reason": "RAW_LOG_WITHOUT_BUILD_IDENTITY"})
             with open(path, errors="replace") as stream:
                 yield from stream
+
+
+def check_runtime(manifest, paths, apk=None):
+    apk_sha256 = None
+    if apk is not None and paths:
+        with apk.open("rb") as stream:
+            apk_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    inputs = []
+    result = reconcile(manifest, log_lines(paths, manifest, apk_sha256, inputs))
+    states = {entry["status"] for entry in inputs}
+    if "FAIL" in states:
+        result["status"] = "FAIL"
+    result["evidenceInputs"] = inputs
+    result["packageBinding"] = (
+        "FAIL" if "FAIL" in states else
+        "APK_HASH_MATCHES_EXPORTS" if states == {"APK_HASH_MATCHES_EXPORT"} else "UNVERIFIED"
+    )
+    return result
 
 
 def main():
@@ -149,7 +203,7 @@ def main():
     manifest = load_manifest()
     result = {"source": check_source(manifest),
               "package": check_apk(manifest, args.apk, args.readelf) if args.apk else {"status": "UNVERIFIED"},
-              "runtime": reconcile(manifest, log_lines(args.logs))}
+              "runtime": check_runtime(manifest, args.logs, args.apk)}
     print(json.dumps(result, indent=2))
     return int(any(stage["status"] == "FAIL" for stage in result.values()))
 
