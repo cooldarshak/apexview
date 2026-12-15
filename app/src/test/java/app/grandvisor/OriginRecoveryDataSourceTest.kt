@@ -83,6 +83,40 @@ class OriginRecoveryDataSourceTest {
         assertEquals(listOf(PlanVRequestRole.MANDATORY, PlanVRequestRole.SPECULATIVE), observed)
     }
 
+    @Test fun archiveSegment853InterruptedBodyIsRetryableAndDoesNotOpenASpeculativeRequest() {
+        val gate = OriginRecoveryGate(cooldownMs = 0)
+        val request = spec.buildUpon().setUri(Uri.parse("https://fixture/archive/853.m4s")).build()
+        val truncated = object : DataSource {
+            private var delivered = false
+            override fun open(dataSpec: DataSpec): Long = 2L
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (delivered) return C.RESULT_END_OF_INPUT
+                delivered = true
+                buffer[offset] = 17
+                return 1
+            }
+            override fun getUri(): Uri = request.uri
+            override fun addTransferListener(transferListener: TransferListener) = Unit
+            override fun close() = Unit
+        }
+        val first = OriginRecoveryDataSource(truncated, gate, ::observe)
+        first.open(request)
+        val bytes = ByteArray(2)
+        assertEquals(1, first.read(bytes, 0, 2))
+        val failure = assertThrows(OriginTruncatedBodyException::class.java) { first.read(bytes, 1, 1) }
+        assertEquals(NetworkRetryBudget.Failure.TRUNCATED_BODY, NetworkRetryBudget.classify(failure))
+        assertTrue(NetworkRetryBudget.isTransient(failure))
+        assertEquals(key, NetworkRetryBudget.upstreamOrigin(failure))
+        val unused = Source(uri)
+        assertThrows(ConnectException::class.java) { wrap(unused, gate, true).open(request) }
+        assertNull(unused.opened)
+        val recovery = wrap(Source(uri), gate)
+        recovery.open(request)
+        assertEquals(2, recovery.read(bytes, 0, 2))
+        assertEquals(C.RESULT_END_OF_INPUT, recovery.read(bytes, 0, 2))
+        recovery.close()
+    }
+
     @Test fun transportFailureEntersOutageAndProbeUsesOriginalSpecAndBytes() {
         val gate = OriginRecoveryGate(cooldownMs = 0)
         val timeout = SocketTimeoutException("fixture")

@@ -2139,6 +2139,12 @@ internal class HevcArchiveVodSession(
         // In-flight requests keep their original admission and are never duplicated.
         fun speculativeOpen() = lane === prefetchFetchers && receipt?.isPromoted()!=true &&
             warmPromoted != (number to fetchEpoch)
+        fun recoveryPriority() = if (receipt?.isPromoted() == true || warmPromoted == (number to fetchEpoch) ||
+            nativeDemand?.let { demand ->
+                val age = android.os.SystemClock.elapsedRealtime() - demand.observedMs
+                age in 0..2_000L && demand.advancing &&
+                    demand.bufferedMs - (age * demand.speed).toLong() <= groups[number].durationUs / 1000L
+            } == true) app.grandvisor.OriginRecoveryPriority.PROGRAMME else null
         val retained = mutableListOf<ByteArray>()
         val retainedProofs=mutableListOf<HevcClearCmafGridComposer.PreparedFeed>()
         val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -2193,7 +2199,8 @@ internal class HevcArchiveVodSession(
                 if (!compatibleMaps.contains(identity)) {
                     val alternate = reader.read(UriUtil.resolveToUri(input.playlist.baseUri, map.url),
                         2 * 1024 * 1024, map.byteRangeOffset, map.byteRangeLength,
-                        speculative = speculativeOpen(), optionalReceipt = receipt).bytes
+                        speculative = speculativeOpen(), optionalReceipt = receipt,
+                        recoveryPriority = recoveryPriority()).bytes
                     try {
                         sourceInitialization.read { inits ->
                             require(alternate.contentEquals(inits[i])) {
@@ -2219,7 +2226,7 @@ internal class HevcArchiveVodSession(
                 reader.read(uri,8*1024*1024, segment.byteRangeOffset,segment.byteRangeLength,
                     speculative=speculativeOpen(), cacheMetadata=reuseKey!=null&&cacheTicket!=null,
                     validateClearFraming=true,progressive=progressiveFeed,trackClearMemory=planRTrial==null,
-                    optionalReceipt=receipt)
+                    optionalReceipt=receipt,recoveryPriority=recoveryPriority())
             } else null
             val bytes=cachedSource?:requireNotNull(response).bytes
             val inspectionOwner=Any()

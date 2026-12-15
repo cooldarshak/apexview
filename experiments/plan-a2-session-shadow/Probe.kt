@@ -385,6 +385,15 @@ fun main(args:Array<String>) {
     check(!recoveryGate.acquire("fixture",::network,nativeAdmission=true).probe)
     check(NativeSessionShadow.nativeRecoveryAdmission(1,4,100,10,10,false,2,longArrayOf(1,50))==5)
     check(NativeSessionShadow.nativeRecoveryAdmission(1,4,100,10,10,false,2,longArrayOf(1))==0)
+    fun ranked(id: Long, busy: Boolean, priority: Int, waiters: LongArray) =
+        NativeSessionShadow.nativeRankedRecoveryAdmission(1,id,if (id == 2L) 20L else 30L,
+            11L,10L,busy,2,priority,waiters)
+    val candidate=longArrayOf(2,20,1)
+    val rankedQueue=longArrayOf(3,30,0,2,20,1)
+    check(ranked(3,true,1,candidate)==1)
+    check(ranked(3,true,0,candidate)==4)
+    check(ranked(3,false,0,rankedQueue)==3 && ranked(2,false,1,rankedQueue)==2)
+    check(ranked(2,false,1,longArrayOf(2,20,1,3,30,0))==0)
     val recoveryOps=recoverySession.boundaryRows().filter { it.op==PlanA2ActivationEvidence.BoundaryOp.ORIGIN_RECOVERY_JNI }
     check(recoveryOps.sumOf{it.accepted}>=3 && recoveryOps.all { it.accepted==it.calls })
     val referenceDecision = PlanA2ActivationEvidence.Metric.ORIGIN_RECOVERY_REFERENCE_DECISION.ordinal

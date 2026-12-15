@@ -59,6 +59,7 @@ internal object PlanA25CampaignDisposition {
 /** One-click campaign inventory; never counts an unsupported test as a pass. */
 internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val continuityRepetitions:Int) {
     QUICK("Quick",10*60_000L,1),
+    QUALIFICATION("A3.1 qualification",10*60_000L,1),
     COMPLETE("Complete",20*60_000L,3),
     EXTENDED("Extended",120*60_000L,3);
 
@@ -66,10 +67,17 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
         val rng=java.util.Random(seed)
         val all=(PlanA2AutomaticSchedule.focusedA3Factors.map{it to 4}+
             PlanA2AutomaticSchedule.residualA2Pairs).distinct()
-        val selected=if(this==QUICK)all.filter { it.first in setOf(
-            PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,
-            PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW,
-            PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE) } else all
+        val selected = when (this) {
+            QUICK -> all.filter { it.first in setOf(
+                PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE,
+                PlanA2AutomaticSchedule.Factor.SCHEDULER_SHADOW,
+                PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE) }
+            QUALIFICATION -> all.filter { (factor, _) ->
+                factor in PlanA2AutomaticSchedule.focusedA3Factors ||
+                    factor == PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE
+            }
+            else -> all
+        }
         val ordered=if(this==COMPLETE)selected.sortedBy { (factor,count) ->
             when (factor) {
                 PlanA2AutomaticSchedule.Factor.A2_1_SOURCE_TIMELINE -> 0
@@ -86,7 +94,7 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             first.map{it.copy(repetition=2)}
     }
 
-    val measurementLeadMs get()=if(this==COMPLETE)2_000L else 5_000L
+    val measurementLeadMs get()=if(this==COMPLETE || this==QUALIFICATION)2_000L else 5_000L
 
     fun timelineOrder():List<Boolean> = (0 until continuityRepetitions).flatMap{
         if(it%2==0)listOf(false,true) else listOf(true,false)

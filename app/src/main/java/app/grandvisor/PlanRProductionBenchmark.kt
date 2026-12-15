@@ -168,8 +168,9 @@ internal object PlanRProductionBenchmark {
         startScenarios(app,false,a3=true,a22=mode,launch=attempt)
     }
 
-    suspend fun resumeA22(app:AppState,context:Context) {
-        val attempt = PlanA22Launch.Attempt(context,PlanA22Launch.Action.REMAINING)
+    suspend fun resumeA22(app:AppState,context:Context,short:Boolean = false) {
+        val action = if (short) PlanA22Launch.Action.QUALIFICATION_REMAINING else PlanA22Launch.Action.REMAINING
+        val attempt = PlanA22Launch.Attempt(context,action)
         val busy = campaignBusyReason()
         if (busy != null) {
             PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,busy,!readingCampaignCheckpoint)
@@ -180,7 +181,7 @@ internal object PlanRProductionBenchmark {
         readingCampaignCheckpoint = true
         val checkpoint = try {
             PlanA22Launch.record(attempt,PlanA22Launch.Phase.CHECKING,"Checking the saved benchmark…")
-            PlanA22Zip.awaitTerminalIo(5_000L) { PlanA22Zip.readForResume(attempt.context) }
+            PlanA22Zip.awaitTerminalIo(5_000L) { PlanA22Zip.readForResume(attempt.context,short) }
         } catch (cancelled: CancellationException) {
             PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"Benchmark resume cancelled before playback changed.")
             throw cancelled
@@ -195,6 +196,9 @@ internal object PlanRProductionBenchmark {
                 when {
                     mode == null -> PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED,
                         "Saved benchmark mode missing or unsupported. Start a complete benchmark.")
+                    (mode == PlanA22CampaignMode.QUALIFICATION) != short ->
+                        PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED,
+                            "Saved results belong to a different campaign. Start a fresh run.")
                     !PlanA22Resume.recognizedEnvelope(checkpoint.report) ->
                         PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED,
                             "Saved benchmark has an unsupported schema or missing replay identity. Start a complete benchmark.")
@@ -204,7 +208,8 @@ internal object PlanRProductionBenchmark {
                 }
             }
             PlanA22Zip.ResumeCheckpoint.Missing -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,
-                "No saved benchmark on this installation. Start a complete benchmark.")
+                if (short) "No saved A3.1 qualification. Start a qualification run."
+                else "No saved benchmark on this installation. Start a complete benchmark.")
             PlanA22Zip.ResumeCheckpoint.Unreadable -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,
                 "The saved benchmark could not be read. You can start a complete benchmark.")
             null -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"Checking the saved benchmark took too long. Try again after storage is idle.")
@@ -260,7 +265,8 @@ internal object PlanRProductionBenchmark {
         campaignExit = a22?.let { CampaignExit() }
         campaignLaunch = launch
         if(progressive)profile=PlanRProductionProfile.PROGRESSIVE_NATIVE
-        status=when{a22!=null->"Preparing Plan A2.2 "+a22.label;a3->"Preparing focused Plan A3 Rust candidate screen";a2->"Preparing automatic Plan A2 Rust screening";progressive->"Preparing automatic progressive Rust playback test"
+        status=when{a22==PlanA22CampaignMode.QUALIFICATION->"Preparing A3.1 qualification"
+            a22!=null->"Preparing Plan A2.2 "+a22.label;a3->"Preparing focused Plan A3 Rust candidate screen";a2->"Preparing automatic Plan A2 Rust screening";progressive->"Preparing automatic progressive Rust playback test"
             deviceWindows->"Preparing matched device windows"
             else->"Preparing real 1/4/8-feed scenario matrix"}
         if (launch != null) PlanA22Launch.record(launch,PlanA22Launch.Phase.STARTING,
@@ -333,7 +339,12 @@ internal object PlanRProductionBenchmark {
 
     private fun campaignRunning(launch: PlanA22Launch.Attempt,mode: PlanA22CampaignMode,resumed:Boolean) {
         PlanA22Launch.record(launch,PlanA22Launch.Phase.RUNNING,
-            if(resumed) "Running remaining benchmark tests" else "Benchmark running")
+            when {
+                mode == PlanA22CampaignMode.QUALIFICATION && resumed -> "Running remaining A3.1 tests"
+                mode == PlanA22CampaignMode.QUALIFICATION -> "A3.1 qualification running"
+                resumed -> "Running remaining benchmark tests"
+                else -> "Benchmark running"
+            })
         DiagnosticLogs.append(launch.context,
             "PLAN_R_SCENARIO_BEGIN run=${launch.tapMs} request=${launch.id} mode=${mode.name} resume=$resumed")
     }
@@ -1251,6 +1262,7 @@ internal object PlanRProductionBenchmark {
         val a3Pair=a3Target
         val a3Count=a3TargetCount
         val a22=a22Suite
+        val qualification = a22 == PlanA22CampaignMode.QUALIFICATION
         val prior=a22Resume
         var resumeAdmitted=a22==null
         val budgetMs=a22?.budgetMs?:PlanA2AutomaticSchedule.TOTAL_MS
@@ -1284,6 +1296,7 @@ internal object PlanRProductionBenchmark {
         val actions=JSONArray()
         val reported=mutableSetOf<String>()
         val report=JSONObject().put("schema",5).put("kind",when{
+            qualification->"A3_1_QUALIFICATION"
             a22!=null->"A2_2_UNIFIED_CAMPAIGN"
             a3&&a3Pair!=null->"A3_TARGETED_RUST_PAIR_SCREEN"
             a3->"A3_FOCUSED_RUST_CANDIDATE_SCREEN"
@@ -1440,7 +1453,7 @@ internal object PlanRProductionBenchmark {
                 val index = actions.length()
                 val startedWriting = SystemClock.elapsedRealtime()
                 val saved = runCatching {
-                    withContext(Dispatchers.IO) { PlanA22Zip.recordStage(context, run, session, name, index) }
+                    withContext(Dispatchers.IO) { PlanA22Zip.recordStage(context, run, session, name, index, qualification) }
                 }.getOrElse {
                     if (it is CancellationException) throw it
                     false
@@ -2157,7 +2170,8 @@ internal object PlanRProductionBenchmark {
             }
             DiagnosticLogs.append(context,"PLAN_R_SCENARIO_END run=$run result=$result rows=${rows.length()} restored=$restored")
             fun saveSummary() {
-                val suffix = if(a22!=null) "-a22-summary" else if(a3) "-a3-summary" else if(a2) "-a2-summary" else ""
+                val suffix = if(qualification) "-a31-summary" else if(a22!=null) "-a22-summary"
+                    else if(a3) "-a3-summary" else if(a2) "-a2-summary" else ""
                 val saved = runCatching { save(context,run,report,suffix) }.isSuccess
                 android.util.Log.i("PitwallPlanR","PLAN_R_SCENARIO_REPORT run=$run saved=$saved")
                 runCatching { DiagnosticLogs.flushBenchmark(context) }
@@ -2167,6 +2181,14 @@ internal object PlanRProductionBenchmark {
                 val terminal = runCatching {
                     // Preserve time for posting the toast and acknowledging it.
                     PlanA22Zip.awaitTerminalIo(timeRemainingMs()-1_000L) {
+                        if (qualification) {
+                            report.put("qualification", PlanA31Qualification.evaluate(report,
+                                PlanA22CampaignMode.QUALIFICATION.pairs(run)))
+                            val authority = runCatching {
+                                context.assets.open("plan-a31-ownership.json").bufferedReader().use { JSONObject(it.readText()) }
+                            }.getOrNull()
+                            report.put("authorityManifest", authority ?: JSONObject.NULL)
+                        }
                         runCatching { PlanA22Zip.checkpoint(context,report) }
                         saveSummary()
                         PlanA22Zip.finish(context,run,budgetMs,report)
@@ -2196,7 +2218,7 @@ internal object PlanRProductionBenchmark {
                     }.getOrNull()
                     result=if(saved==true) receipt.getString("result") else "PARTIAL: final acknowledgement unavailable"
                 }
-                status="Plan A2.6 campaign "+result
+                status=(if (qualification) "A3.1 qualification " else "Plan A2.6 campaign ")+result
                 if (launch != null) PlanA22Launch.record(launch,PlanA22Launch.Phase.FINISHED,status)
                 running=false;stopRequested=false
             }
@@ -2292,7 +2314,7 @@ internal object PlanRProductionBenchmark {
                         PlanA22Zip.checkpoint(context,report)
                     }
                 }},budgetMs=budgetMs,reserveMs=if(a22!=null)PlanA22CampaignMode.FINALIZATION_MS else PlanA2AutomaticSchedule.RESTORE_RESERVE_MS,
-                measurementLeadMs=a22?.measurementLeadMs?:5_000L,reuseOverlayScene=a22==PlanA22CampaignMode.COMPLETE,
+                measurementLeadMs=a22?.measurementLeadMs?:5_000L,reuseOverlayScene=a22==PlanA22CampaignMode.COMPLETE || qualification,
                 beforePair={index->
                     when {
                         a22==PlanA22CampaignMode.COMPLETE&&index in listOf(3,7,11)->{
@@ -2302,7 +2324,7 @@ internal object PlanRProductionBenchmark {
                         }
                         // Collect the six independent HUD windows before the
                         // first destructive replacement stress sequence.
-                        a22==PlanA22CampaignMode.COMPLETE&&index==2&&!baselineStarted->baselineSlice()
+                        (a22==PlanA22CampaignMode.COMPLETE || qualification)&&index==2&&!baselineStarted->baselineSlice()
                         else->true
                     }
                 })
@@ -2334,7 +2356,8 @@ internal object PlanRProductionBenchmark {
                     else PlanA22CampaignMode.hudWindows.map { it.first }
                 val baselineComplete=report.optBoolean("hudPreviouslyObserved") ||
                     (PlanA22Resume.completedHud(report,expectedWindows) &&
-                        (a22!=PlanA22CampaignMode.COMPLETE || report.optJSONArray("baselineWindows")?.optJSONObject(0)?.optInt("feeds")==4))
+                        (a22!=PlanA22CampaignMode.COMPLETE && !qualification ||
+                            report.optJSONArray("baselineWindows")?.optJSONObject(0)?.optInt("feeds")==4))
                 val canvasDisposition=PlanA22Resume.canvasDisposition(report)
                 report.put("adaptiveCanvasDisposition",canvasDisposition)
                 result=when {

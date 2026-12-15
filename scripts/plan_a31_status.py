@@ -59,6 +59,12 @@ def reconcile(data, docs=DOCS):
     require(data["revision"] == "A3.1" and data["branch"] == "native-rust", "revision or branch mismatch")
     rows = data["checkpoints"]
     require(set(rows) == CHECKS, "missing or unknown checkpoint")
+    scope = data.get("activeScope")
+    if scope:
+        active, on_hold = set(scope["open"]), set(scope["onHold"])
+        require(active.isdisjoint(on_hold) and active | on_hold == CHECKS, "invalid active scope")
+        require(scope["activeCheckpointCount"] == len(active), "wrong active count")
+        require(set(scope.get("implementation", {})) <= active, "implementation outside active scope")
     topics = re.findall(r"^### (A3\.1-\d+) ", (docs/data["plan"]).read_text(), re.M)
     require(len(topics) == len(CHECKS) and set(topics) == CHECKS, "plan headings mismatch")
     links = data["inheritance"]
@@ -142,6 +148,7 @@ def reconcile(data, docs=DOCS):
                 inherited=count, total=len(rows), completed=completed,
                 remainingCode=sorted(CHECKS-set(completed["coding"])),
                 fullyClosed=closed,
+                activeScope=scope,
                 dispatchPerformed=False)
 
 

@@ -283,13 +283,6 @@ internal object PlanRMediaTransport {
     }
     internal class Source(private val baseline:DataSource.Factory,private val userAgent:String,
                          private val headers:Map<String,String>,private val session:SourceSession):DataSource,PlanRHttpStatus{
-        internal fun nativeRecoveryEligible(spec:DataSpec):Boolean {
-            val protocol=session.trial()?.transportProfile?.rustProtocol ?: return false
-            // This selects only the outage policy for the owned trial.
-            // The actual source still checks proxy and provider at dispatch.
-            return protocol>0 && spec.uri.scheme=="https" && spec.httpBody==null &&
-                (spec.httpMethod==DataSpec.HTTP_METHOD_GET || spec.httpMethod==DataSpec.HTTP_METHOD_HEAD)
-        }
         private var lastResponseCode = -1
         override fun planRResponseCode():Int =
             ((source as? PlanRHttpStatus)?.planRResponseCode()

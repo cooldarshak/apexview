@@ -9,6 +9,9 @@ import androidx.media3.datasource.HttpDataSource
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
+internal class OriginTruncatedBodyException(val originKey:String) :
+    java.io.EOFException("F1 media response ended before its declared byte count")
+
 /** Only media GET/HEAD requests use this gate; license/authentication calls
  * continue using their original independent HttpDataSource. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -27,10 +30,13 @@ internal object MediaOriginRecovery {
         // Include unknown transitions as a distinct conservative generation.
         return OriginRecoveryGate.Observation(observed.sequence, observed.snapshot.generation)
     }
-    internal class Factory(private val upstream: DataSource.Factory) : DataSource.Factory {
+    internal class Factory(private val upstream: DataSource.Factory,
+                           private val priority:OriginRecoveryPriority = OriginRecoveryPriority.PROGRAMME) : DataSource.Factory {
         override fun createDataSource(): DataSource = create(false)
-        fun create(speculative: Boolean, receipt: OptionalGroupReceipt? = null): DataSource =
-            OriginRecoveryDataSource(upstream.createDataSource(), gate, ::observe, speculative, receipt)
+        fun create(speculative: Boolean, receipt: OptionalGroupReceipt? = null,
+                   recoveryPriority: OriginRecoveryPriority? = null): DataSource =
+            OriginRecoveryDataSource(upstream.createDataSource(), gate, ::observe, speculative, receipt,
+                priority = recoveryPriority ?: priority, nativeAdmission = true)
     }
 }
 
@@ -46,6 +52,8 @@ internal class OriginRecoveryDataSource(
     private val speculative: Boolean = false,
     private val optionalReceipt: OptionalGroupReceipt? = null,
     private val optionalSlots:SpeculativeRequestSlots=SpeculativeRequestSlots.process,
+    private val priority:OriginRecoveryPriority=OriginRecoveryPriority.PROGRAMME,
+    private val nativeAdmission:Boolean=false,
 ) : DataSource by upstream, PlanRHttpStatus {
     override fun planRResponseCode():Int=(upstream as? PlanRHttpStatus)?.planRResponseCode()
         ?: (upstream as? HttpDataSource)?.responseCode ?: -1
@@ -63,6 +71,8 @@ internal class OriginRecoveryDataSource(
     private var firstBodyAt=-1L
     private var closeStartedAt=-1L
     private var failure:NetworkRetryBudget.Failure?=null
+    private var bodyOrigin:String? = null
+    private var remainingBodyBytes = C.LENGTH_UNSET.toLong()
     private var trace=false
     private fun now()=android.os.SystemClock.elapsedRealtime()
     private fun elapsed(at:Long)=if(at<0L)-1L else (at-requestedAt).coerceAtLeast(0L)
@@ -128,6 +138,8 @@ internal class OriginRecoveryDataSource(
         requestId=0L;trace=false;failure=null
         admittedAt=-1L;upstreamAt=-1L;headersAt=-1L;firstBodyAt=-1L;closeStartedAt=-1L
         val key=origin(dataSpec)
+        bodyOrigin=key?.takeIf { dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET }
+        remainingBodyBytes=C.LENGTH_UNSET.toLong()
         // Only authorized HTTP media GET/HEAD is included. All diagnostics
         // use opaque local IDs, never URLs, headers, or credentials.
         if(key!=null && DiagnosticLogs.recording){
@@ -137,8 +149,7 @@ internal class OriginRecoveryDataSource(
         }
         try {
             if(key!=null){
-                val native=!speculative && (upstream as? PlanRMediaTransport.Source)?.nativeRecoveryEligible(dataSpec)==true
-                permit=gate.acquire(key,observation,speculative,nativeAdmission=native)
+                permit=gate.acquire(key,observation,speculative,nativeAdmission=nativeAdmission,priority=priority)
                 if(speculative)optionalLease=optionalSlots.reserve()?:throw OriginAdmissionException(
                     OriginAdmissionReason.SPECULATIVE_CAPACITY,"Speculative media admission capacity reached",key)
             }
@@ -160,6 +171,7 @@ internal class OriginRecoveryDataSource(
                 upstream.open(dataSpec)
             }
             if(trace)headersAt=now()
+            if (bodyOrigin != null) remainingBodyBytes=length
             if (length == 0L) reachable = true
             return length
         } catch (error: Exception) {
@@ -171,6 +183,10 @@ internal class OriginRecoveryDataSource(
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         try {
             val count = upstream.read(buffer, offset, length)
+            if (count == C.RESULT_END_OF_INPUT && remainingBodyBytes > 0L)
+                throw OriginTruncatedBodyException(checkNotNull(bodyOrigin))
+            if (count > 0 && remainingBodyBytes >= 0L)
+                remainingBodyBytes = (remainingBodyBytes-count).coerceAtLeast(0L)
             if(trace && count>0 && firstBodyAt<0L)firstBodyAt=now()
             if (count > 0 || count == C.RESULT_END_OF_INPUT) reachable = true
             if (count > 0 && permit?.probe == true) permit = permit?.let { owned ->

@@ -51,8 +51,12 @@ internal object PlanA22Zip {
         }
         return java.security.MessageDigest.isEqual(expected,actual.digest())
     }
-    private fun journal(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-last.json"))
-    private fun terminalFile(context:Context)=AtomicFile(File(context.filesDir,"plan-a22-terminal.json"))
+    private fun slot(short: Boolean) = if (short) "plan-a31" else "plan-a22"
+    private fun archivePrefix(short: Boolean) = if (short) "GrandVisor-A31" else "GrandVisor-A22"
+    private fun qualification(report: JSONObject) =
+        report.optString("campaignMode") == PlanA22CampaignMode.QUALIFICATION.name
+    private fun journal(context: Context, short: Boolean) = AtomicFile(File(context.filesDir, "${slot(short)}-last.json"))
+    private fun terminalFile(context: Context, short: Boolean) = AtomicFile(File(context.filesDir, "${slot(short)}-terminal.json"))
     private fun launchFile(context: Context) = AtomicFile(File(context.filesDir,"plan-a22-admission.json"))
     private val launchLock = Any()
 
@@ -82,14 +86,15 @@ internal object PlanA22Zip {
         last.optString("reason").takeIf { it.isNotBlank() }
     }
 
-    private fun stageFile(context: Context) = AtomicFile(File(context.filesDir,"plan-a22-stage.json"))
+    private fun stageFile(context: Context, short: Boolean) = AtomicFile(File(context.filesDir, "${slot(short)}-stage.json"))
 
     /** A small durable marker independent of the large whole-arm checkpoint. */
-    @Synchronized fun recordStage(context: Context, run: Long, session: String, action: String, index: Int): Boolean {
+    @Synchronized fun recordStage(context: Context, run: Long, session: String, action: String, index: Int,
+                                  short: Boolean = false): Boolean {
         val elapsed = SystemClock.elapsedRealtime() - run
         if (elapsed < 0L || action.isBlank() || action.length > 200 || index < 0) return false
         return runCatching {
-            write(stageFile(context),JSONObject().put("run",run).put("session",session)
+            write(stageFile(context, short),JSONObject().put("run",run).put("session",session)
                 .put("action",action).put("actionIndex",index).put("elapsedMs",elapsed))
         }.isSuccess
     }
@@ -98,7 +103,7 @@ internal object PlanA22Zip {
         if (report.optString("result") != "IN_PROGRESS") return
         val session = report.optString("stageSession").takeIf { it.isNotBlank() } ?: return
         val event = runCatching {
-            stageFile(context).openRead().use { stream ->
+            stageFile(context, qualification(report)).openRead().use { stream ->
                 check(stream.channel.size() in 1L..2_048L)
                 JSONObject(stream.bufferedReader().readText())
             }
@@ -135,6 +140,7 @@ internal object PlanA22Zip {
     }
 
     fun finish(context:Context,run:Long,budgetMs:Long,report:JSONObject):JSONObject {
+        val short = qualification(report)
         if (report.optInt("terminalProtocol")==1)
             report.put("terminalAttempt",java.util.UUID.randomUUID().toString())
         val checkpointSaved=runCatching{checkpoint(context,report)}.isSuccess
@@ -143,7 +149,7 @@ internal object PlanA22Zip {
         val receipt=terminalReceipt(run,budgetMs,SystemClock.elapsedRealtime()-run,exported,report.getString("result"))
             .put("checkpointSaved",checkpointSaved).put("archiveSha256",archiveHash ?: JSONObject.NULL)
             .put("apkSha256",report.opt("apkSha256") ?: JSONObject.NULL)
-            .put("sourceSha",report.opt("sourceSha") ?: JSONObject.NULL)
+            .put("sourceSha",report.opt("sourceSha") ?: JSONObject.NULL).put("a31Qualification", short)
         if (report.optInt("terminalProtocol")==1) {
             receipt.put("terminalPhase","ZIP_FINISHED").put("terminalAttempt",report.getString("terminalAttempt"))
                 .put("cleanupStartedMs",report.opt("cleanupStartedMs"))
@@ -154,7 +160,7 @@ internal object PlanA22Zip {
         }
         receipt.put("archiveReadbackVerified",exported).put("terminalReceiptSaved",true)
         if (!checkpointSaved) receipt.put("result","PARTIAL: private checkpoint unavailable")
-        if(runCatching{write(terminalFile(context),receipt)}.isFailure)
+        if(runCatching{write(terminalFile(context, short),receipt)}.isFailure)
             receipt.put("terminalReceiptSaved",false).put("result","PARTIAL: terminal receipt unavailable")
         // The archive cannot include its own publication time. Make the
         // durable endpoint available beside it without requiring a re-export.
@@ -170,7 +176,7 @@ internal object PlanA22Zip {
             if (throughReceipt !in 0..budgetMs && receipt.optBoolean("withinBudget") && exported)
                 receipt.put("result","PARTIAL: receipt exceeded campaign budget")
         }
-        if (runCatching { write(terminalFile(context),receipt) }.isFailure)
+        if (runCatching { write(terminalFile(context, short),receipt) }.isFailure)
             receipt.put("terminalReceiptSaved",false).put("result","PARTIAL: terminal receipt unavailable")
         return receipt
     }
@@ -178,8 +184,10 @@ internal object PlanA22Zip {
     /** Persist completion separately from the ZIP and its publication. A late
      * worker must never rewrite a newer campaign or claim its notification. */
     @Synchronized fun complete(context:Context,receipt:JSONObject,toast:Boolean,elapsedMs:Long):Boolean {
+        val short = receipt.optBoolean("a31Qualification")
+        val terminal = terminalFile(context, short)
         val persisted = runCatching {
-            terminalFile(context).openRead().bufferedReader().use { JSONObject(it.readText()) }
+            terminal.openRead().bufferedReader().use { JSONObject(it.readText()) }
         }.getOrNull() ?: return false
         if (persisted.optString("terminalPhase")!="AWAITING_NOTIFICATION" ||
             persisted.optString("terminalAttempt").isBlank() ||
@@ -198,30 +206,32 @@ internal object PlanA22Zip {
             !ordered -> persisted.put("result","PARTIAL: terminal timing unavailable")
             !within -> persisted.put("result","PARTIAL: terminal actions exceeded campaign budget")
         }
-        if (runCatching { write(terminalFile(context),persisted) }.isFailure) return false
+        if (runCatching { write(terminal,persisted) }.isFailure) return false
         // The independent ZIP receipt cannot attest to actions performed after its own publication.
         if (persisted.optBoolean("publicReceiptSaved")) {
             val published=runCatching {
-                BenchmarkPublication.write(context,"GrandVisor-A22-${persisted.getLong("run")}-completion.json","application/json") {
+                BenchmarkPublication.write(context,"${archivePrefix(short)}-${persisted.getLong("run")}-completion.json","application/json") {
                     it.write(persisted.toString().toByteArray(Charsets.UTF_8))
                 }
             }.isSuccess
             persisted.put("publicCompletionSaved",published)
-            if (runCatching { write(terminalFile(context),persisted) }.isFailure) return false
+            if (runCatching { write(terminal,persisted) }.isFailure) return false
         }
         receipt.put("result",persisted.getString("result"))
         return true
     }
 
     private fun publishReceipt(context:Context,run:Long,receipt:JSONObject) {
-        BenchmarkPublication.write(context,"GrandVisor-A22-$run-receipt.json","application/json") {
+        BenchmarkPublication.write(context,"${archivePrefix(receipt.optBoolean("a31Qualification"))}-$run-receipt.json","application/json") {
             it.write(receipt.toString().toByteArray(Charsets.UTF_8))
         }
     }
 
     private fun withTerminalReceipt(context:Context,report:JSONObject):JSONObject {
         recoverStage(context,report)
-        val receipt=runCatching { terminalFile(context).openRead().bufferedReader().use { JSONObject(it.readText()) } }.getOrNull()
+        val receipt=runCatching {
+            terminalFile(context, qualification(report)).openRead().bufferedReader().use { JSONObject(it.readText()) }
+        }.getOrNull()
         if (report.optInt("terminalProtocol")==1) report.remove("terminalArchiveReceipt")
         if(receipt!=null && (report.optInt("terminalProtocol")!=1 ||
                 (report.optString("terminalAttempt").isNotBlank() &&
@@ -241,13 +251,14 @@ internal object PlanA22Zip {
         val started = report.optLong("run",-1L)
         if (started > 0) report.put("checkpointElapsedMs",SystemClock.elapsedRealtime()-started)
         val envelope=JSONObject().put("report",report).put("segments",JSONArray(DiagnosticLogs.benchmarkSegments().map{it.toString()}))
-        write(journal(context),envelope)
+        write(journal(context, qualification(report)),envelope)
     }
     private fun readEnvelope(file: AtomicFile): JSONObject = file.openRead().use { stream ->
         check(stream.channel.size() in 1..64L * 1024 * 1024) { "Invalid benchmark checkpoint size" }
         JSONObject(stream.bufferedReader().readText())
     }
-    private fun readEnvelope(context:Context):JSONObject? = runCatching { readEnvelope(journal(context)) }.getOrNull()
+    private fun readEnvelope(context:Context, short: Boolean):JSONObject? =
+        runCatching { readEnvelope(journal(context, short)) }.getOrNull()
 
     sealed interface ResumeCheckpoint {
         data object Missing : ResumeCheckpoint
@@ -255,8 +266,8 @@ internal object PlanA22Zip {
         data class Saved(val report: JSONObject) : ResumeCheckpoint
     }
 
-    @Synchronized fun readForResume(context: Context): ResumeCheckpoint {
-        val file = journal(context)
+    @Synchronized fun readForResume(context: Context, short: Boolean = false): ResumeCheckpoint {
+        val file = journal(context, short)
         return try {
             val report = readEnvelope(file).getJSONObject("report")
             ResumeCheckpoint.Saved(withTerminalReceipt(context, report))
@@ -266,11 +277,11 @@ internal object PlanA22Zip {
             ResumeCheckpoint.Unreadable
         }
     }
-    @Synchronized fun readLast(context:Context):JSONObject?=readEnvelope(context)?.optJSONObject("report")
+    @Synchronized fun readLast(context:Context, short: Boolean = false):JSONObject?=readEnvelope(context, short)?.optJSONObject("report")
         ?.let{withTerminalReceipt(context,it)}
-    @Synchronized fun exportLast(context:Context):Boolean {
+    @Synchronized fun exportLast(context:Context, short: Boolean = false):Boolean {
         if (terminalWorkerBusy) return false
-        val envelope=readEnvelope(context)?:return false
+        val envelope=readEnvelope(context, short)?:return false
         val report=withTerminalReceipt(context,envelope.getJSONObject("report"))
         val segments=envelope.getJSONArray("segments")
         save(context,report.getLong("run"),report,(0 until segments.length()).map{Uri.parse(segments.getString(it))})
@@ -278,13 +289,15 @@ internal object PlanA22Zip {
     }
     fun save(context:Context,run:Long,report:JSONObject,segments:List<Uri> = DiagnosticLogs.benchmarkSegments()):String {
         val resolver=context.contentResolver
-        return BenchmarkPublication.write(context,"GrandVisor-A22-$run.zip","application/zip") { stream ->
+        return BenchmarkPublication.write(context,"${archivePrefix(qualification(report))}-$run.zip","application/zip") { stream ->
             ZipOutputStream(stream).use { zip ->
                 fun entry(name:String,text:String){
                     zip.putNextEntry(ZipEntry(name));zip.write(text.toByteArray(Charsets.UTF_8));zip.closeEntry()
                 }
                 zip.setLevel(java.util.zip.Deflater.BEST_SPEED)
                 entry("summary.json",report.toString())
+                report.optJSONObject("qualification")?.let { entry("a31-checkpoints.json", it.toString()) }
+                report.optJSONObject("authorityManifest")?.let { entry("a31-ownership-manifest.json", it.toString()) }
                 for((name,key) in listOf("comparison-results.json" to "comparisons",
                     "resumed-whole-pair-receipts.json" to "sealedPairReceipts","playback-continuity.json" to "continuity","playback-transition-timings.json" to "actions",
                     "map-position-results.json" to "mapGeometry","native-activation-results.json" to "cells",

@@ -41,7 +41,8 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
              validateClearFraming:Boolean=false, progressive:ProgressiveReadObserver?=null,
              validateContainerFraming:Boolean=false,
              protectedPrefix:((ByteArray,Int)->Unit)?=null, trackClearMemory:Boolean=false,
-             optionalReceipt: app.grandvisor.OptionalGroupReceipt? = null): Response {
+             optionalReceipt: app.grandvisor.OptionalGroupReceipt? = null,
+             recoveryPriority: app.grandvisor.OriginRecoveryPriority? = null): Response {
         require(offset >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
             "CMAF byte range is invalid or exceeds its capture limit"
         }
@@ -49,7 +50,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             speculative = speculative, cacheMetadata = cacheMetadata,
             validateClearFraming=validateClearFraming,progressive=progressive,
             validateContainerFraming=validateContainerFraming,protectedPrefix=protectedPrefix,trackClearMemory=trackClearMemory,
-            optionalReceipt=optionalReceipt)
+            optionalReceipt=optionalReceipt,recoveryPriority=recoveryPriority)
     }
 
     /** Shared DASH/HLS path; don't reconstruct a DASH DataSpec and lose request flags. */
@@ -58,7 +59,8 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
              progressive:ProgressiveReadObserver?=null,
              validateContainerFraming:Boolean=false,
              protectedPrefix:((ByteArray,Int)->Unit)?=null, trackClearMemory:Boolean=false,
-             optionalReceipt: app.grandvisor.OptionalGroupReceipt? = null): Response {
+             optionalReceipt: app.grandvisor.OptionalGroupReceipt? = null,
+             recoveryPriority: app.grandvisor.OriginRecoveryPriority? = null): Response {
         val uri = spec.uri
         val length = spec.length
         require(spec.position >= 0 && (length == C.LENGTH_UNSET.toLong() || length in 1..limit.toLong())) {
@@ -125,7 +127,8 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             check(owned.contains(bytes))
             return Response.tracked(uri,bytes,copied,ttl,charge,expiresAt).also { returned=bytes }
         }
-        val source = if (factory is app.grandvisor.MediaOriginRecovery.Factory) factory.create(speculative, optionalReceipt)
+        val source = if (factory is app.grandvisor.MediaOriginRecovery.Factory)
+            factory.create(speculative, optionalReceipt, recoveryPriority)
             else factory.createDataSource()
         var primary:Throwable?=null
         try {

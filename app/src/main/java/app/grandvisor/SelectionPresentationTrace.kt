@@ -16,6 +16,7 @@ internal class SelectionPresentationTrace(
     val tapElapsedMs:Long?=null,
     private val outputCallbacksBefore:JSONObject?=null,
     retainedAtTap:Map<Int,String> = emptyMap(),
+    private val inputReceipt:PlanA31InputReceipt? = null,
 ) {
     private val actionStages=PlanAActionTrace(id,-1,-1,-1,startNs)
     // Keep pending metadata on the short-lived action. A retired player must
@@ -198,6 +199,7 @@ internal class SelectionPresentationTrace(
     private val firstAdvancingWindows = mutableMapOf<String, WindowFrame>()
 
     @Synchronized fun uiFrame(nowNs: Long) { viewCallbackNs = nowNs }
+    fun inputFrameCommitted(nowNs:Long) { inputReceipt?.frameCommitted(nowNs) }
 
     @Synchronized fun presented(
         atlas: InstalledAtlasDescriptor?, scene: VideoScene?,
@@ -291,6 +293,8 @@ internal class SelectionPresentationTrace(
             it<=frame.callbackNs&&prepareStart!=null&&it>=prepareStart}}
         return JSONObject().put("id", id).put("contentId", contentId).put("tapMonotonicNs", startNs)
             .put("requestedSources", org.json.JSONArray(requested.toList())).put("outcome", outcome)
+            .put("input",inputReceipt?.json("ACCEPTED") ?: JSONObject.NULL)
+            .put("addedSources",org.json.JSONArray(requested - retained.map { it.label }.toSet()))
             .put("firstRollingPauseCommand", rollingPauseCause ?: JSONObject.NULL)
             .put("firstRollingPauseCommandMs", fromTap(rollingPauseNs))
             .put("outputCallbacksBefore",outputCallbacksBefore ?: JSONObject.NULL)

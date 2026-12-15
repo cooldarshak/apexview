@@ -308,6 +308,19 @@ internal fun OrdinaryReplayOwners(app: AppState) {
 fun ViewerScreen(app: AppState) {
     val view = LocalView.current
     OrdinaryReplayOwners(app)
+    val pickerFeedback = app.selectionFeedbackTrace
+    DisposableEffect(view, pickerFeedback) {
+        val observer = view.viewTreeObserver
+        val callback = Runnable {
+            if (pickerFeedback != null && app.selectionFeedbackTrace === pickerFeedback && app.picker == null)
+                pickerFeedback.inputFrameCommitted(System.nanoTime())
+        }.takeIf { pickerFeedback != null && view.isHardwareAccelerated && observer.isAlive }
+        if (callback != null) {
+            observer.registerFrameCommitCallback(callback)
+            view.invalidate()
+        }
+        onDispose { if (callback != null && observer.isAlive) observer.unregisterFrameCommitCallback(callback) }
+    }
     LaunchedEffect(app,PlanRBenchmarkRequest.request){
         PlanRBenchmarkRequest.executeIfRequested(app,view)
     }
@@ -1164,7 +1177,8 @@ private fun Modifier.clear(of: Clearance, base: androidx.compose.ui.unit.Dp): Mo
 @Composable
 private fun TopChrome(app: AppState, cutout: Clearance) {
     val showOverlayToggles = !app.laptopActive
-    val retryAvailable = app.singleDecoderFailure != null
+    val retryAvailable = app.singleDecoderFailure != null ||
+        (app.protectedRollingScenePlayer ?: app.singleDecoderScenePlayer)?.problem != null
     val actionCount = 3 + (if (showOverlayToggles) 2 else 0) + (if (retryAvailable) 1 else 0)
     val actionWidth = actionCount * 48
     val title: @Composable RowScope.() -> Unit = {
@@ -1550,7 +1564,9 @@ private fun ScrubberFlags(app: AppState, duration: Long) {
 /** One status line in the middle, for things in progress or gone wrong. */
 @Composable
 private fun Messages(app: AppState, modifier: Modifier) {
-    val text = app.message ?: return
+    val sharedPicture = app.protectedRollingScenePlayer ?: app.singleDecoderScenePlayer
+    val pictureFailed = sharedPicture?.problem != null
+    val text = if (pictureFailed) "Playback interrupted. Use Retry to reconnect." else app.message ?: return
     val incumbent=app.benchmarkPlaybackOwner
     if(text in setOf("Updating selected feeds...", "Starting feeds...") && incumbent?.hasRenderedFirstFrame==true &&
         incumbent.playerOrNull?.isPlaying==true && app.observedActiveVideoDecoders==1){
@@ -1560,7 +1576,7 @@ private fun Messages(app: AppState, modifier: Modifier) {
     }
     if(text=="Updating selected feeds...")PlanA22PresentationVisibility("UPDATING_SELECTED_FEEDS_CENTER")
     LaunchedEffect(text) {
-        if (!text.endsWith("...")) {
+        if (!pictureFailed && !text.endsWith("...")) {
             delay(6_000)
             app.dismissMessage()
         }
@@ -2173,7 +2189,8 @@ private fun TileView(
                 if(app.preparingPreviewTile===tile&&app.pendingLocalScenePreparation)2_000L else BUFFERING_SHOW_MS)
         }
 
-        presentedFeed.problem?.let { problem ->
+        val sharedPicture = app.protectedRollingScenePlayer ?: app.singleDecoderScenePlayer
+        presentedFeed.problem?.takeUnless { presentedFeed === sharedPicture }?.let { problem ->
             BakedVisualText(
                 role="tile:${tile.id}:problem",text=problem,
                 style = Type.subhead.copy(color = Ink.primary, shadow = overlayShadow, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
@@ -2929,16 +2946,33 @@ internal fun CampaignDiagnosticsControls(app: AppState) {
         Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Type.footnote)
     }
     if (running) {
-        PlayerSecondaryButton("Stop Plan R recording") { PlanRProductionBenchmark.stop() }
+        PlayerSecondaryButton("Stop and save benchmark") { PlanRProductionBenchmark.stop() }
         return
     }
+    PlayerSecondaryButton("Run A3.1 qualification (up to 10 min)") {
+        PlanRProductionBenchmark.startA22(app, context, PlanA22CampaignMode.QUALIFICATION)
+    }
+    PlayerSecondaryButton("Run remaining A3.1 tests") {
+        scope.launch { PlanRProductionBenchmark.resumeA22(app, context, short = true) }
+    }
+    BenchmarkResultsButton()
+    PlayerSecondaryButton("Export A3.1 qualification ZIP") {
+        scope.launch {
+            exportStatus = "Saving A3.1 ZIP…"
+            val exported = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { PlanA22Zip.exportLast(context, short = true) }.getOrDefault(false)
+            }
+            exportStatus = if (exported) "A3.1 ZIP saved in Download/Pitwall/Benchmark/PlanR"
+                else "No recoverable A3.1 qualification report available"
+        }
+    }
+    Text("Advanced diagnostics", style = Type.title2)
     PlayerSecondaryButton("Run complete Plan A2.6 benchmark (20 min)") {
         PlanRProductionBenchmark.startA22(app, context)
     }
     PlayerSecondaryButton("Run remaining benchmark tests") {
         scope.launch { PlanRProductionBenchmark.resumeA22(app, context) }
     }
-    BenchmarkResultsButton()
     PlayerSecondaryButton("Export last Plan A2.2 benchmark ZIP") {
         scope.launch {
             exportStatus = "Saving benchmark ZIP…"

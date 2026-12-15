@@ -22,7 +22,7 @@ class TestAutomaticProgressive(unittest.TestCase):
         self.assertIn('app.settings.diagnosticLogging && app.tiles.isNotEmpty()',panel)
         self.assertIn('CampaignDiagnosticsControls(app)',panel)
         self.assertIn('if (running)',controls)
-        self.assertIn('PlayerSecondaryButton("Stop Plan R recording")',controls)
+        self.assertIn('PlayerSecondaryButton("Stop and save benchmark") { PlanRProductionBenchmark.stop() }',controls)
         self.assertEqual(panel.count(focused),1)
         self.assertLess(panel.index(focused),panel.index(long_run))
         self.assertIn('Start with one audible replay feed',panel)

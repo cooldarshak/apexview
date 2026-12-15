@@ -1,5 +1,7 @@
 # GrandVisor A3.1 implementation and verification
 
+The [consolidated scope from 6cdc301c](#consolidated-scope-from-6cdc301c) is the current implementation record. Earlier sections describe prior candidates.
+
 **14 December 2026 update.** The [Build 1197 device audit](GRANDVISOR_A3_1_BUILD_1197_AUDIT.md) reopens ownership evidence, camera changes, continuity, player comparison, automation and measurement. Earlier completion figures describe historical local checks.
 
 13 December 2026 • native-rust • [Plan](GRANDVISOR_PLAN_A3_1.md) • [Ledger](PLAN_A3_1_CODING_STATUS.json) • [Build 1191 baseline](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md)
@@ -426,3 +428,18 @@ The separate `publicationScreen` releases a bounded clear MP4 payload at 250 ms 
 The failure was a timeout waiting for the full-run control in `CampaignButtonsAndroidTest` at the text lookup and action stage. The log did not distinguish an absent virtual node from a rejected action. The check had no active replay. It gives no evidence about completing a 20-minute campaign. The revised instrumented test traverses visible nodes, requires an enabled clickable control, checks the actual in-panel response and saved event count and waits for activity teardown. All five starts and both resumes remain mandatory.
 
 Test sources changed in `5f82513d`. Both SDK 33 and SDK 34 Robolectric cases passed the actual panel clicks, unique persisted requests and visible no-replay and no-checkpoint refusals. The host lacks the thermal binder, so the local test uses the existing optional-service fallback. The instrumented test keeps the Android service. The full regression run then exposed an off-main toast exception on checkpoint resume that the isolated test missed. At `1193fedc` the admission writer queues the receipt before displaying any toast. A worker continuation posts notification work to the main looper. The new thread-specific regression checks both the persisted reason and the delivered toast. All 2,252 app JVM tests passed with no skips. Lint and the test and benchmark compilation tasks passed. The unchanged native and media receipts are in the preceding section. The production change after the candidate is limited to admission feedback and journal ordering. The repaired instrumented test still requires execution on Android. No second build was dispatched. No packaged or physical pass is claimed.
+## Consolidated scope from 6cdc301c
+
+The active ledger tracks all 12 active checkpoints, carries all 156 inherited obligations and displays A3.1-09 on hold. The earlier completion percentages are historical. The production player is Media3.
+
+| Area | Implementation and evidence limits |
+| --- | --- |
+| Ownership | `app/src/main/assets/plan-a31-ownership.json` is included in the app and the qualification archive. `scripts/plan_a31_authority.py` checks source anchors, the packaged asset and JNI exports by ABI, then reconciles bounded installed runtime receipts when logs are supplied. Missing receipts stay unexercised. |
+| Recovery and camera changes | Programme refill gets priority over queued preparation during origin recovery. The gate keeps one elected probe and reserves capacity for refill. EOF before the declared body length is a retryable interrupted read. An unread camera boundary can rearm after an expired lease or a missed queue claim. Per-tile copies of the same composed-player error are consolidated. |
+| Input measurements | The picker records Android touch down and up, handler acceptance or rejection and a viewer HWUI commit callback. Advancing per-camera EGL evidence is kept separately. Scripted actions, dispatch timestamps and viewer submission are identified independently of physical presentation. |
+| Short qualification | Layout Diagnostics offers a 600-second campaign, compatible resume and a consolidated ZIP. It uses the existing scenario, evidence and cleanup machinery with a separate checkpoint and terminal receipt. The 1,200-second campaign retains its own 15 pairs, six continuity arms and 108 geometry checks. |
+| Resources and parity | The short screen collects independent map, tower, combined and A/A windows. The candidate still needs matched sustained CPU, PSS, power and thermal trials and independent physical phone and TV acceptance on clear and authorized protected routes. |
+
+Run the packaged audit with `python3 scripts/plan_a31_authority.py --apk app-debug.apk --logs GrandVisor-A31-RUN.zip`. To automate the visible short action on an attached debug device, use `scripts/plan_a31_device_run.py` with `--action QUALIFICATION` or `--action QUALIFICATION_REMAINING`. The tool verifies publication, cleanup and package identity separately from the scenario results.
+
+Local verification covered 2,322 Android unit tests, Android instrumentation compilation, app and macrobenchmark compilation, Android lint with zero errors, 220 Rust tests, strict Clippy, and 826 Python cases with five skips. The session probe exercised ranked recovery across JNI and verified retirement, stale effects and reference counters. Local inspection found the ten required JNI exports in all four Android libraries. The offline Cast receiver pixel proof passed. These results leave installed runtime activation and independent physical acceptance open.

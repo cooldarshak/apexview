@@ -79,6 +79,42 @@ class OriginRecoveryGateTest {
         assertFalse(first.probe); assertFalse(second.probe)
     }
 
+    @Test fun aRetryWithNoHeadersKeepsOneProbeAndQueuesProgrammeAheadOfCandidate() {
+        val gate = OriginRecoveryGate(waitMs = 4_000L, cooldownMs = 0L, maxWaiters = 2)
+        outage(gate)
+        val stuck = gate.acquire(origin, ::observe)
+        assertTrue(stuck.probe)
+        val pool = Executors.newFixedThreadPool(2)
+        fun awaitWaiters(count:Int) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (gate.waitingCount(origin) != count && System.nanoTime() < deadline) Thread.sleep(2L)
+            assertEquals(count, gate.waitingCount(origin))
+        }
+        try {
+            val camera = pool.submit<OriginRecoveryGate.Permit> {
+                gate.acquire(origin, ::observe, priority = OriginRecoveryPriority.PREPARATION)
+            }
+            awaitWaiters(1)
+            val capacity = assertThrows(OriginAdmissionException::class.java) {
+                gate.acquire(origin, ::observe, priority = OriginRecoveryPriority.PREPARATION)
+            }
+            assertEquals(OriginAdmissionReason.WAITERS_FULL, capacity.reason)
+            val programme = pool.submit<OriginRecoveryGate.Permit> {
+                gate.acquire(origin, ::observe, priority = OriginRecoveryPriority.PROGRAMME)
+            }
+            awaitWaiters(2)
+            assertFalse(programme.isDone)
+            gate.complete(stuck, OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+            val recovered = programme.get(2, TimeUnit.SECONDS)
+            assertTrue(recovered.probe)
+            assertFalse(camera.isDone)
+            gate.progressed(recovered, observe())
+            assertFalse(camera.get(2, TimeUnit.SECONDS).probe)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun eightConcurrentRequestsHaveOneRecoveryProbeUntilReachable() {
         val gate = OriginRecoveryGate(waitMs = 4_000, cooldownMs = 0)
         outage(gate)

@@ -722,17 +722,35 @@ mod foreground_worker_tests{
 pub fn recovery_admission(
     id: i64, deadline: i64, now: i64, next_probe: i64, busy: bool, limit: i32, rows: &[i64],
 ) -> Option<i32> {
-    if id <= 0 || !(1..=16).contains(&limit) || !rows.len().is_multiple_of(2) || rows.len() > limit as usize * 2 {
+    if !rows.len().is_multiple_of(2) || rows.len() > 32 {
         return None;
     }
-    let target = (deadline, id);
+    let mut ranked = [0_i64; 48];
+    for (row, target) in rows.chunks_exact(2).zip(ranked.chunks_exact_mut(3)) {
+        target[..2].copy_from_slice(row);
+    }
+    ranked_recovery_admission(id, deadline, now, next_probe, busy, limit, 0, &ranked[..rows.len() / 2 * 3])
+}
+
+/// Rows carry id, deadline, priority. Programme refill has priority zero.
+/// Preparation can wait but cannot consume the last available wait slot.
+#[allow(clippy::too_many_arguments)]
+pub fn ranked_recovery_admission(
+    id: i64, deadline: i64, now: i64, next_probe: i64, busy: bool, limit: i32,
+    priority: i64, rows: &[i64],
+) -> Option<i32> {
+    if id <= 0 || !(0..=1).contains(&priority) || !(1..=16).contains(&limit)
+        || !rows.len().is_multiple_of(3) || rows.len() > limit as usize * 3 {
+        return None;
+    }
+    let target = (priority, deadline, id);
     let mut previous = None;
     let mut position = 0;
     let mut present = false;
-    for (i, row) in rows.chunks_exact(2).enumerate() {
-        let key = (row[1], row[0]);
-        if row[0] <= 0 || previous.is_some_and(|prior| prior >= key)
-            || rows[..i*2].chunks_exact(2).any(|prior| prior[0] == row[0])
+    for (i, row) in rows.chunks_exact(3).enumerate() {
+        let key = (row[2], row[1], row[0]);
+        if row[0] <= 0 || !(0..=1).contains(&row[2]) || previous.is_some_and(|prior| prior >= key)
+            || rows[..i*3].chunks_exact(3).any(|prior| prior[0] == row[0])
         {
             return None;
         }
@@ -744,9 +762,11 @@ pub fn recovery_admission(
             position += 1;
         }
     }
-    Some(if !present && rows.len() == limit as usize * 2 {
+    let count = rows.len() / 3;
+    let can_grant = position == 0 && !busy && now >= next_probe;
+    Some(if !present && (count == limit as usize || (priority == 1 && count + 1 == limit as usize && !can_grant)) {
         1
-    } else if position == 0 && !busy && now >= next_probe {
+    } else if can_grant {
         3
     } else if present {
         2
@@ -774,4 +794,16 @@ fn recovery_admission_enforces_bounds_order_identity_and_cooldown() {
     for invalid in [&[1][..], &[2,50,1,50], &[2,50,2,51], &[1,1,2,2,3,3]] {
         assert_eq!(decide(2,50,10,false,invalid),None);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_admission_reserves_refill_and_orders_it_before_preparation() {
+    let candidate = [2, 20, 1];
+    assert_eq!(ranked_recovery_admission(3, 30, 11, 10, true, 2, 1, &candidate), Some(1));
+    assert_eq!(ranked_recovery_admission(3, 30, 11, 10, true, 2, 0, &candidate), Some(4));
+    let ranked = [3, 30, 0, 2, 20, 1];
+    assert_eq!(ranked_recovery_admission(3, 30, 11, 10, false, 2, 0, &ranked), Some(3));
+    assert_eq!(ranked_recovery_admission(2, 20, 11, 10, false, 2, 1, &ranked), Some(2));
+    assert_eq!(ranked_recovery_admission(2, 20, 11, 10, false, 2, 1, &[2, 20, 1, 3, 30, 0]), None);
 }

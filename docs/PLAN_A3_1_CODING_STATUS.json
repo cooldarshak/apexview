@@ -26,7 +26,23 @@
       "qualifiedPairs": "14/15 cumulative",
       "continuityArms": "0/6",
       "geometryProbes": "108/108 per full attempt"
-    }
+    },
+    "implementation": {
+      "A3.1-01": "Shared asset lists source callers, JNI bindings, native symbols and platform owners. The verifier checks source, exact APK and runtime records independently.",
+      "A3.1-02": "Selection and origin admission record correlated decisions, consumption and reference work. Map and tower record sampled native consumption alongside existing counters. Full route and per-frame exclusivity remains unverified.",
+      "A3.1-03": "An unclaimed splice can rearm once after a lease, deadline or queue miss. The existing programme remains owner until a valid candidate publishes. Installed clear and protected continuity remains pending.",
+      "A3.1-04": "Picker pointer dispatch, handler outcomes, HWUI frame commit and advancing camera receipts use explicitly labeled scopes. Physical presentation and sound remain pending.",
+      "A3.1-05": "Qualification runs geometry and matched map-only and combined HUD windows. Accepted fused pose draws carry sampled owner receipts. Matched map benefit remains pending.",
+      "A3.1-06": "Qualification runs tower-only and combined HUD windows. Accepted retained rank consumption carries sampled owner receipts. Sustained tower resource measurements remain pending.",
+      "A3.1-07": "Eligible ordinary selection uses the existing Rust reducer. Source and runtime records distinguish its callback consumption from Android-only and refused work. Installed coverage remains pending.",
+      "A3.1-08": "Rust ranks real recovery admissions on the ordinary HTTP path. Programme refill has the reserved wait slot. Partial declared responses become typed recoverable failures. Provider and installed retry coverage remains pending.",
+      "A3.1-10": "Short qualification and its remaining-work action use a separate 600-second journal and export. The advanced 1,200-second campaign retains its original schedule.",
+      "A3.1-11": "The short report distinguishes the matched screen from sustained CPU, PSS, energy and thermal evidence. Physical measurements remain pending.",
+      "A3.1-12": "The device runner can select and verify short campaign publication or resume receipts for the exact installed APK. Phone, TV and lifecycle parity remain pending.",
+      "A3.1-13": "Candidate workflow validates the packaged authority asset and JNI exports across four ABIs. Independent review and promotion remain pending."
+    },
+    "physical": "PENDING",
+    "promotion": "NONE"
   },
   "revision": "A3.1",
   "architecture": "A3 Revision 3",
@@ -64,7 +80,7 @@
     "requiresPlayerComparisonForCoding": false,
     "ordinaryRouteProof": "Diagnostics and developer switches off, accepted Rust result consumed once, no duplicate Kotlin work.",
     "additionalIntegrationWork": ["A3.1-05", "A3.1-06"],
-    "rustNdkDevelopment": "CONTINUE",
+    "rustNdkDevelopment": "ON_HOLD",
     "media3Replacement": "Require a reproducible matched Rust win, parity, device acceptance and independent approval under 09, 11 and 13."
   },
   "promotion": "NONE",

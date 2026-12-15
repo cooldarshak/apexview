@@ -17,13 +17,15 @@ internal class F1ArchiveFeedCapture(
     autoBandwidthBps: Long? = null,
     finiteMetadataReuse: FiniteArchiveMetadataReuse? = null,
     private val actionTrace: app.grandvisor.SelectionPresentationTrace? = null,
+    recoveryPriority: app.grandvisor.OriginRecoveryPriority = app.grandvisor.OriginRecoveryPriority.PROGRAMME,
 ) : CmafCaptureLifecycle {
     // Establish the generation when capture is created, not after a delayed
     // coroutine starts. A stop/sign-out invalidates all late publications.
     private val finiteReuseScope=finiteMetadataReuse?.takeIf{app.grandvisor.PlanRProduction.reuse}?.scope(userAgent,ascendon,entitlement)
     init { app.grandvisor.MediaOriginRecovery.configure(nativeContext) }
     private val factory = dataSourceFactory ?: app.grandvisor.MediaOriginRecovery.Factory(
-        app.grandvisor.PlanRMediaTransport.factory(userAgent,mapOf("ascendontoken" to ascendon, "entitlementtoken" to entitlement)))
+        app.grandvisor.PlanRMediaTransport.factory(userAgent,mapOf("ascendontoken" to ascendon, "entitlementtoken" to entitlement)),
+        recoveryPriority)
     private val dash = F1DashFeedCapture(userAgent, ascendon, entitlement, dataSourceFactory = factory, maximumVideoHeight = maximumHeight, minimumVideoHeight = minimumHeight, autoPreferredHeight = autoPreferredHeight, autoBandwidthBps = autoBandwidthBps)
     private val hls = F1HlsFeedCapture(factory, maximumHeight, minimumCaptureHeight = minimumHeight,
         fullPictures = fullPictures, nativeContext = nativeContext, nativeRequested = nativeRequested,

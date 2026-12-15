@@ -34,6 +34,7 @@ JAVA
 cat > "$work/DiagnosticLogs.kt" <<'KT'
 package app.grandvisor
 internal object DiagnosticLogs { var recording=true }
+internal object PlanA22Launch { val processSession="host-session" }
 KT
 # Compile the exact production lane owner, without dragging in Android's
 # unrelated media holders in the same source file. Fail closed if extraction
@@ -60,7 +61,7 @@ javac -d "$work/classes" "$root"/experiments/android-host-stubs/android/os/*.jav
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--cfg reqwest_unstable"
 cargo +1.91.1 build --locked --lib --manifest-path "$work/Cargo.toml"
-kotlinc -cp "$work/classes" "$java/PlanA2ActivationEvidence.kt" "$java/NativeSelectionShadowObserver.kt" "$java/SelectionTransitionCoordinator.kt" "$java/OriginRecoveryGate.kt" "$java/ControlSeekBatch.kt" "$java/PlaybackControlEffectPolicy.kt" "$java/PlaybackControlRouter.kt" "$java/tiled/ArchiveModelTrace.kt" "$java/tiled/ArchiveSchedulerShadow.kt" "$java/tiled/ArchiveMetadataSchedulerShadow.kt" "$java/tiled/MetadataIndexShadow.kt" "$java/tiled/ArchiveLaneCandidate.kt" "$java/tiled/ArchiveForegroundWorkerPolicy.kt" "$work/ArchiveWorkAdmission.kt" "$work/ArchiveDemandPolicy.kt" "$work/DiagnosticLogs.kt" "$root/experiments/plan-a2-session-shadow/Probe.kt" -include-runtime -d "$work/probe.jar"
+kotlinc -cp "$work/classes" "$java/PlanA2ActivationEvidence.kt" "$java/PlanA31OwnerTrace.kt" "$java/NativeSelectionShadowObserver.kt" "$java/SelectionTransitionCoordinator.kt" "$java/OriginRecoveryGate.kt" "$java/ControlSeekBatch.kt" "$java/PlaybackControlEffectPolicy.kt" "$java/PlaybackControlRouter.kt" "$java/tiled/ArchiveModelTrace.kt" "$java/tiled/ArchiveSchedulerShadow.kt" "$java/tiled/ArchiveMetadataSchedulerShadow.kt" "$java/tiled/MetadataIndexShadow.kt" "$java/tiled/ArchiveLaneCandidate.kt" "$java/tiled/ArchiveForegroundWorkerPolicy.kt" "$work/ArchiveWorkAdmission.kt" "$work/ArchiveDemandPolicy.kt" "$work/DiagnosticLogs.kt" "$root/experiments/plan-a2-session-shadow/Probe.kt" -include-runtime -d "$work/probe.jar"
 java -Djava.library.path="$CARGO_TARGET_DIR/debug" -cp "$work/classes:$work/probe.jar" app.grandvisor.ProbeKt "$@"
 
 # Start a new JVM and JNI registry. Never reuse the previous process' owners.

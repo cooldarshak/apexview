@@ -1922,7 +1922,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("role = Role.Checkbox", sheets)
         self.assertIn("Role.RadioButton", sheets)
         self.assertIn(".toggleable(value = checked, role = Role.Switch", sheets)
-        self.assertIn("onClick = { app.watchPicked() }", sheets)
+        self.assertIn("onClick = { app.watchPicked(input = input) }", sheets)
         self.assertIn("internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit)", sheets)
         self.assertIn("private fun SettingRow(", sheets)
 

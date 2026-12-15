@@ -21,7 +21,7 @@ internal object NetworkRetryBudget {
     enum class Failure {
         ORIGIN_ADMISSION_DEADLINE, ORIGIN_ADMISSION_CAPACITY, ORIGIN_SPECULATIVE_DEFERRED,
         NATIVE_ADMISSION, NATIVE_RUNTIME, NATIVE_REJECTED, NATIVE_TRANSPORT_IO, NATIVE_IO_UNKNOWN, ADMISSION_CANCELLED, CANCELLED, HTTP_RESPONSE,
-        PARSER, LOCAL_RESOURCE, DNS, CONNECT, SOCKET_TIMEOUT, OTHER
+        PARSER, LOCAL_RESOURCE, DNS, CONNECT, SOCKET_TIMEOUT, TRUNCATED_BODY, OTHER
     }
 
     fun classify(error:Throwable):Failure {
@@ -45,6 +45,7 @@ internal object NetworkRetryBudget {
         if(chain.any{it is NativeMediaRejectedException})return Failure.NATIVE_REJECTED
         if(chain.any{it is NativeMediaTransportIOException})return Failure.NATIVE_TRANSPORT_IO
         if(chain.any{it is NativeMediaUnknownIOException})return Failure.NATIVE_IO_UNKNOWN
+        if(chain.any{it is OriginTruncatedBodyException})return Failure.TRUNCATED_BODY
         return when {
             chain.any{it is UnknownHostException}->Failure.DNS
             chain.any{it is ConnectException}->Failure.CONNECT
@@ -55,12 +56,12 @@ internal object NetworkRetryBudget {
 
     fun isTransportFailure(error:Throwable):Boolean = isTransportFailure(classify(error))
     fun isTransportFailure(failure:Failure):Boolean = when(failure){
-        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT,Failure.NATIVE_TRANSPORT_IO->true
+        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT,Failure.TRUNCATED_BODY,Failure.NATIVE_TRANSPORT_IO->true
         else->false
     }
 
     fun isTransient(error: Throwable): Boolean = when(classify(error)){
-        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT,Failure.NATIVE_TRANSPORT_IO,
+        Failure.DNS,Failure.CONNECT,Failure.SOCKET_TIMEOUT,Failure.TRUNCATED_BODY,Failure.NATIVE_TRANSPORT_IO,
         Failure.ORIGIN_ADMISSION_DEADLINE,Failure.ORIGIN_ADMISSION_CAPACITY->true
         // Legacy speculative recovery ConnectException was retryable; explicit
         // CDN overload was an InterruptedIOException. Preserve both contracts.
@@ -88,6 +89,7 @@ internal object NetworkRetryBudget {
     fun upstreamOrigin(error:Throwable):String? {
         val chain=generateSequence(error){it.cause}.take(16).toList()
         return chain.filterIsInstance<OriginAdmissionException>().firstNotNullOfOrNull{it.originKey}
+            ?:chain.filterIsInstance<OriginTruncatedBodyException>().firstOrNull()?.originKey
             ?:chain.filterIsInstance<HttpDataSource.HttpDataSourceException>()
                 .asReversed().firstNotNullOfOrNull{originOf(it.dataSpec.uri)}
     }

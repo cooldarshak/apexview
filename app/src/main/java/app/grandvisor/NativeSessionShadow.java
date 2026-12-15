@@ -30,6 +30,8 @@ public final class NativeSessionShadow {
     public static native int nativeArchiveForegroundWorkers(int version,int feeds,int cores,boolean lowRam,boolean lowMemory,int thermal,long osSurplus,long jvmHeadroom);
     public static native int nativeRecoveryAdmission(int version,long id,long deadline,long now,long nextProbe,
         boolean busy,int limit,long[] waiters);
+    public static native int nativeRankedRecoveryAdmission(int version,long id,long deadline,long now,long nextProbe,
+        boolean busy,int limit,int priority,long[] waiters);
     public static native int nativeLaneRetire(int version,long handle);
     public static native int nativeClose(int version, long handle);
 }

@@ -56,6 +56,10 @@ on:
         description: "Additional standalone HUD research (routine focused Rust already measures HUD)"
         type: boolean
         default: false
+      standalone_player_pilot:
+        description: "Run the separate synthetic Rust NDK player pilot"
+        type: boolean
+        default: false
       plan_i_phase:
         description: "plan-j-release: routine tested debug APK; plan-j-mobile: exhaustive nonpublishing regression; other values: Plan I research"
         type: choice
@@ -4747,6 +4751,9 @@ jobs:
             for name in A3DeviceQualificationTest NativeRetainedHudGlTest HudDeadlineQueueTest OverlayTowerSamplerTest RollingTimingIndexTest PickerWarmSelectionPolicyTest tiled.ArchiveBufferPolicyTest tiled.ArchiveVideoSpliceTest PlanA25PlayerComparisonTest PlanA25LoopbackOriginTest PlanA22ContinuityEvidenceTest; do
               tests+=(--tests "app.grandvisor.$name")
             done
+            for name in CampaignControlsTest PlanA31PickerInputTest PlanA31PublicationTest SelectionTransitionCoordinatorTest tiled.ArchiveCameraChangeTest; do
+              tests+=(--tests "app.grandvisor.$name")
+            done
           fi
           ./gradlew "${flags[@]}" :app:checkDebugAarMetadata :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -4794,6 +4801,10 @@ jobs:
           report="$RUNNER_TEMP/plan-v-phone"
           python3 scripts/plan_a3_footprint.py --control "$control" --candidate app/build/outputs/apk/debug/app-debug.apk --control-manifest docs/evidence/plan-a3-2026-12-10/control-1175.json --source-sha "$GITHUB_SHA" --output "$report/a3-control-footprint.json"
           git diff --name-only 4d51b9863c251e888787d7d5c3f18e4440402ba8 "$GITHUB_SHA" -- '*.gradle' '*.gradle.kts' 'gradle/libs.versions.toml' '**/Cargo.toml' '**/Cargo.lock' > "$report/a3-dependency-manifest-delta.txt"
+      - name: Check A3.1 ownership manifest and packaged JNI symbols
+        if: github.ref == 'refs/heads/native-rust'
+        run: |
+          python3 scripts/plan_a31_authority.py --apk app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/plan-v-phone/a31-ownership-audit.json"
       - name: Seal measured candidate duration before artifact upload
         run: python3 scripts/plan_v_phone_apk.py timing-finish "$RUNNER_TEMP/plan-v-candidate" "$RUNNER_TEMP/plan-v-phone" --timing-start "$RUNNER_TEMP/plan-v-phone-timing-start.json"
       - uses: actions/upload-artifact@v4
@@ -4816,7 +4827,7 @@ jobs:
   plan_a21_player_pilot:
     name: A2.1 isolated synthetic Media3 vs Rust player diagnostic
     needs: [plan_v_host_regression]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':') && needs.plan_v_host_regression.result == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plan_i_phase == 'plan-v-phone-apk' && inputs.standalone_player_pilot && github.ref == 'refs/heads/native-rust' && !contains(inputs.resume_run_id, ':') && needs.plan_v_host_regression.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

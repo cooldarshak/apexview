@@ -52,10 +52,11 @@ class CampaignControlsTest {
                 } }
             }
             val ids=mutableSetOf<String>()
-            repeat(7) { index ->
-                val complete=index<5
-                val label=if(complete)"Run complete Plan A2.6 benchmark (20 min)" else "Run remaining benchmark tests"
-                val reason=if(complete)"Start a recorded replay" else "No saved benchmark"
+            val cases=List(5) { Triple("Run complete Plan A2.6 benchmark (20 min)","Start a recorded replay","COMPLETE") }+
+                List(2) { Triple("Run remaining benchmark tests","No saved benchmark","REMAINING") }+
+                listOf(Triple("Run A3.1 qualification (up to 10 min)","Start a recorded replay","QUALIFICATION"),
+                    Triple("Run remaining A3.1 tests","No saved A3.1 qualification","QUALIFICATION_REMAINING"))
+            cases.forEachIndexed { index, (label, reason, action) ->
                 rule.onNodeWithText(label).assertIsDisplayed().performClick()
                 var request=""
                 rule.waitUntil(10000) {
@@ -65,7 +66,7 @@ class CampaignControlsTest {
                         .filter { it.getString("phase")=="BLOCKED" }
                     if(blocked.size!=index+1)return@waitUntil false
                     val last=blocked.last()
-                    assertEquals(if(complete)"COMPLETE" else "REMAINING",last.getString("action"))
+                    assertEquals(action,last.getString("action"))
                     request=last.getString("request")
                     last.getString("reason").contains(reason)
                 }

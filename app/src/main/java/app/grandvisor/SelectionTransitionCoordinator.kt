@@ -12,6 +12,8 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
     private var requestSerial=0L
     private var restorePermitted=false
     private var candidateReport:((String)->Unit)?=null
+    private val ownership = PlanA31OwnerTrace.Owner()
+    private var ordinaryCandidate = false
 
     /** Attach only at a quiescent boundary. The candidate's Rust reducer owns
      * eligible scalar transitions; Kotlin retains request payloads and checks
@@ -22,7 +24,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         enableNative(true,report)
 
     @Synchronized fun enableOrdinaryCandidate(report:(String)->Unit):Boolean =
-        enableNative(true,report) { DiagnosticLogs.recording }
+        enableNative(true,report) { DiagnosticLogs.recording }.also { if (it) ordinaryCandidate = true }
 
     private fun enableNative(useCandidate:Boolean,report:(String)->Unit, traceSuccess:()->Boolean={true}):Boolean {
         if(shadow!=null)return candidate==useCandidate
@@ -37,6 +39,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val previous=shadow
         shadow=null
         candidate=false
+        ordinaryCandidate=false
         candidateReport=null
         previous?.close()
     }
@@ -181,6 +184,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
 
     @Synchronized fun begin(actual: Installed?, request: Request): Long {
         platformTickets.fill(null)
+        val route=if (ordinaryCandidate) "ORDINARY" else "OTHER"
         val usedCandidate=candidateActive()
         val nextRequest=if(usedCandidate)Math.incrementExact(requestSerial) else 0L
         if(usedCandidate)requestSerial=nextRequest
@@ -188,7 +192,10 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         val priorEpoch=epoch
         val native=if(usedCandidate)owner?.reduce(1,0L,actual,nextRequest) else null
         // Never return the newer request's epoch to a superseded caller.
-        if (epoch != priorEpoch || usedCandidate && owner !== shadow) return -1L
+        if (epoch != priorEpoch || usedCandidate && owner !== shadow) {
+            ownership.decision("selection.begin",priorEpoch,nextRequest,usedCandidate,native!=null,false,false,route,"STALE")
+            return -1L
+        }
         val next=native?.takeIf{it.effect==1&&it.epoch>epoch&&it.pendingEpoch==it.epoch}?.epoch
         if(usedCandidate&&next==null&&owner!=null){
             if(native==null)retireFailed(owner) else mismatch(owner,"BEGIN_RECEIPT")
@@ -204,6 +211,8 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         installed = actual
         pending = Pending(next?:fallbackEpoch, request)
         restorePermitted = true
+        ownership.decision("selection.begin",epoch,epoch,usedCandidate,next!=null,next!=null,next==null,route,
+            if (next!=null) "NONE" else if (usedCandidate) "NATIVE_REFUSED" else "PLATFORM_ROUTE")
         if(!usedCandidate)observe(1,0L,1)
         return epoch
     }
@@ -245,9 +254,11 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
      * another request before JNI dispatch returns, including on failure. */
     private fun completeRequest(op:Int, token:Long):Boolean {
         val payload=pending
+        val route=if (ordinaryCandidate) "ORDINARY" else "OTHER"
         val active=candidateActive()
         val owner=if(active)shadow else null
         val receipt=owner?.reduce(op,token,installed)
+        val operation=if (op==2) "selection.accept" else "selection.cancel"
         if (pending !== payload || owner != null && shadow !== owner) return false
         if (owner != null) {
             val committed=receipt?.effect==op
@@ -260,6 +271,8 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
                     if (op==3) platformTickets.fill(null)
                     pending=null
                 }
+                ownership.decision(operation,epoch,token,true,true,committed,false,route,
+                    if (committed) "NONE" else "STALE")
                 return committed
             }
             if (receipt==null) retireFailed(owner)
@@ -273,6 +286,8 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
             pending=null
         }
         if(!active)observe(op,token,if(consumed)op else 5)
+        ownership.decision(operation,epoch,token,owner!=null,false,false,true,route,
+            if (owner!=null) "NATIVE_REFUSED" else "PLATFORM_ROUTE")
         return consumed
     }
 

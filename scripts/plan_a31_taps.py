@@ -157,7 +157,54 @@ def tap(row):
     queue_times(row,out)
     out["retainedMotion"]=retained_motion(row,sources)
     out["motionMs"]=motion_time(row,sources,duration)
+    out["input"] = input_stages(row)
     return out
+
+
+def input_stages(row):
+    """Validate app input, viewer submission and camera motion on their stated clocks."""
+    receipt = row.get("input")
+    if not isinstance(receipt, dict):
+        return {"state": "UNOBSERVED"}
+    kind = receipt.get("source")
+    handler = receipt.get("handlerNs")
+    anchor = row.get("tapMonotonicNs")
+    end = (row.get("outputCallbacksAfter") or {}).get("monoNs")
+    if (receipt.get("result") != "ACCEPTED" or not all(type(v) is int for v in (handler, anchor, end))
+            or not 0 <= handler <= anchor <= end
+            or kind not in ("ANDROID_POINTER_DISPATCH", "NON_POINTER_BUTTON_ACTIVATION", "APP_SCRIPTED_HANDLER")):
+        return {"state": "INVALID_INPUT"}
+    result = {"state": "HANDLER_ONLY", "source": kind, "physicalPresentation": "UNVERIFIED"}
+    up_dispatch = receipt.get("touchUpDispatchNs")
+    if kind == "ANDROID_POINTER_DISPATCH":
+        down, up = (receipt.get(k) for k in ("touchDownUptimeMs", "touchUpUptimeMs"))
+        dispatch_uptime = receipt.get("touchUpDispatchUptimeMs")
+        if (not all(type(v) is int for v in (down, up, dispatch_uptime, up_dispatch)) or not 0 <= down <= up <= dispatch_uptime
+                or not 0 <= up_dispatch <= handler or receipt.get("touchDispatchScope") != "ANDROID_POINTER_OR_INJECTED"):
+            return {"state": "INVALID_POINTER_CLOCK"}
+        result.update(gestureMs=up-down, eventToDispatchMs=dispatch_uptime-up, dispatchToHandlerMs=(handler-up_dispatch)/1e6)
+    elif up_dispatch is not None:
+        return {"state": "INVALID_POINTER_SOURCE"}
+    submitted = receipt.get("feedbackFrameCommitNs")
+    if submitted is not None:
+        if (type(submitted) is not int or not handler <= submitted <= end
+                or receipt.get("feedbackScope") != "VIEWER_HWUI_FRAME_SUBMITTED_AFTER_PICKER_CLOSED"):
+            return {"state": "INVALID_SUBMISSION_CLOCK"}
+        result.update(state="VIEWER_FRAME_SUBMITTED", handlerToSubmissionMs=(submitted-handler)/1e6)
+        if up_dispatch is not None:
+            result["dispatchToSubmissionMs"] = (submitted-up_dispatch)/1e6
+            result["completedTapToSubmissionMs"] = result["eventToDispatchMs"] + result["dispatchToSubmissionMs"]
+    requested = row.get("requestedSources")
+    additions = row.get("addedSources")
+    if (isinstance(additions, list) and additions and isinstance(requested, list)
+            and all(isinstance(source, str) and source in requested for source in additions)
+            and len(set(additions)) == len(additions)
+            and motion_time(row, requested, (end-anchor)/1e6) is not None):
+        per_feed = row["firstMovingFrameByFeed"]
+        result["addedFeedEglMsFromHandler"] = {
+            source: per_feed[source]["tapToEglMs"] + (anchor-handler)/1e6 for source in additions
+        }
+    return result
 
 
 def queue_times(row,out):
@@ -235,11 +282,11 @@ def launches(rows):
     for key, events in groups.items():
         action, tap_ms = (events[0].get(k) for k in ("action", "tapElapsedMs"))
         last = tap_ms
-        allowed = ("BLOCKED", "CHECKING" if action == "REMAINING" else "STARTING")
+        allowed = ("BLOCKED", "CHECKING" if action in ("REMAINING","QUALIFICATION_REMAINING") else "STARTING")
         state = "NO_TERMINAL_EVENT"
         for event in events:
             clock, phase = event.get("eventElapsedMs"), event.get("phase")
-            if (action not in ("COMPLETE","REMAINING","QUICK","EXTENDED") or
+            if (action not in ("COMPLETE","REMAINING","QUICK","EXTENDED","QUALIFICATION","QUALIFICATION_REMAINING") or
                     event.get("action") != action or type(last) is not int or
                     type(event.get("tapElapsedMs")) is not int or event["tapElapsedMs"] != tap_ms or
                     type(clock) is not int or not 0 <= last <= clock or phase not in allowed):
@@ -259,7 +306,7 @@ def launches(rows):
                 attempts=results, visibleFeedback="UNVERIFIED", savedResults="UNVERIFIED")
 
 
-def read(path, admission=None):
+def read(path, admission=None, rejected_input=None):
     def parse(lines):
         for line in lines:
             if line.startswith(b"SELECTION_RESULT "):
@@ -273,6 +320,14 @@ def read(path, admission=None):
                     admission.append(json.loads(line.split(b"PLAN_A22_ADMISSION ",1)[1]))
                 except ValueError:
                     admission.append(None)
+            elif rejected_input is not None and b"A31_PICKER_INPUT " in line:
+                try:
+                    event = json.loads(line.split(b"A31_PICKER_INPUT ", 1)[1])
+                    if not isinstance(event, dict) or not str(event.get("result", "")).startswith("REJECTED_"):
+                        raise ValueError("Picker rejection marker has no matching outcome")
+                    rejected_input.append(event)
+                except ValueError:
+                    rejected_input.append({"result": "INVALID_REJECTION"})
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
             for member in archive.infolist():
@@ -288,6 +343,8 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs",type=Path,nargs="+")
     events = []
-    summary = audit([row for path in parser.parse_args().logs for row in read(path, events)])
+    rejected = []
+    summary = audit([row for path in parser.parse_args().logs for row in read(path, events, rejected)])
     summary["launches"] = launches(events)
+    summary["pickerRejections"] = {"counts": Counter(row["result"] for row in rejected), "events": rejected}
     print(json.dumps(summary, indent=2,allow_nan=False))

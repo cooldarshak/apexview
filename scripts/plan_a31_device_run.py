@@ -21,7 +21,18 @@ PACKAGE = "app.grandvisor"
 PUBLIC = "/sdcard/Download/Pitwall/Benchmark/PlanR/"
 LABELS = {"COMPLETE":"Run complete Plan A2.6 benchmark (20 min)",
           "REMAINING":"Run remaining benchmark tests",
+          "QUALIFICATION":"Run A3.1 qualification (up to 10 min)",
+          "QUALIFICATION_REMAINING":"Run remaining A3.1 tests",
           "PLAYER":"Compare Media3 and Rust NDK playback"}
+SHORT_ACTIONS = {"QUALIFICATION", "QUALIFICATION_REMAINING"}
+
+
+def campaign_prefix(action):
+    return "GrandVisor-A31" if action in SHORT_ACTIONS else "GrandVisor-A22"
+
+
+def journal_prefix(action):
+    return "plan-a31" if action in SHORT_ACTIONS else "plan-a22"
 
 
 def button(xml, action):
@@ -57,17 +68,20 @@ def new_request(events, old_ids, action):
 
 
 def inspect_campaign(directory, attempt, prior):
-    stem = "GrandVisor-A22-"+str(attempt["run"])
+    stem = campaign_prefix(attempt["action"])+"-"+str(attempt["run"])
     path = directory/(stem+".zip")
     report = campaign.read(path)
     if (report.get("run")!=attempt["run"] or report.get("admissionRequest")!=attempt["request"]
             or attempt["state"]!="FINISHED"):
         raise ValueError("ZIP does not belong to this finished request")
-    if attempt["action"] == "COMPLETE" and (report.get("campaignMode")!="COMPLETE" or
-                                            report.get("originalRun") is not None):
-        raise ValueError("A fresh complete test must not inherit another campaign")
-    if attempt["action"] == "REMAINING" and (type(report.get("originalRun")) is not int or
-            not 0 < report["originalRun"] < attempt["run"]):
+    action = attempt["action"]
+    if (action in SHORT_ACTIONS) != (report.get("campaignMode") == "QUALIFICATION"):
+        raise ValueError("Campaign type mismatch")
+    if action in ("COMPLETE", "QUALIFICATION") and (report.get("campaignMode")!=action or
+                                                   report.get("originalRun") is not None):
+        raise ValueError("A fresh test must not inherit another campaign")
+    if action in ("REMAINING", "QUALIFICATION_REMAINING") and (type(report.get("originalRun")) is not int or
+                                                                not 0 < report["originalRun"] < attempt["run"]):
         raise ValueError("Missing or invalid parent campaign")
     receipt = campaign.read(directory/(stem+"-receipt.json"))
     if report.get("terminalAttempt") != receipt.get("terminalAttempt"):
@@ -135,7 +149,8 @@ class Device:
         return self.private_json(name)
 
     def private_json(self,name):
-        if name not in ("a23-last","plan-a22-admission","plan-a22-terminal","plan-a22-last"):
+        if name not in ("a23-last","plan-a22-admission","plan-a22-terminal","plan-a22-last",
+                        "plan-a31-terminal","plan-a31-last"):
             raise ValueError("Unsupported diagnostic file")
         path = "files/"+name+".json"
         if self.shell("run-as",PACKAGE,"ls","files").splitlines().count(name+".json")==0:
@@ -144,8 +159,9 @@ class Device:
 
     def recovery(self,attempt,digest):
         try:
-            checkpoint = self.private_json("plan-a22-last")
-            terminal = self.private_json("plan-a22-terminal")
+            prefix = journal_prefix(attempt["action"])
+            checkpoint = self.private_json(prefix+"-last")
+            terminal = self.private_json(prefix+"-terminal")
             return recovery_state(checkpoint,terminal,attempt,digest)
         except (ValueError,TypeError,AttributeError,subprocess.SubprocessError):
             return dict(currentCheckpoint=False,publicationConfirmed=False,reason="UNREADABLE_JOURNAL")
@@ -181,7 +197,8 @@ def run(device, action, directory, prior):
     old_ids = {e["request"] for e in old.get("events",[])}
     attempt = None
     token = None
-    while time.monotonic()-start < (1800 if action=="PLAYER" else 1240):
+    timeout = 1800 if action == "PLAYER" else 640 if action in SHORT_ACTIONS else 1240
+    while time.monotonic()-start < timeout:
         record = device.journal(action)
         if action=="PLAYER":
             candidate = record.get("token")
@@ -210,7 +227,7 @@ def run(device, action, directory, prior):
                 if attempt["state"]=="BLOCKED":
                     return dict(launch=attempt,publicationAndExit=False)
                 if attempt["state"]=="FINISHED":
-                    stem = "GrandVisor-A22-"+str(attempt["run"])
+                    stem = campaign_prefix(action)+"-"+str(attempt["run"])
                     recovery = device.recovery(attempt,digest)
                     files = device.files()-previous
                     for suffix in (".zip","-receipt.json","-completion.json"):
@@ -227,7 +244,7 @@ def run(device, action, directory, prior):
                     result["recovery"] = recovery
                     result["publicationAndExit"] &= (recovery["publicationConfirmed"] and
                         recovery.get("terminalResult")==final.get("result") and
-                        device.private_json("plan-a22-terminal")==dict(final,publicCompletionSaved=True))
+                        device.private_json(journal_prefix(action)+"-terminal")==dict(final,publicCompletionSaved=True))
                     return result
             elif time.monotonic()-start > 12:
                 return dict(publicationAndExit=False,reason="NO_SAVED_ADMISSION")

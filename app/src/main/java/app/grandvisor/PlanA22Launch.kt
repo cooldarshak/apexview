@@ -18,7 +18,7 @@ import org.json.JSONObject
 internal object PlanA22Launch {
     val processSession: String = UUID.randomUUID().toString()
     enum class Phase { CHECKING, STARTING, RUNNING, BLOCKED, FINISHED }
-    enum class Action { COMPLETE, REMAINING, QUICK, EXTENDED }
+    enum class Action { COMPLETE, REMAINING, QUICK, EXTENDED, QUALIFICATION, QUALIFICATION_REMAINING }
 
     class Attempt(context: Context, val action: Action) {
         val context: Context = context.applicationContext

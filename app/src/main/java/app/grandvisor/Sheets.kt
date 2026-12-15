@@ -182,6 +182,8 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
         } else {
             val tileTest = app.layoutMode == LayoutMode.TILE_TEST
             val picked = app.pickedCount(picker)
+            val input = remember(picker) { PlanA31PickerInput() }
+            val applyModifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
             PrimaryButton(
                 when {
                     tileTest && picked == 2 -> "Test these 2 feeds"
@@ -192,10 +194,10 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
                     adds == 0 -> if (drops == 1) "Remove 1 feed" else "Remove $drops feeds"
                     else -> "Update feeds"
                 },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                modifier = if (DiagnosticLogs.recording) input.observe(applyModifier) else applyModifier,
                 enabled = if (tileTest) channels != null && picked == 2 else adds > 0 || drops > 0,
                 selection = true,
-                onClick = { app.watchPicked() },
+                onClick = { app.watchPicked(input = input) },
             )
         }
     }

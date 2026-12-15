@@ -302,6 +302,7 @@ internal class OverlayPositionSampler(
     private var lastDrawBeforePositions = false
     private var fusedCandidate:NativeMapPoseCandidate?=null
     private var fusedSlots:IntArray?=null
+    private val ownership = PlanA31OwnerTrace.Owner()
 
     /**
      * Called ONLY from the map's Canvas draw lambda. Entries remain mutable for this
@@ -368,7 +369,10 @@ internal class OverlayPositionSampler(
             car.state=batch.state(index)
             drawCars.add(car)
         }
-        if(candidate.drawFused(drawCars,batch.projected,present))return drawCars
+        if(candidate.drawFused(drawCars,batch.projected,present)) {
+            ownership.render("map.pose", epoch.coerceAtLeast(0L), atMs.coerceAtLeast(0L))
+            return drawCars
+        }
         return null
     }
 

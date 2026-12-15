@@ -45,6 +45,7 @@ private fun BenchmarkResults(close: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var campaign by remember { mutableStateOf("Loading…") }
+    var qualification by remember { mutableStateOf("Loading…") }
     var lastLaunch by remember { mutableStateOf<String?>(null) }
     var replay by remember { mutableStateOf(ReplayResult("Loading…")) }
     var saving by remember { mutableStateOf(false) }
@@ -52,6 +53,10 @@ private fun BenchmarkResults(close: () -> Unit) {
     var pilot by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(context) {
         lastLaunch = withContext(Dispatchers.IO) { PlanA22Zip.lastLaunchMessage(context) }
+        qualification = withContext(Dispatchers.IO) {
+            runCatching { PlanA22Zip.readLast(context, short = true)?.let(PlanA31Qualification::summary) }
+                .getOrNull() ?: "No saved A3.1 qualification"
+        }
         campaign = withContext(Dispatchers.IO) {
             runCatching { PlanA22Zip.readLast(context)?.let(BenchmarkSummary::campaign) }
                 .getOrNull() ?: "No readable saved benchmark"
@@ -77,8 +82,10 @@ private fun BenchmarkResults(close: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Local test results only. Physical playback is unverified.", style = Type.footnote)
-                Text("Complete or remaining tests", Modifier.padding(top = 12.dp), style = Type.title2)
-                lastLaunch?.let { Text(it,style=Type.footnote) }
+                lastLaunch?.let { Text(it, Modifier.padding(top = 8.dp), style=Type.footnote) }
+                Text("A3.1 qualification", Modifier.padding(top = 12.dp), style = Type.title2)
+                Text(qualification)
+                Text("Advanced benchmark", Modifier.padding(top = 12.dp), style = Type.title2)
                 Text(campaign)
                 Text("Media3 and Rust NDK", Modifier.padding(top = 12.dp), style = Type.title2)
                 Text(replay.text)

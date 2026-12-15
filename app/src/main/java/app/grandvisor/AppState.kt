@@ -4989,6 +4989,8 @@ class AppState(
 
     private var selectionTraceSerial = 0L
     private var selectionTrace: SelectionPresentationTrace? = null
+    internal var selectionFeedbackTrace by mutableStateOf<SelectionPresentationTrace?>(null)
+        private set
     private var selectionTraceJob: Job? = null
     private val selectionTraceOwners = mutableSetOf<FeedPlayer>()
     private var lastSelectionReport: JSONObject? = null
@@ -5016,6 +5018,7 @@ class AppState(
     private fun finishSelectionTrace(reason: String) {
         val trace = selectionTrace ?: return
         selectionTrace = null
+        selectionFeedbackTrace = null
         selectionTraceOwners.forEach { it.sceneCodecCorrelation.selectionTrace = null }
         selectionTraceOwners.clear()
         selectionTraceJob?.cancel()
@@ -5041,7 +5044,8 @@ class AppState(
         }
     }
 
-    private fun traceSelection(contentId: Long, channels: List<Channel>, origin: String): SelectionPresentationTrace? {
+    private fun traceSelection(contentId: Long, channels: List<Channel>, origin: String,
+                               input: PlanA31InputReceipt? = null): SelectionPresentationTrace? {
         finishSelectionTrace("SUPERSEDED")
         if (!DiagnosticLogs.recording || castingActive || castPlaybackHandedOff ||
             externalDisplayActive || inPip || channels.isEmpty()) return null
@@ -5053,7 +5057,7 @@ class AppState(
         val trace = SelectionPresentationTrace(++selectionTraceSerial, contentId, System.nanoTime(), labels,
             owner?.planSPresentation(),android.os.SystemClock.elapsedRealtime(),planA31SelectionEndpoints(),
             tiles.filter { it.contentId == contentId && it.channel in channels }
-                .associate { it.id to it.feed.sourceStream.profileLabel })
+                .associate { it.id to it.feed.sourceStream.profileLabel }, input)
         selectionTrace = trace
         selectionCacheBaseline = finiteArchiveMetadataReuse.lookupTotals()
         observeSelectionOwner(owner,trace)
@@ -5125,13 +5129,24 @@ class AppState(
      * so the layout and the audio stay put; leftovers are removed or added.
      */
     /** [fromStart]: a live session from the beginning of what F1 keeps, rather than at the live edge. */
-    fun watchPicked(fromStart: Boolean = false) {
-        val sheet = picker ?: return
+    internal fun watchPicked(fromStart: Boolean = false, input: PlanA31PickerInput? = null, scripted: Boolean = false) {
+        val handler = System.nanoTime()
+        val pointer = input?.take(handler)
+        val inputReceipt = if (DiagnosticLogs.recording && (input != null || scripted))
+            PlanA31InputReceipt(pointer, handler, when {
+                scripted -> "APP_SCRIPTED_HANDLER"
+                pointer != null -> "ANDROID_POINTER_DISPATCH"
+                else -> "NON_POINTER_BUTTON_ACTIVATION"
+            }) else null
+        fun reject(reason:String) {
+            inputReceipt?.let { DiagnosticLogs.append(context, "A31_PICKER_INPUT ${it.json(reason)}") }
+        }
+        val sheet = picker ?: return reject("REJECTED_NO_PICKER")
         if (layoutMode == LayoutMode.TILE_TEST) {
             val count = pickedCount(sheet)
             if (count != 2) {
                 sheet.note = "Tile testing needs exactly two feeds from this session. You have $count selected."
-                return
+                return reject("REJECTED_FEED_COUNT")
             }
             val labels = (
                 tiles.filter { it.contentId == sheet.contentId && it.channel !in sheet.removing }.map { it.channel } +
@@ -5139,7 +5154,7 @@ class AppState(
                 ).map { channel -> channel.channelId?.let { "channel-$it" } ?: "default-channel" }
             if (labels.size != 2) {
                 sheet.note = "Choose exactly two different feeds from the same F1 session."
-                return
+                return reject("REJECTED_DUPLICATE_FEEDS")
             }
             val compositionGroup = "content-${sheet.contentId}"
             HevcFeedProfileCapture.selectTileTestFeeds(compositionGroup, labels)
@@ -5160,7 +5175,7 @@ class AppState(
                 return
             }
         }
-        if (sheet.selected.isEmpty() && sheet.removing.isEmpty()) return
+        if (sheet.selected.isEmpty() && sheet.removing.isEmpty()) return reject("REJECTED_NO_CHANGE")
         // Only an exact one-to-one direct replacement can consume the
         // staged owner. Detach it before closing the picker; all other
         // selection changes retire it with the existing warmup lifetime.
@@ -5176,7 +5191,8 @@ class AppState(
         val freed = tiles.filter { it.contentId == sheet.contentId && it.channel in sheet.removing }
             .sortedBy { it.audible }
         val adds = sheet.selected.toList()
-        val actionTrace = traceSelection(sheet.contentId, tiles.filter { it !in freed && it.contentId == sheet.contentId }.map { it.channel } + adds, "PICKER_APPLY warmEpoch=$warmEpoch")
+        val actionTrace = traceSelection(sheet.contentId, tiles.filter { it !in freed && it.contentId == sheet.contentId }.map { it.channel } + adds,
+            "PICKER_APPLY warmEpoch=$warmEpoch", inputReceipt)
         // One offer owner and one final composition. launchOffer deliberately
         // cancels its previous job, so launching switchFeed for each selected
         // replacement silently discarded all but the last operation.
@@ -5190,6 +5206,8 @@ class AppState(
         // The exact promoted lane now belongs to foreground preflight, not
         // to the closed sheet. New picker/seek/stop still cancels it.
         picker=null
+        if (inputReceipt != null && actionTrace != null && selectionTrace === actionTrace)
+            selectionFeedbackTrace = actionTrace
         if(!promoted)cancelPickerWarmup()
         browsing = false
     }
@@ -5924,7 +5942,9 @@ class AppState(
         } else null
         val previousLayout = layoutMode
         val capture = F1ArchiveFeedCapture(userAgent, api.ascendon.orEmpty(), api.entitlement.orEmpty(),
-                            finiteMetadataReuse = finiteArchiveMetadataReuse, actionTrace = actionTrace)
+            finiteMetadataReuse = finiteArchiveMetadataReuse, actionTrace = actionTrace,
+            recoveryPriority = if (preserveProgramme || retainingPreviousScene) OriginRecoveryPriority.PREPARATION
+                else OriginRecoveryPriority.PROGRAMME)
         val diagnosticGeneration = compositionDiagnosticOwner.begin()
         singleDecoderDiagnostic = null
         val captureTicket=playbackWork.prepareCapture(capture)
@@ -6305,14 +6325,14 @@ class AppState(
                                             boundary, host.feed.player.currentPosition, host.feed.player.playbackParameters.speed)) {
                                         cameraBlock = CameraBlock.DEADLINE
                                         session.startupStage("CAMERA_BOUNDARY_EXPIRED_BEFORE_ARM")
-                                    } else {
+                                    } else run arm@{
                                         // Re-pin only this group if its earlier lease expired
                                         // but the validated fragment is still in the cache.
                                         val exactPositionMs = (boundary.startUs + 999L) / 1_000L
                                         if (!session.tryRetainCachedHandoffAt(exactPositionMs)) {
                                             cameraBlock = CameraBlock.LEASE
                                             session.startupStage("CAMERA_LEASE_EXPIRED_BEFORE_ARM")
-                                            break
+                                            return@arm
                                         }
                                         // Re-read both clocks after pinning. In particular a retry
                                         // cannot inherit the deadline of an earlier camera group.
@@ -6324,12 +6344,15 @@ class AppState(
                                                 boundary, position, speed)) {
                                             cameraBlock = CameraBlock.DEADLINE
                                             session.startupStage("CAMERA_OUTPUT_OUTSIDE_BUDGET")
-                                            break
+                                            return@arm
                                         }
                                         if (!host.feed.beginArchiveVideoSplice(previousVideoGraph, boundary, canvasW, canvasH,
                                                 selected.mapIndexed { slot, tile ->
                                                     app.grandvisor.scene.VideoWindow(tile.id, slot, tile.x, tile.y, tile.w, tile.h, tile.z)
-                                                })) break
+                                                })) {
+                                            cameraBlock = CameraBlock.QUEUE
+                                            return@arm
+                                        }
                                         // The graph owns the candidate until the first submitted boundary
                                         // frame, or until its original source is retired.
                                         transferred=true
@@ -6901,10 +6924,9 @@ class AppState(
                 diagnostic()
                 message = if (clearHandoff.claimFailed)
                     "Playback was interrupted during the camera change. Retry when playback resumes."
-                else if (preserveProgramme && runningOwner?.playerOrNull?.isPlaying == true &&
-                    !clearHandoff.requiresRecovery && singleDecoderSceneActive)
-                    "Camera change could not finish. $failure. Current feeds are playing. Use Retry."
-                else "Single decoder could not start: $failure. " +
+                else if (preserveProgramme && !clearHandoff.requiresRecovery && singleDecoderSceneActive)
+                    "Camera change could not finish. The existing selection was kept. Use Retry."
+                else "Single decoder could not start. " +
                     (if (singleDecoderFallbackTileId != null && !singleDecoderSceneActive)
                         "Showing one feed while you retry."
                     else "Use Retry or select Multiple decoders in Settings.")
@@ -14107,7 +14129,7 @@ class AppState(
             if(picker!==sheet || tiles.map{it.id to it.feed}!=original ||
                 !PlanRBenchmarkRequest.running || !planRScenarioRouteAllowed(contentId) ||
                 busy || planRPreparationActive || benchmarkSeekPending)return false
-            watchPicked()
+            watchPicked(scripted = true)
             return true
         } finally {
             if(picker===sheet)closePicker()

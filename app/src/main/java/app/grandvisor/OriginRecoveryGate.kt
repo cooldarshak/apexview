@@ -12,6 +12,7 @@ internal class OriginAdmissionException(val reason:OriginAdmissionReason,message
                                        internal val originKey:String?=null):ConnectException(message)
 internal class OriginAdmissionCancelledException:InterruptedIOException("Media origin admission cancelled")
 internal class OriginSpeculativeOverloadException:InterruptedIOException("Speculative media deferred by CDN overload")
+internal enum class OriginRecoveryPriority { PROGRAMME, PREPARATION }
 
 /** Bounded process-wide outage admission, separate from Media3 retry delays.
  * Healthy origins are never serialized. A confirmed transport failure allows
@@ -29,7 +30,7 @@ internal class OriginRecoveryGate(
     data class Observation(val sequence: Long, val handle: Long?)
     enum class Outcome { REACHABLE, TRANSIENT_FAILURE, CANCELLED }
     data class Permit internal constructor(val origin: String, val generation: Long, val id: Long, val probe: Boolean)
-    private data class Waiter(val id:Long,val deadlineMs:Long)
+    private data class Waiter(val id:Long,val deadlineMs:Long,val priority:OriginRecoveryPriority)
     private class Outage(var lastFailure: Long, var nextProbe: Long) {
         var probe: Long? = null
         val waiters = mutableListOf<Waiter>()
@@ -37,11 +38,13 @@ internal class OriginRecoveryGate(
     private val origins = linkedMapOf<String, Outage>()
     private val overloadUntil = linkedMapOf<String,Long>()
     private val ids = AtomicLong()
+    private val ownership = PlanA31OwnerTrace.Owner()
     private var generation = 0L
     private var lastObservation = Long.MIN_VALUE
     private var networkHandle: Long? = null
     private var overflowUntil = Long.MIN_VALUE
     private var revision = 0L
+    private var nativeRecoveryUnavailable = false
 
     /** All state transitions and waits share the same monitor. A revision
      * closes the check→wait race without holding it across user callbacks. */
@@ -79,7 +82,8 @@ internal class OriginRecoveryGate(
     }
 
     @Synchronized private fun attempt(origin: String, id: Long, deadlineMs:Long, observation: Observation,
-                                      speculative: Boolean, nativeAdmission:Boolean): Permit? {
+                                      speculative: Boolean, nativeAdmission:Boolean,
+                                      priority: OriginRecoveryPriority): Permit? {
         observe(observation)
         val now = clockMs()
         prune(now)
@@ -92,28 +96,32 @@ internal class OriginRecoveryGate(
         }
         // Optional prefetch must not consume the only foreground recovery probe.
         if (speculative) throw OriginAdmissionException(OriginAdmissionReason.SPECULATIVE_RECOVERY,"Speculative media request deferred during origin recovery",origin)
-        if (nativeAdmission && maxWaiters<=16) {
+        if (nativeAdmission && maxWaiters<=16 && !nativeRecoveryUnavailable) {
             // Only while recovering. Healthy GETs have no JNI or snapshot.
             // This is the same locked waiter list used by the wake-up logic.
-            val pending=LongArray(state.waiters.size*2)
+            val pending=LongArray(state.waiters.size*3)
             state.waiters.forEachIndexed { i,w ->
-                pending[i*2]=w.id
-                pending[i*2+1]=w.deadlineMs
+                pending[i*3]=w.id
+                pending[i*3+1]=w.deadlineMs
+                pending[i*3+2]=w.priority.ordinal.toLong()
             }
             val start=PlanA2ActivationEvidence.boundaryStart()
             val decision=try {
-                NativeSessionShadow.nativeRecoveryAdmission(NativeSessionShadow.VERSION,
-                    id,deadlineMs,now,state.nextProbe,state.probe!=null,maxWaiters,pending)
-            } catch (_:LinkageError) { 0 } catch (_:Exception) { 0 }
+                NativeSessionShadow.nativeRankedRecoveryAdmission(NativeSessionShadow.VERSION,
+                    id,deadlineMs,now,state.nextProbe,state.probe!=null,maxWaiters,priority.ordinal,pending)
+            } catch (_:LinkageError) { nativeRecoveryUnavailable = true; 0 } catch (_:Exception) { 0 }
             val valid=when(decision) {
-                1 -> state.waiters.size==maxWaiters
+                1 -> state.waiters.size==maxWaiters ||
+                    priority==OriginRecoveryPriority.PREPARATION && state.waiters.size==maxWaiters-1
                 2 -> state.waiters.isNotEmpty()
                 3 -> state.probe==null && now>=state.nextProbe
                 in 4..4+state.waiters.size -> state.waiters.size<maxWaiters
                 else -> false
             }
             PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.ORIGIN_RECOVERY_JNI,
-                start,valid,41L+pending.size*8L,4L)
+                start,valid,45L+pending.size*8L,4L)
+            ownership.decision("origin.admit",generation,id,true,valid,valid,!valid,priority.name,
+                if (valid) "NONE" else "NATIVE_REFUSED")
             if (valid) when(decision) {
                 1 -> throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full",origin)
                 2 -> return null
@@ -124,20 +132,28 @@ internal class OriginRecoveryGate(
                 }
                 else -> {
                     val position=decision-4
-                    state.waiters.add(position,Waiter(id,deadlineMs))
+                    state.waiters.add(position,Waiter(id,deadlineMs,priority))
                     if (position==0 && state.waiters.size>1) signal()
                     return null
                 }
             }
             // Rejected or unavailable before mutation. Fall through once.
-        }
+        } else ownership.decision("origin.admit",generation,id,false,false,false,true,priority.name,
+            if (nativeRecoveryUnavailable) "NATIVE_UNAVAILABLE" else "PLATFORM_ROUTE")
         PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.ORIGIN_RECOVERY_REFERENCE_DECISION)
         if (state.waiters.none{it.id==id}) {
             if (state.waiters.size >= maxWaiters) throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,"Media origin recovery waiters full",origin)
             val oldHead=state.waiters.firstOrNull()?.id
-            val next=Waiter(id,deadlineMs)
-            val index=state.waiters.indexOfFirst{it.deadlineMs>next.deadlineMs ||
-                it.deadlineMs==next.deadlineMs && it.id>next.id}
+            val next=Waiter(id,deadlineMs,priority)
+            val index=state.waiters.indexOfFirst{
+                it.priority > priority || it.priority == priority &&
+                    (it.deadlineMs > deadlineMs || it.deadlineMs == deadlineMs && it.id > id)
+            }
+            val grantsNow = (index == 0 || state.waiters.isEmpty()) &&
+                state.probe == null && now >= state.nextProbe
+            if (priority == OriginRecoveryPriority.PREPARATION && state.waiters.size == maxWaiters-1 && !grantsNow)
+                throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,
+                    "Media origin recovery reserved for programme refill",origin)
             state.waiters.add(if(index<0)state.waiters.size else index,next)
             if(oldHead!=null && state.waiters.first().id!=oldHead)signal()
         }
@@ -149,7 +165,8 @@ internal class OriginRecoveryGate(
 
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     fun acquire(origin: String, observation: () -> Observation, speculative: Boolean = false,
-                nativeAdmission:Boolean=false,cancelled:(()->Boolean)?=null): Permit {
+                nativeAdmission:Boolean=false,priority:OriginRecoveryPriority=OriginRecoveryPriority.PROGRAMME,
+                cancelled:(()->Boolean)?=null): Permit {
         val id = ids.incrementAndGet()
         val started = clockMs()
         val deadline=if(started>Long.MAX_VALUE-waitMs)Long.MAX_VALUE else started+waitMs
@@ -164,7 +181,7 @@ internal class OriginRecoveryGate(
                     // Network observation can consume the entire budget on the first attempt.
                     if(clockMs()-started>=waitMs)
                         throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
-                    val permit=attempt(origin,id,deadline,observed,speculative,nativeAdmission)
+                    val permit=attempt(origin,id,deadline,observed,speculative,nativeAdmission,priority)
                     val state=origins[origin]
                     val wake=if(state!=null&&state.probe==null&&state.waiters.firstOrNull()?.id==id)
                         state.nextProbe else Long.MAX_VALUE

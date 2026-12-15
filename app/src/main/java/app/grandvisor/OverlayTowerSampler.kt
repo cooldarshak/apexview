@@ -14,6 +14,7 @@ internal class OverlayTowerSampler(
     nativeRequested: Boolean = false,
     private val nativeTowerOrderCandidate: Boolean = false,
 ) : AutoCloseable {
+    private val ownership = PlanA31OwnerTrace.Owner()
     private data class LapSnapshot(val source: DriverLaps, val index: Int, val row: Pair<String, CardState>)
     private val rowCache = HashMap<String, LapSnapshot>()
     private val timedLaps=TowerTimedLapHistory()
@@ -141,6 +142,7 @@ internal class OverlayTowerSampler(
                 val index = if (nativeOrder) nativeLookup!!.orderedIndex(i) else permutation[i]
                 orderedRows.add(scratchRows[index])
             }
+            if (nativeOrder) ownership.render("tower.rank",0L,now.coerceAtLeast(0L))
         }
         val rows = if(reuseRows)requireNotNull(last).rows else orderedRows
         nativeLookup?.report(nativeIndices && priorNativeOrder)

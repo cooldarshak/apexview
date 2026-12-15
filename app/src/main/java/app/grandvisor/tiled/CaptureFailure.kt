@@ -33,6 +33,9 @@ internal data class CaptureFailure(val reason: String, val retryable: Boolean) {
             causes.filterIsInstance<app.grandvisor.OriginAdmissionException>().firstOrNull()?.let{
                 return CaptureFailure("F1 media origin admission ${it.reason.name}",true)
             }
+            causes.filterIsInstance<app.grandvisor.OriginTruncatedBodyException>().firstOrNull()?.let {
+                return CaptureFailure("F1 media segment ended before its declared byte count",true)
+            }
             causes.filterIsInstance<app.grandvisor.NativeMediaAdmissionException>().firstOrNull()?.let{
                 return CaptureFailure("F1 media native admission declined",false)
             }

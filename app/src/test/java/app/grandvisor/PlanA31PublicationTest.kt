@@ -26,6 +26,28 @@ import java.util.zip.ZipFile
 class PlanA31PublicationTest {
     private val app:Context get() = RuntimeEnvironment.getApplication()
 
+    @Test fun shortCampaignRetainsAnIndependentCheckpointAndPreservesFullInventory() {
+        val mode = PlanA22CampaignMode.QUALIFICATION
+        val pairs = mode.pairs(41L)
+        assertTrue(pairs.isNotEmpty())
+        assertEquals(15, PlanA22CampaignMode.COMPLETE.pairs(41L).size)
+        assertEquals(6, PlanA22CampaignMode.COMPLETE.timelineOrder().size)
+        val qualification = PlanA31Qualification.evaluate(JSONObject(), pairs)
+        assertEquals(12, qualification.getInt("activeCount"))
+        val checkpoints = qualification.getJSONArray("checkpoints")
+        assertEquals(13, checkpoints.length())
+        assertEquals("ON_HOLD", checkpoints.getJSONObject(8).getString("status"))
+        assertEquals("PARTIAL", qualification.getString("screenResult"))
+        val short = JSONObject().put("run", 41L).put("campaignMode", mode.name).put("qualification", qualification)
+        val full = JSONObject().put("run", 42L).put("campaignMode", "COMPLETE")
+        PlanA22Zip.checkpoint(app, full)
+        PlanA22Zip.checkpoint(app, short)
+        assertEquals(41L, PlanA22Zip.readLast(app, short = true)?.getLong("run"))
+        assertEquals(42L, PlanA22Zip.readLast(app)?.getLong("run"))
+        assertEquals(41L, (PlanA22Zip.readForResume(app, short = true) as PlanA22Zip.ResumeCheckpoint.Saved)
+            .report.getLong("run"))
+    }
+
     @Test fun returningWhileTheComparisonOwnsItsFilesCannotFinalizeOrDeleteThem() = kotlinx.coroutines.runBlocking {
         val token=java.util.UUID.randomUUID().toString()
         val sample=File(app.cacheDir,"a23-$token.fmp4").apply { writeBytes(byteArrayOf(3,1)) }

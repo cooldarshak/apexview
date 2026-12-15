@@ -42,7 +42,8 @@ internal object PlanA22Resume {
         val hudNames = PlanA22CampaignMode.hudWindows.map { it.first }
         val hudComplete = when (mode) {
             PlanA22CampaignMode.QUICK -> true
-            PlanA22CampaignMode.COMPLETE -> current.optBoolean("hudPreviouslyObserved")
+            PlanA22CampaignMode.COMPLETE, PlanA22CampaignMode.QUALIFICATION ->
+                current.optBoolean("hudPreviouslyObserved")
             PlanA22CampaignMode.EXTENDED -> saved.optBoolean("networkRouteStable") &&
                 saved.optBoolean("artifactIdentityVerified") && completedHud(saved,hudNames) &&
                 saved.optJSONObject("endurance")?.optString("result") == "OBSERVED_INTERNAL_ONLY"
@@ -338,7 +339,7 @@ internal object PlanA22Resume {
         val geometry = owner("geometryPreviouslyObserved",::completedGeometry)
         // The extended runner includes a continuous endurance interval. It
         // must not disappear on resume just because all HUD rows finished.
-        val hud = if (mode == PlanA22CampaignMode.COMPLETE)
+        val hud = if (mode == PlanA22CampaignMode.COMPLETE || mode == PlanA22CampaignMode.QUALIFICATION)
             owner("hudPreviouslyObserved") { completedHud(it,names) && it.getJSONArray("baselineWindows").getJSONObject(0).optInt("feeds") == 4 }
         else null
         canvas?.let { evidence.put("adaptiveCanvasSelection",it.getJSONObject("adaptiveCanvasSelection")) }

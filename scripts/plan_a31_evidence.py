@@ -8,7 +8,7 @@ from itertools import product
 import math
 import re
 import statistics
-from plan_a31_taps import retained_motion, motion_time, queue_times, picker_publication, picker_delivery
+from plan_a31_taps import retained_motion, motion_time, queue_times, picker_publication, picker_delivery, input_stages
 import zipfile
 from pathlib import Path
 
@@ -684,14 +684,15 @@ def terminal_actions(report, receipt):
     stages = ("cleanupStartedMs","cleanupFinishedMs","catalogueFrameMs",
               "elapsedThroughZipPublicationMs","elapsedThroughReceiptAttemptMs","elapsedThroughNotificationMs")
     times = [receipt.get(k) for k in stages]
+    budget = 600_000 if report.get("campaignMode") == "QUALIFICATION" else 1_200_000
     return (campaign_clock(report)
             and isinstance(report.get("terminalAttempt"),str) and bool(report["terminalAttempt"]) and
             report["terminalAttempt"] == receipt.get("terminalAttempt") and
             report.get("terminalProtocol") == 1 and report.get("terminalViewerSelectionCleared") is True and
             all(report.get(k) == receipt.get(k) for k in stages[:3]) and
-            all(type(t) is int and 0 <= t <= 1_200_000 for t in times) and
+            all(type(t) is int and 0 <= t <= budget for t in times) and
             all(a <= b for a,b in zip(times,times[1:])) and
-            receipt.get("terminalPhase") == "FINISHED" and receipt.get("budgetMs") == 1_200_000 and
+            receipt.get("terminalPhase") == "FINISHED" and receipt.get("budgetMs") == budget and
             all(receipt.get(k) is True for k in ("notificationDispatched","terminalWithinBudget","publicReceiptSaved")))
 
 
@@ -1027,6 +1028,7 @@ def valid_round(report, i):
 
 
 def audit(report, *, archive_sha256=None, prior=()):
+    budget = 600_000 if report.get("campaignMode") == "QUALIFICATION" else 1_200_000
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
     continuity = report.get("continuity", [])
     hud = hud_costs(report)
@@ -1055,16 +1057,33 @@ def audit(report, *, archive_sha256=None, prior=()):
             number(report.get("run")) and receipt.get("run") == report.get("run") and
             all(receipt.get(k) is True for k in ("checkpointSaved", "terminalReceiptSaved", "zipPublished",
                                                  "archiveReadbackVerified", "withinBudget")) and
-            number(receipt.get("elapsedThroughZipPublicationMs")) and receipt["elapsedThroughZipPublicationMs"] <= 1200000,
+            number(receipt.get("elapsedThroughZipPublicationMs")) and receipt["elapsedThroughZipPublicationMs"] <= budget,
         "stopped": report.get("terminalViewerSelectionCleared") is True,
     }
     restored=rollback(report)
     gates["retirementSnapshot"] = restored["observedZeroAfterStop"]
     gates["rollbackRequests"] = all(restored[k] for k in ("flags","renderer","terminalStop"))
     gates["cleanupReturnAndNotification"] = gates["publication"] and terminal_actions(report,receipt)
+    stage_rows = [input_stages(trace) for action in report.get("actions", [])
+                  if isinstance(trace := (action.get("after") or {}).get("latestFeedSelection"),dict)
+                  and isinstance(trace.get("input"),dict)
+                  and trace.get("id") != ((action.get("before") or {}).get("latestFeedSelection") or {}).get("id")]
+    pointer_rows = [row for row in stage_rows if row.get("source") == "ANDROID_POINTER_DISPATCH"]
+    input_summary = {"scope": "INPUT_DISPATCH_AND_HWUI_SUBMISSION_WITH_INTERNAL_EGL",
+                     "observations": Counter(row["state"] for row in stage_rows),
+                     "source": Counter(row.get("source", "INVALID") for row in stage_rows),
+                     "dispatchToHandlerMs": intervals([row["dispatchToHandlerMs"] for row in pointer_rows]),
+                     "dispatchToSubmissionMs": intervals([row["dispatchToSubmissionMs"] for row in pointer_rows
+                                                          if "dispatchToSubmissionMs" in row]),
+                     "completedTapToSubmissionMs": intervals([row["completedTapToSubmissionMs"] for row in pointer_rows
+                                                               if "completedTapToSubmissionMs" in row]),
+                     "addedFeedEglMsFromHandler": intervals([value for row in stage_rows
+                         for value in row.get("addedFeedEglMsFromHandler", {}).values()]),
+                     "physicalPresentation": "UNVERIFIED"}
     return {"videoProtection": (report.get("resumeScope") or {}).get("videoProtection", "UNRECORDED"),
             "run": report.get("run"), "resume":resume, "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
-            "singleFeedRetirement": retirement_memory(report),
+            "singleFeedRetirement": retirement_memory(report), "inputStages": input_summary,
+            "shortQualification": report.get("qualification") if report.get("campaignMode") == "QUALIFICATION" else None,
             "rapidRecovery": rapid_recovery(report),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
