@@ -1,6 +1,8 @@
 package app.grandvisor
 
 import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.FormatListNumbered
@@ -22,6 +24,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -89,6 +93,37 @@ class PlayerControlsFocusTest {
             assertEquals(MapMode.TRACK, MapMode.OFF.toggledVisibility(style, trackOnly = true))
         }
         assertEquals(MapMode.TRACK, MapMode.OFF.toggledVisibility(null, trackOnly = false))
+    }
+
+    @Test fun feedbackRestartsAndSettlesAfterRepeatedActivation() {
+        lateinit var feedback: ControlFeedback
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(LocalReduceMotion provides false) {
+                val control = checkNotNull(rememberControlFeedback())
+                SideEffect { feedback = control }
+            }
+        }
+        rule.runOnIdle { feedback.acknowledge() }
+        rule.mainClock.advanceTimeBy(130)
+        rule.runOnIdle {
+            assertTrue(feedback.progress > 0f && feedback.progress < 1f)
+            feedback.acknowledge()
+            assertEquals(0f, feedback.progress, 0f)
+        }
+        rule.mainClock.advanceTimeBy(CONTROL_FEEDBACK_MS + 48L)
+        rule.runOnIdle { assertEquals(1f, feedback.progress, 0f) }
+    }
+
+    @Test fun reduceMotionSkipsTheAnimation() {
+        var feedback: ControlFeedback? = null
+        rule.setContent {
+            CompositionLocalProvider(LocalReduceMotion provides true) {
+                val control = rememberControlFeedback()
+                SideEffect { feedback = control }
+            }
+        }
+        rule.runOnIdle { assertNull(feedback) }
     }
 
     @Test fun appearanceIsPersistedWithoutRecreatingTheActivity() {

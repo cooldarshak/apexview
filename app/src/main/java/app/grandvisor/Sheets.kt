@@ -194,6 +194,7 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
                 enabled = if (tileTest) channels != null && picked == 2 else adds > 0 || drops > 0,
+                selection = true,
                 onClick = { app.watchPicked() },
             )
         }
@@ -219,7 +220,7 @@ private fun PickCard(app: AppState, picker: FeedPicker, channel: Channel, modifi
     else listOfNotNull(name, detail).joinToString(", ")
     val reducedMotion = LocalReduceMotion.current
     val background by animateColorAsState(
-        if (picked) UiInk.accent.copy(alpha = 0.20f) else UiInk.surfaceHigh,
+        if (picked) UiInk.selectedSurface else UiInk.surfaceHigh,
         tween(if (reducedMotion) 0 else Motion.PRESS_MS * 2, easing = EaseOut), label = "pick",
     )
     val shape = RoundedCornerShape(12.dp)
@@ -232,17 +233,17 @@ private fun PickCard(app: AppState, picker: FeedPicker, channel: Channel, modifi
                 if (dropping) stateDescription = "Will remove"
                 else if (playing) stateDescription = "Playing"
             }
-            .pressable { app.togglePick(channel) }
+            .pressable(scaleTo = 1f, selection = true) { app.togglePick(channel) }
             .clip(shape)
             .background(background)
-            .border(1.dp, if (picked) UiInk.secondary else UiInk.outline.copy(alpha = 0.55f), shape),
+            .border(1.dp, if (picked) UiInk.selection else UiInk.outline, shape),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = UiType.footnote.copy(color = UiInk.primary, fontWeight = FontWeight.SemiBold),
             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 4.dp).clearAndSetSemantics { })
         if (picked || dropping) {
-            Icon(if (dropping) Icons.Rounded.Remove else Icons.Rounded.Check, null, tint = UiInk.primary,
+            Icon(if (dropping) Icons.Rounded.Remove else Icons.Rounded.Check, null, tint = if (picked) UiInk.selection else UiInk.secondary,
                 modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(13.dp))
         }
     }
@@ -306,9 +307,9 @@ private fun SettingRow(label: String, value: String? = null, valueColor: Color =
         modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 2.dp)
-            .then(if (onClick != null) Modifier.pressable(scaleTo = 0.99f, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.pressable(scaleTo = 0.99f, selection = trailing != null, feedbackRadius = 18.dp, onClick = onClick) else Modifier)
             .clip(RoundedCornerShape(18.dp))
-            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+            .background(if (selected) UiInk.selectedSurface
                 else Color.Transparent)
             .heightIn(min = 60.dp)
             .padding(horizontal = 14.dp),
@@ -333,11 +334,16 @@ internal fun SwitchRow(
 ) {
     // A single toggleable focus target, not a clickable row containing a second
     // unlabeled focusable Switch. TalkBack and TCL D-pad both announce one control.
+    val feedback = rememberControlFeedback()
     Row(
         modifier.fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 2.dp)
             .tvFocusRing()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .controlFeedback(feedback, selection = true, radius = 18.dp)
+            .toggleable(value = checked, role = Role.Switch, interactionSource = null, indication = null) {
+                feedback?.acknowledge()
+                onChange(it)
+            }
             .heightIn(min = 60.dp)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -348,8 +354,9 @@ internal fun SwitchRow(
             onCheckedChange = null,
             modifier = Modifier.clearAndSetSemantics {},
             colors = SwitchDefaults.colors(
-                checkedTrackColor = UiInk.accent,
-                checkedThumbColor = UiInk.onAccent,
+                checkedTrackColor = UiInk.selectedSurface,
+                checkedThumbColor = UiInk.selection,
+                checkedBorderColor = UiInk.selection,
                 uncheckedTrackColor = UiInk.surfaceHigh,
                 uncheckedThumbColor = UiInk.secondary,
                 uncheckedBorderColor = Color.Transparent,
@@ -368,8 +375,8 @@ internal fun ChoiceRow(label: String, chosen: Boolean, onClick: () -> Unit) {
     ) {
         if (chosen) {
             Box(Modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                .background(UiInk.accent), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                .background(UiInk.selectedSurface), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Check, null, tint = UiInk.selection, modifier = Modifier.size(18.dp))
             }
         }
     }

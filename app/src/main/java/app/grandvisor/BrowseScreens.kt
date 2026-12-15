@@ -4,8 +4,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import app.grandvisor.scene.rememberBakedRole
-import app.grandvisor.scene.rememberBakedInteractionSource
-import app.grandvisor.scene.bakedFeedback
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.ExperimentalMaterial3Api
 import app.grandvisor.scene.bakedVisual
@@ -27,6 +25,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -81,8 +81,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -95,6 +97,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -148,41 +151,63 @@ private fun BrowseSectionGap() {
 
 // Pieces.
 
-/** Material 3 action semantics, elevation and state feedback on mobile and TV. */
+/** Material 3 action semantics and shared feedback on mobile and TV. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PrimaryButton(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(
-        onClick = onClick, enabled = enabled,
-        modifier = modifier.tvFocusRing().heightIn(min = 56.dp),
-        shape = ButtonShape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = UiInk.accent, contentColor = UiInk.onAccent,
-            disabledContainerColor = UiInk.surfaceHigh, disabledContentColor = UiInk.tertiary,
-        ),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(8.dp))
+fun PrimaryButton(
+    text: String,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selection: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val feedback = if (enabled) rememberControlFeedback() else null
+    CompositionLocalProvider(LocalRippleConfiguration provides null) {
+        Button(
+            onClick = {
+                feedback?.acknowledge()
+                onClick()
+            }, enabled = enabled,
+            modifier = modifier.tvFocusRing().heightIn(min = 56.dp)
+                .controlFeedback(feedback, selection, 28.dp),
+            shape = ButtonShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = UiInk.accent, contentColor = UiInk.onAccent,
+                disabledContainerColor = UiInk.surfaceHigh, disabledContentColor = UiInk.tertiary,
+            ),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(text, style = UiType.headline.copy(color = LocalContentColor.current))
         }
-        Text(text, style = UiType.headline.copy(color = LocalContentColor.current))
     }
 }
 
 /** Tonal actions stay readable above race artwork without competing with video. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    FilledTonalButton(
-        onClick = onClick,
-        modifier = modifier.tvFocusRing().heightIn(min = 56.dp),
-        shape = ButtonShape,
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-    ) { Text(text, style = UiType.headline) }
+    val feedback = rememberControlFeedback()
+    CompositionLocalProvider(LocalRippleConfiguration provides null) {
+        FilledTonalButton(
+            onClick = {
+                feedback?.acknowledge()
+                onClick()
+            },
+            modifier = modifier.tvFocusRing().heightIn(min = 56.dp).controlFeedback(feedback, radius = 28.dp),
+            shape = ButtonShape,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+        ) { Text(text, style = UiType.headline) }
+    }
 }
 
 /** A minimum 48dp, semantic icon action with TV D-pad focus feedback. */
@@ -194,27 +219,39 @@ fun GlyphButton(
     modifier: Modifier = Modifier,
     backdrop: Float = 1f,
     selected: Boolean = false,
+    action: Boolean = false,
+    selection: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val foreground = if (selected) UiInk.onAccent else UiInk.primary
-    val background = if (selected) UiInk.accent
-        else UiInk.surface.copy(alpha = 0.82f + 0.18f * backdrop.coerceIn(0f, 1f))
-    val role=rememberBakedRole("glyph-button")
-    val interaction=rememberBakedInteractionSource(role?.let{"$it:indication"})
-    val button:@Composable ()->Unit={ FilledTonalIconButton(
-        onClick = onClick,
-        interactionSource=interaction,
-        modifier = modifier.tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon, description, background, foreground))
-            .bakedFeedback(role?.let{"$it:feedback"},interaction,circular=true,color=foreground),
-        colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = background,
-            contentColor = foreground,
-        ),
-    ) {
-        Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp))
-    }}
-    if(interaction==null)button()
-    else androidx.compose.runtime.CompositionLocalProvider(LocalRippleConfiguration provides null,content=button)
+    val foreground = when {
+        selected -> UiInk.selection
+        action -> UiInk.onAccent
+        else -> UiInk.primary
+    }
+    val background = when {
+        selected -> UiInk.selectedSurface
+        action -> UiInk.accent
+        else -> UiInk.surface.copy(alpha = 0.82f + 0.18f * backdrop.coerceIn(0f, 1f))
+    }
+    val role = rememberBakedRole("glyph-button")
+    val feedback = rememberControlFeedback()
+    CompositionLocalProvider(LocalRippleConfiguration provides null) {
+        FilledTonalIconButton(
+            onClick = {
+                feedback?.acknowledge()
+                onClick()
+            },
+            modifier = modifier.tvFocusRing().size(48.dp)
+                .bakedVisual(role, listOf(icon, description, background, foreground))
+                .controlFeedback(feedback, selection, 24.dp),
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = background,
+                contentColor = foreground,
+            ),
+        ) {
+            Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp))
+        }
+    }
 }
 
 /** Red dot and the word, no badge box. */
@@ -764,14 +801,24 @@ fun HomeScreen(app: AppState) {
     val latest = app.latestWeekend(now)
     val latestContent = latest?.let { app.weekendContent[it.meetingKey] }
     val upcoming = app.weekends.filter { it.startMs > now }
-    val picks = app.suggestions(now).ifEmpty {
+    val suggestions = app.suggestions(now).ifEmpty {
         listOfNotNull(app.featuredWeekend(now)?.let { Pick("${roundLabel(it)} · ${dates(it)}", weekend = it) })
     }
+    val raceDay = suggestions.firstOrNull { pick ->
+        val weekend = pick.weekend
+        weekend != null && (weekend.startMs > now || (app.nextSession(weekend)?.startMs ?: 0L) > now)
+    }
+    val picks = if (raceDay != null && suggestions.firstOrNull()?.item?.live != true)
+        listOf(raceDay) + suggestions.filterNot { it == raceDay } else suggestions
     val count = picks.size
     val reducedMotion = LocalReduceMotion.current
     // Endless both ways: the pager starts among many copies of the picks. A new first pick (a
     // session going live) starts it over, so that's what shows even if the count stays the same.
-    val pager = key(count, picks.firstOrNull()?.item?.contentId) { rememberPagerState(initialPage = if (count > 1) count * 500 else 0) { if (count > 1) count * 1000 else count } }
+    val pager = key(count, picks.firstOrNull()?.item?.contentId, picks.firstOrNull()?.weekend?.meetingKey) {
+        rememberPagerState(initialPage = if (count > 1) count * 500 else 0) {
+            if (count > 1) count * 1000 else count
+        }
+    }
     val dragged by pager.interactionSource.collectIsDraggedAsState()
     // A remote on one of the slide's buttons: turning would take the button away from under it.
     var heroFocused by remember { mutableStateOf(false) }
@@ -814,24 +861,14 @@ fun HomeScreen(app: AppState) {
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
         val wide = maxWidth >= 700.dp
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = SidePadding, vertical = 6.dp)
-                .focusProperties { down = contentFocus }, verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    Box(Modifier.clip(CircleShape).background(Color(0xFF252421))
-                        .padding(horizontal = 12.dp, vertical = 9.dp)) {
-                        GrandVisorWordmark(height = 24.dp, maxWidth = 164.dp)
-                    }
-                }
-                GlyphButton(Icons.Rounded.Search, "Search catalogue", Modifier.focusRequester(headerFocus)) {
-                    app.open(Screen.Search)
-                }
-                GlyphButton(Icons.Rounded.Cast, "TV casting") { app.tvCastingMenuOpen = true }
+            if (app.isTv) {
+                HomeHeader(app, headerFocus, Modifier.focusProperties { down = contentFocus })
             }
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().focusProperties {
                     exit = { direction ->
                         when (direction) {
-                            FocusDirection.Up -> headerFocus
+                            FocusDirection.Up -> if (app.isTv) headerFocus else FocusRequester.Default
                             FocusDirection.Down -> dockFocus
                             else -> FocusRequester.Default
                         }
@@ -840,6 +877,17 @@ fun HomeScreen(app: AppState) {
                 state = app.homeList,
                 contentPadding = PaddingValues(bottom = 90.dp),
             ) {
+                if (!app.isTv) item(key = "home-header") {
+                    HomeHeader(app, headerFocus, wordmarkMotion = Modifier.graphicsLayer {
+                        val fraction = if (reducedMotion) 0f else if (app.homeList.firstVisibleItemIndex > 0) 1f
+                            else (app.homeList.firstVisibleItemScrollOffset / 60.dp.toPx()).coerceIn(0f, 1f)
+                        val scale = 1f - fraction * 0.3f
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = 1f - fraction
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    })
+                }
                 if (count > 0) item {
                     Column(Modifier.padding(horizontal = SidePadding)) {
                         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().onFocusChanged {
@@ -1002,9 +1050,31 @@ fun HomeScreen(app: AppState) {
 }
 
 @Composable
+private fun HomeHeader(
+    app: AppState,
+    searchFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+    wordmarkMotion: Modifier = Modifier,
+) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = SidePadding, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f).padding(end = 8.dp)) {
+            GrandVisorWordmark(wordmarkMotion, height = 24.dp, maxWidth = 164.dp, monochrome = true)
+        }
+        GlyphButton(Icons.Rounded.Search, "Search catalogue", Modifier.focusRequester(searchFocus)) {
+            app.open(Screen.Search)
+        }
+        GlyphButton(Icons.Rounded.Cast, "TV casting") { app.tvCastingMenuOpen = true }
+    }
+}
+
+@Composable
 private fun HomeNavigation(app: AppState, contentFocus: FocusRequester, first: FocusRequester, modifier: Modifier) {
     val shape = CircleShape
     val recents = app.recents.firstOrNull()
+    val reducedMotion = LocalReduceMotion.current
     Row(modifier.widthIn(max = 470.dp).fillMaxWidth()
         .focusProperties { up = contentFocus }, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1021,25 +1091,24 @@ private fun HomeNavigation(app: AppState, contentFocus: FocusRequester, first: F
             for ((label, icon, screen) in actions) {
                 val chosen = screen == Screen.Home
                 Column(Modifier.weight(1f).then(if (chosen) Modifier.focusRequester(first) else Modifier)
-                    .semantics { selected = chosen }.pressable(scaleTo = 1f) {
-                        if (chosen) scope.launch { app.homeList.animateScrollToItem(0) } else app.open(screen)
-                    }.clip(shape).background(if (chosen) UiInk.surfaceHigh else UiInk.surface)
+                    .semantics { selected = chosen }.pressable(scaleTo = 1f, selection = true, feedbackRadius = 26.dp) {
+                        if (chosen) scope.launch {
+                            if (reducedMotion) app.homeList.scrollToItem(0) else app.homeList.animateScrollToItem(0)
+                        } else app.open(screen)
+                    }.clip(shape).background(if (chosen) UiInk.selectedSurface else UiInk.surface)
                     .heightIn(min = 52.dp).padding(vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center) {
-                    Icon(icon, null, tint = UiInk.primary, modifier = Modifier.size(19.dp))
-                    Text(label, style = UiType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val ink = if (chosen) UiInk.selection else UiInk.primary
+                    Icon(icon, null, tint = ink, modifier = Modifier.size(19.dp))
+                    Text(label, style = UiType.caption.copy(color = ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
         if (recents != null && app.tiles.isEmpty()) {
-            FilledTonalIconButton(
-                onClick = { app.resumeWatching(recents) },
-                modifier = Modifier.tvFocusRing().size(52.dp),
-                shape = shape,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = UiInk.accent, contentColor = UiInk.onAccent),
-            ) { Icon(Icons.Rounded.PlayArrow, "Resume ${recents.title}") }
+            GlyphButton(Icons.Rounded.PlayArrow, "Resume ${recents.title}", Modifier.size(52.dp), action = true) {
+                app.resumeWatching(recents)
+            }
         }
     }
 }
@@ -1150,8 +1219,11 @@ private fun PickHero(app: AppState, pick: Pick) {
     val item = pick.item
     val resume = pick.resume
     val weekend = pick.weekend
+    val now = System.currentTimeMillis()
+    val nextSession = weekend?.let(app::nextSession)?.takeIf { it.startMs > now }
     if (item?.live == true) LiveMark(Modifier.padding(bottom = 6.dp))
-    else Text(pick.reason, style = UiType.footnote.copy(color = UiInk.primary.copy(alpha = 0.8f)))
+    else Text(if (weekend != null && nextSession != null && weekend.isCurrent(now)) roundLabel(weekend) else pick.reason,
+        style = UiType.footnote.copy(color = UiInk.primary.copy(alpha = 0.8f)))
     val title = when {
         item != null -> item.title
         resume != null -> resume.title.substringBefore(" · ")
@@ -1178,11 +1250,15 @@ private fun PickHero(app: AppState, pick: Pick) {
         lineHeight = if (compactPortrait) 36.sp else 43.sp),
         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
     if (line.isNotEmpty()) Text(line, style = UiType.subhead, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    if (weekend != null) {
+        if (nextSession != null) RaceDayCountdown(nextSession.startMs, "${nextSession.title} starts in")
+        else if (weekend.startMs > now) RaceDayCountdown(weekend.startMs, "Weekend starts in")
+    }
     if (resume != null && !resume.live && resume.durationMs > 0) {
         Box(Modifier.padding(top = 10.dp).widthIn(max = 255.dp).fillMaxWidth()
             .height(3.dp).clip(CircleShape).background(UiInk.outline)) {
             Box(Modifier.fillMaxWidth((resume.positionMs.toFloat() / resume.durationMs).coerceIn(0f, 1f))
-                .fillMaxHeight().background(Color(0xFFB47C55)))
+                .fillMaxHeight().background(UiInk.selection))
         }
     }
     Spacer(Modifier.height(if (compactPortrait) 12.dp else 16.dp))
@@ -1201,6 +1277,32 @@ private fun PickHero(app: AppState, pick: Pick) {
                 }
                 // Sessions still to come: a way to be reminded of them.
                 if (ahead) SecondaryButton(if (app.remindersOn) "Reminders on" else "Notify me") { app.openReminders() }
+            }
+        }
+    }
+}
+
+/** Uses the catalog's start time and wakes only when the displayed minute changes. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RaceDayCountdown(startsAtMs: Long, label: String) {
+    val initialMinutes = (startsAtMs - System.currentTimeMillis() + 59_999L).coerceAtLeast(0L) / 60_000L
+    val minutes by produceState(initialMinutes, key1 = startsAtMs) {
+        while (true) {
+            val remaining = (startsAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            value = (remaining + 59_999L) / 60_000L
+            if (remaining == 0L) break
+            delay((remaining - 1L) % 60_000L + 1L)
+        }
+    }
+    if (minutes <= 0L) return
+    Text(label, style = UiType.footnote, modifier = Modifier.padding(top = 12.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        val parts = listOf(minutes / 1_440L to "Days", minutes / 60L % 24L to "Hours", minutes % 60L to "Minutes")
+        for ((value, unit) in parts) {
+            Column {
+                Text(value.toString().padStart(2, '0'), style = UiType.title1.copy(fontFeatureSettings = "tnum"))
+                Text(unit, style = UiType.caption)
             }
         }
     }

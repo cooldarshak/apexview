@@ -120,7 +120,7 @@ internal fun PlayerHint(message: String, content: @Composable (Modifier) -> Unit
                 Surface(color = MaterialTheme.colorScheme.inverseSurface,
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                     shape = RoundedCornerShape(4.dp)) {
-                    Text(message, style = Type.footnote,
+                    Text(message, style = Type.footnote.copy(color = MaterialTheme.colorScheme.inverseOnSurface),
                         modifier = Modifier.widthIn(max = 240.dp).padding(horizontal = 8.dp, vertical = 6.dp))
                 }
             }
@@ -148,7 +148,10 @@ internal fun LayoutPreview(mode: LayoutMode, n: Int, portrait: Boolean, tower: B
             base.copy(map = if (map) base.slots.firstOrNull()?.let(Layouts::logoMapOver) ?: empty else empty)
         }
     }
-    val edge = if (chosen) Color(0xFFF6D74A) else Ink.secondary
+    val edge = if (chosen) UiInk.selection else UiInk.tertiary
+    val surface = UiInk.surfaceHigh
+    val primary = if (chosen) UiInk.selection.copy(alpha = 0.28f) else UiInk.surfaceLow
+    val overlay = UiInk.surface
     Canvas(modifier) {
         val scale = minOf(size.width / previewW, size.height / previewH)
         val ox = (size.width - previewW * scale) / 2f
@@ -162,20 +165,19 @@ internal fun LayoutPreview(mode: LayoutMode, n: Int, portrait: Boolean, tower: B
             drawRoundRect(edge, top, extent, CornerRadius(3f), style = Stroke(1f))
         }
         plan.slots.forEachIndexed { index, slot ->
-            panel(Area(slot.x, slot.y, slot.w, slot.h),
-                if (index == 0) edge.copy(alpha = 0.55f) else Ink.surfaceHigh)
+            panel(Area(slot.x, slot.y, slot.w, slot.h), if (index == 0) primary else surface)
         }
-        if (tower) panel(plan.tower, Ink.surfaceLow)
-        if (map) panel(plan.map, Color(0xFF2B7564))
+        if (tower) panel(plan.tower, overlay)
+        if (map) panel(plan.map, overlay)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun F1PresetGallery(app: AppState) {
-    Text("F1 style", style = Type.title2)
+    Text("F1 style", style = UiType.title2)
     Text("Choose an arrangement. Your current feeds, map and tower visibility are preserved.",
-        style = Type.footnote, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
+        style = UiType.footnote, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         F1PresetModes.forEach { mode ->
@@ -188,16 +190,16 @@ internal fun F1PresetGallery(app: AppState) {
             PlayerHint(layoutHint(mode)) { hint ->
                 Column(Modifier.then(hint).width(148.dp)
                     .semantics { role = Role.RadioButton; selected = chosen }
-                    .pressable { app.chooseLayout(mode); app.layoutSheetOpen = false }
+                    .pressable(selection = true, feedbackRadius = 14.dp) { app.chooseLayout(mode); app.layoutSheetOpen = false }
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (chosen) Ink.surfaceHigh else Ink.surfaceLow)
-                    .border(1.dp, if (chosen) Color(0xFFF6D74A) else Ink.outline,
+                    .background(if (chosen) UiInk.selectedSurface else UiInk.surfaceLow)
+                    .border(1.dp, if (chosen) UiInk.selection else UiInk.outline,
                         RoundedCornerShape(14.dp)).padding(10.dp)) {
                     LayoutPreview(mode, preferred, app.canvasSize.second >= app.canvasSize.first,
                         app.towerOpen, app.mapMode == MapMode.TRACK, chosen, Modifier.fillMaxWidth().height(70.dp))
-                    Text(mode.label, style = Type.subhead.copy(color = Ink.primary),
+                    Text(mode.label, style = UiType.subhead.copy(color = UiInk.primary),
                         modifier = Modifier.padding(top = 8.dp))
-                    Text("Suggested: $preferred feeds", style = Type.caption)
+                    Text("Suggested: $preferred feeds", style = UiType.caption)
                 }
             }
         }

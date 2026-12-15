@@ -47,6 +47,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -1276,23 +1277,34 @@ internal fun PlaybackControl(
     icon: ImageVector? = null,
     value: String? = null,
     emphasized: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val foreground = when {
+        emphasized -> UiInk.onAccent
+        selected -> UiInk.selection
+        else -> UiInk.primary
+    }
+    val background = when {
+        emphasized -> UiInk.accent
+        selected -> UiInk.selectedSurface
+        else -> Color.Transparent
+    }
     PlayerHint(description) { hint ->
         Box(
             modifier.then(hint).widthIn(min = 48.dp).heightIn(min = 48.dp)
                 .semantics { contentDescription = description; role = Role.Button }
-                .pressable(scaleTo = 1f, onClick = onClick),
+                .pressable(scaleTo = 1f, feedbackRadius = 24.dp, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier.height(30.dp).widthIn(min = 36.dp).clip(CircleShape)
-                    .background(if (emphasized) UiInk.surfaceHigh else Color.Transparent)
+                    .background(background)
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (icon != null) Icon(icon, null, tint = UiInk.primary, modifier = Modifier.size(21.dp))
-                if (value != null) Text(value, style = UiType.footnote.copy(color = UiInk.primary,
+                if (icon != null) Icon(icon, null, tint = foreground, modifier = Modifier.size(21.dp))
+                if (value != null) Text(value, style = UiType.footnote.copy(color = foreground,
                     fontWeight = FontWeight.SemiBold), maxLines = 1)
             }
         }
@@ -1422,7 +1434,7 @@ private fun BottomChrome(
                     }
                     PlaybackControl(if (app.settings.subtitles) "Closed captions on" else "Closed captions off",
                         icon = if (app.settings.subtitles) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionOff,
-                        emphasized = app.settings.subtitles) {
+                        selected = app.settings.subtitles) {
                         app.captionsSheetOpen = true
                         app.showChrome()
                     }
@@ -1456,13 +1468,13 @@ private fun PlayerAudioPanel(app: AppState) {
             app.tiles.filterNot { it.protectedCompositionHidden }.forEach { tile ->
                 val active = tile.audible && !app.mutedAll
                 Row(Modifier.fillMaxWidth().semantics { selected = active; role = Role.RadioButton }
-                    .pressable { app.setAudio(tile, byUser = true) }
+                    .pressable(scaleTo = 1f, selection = true, feedbackRadius = 14.dp) { app.setAudio(tile, byUser = true) }
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (active) UiInk.surfaceHigh else UiInk.surfaceLow)
+                    .background(if (active) UiInk.selectedSurface else UiInk.surfaceLow)
                     .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(tile.channel.title, style = UiType.headline, modifier = Modifier.weight(1f))
-                    if (active) Icon(Icons.Rounded.VolumeUp, "Selected audio", tint = UiInk.primary)
+                    if (active) Icon(Icons.Rounded.VolumeUp, "Selected audio", tint = UiInk.selection)
                 }
             }
         }
@@ -2645,29 +2657,23 @@ internal fun <T> Segments(
     focus: FocusRequester? = null,
     onPick: (T) -> Unit,
 ) {
-    Row(modifier.clip(RoundedCornerShape(12.dp))
-        .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow)
-        .padding(3.dp)) {
+    Row(modifier.clip(RoundedCornerShape(12.dp)).background(UiInk.surfaceLow).padding(3.dp)) {
+        val choiceShape = RoundedCornerShape(9.dp)
         options.forEach { option ->
             val on = option == chosen
             Box(
                 Modifier
                     .then(if (focus != null && (on || chosen !in options && option == options.firstOrNull())) Modifier.focusRequester(focus) else Modifier)
-                    .tvFocusRing()
                     .semantics { role = Role.RadioButton; selected = on }
-                    .pressable { onPick(option) }
+                    .pressable(scaleTo = 1f, selection = true, feedbackRadius = 9.dp) { onPick(option) }
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (on)
-                        androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer
-                        else Color.Transparent)
+                    .clip(choiceShape)
+                    .background(if (on) UiInk.selectedSurface else Color.Transparent)
+                    .border(1.dp, if (on) UiInk.selection else Color.Transparent, choiceShape)
                     .padding(horizontal = 18.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label(option), style = Type.subhead.copy(
-                    color = if (on)
-                        androidx.compose.material3.MaterialTheme.colorScheme.onSecondaryContainer
-                    else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant))
+                Text(label(option), style = UiType.subhead.copy(color = if (on) UiInk.selection else UiInk.secondary))
             }
         }
     }
@@ -2699,36 +2705,11 @@ private fun SpeedSheet(app: AppState) {
                 .padding(bottom = 24.dp)
         ) {
             Text("Playback speed", style = UiType.title2)
-            Row(Modifier.padding(top = 20.dp).fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .clip(RoundedCornerShape(12.dp))
-                .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(3.dp)) {
-                AppState.SPEEDS.forEach { speed ->
-                    val on = speed == app.playbackSpeed
-                    Box(
-                        Modifier
-                            .widthIn(min = if (LocalDensity.current.fontScale >= 1.5f) 96.dp else 68.dp)
-                            .then(if (on) Modifier.focusRequester(current) else Modifier)
-                            .tvFocusRing()
-                            .semantics { role = Role.RadioButton; selected = on }
-                            .pressable { app.chooseSpeed(speed) }
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (on)
-                                androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer
-                                else Color.Transparent)
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(speedLabel(speed), style = UiType.subhead.copy(
-                            color = if (on)
-                                androidx.compose.material3.MaterialTheme.colorScheme.onSecondaryContainer
-                            else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant),
-                            maxLines = 1)
-                    }
-                }
-            }
+            Segments(
+                options = AppState.SPEEDS, chosen = app.playbackSpeed, label = ::speedLabel,
+                modifier = Modifier.padding(top = 20.dp).fillMaxWidth().horizontalScroll(rememberScrollState()),
+                focus = current, onPick = app::chooseSpeed,
+            )
             Text(
                 if (app.tiles.size > 1) "Every feed plays at this speed together, so they stay in step. Your choice is kept for the next video."
                 else "Your choice is kept for the next video.",
@@ -2799,15 +2780,15 @@ private fun ClosedCaptionsSheet(app: AppState) {
                     Modifier.fillMaxWidth()
                         .tvFocusRing()
                         .semantics { role = Role.RadioButton; selected = isSelected }
-                        .pressable { app.setCaptionLanguage(track.language) }
+                        .pressable(scaleTo = 1f, selection = true, feedbackRadius = 16.dp) { app.setCaptionLanguage(track.language) }
                         .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isSelected) UiInk.surfaceHigh else Color.Transparent)
+                        .background(if (isSelected) UiInk.selectedSurface else Color.Transparent)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(track.label, style = UiType.body, modifier = Modifier.weight(1f))
-                    if (isSelected) Text("Selected", style = UiType.footnote.copy(color = UiInk.accent))
+                    if (isSelected) Text("Selected", style = UiType.footnote.copy(color = UiInk.selection))
                 }
             }
             Text(
@@ -3234,8 +3215,11 @@ private fun LayoutSheet(app: AppState) {
                     PlayerHint(layoutHint(mode)) { hint ->
                         Column(Modifier.then(hint).width(112.dp)
                             .semantics { role = Role.RadioButton; selected = app.layoutMode == mode }
-                            .pressable { app.chooseLayout(mode) }
-                            .clip(RoundedCornerShape(12.dp)).background(UiInk.surfaceHigh).padding(8.dp)) {
+                            .pressable(scaleTo = 1f, selection = true) { app.chooseLayout(mode) }
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (app.layoutMode == mode) UiInk.selectedSurface else UiInk.surfaceLow)
+                            .border(1.dp, if (app.layoutMode == mode) UiInk.selection else UiInk.outline, RoundedCornerShape(12.dp))
+                            .padding(8.dp)) {
                             LayoutPreview(mode, n, app.canvasSize.second >= app.canvasSize.first,
                                 app.towerOpen, app.mapMode == MapMode.TRACK, app.layoutMode == mode,
                                 Modifier.fillMaxWidth().height(52.dp))
@@ -3451,24 +3435,12 @@ private fun MapSheet(app: AppState) {
             Text("Track map", style = UiType.headline, modifier = Modifier.padding(top = 18.dp))
             app.mapStatus?.let { Text(it, style = UiType.footnote, modifier = Modifier.padding(top = 4.dp)) }
 
-            Row(
-                Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp)).background(UiInk.background).padding(3.dp)
-            ) {
-                (if (app.layoutMode == LayoutMode.TV) listOf(MapMode.TRACK, MapMode.OFF)
-                    else MapMode.entries).forEach { mode ->
-                    val chosen = app.mapMode == mode
-                    Box(
-                        Modifier
-                            .pressable { app.chooseMapMode(mode) }
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (chosen) UiInk.surfaceHigh else Color.Transparent)
-                            .padding(horizontal = 22.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(mode.label, style = UiType.subhead.copy(color = if (chosen) UiInk.primary else UiInk.secondary))
-                    }
-                }
-            }
+            Segments(
+                options = if (app.layoutMode == LayoutMode.TV) listOf(MapMode.TRACK, MapMode.OFF) else MapMode.entries,
+                chosen = app.mapMode, label = { it.label },
+                modifier = Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()),
+                onPick = app::chooseMapMode,
+            )
             Text(
                 when (app.mapMode) {
                     MapMode.TRACK -> "The circuit over the feeds. Unlock the layout to drag it by the track line or its move grip, pinch or twist it. Tap a feed, then a car, to swap in that car's onboard. Hold a car to see where a stop now would put it."

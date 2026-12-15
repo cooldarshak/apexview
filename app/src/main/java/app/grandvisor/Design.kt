@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -99,16 +100,18 @@ internal val LocalAppearance = compositionLocalOf { AppAppearance.DARK }
 
 /** App surfaces follow the appearance setting. Video HUD drawing keeps its own contrast. */
 internal object UiInk {
-    val background @Composable @ReadOnlyComposable get() = tone(0xFFF7F6F1, 0xFF17191C)
-    val surface @Composable @ReadOnlyComposable get() = tone(0xFFFFFEFB, 0xFF202226)
-    val surfaceLow @Composable @ReadOnlyComposable get() = tone(0xFFF3F1EB, 0xFF1A1C20)
-    val surfaceHigh @Composable @ReadOnlyComposable get() = tone(0xFFECEAE3, 0xFF2D3034)
-    val outline @Composable @ReadOnlyComposable get() = tone(0xFFD8D4CA, 0xFF545862)
-    val primary @Composable @ReadOnlyComposable get() = tone(0xFF262520, 0xFFF4F0E7)
-    val secondary @Composable @ReadOnlyComposable get() = tone(0xFF625E54, 0xFFC2BDB3)
-    val tertiary @Composable @ReadOnlyComposable get() = tone(0xFF6E695E, 0xFFA4A09A)
-    val accent @Composable @ReadOnlyComposable get() = tone(0xFF292722, 0xFFEAE4D8)
-    val onAccent @Composable @ReadOnlyComposable get() = tone(0xFFFFFEFB, 0xFF262520)
+    val background @Composable @ReadOnlyComposable get() = tone(0xFFF9F8F6, 0xFF151517)
+    val surface @Composable @ReadOnlyComposable get() = tone(0xFFFCFBF9, 0xFF171719)
+    val surfaceLow @Composable @ReadOnlyComposable get() = tone(0xFFF0EFED, 0xFF1D1D20)
+    val surfaceHigh @Composable @ReadOnlyComposable get() = tone(0xFFE9E8E6, 0xFF28282B)
+    val outline @Composable @ReadOnlyComposable get() = tone(0xFFCECDCB, 0xFF48484C)
+    val primary @Composable @ReadOnlyComposable get() = tone(0xFF202023, 0xFFF5F5F4)
+    val secondary @Composable @ReadOnlyComposable get() = tone(0xFF515157, 0xFFC6C6CA)
+    val tertiary @Composable @ReadOnlyComposable get() = tone(0xFF66666C, 0xFFADADB3)
+    val accent @Composable @ReadOnlyComposable get() = tone(0xFF202023, 0xFFF1F1F3)
+    val onAccent @Composable @ReadOnlyComposable get() = tone(0xFFFFFFFF, 0xFF151518)
+    val selection @Composable @ReadOnlyComposable get() = tone(0xFF1757B5, 0xFF82B8FF)
+    val selectedSurface @Composable @ReadOnlyComposable get() = tone(0xFFF0F4FA, 0xFF292D35)
     val live @Composable @ReadOnlyComposable get() = tone(0xFFB42119, 0xFFFF6258)
 
     @Composable
@@ -211,14 +214,17 @@ private fun Theme(content: @Composable () -> Unit) {
     )
 }
 
-private const val FOCUS_SCALE = 1.04f
-
 /**
- * Tappable with press feedback on touch-down: a slight shrink that eases back. No ripple,
- * which reads as Android-default rather than designed. Under a remote or keyboard, whatever has
- * focus grows a little inside a white ring, so it's clear what the select button will press.
+ * Touch-down can shrink the target. Accepted touch, key and accessibility actions share the
+ * same activation feedback, with a steady focus ring for keyboard and remote navigation.
  */
-fun Modifier.pressable(enabled: Boolean = true, scaleTo: Float = 0.97f, onClick: () -> Unit): Modifier = composed {
+fun Modifier.pressable(
+    enabled: Boolean = true,
+    scaleTo: Float = 0.97f,
+    selection: Boolean = false,
+    feedbackRadius: Dp = 12.dp,
+    onClick: () -> Unit,
+): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
@@ -226,8 +232,9 @@ fun Modifier.pressable(enabled: Boolean = true, scaleTo: Float = 0.97f, onClick:
     val isTv = remember(context) { context.packageManager.hasSystemFeature("android.software.leanback") }
     val ringed = focused && (isTv || LocalInputModeManager.current.inputMode == InputMode.Keyboard)
     val reducedMotion = LocalReduceMotion.current
+    val feedback = if (enabled) rememberControlFeedback() else null
     val scale by animateFloatAsState(
-        if (pressed && enabled) scaleTo else if (ringed) FOCUS_SCALE else 1f,
+        if (pressed && enabled && !reducedMotion) scaleTo else 1f,
         tween(if (reducedMotion) 0 else Motion.PRESS_MS, easing = EaseOut),
         label = "press",
     )
@@ -249,7 +256,11 @@ fun Modifier.pressable(enabled: Boolean = true, scaleTo: Float = 0.97f, onClick:
                 )
             }
         }
-        .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+        .controlFeedback(feedback, selection, feedbackRadius)
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
+            feedback?.acknowledge()
+            onClick()
+        }
 }
 
 /** A blue focus outline for native Compose controls such as sliders and map handles. */
@@ -309,6 +320,12 @@ fun AppleSlider(
     steps: Int = 0,
 ) {
     val reducedMotion = LocalReduceMotion.current
+    val feedback = rememberControlFeedback()
+    val commit = {
+        feedback?.acknowledge()
+        onValueChangeFinished?.invoke()
+        Unit
+    }
     val thumbScale by animateFloatAsState(if (emphasised) 1.5f else 1f,
         tween(if (reducedMotion) 0 else Motion.PRESS_MS, easing = EaseOut), label = "thumb")
     var dpadRepeats by remember { mutableIntStateOf(0) }
@@ -356,7 +373,7 @@ fun AppleSlider(
                         }
                         KeyEventType.KeyUp -> {
                             dpadRepeats = 0
-                            onValueChangeFinished?.invoke()
+                            commit()
                             true
                         }
                         else -> false
@@ -365,14 +382,15 @@ fun AppleSlider(
                 }
             }
             .focusable(),
-        onValueChangeFinished = onValueChangeFinished,
+        onValueChangeFinished = commit,
         thumb = {
             androidx.compose.foundation.layout.Box(
                 Modifier
                     .size(22.dp)
                     .graphicsLayer { scaleX = thumbScale; scaleY = thumbScale }
                     .shadow(3.dp, androidx.compose.foundation.shape.CircleShape)
-                    .background(Color.White, androidx.compose.foundation.shape.CircleShape)
+                    .controlFeedback(feedback, radius = 11.dp)
+                    .background(UiInk.onAccent, androidx.compose.foundation.shape.CircleShape)
             )
         },
         track = { state ->
@@ -382,7 +400,7 @@ fun AppleSlider(
                 Modifier.fillMaxWidth().height(6.dp).background(trackColor, androidx.compose.foundation.shape.RoundedCornerShape(3.dp))
             ) {
                 androidx.compose.foundation.layout.Box(
-                    Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Ink.accent, androidx.compose.foundation.shape.RoundedCornerShape(3.dp))
+                    Modifier.fillMaxWidth(fraction).fillMaxHeight().background(UiInk.selection, androidx.compose.foundation.shape.RoundedCornerShape(3.dp))
                 )
             }
         },
