@@ -44,6 +44,9 @@ data class WeekendInfo(
     val image: String?,
     /** F1 TV's page for the weekend, which carries its full schedule. */
     val pageId: Int? = null,
+    val country: String = "",
+    val circuit: String = "",
+    val locality: String = "",
 ) {
     fun isCurrent(now: Long) = now in startMs..endMs
     fun isDone(now: Long) = now > endMs
@@ -70,6 +73,9 @@ data class CatalogItem(
     val year: Int = 0,
     /** Set for a show or documentary series: F1 TV's page of its episodes. */
     val pageId: Int? = null,
+    val country: String = "",
+    val circuit: String = "",
+    val locality: String = "",
 )
 
 /**
@@ -268,6 +274,9 @@ class F1TvApi internal constructor(
                 endMs = parseDate(text(emf, "Meeting_End_Date")),
                 image = text(meta, "pictureUrl").ifEmpty { null },
                 pageId = emf.optInt("PageID", 0).takeIf { it > 0 },
+                country = text(emf, "Meeting_Country_Name"),
+                circuit = text(emf, "Circuit_Name"),
+                locality = meetingLocality(emf),
             )
         }
     }
@@ -355,14 +364,9 @@ class F1TvApi internal constructor(
             val meta = container.optJSONObject("metadata") ?: return@mapNotNull null
             val subtype = text(meta, "contentSubtype")
             if (text(meta, "contentType") == "BUNDLE" || subtype == "MEETING" || !seen.add(meta.optLong("contentId"))) return@mapNotNull null
-            CatalogItem(
-                contentId = meta.optLong("contentId"),
-                title = text(meta, "title").trim(),
+            catalogItem(container)?.copy(
                 subtitle = subtype.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() },
-                image = text(meta, "pictureUrl").ifEmpty { null },
-                durationSec = meta.optInt("duration"),
-                live = false,
-                startMs = 0,
+                year = season,
             )
         }
         items.filter { it.subtitle == "Replay" } + items.filterNot { it.subtitle == "Replay" }
@@ -480,13 +484,21 @@ class F1TvApi internal constructor(
             kind = subtype,
             genre = genre,
             meeting = emf?.let { text(it, "Meeting_Name") }.orEmpty(),
-            year = text(meta, "year").toIntOrNull() ?: 0,
+            year = text(meta, "year").toIntOrNull()
+                ?: emf?.let { text(it, "Meeting_Start_Date").take(4).toIntOrNull() } ?: 0,
             pageId = pageId,
+            country = emf?.let { text(it, "Meeting_Country_Name") }.orEmpty(),
+            circuit = emf?.let { text(it, "Circuit_Name").ifBlank { text(it, "Circuit_Short_Name") } }.orEmpty(),
+            locality = emf?.let(::meetingLocality).orEmpty(),
         )
     }
 
     /** F1 TV's weekend page: its schedule (Formula 1 events) and its rows, by label, in its order. */
     private class WeekendPage(val schedule: List<JSONObject>, val rows: List<Pair<String, List<JSONObject>>>)
+
+    private fun meetingLocality(attributes: JSONObject): String =
+        listOf("Meeting_Location", "Meeting_City", "Circuit_Location", "Circuit_City")
+            .map { text(attributes, it) }.filter { it.isNotBlank() }.distinct().joinToString(" ")
 
     private fun String.isArchive() = contains("Archive", ignoreCase = true)
 

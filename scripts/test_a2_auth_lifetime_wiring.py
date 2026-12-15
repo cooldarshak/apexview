@@ -2,11 +2,13 @@
 from pathlib import Path
 import unittest
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 class A2AuthLifetimeWiringTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = (Path(__file__).resolve().parents[1] / "app/src/main/java/app/grandvisor/AppState.kt").read_text()
+        cls.source = (ROOT / "app/src/main/java/app/grandvisor/AppState.kt").read_text()
 
     def test_signout_revokes_persisted_account_before_platform_retirement(self):
         signout = self.source.split("fun signOut() {", 1)[1].split("fun choosePlatform(", 1)[0]
@@ -27,9 +29,12 @@ class A2AuthLifetimeWiringTest(unittest.TestCase):
         invalidate = self.source.split("private fun invalidateCatalogue(", 1)[1].split("private fun catalogueCurrent(", 1)[0]
         self.assertIn("pastWeekends.clear();classicVideos.clear();channelsByContent.clear()", invalidate)
         self.assertIn("sessionRefs.keys.retainAll(installedContent)", invalidate)
-        calendar = self.source.split("fun chooseCalendarSeason(", 1)[1].split("// Session reminders.", 1)[0]
-        self.assertIn('loadCataloguePage("calendar:$year",{it.calendar(year)})', calendar)
-        self.assertIn('loadCataloguePage("classic:$year",{it.seasonVideos(year)})', calendar)
+        calendar = self.source.split("fun loadCatalogueSeason(", 1)[1].split("// Session reminders.", 1)[0]
+        self.assertIn('loadCataloguePage("calendar:$year", { it.calendar(year) })', calendar)
+        self.assertIn('loadCataloguePage("classic:$year", { it.seasonVideos(year) })', calendar)
+        self.assertIn("if (year != season) loadCatalogueSeason(year)", calendar)
+        search = (ROOT / "app/src/main/java/app/grandvisor/CatalogueSearchScreen.kt").read_text()
+        self.assertIn("batch.mapNotNull(app::loadCatalogueSeason).joinAll()", search)
         channels = self.source.split("private suspend fun channelsOf(", 1)[1].split("// Saving and resuming.", 1)[0]
         self.assertIn("val owner=api", channels)
         self.assertIn("val generation=catalogueGeneration", channels)

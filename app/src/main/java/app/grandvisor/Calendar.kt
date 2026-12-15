@@ -81,14 +81,14 @@ fun CalendarScreen(app: AppState) {
     }
 
     val page = remember { androidx.compose.ui.focus.FocusRequester() }
-    Box(Modifier.fillMaxSize().background(Ink.background)) {
+    Box(Modifier.fillMaxSize().background(UiInk.background)) {
         LazyColumn(Modifier.fillMaxSize().underTopBar(page), state = list) {
             item {
                 Spacer(Modifier.statusBarsPadding().height(60.dp))
-                Text(if (classic) "$year season" else "$year calendar", style = Type.largeTitle, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+                Text(if (classic) "$year season" else "$year calendar", style = UiType.largeTitle, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
                 SeasonPicker(app)
                 val empty = if (classic) app.classicVideos[year] == null else weekends.isEmpty()
-                if (empty) Text("Loading…", style = Type.subhead, modifier = Modifier.padding(20.dp))
+                if (empty) Text("Loading…", style = UiType.subhead, modifier = Modifier.padding(20.dp))
             }
             if (classic) {
                 // Before 2018: the season's full race replays, then its highlights and shows.
@@ -97,7 +97,7 @@ fun CalendarScreen(app: AppState) {
                 listOf("Full races" to replays, "Highlights, reviews and documentaries" to others).forEach { (heading, group) ->
                     if (group.isEmpty()) return@forEach
                     item(key = "h-$heading") {
-                        Text(heading, style = Type.title2, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 6.dp))
+                        Text(heading, style = UiType.title2, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 6.dp))
                     }
                     group.forEach { v -> item(key = v.contentId) { VideoRow(app, v) } }
                 }
@@ -105,10 +105,10 @@ fun CalendarScreen(app: AppState) {
             if (!classic) rows.forEach { row ->
                 when (row) {
                     is CalendarRow.Month -> item(key = "month-${row.key}") {
-                        Text(row.name, style = Type.title2, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 6.dp))
+                        Text(row.name, style = UiType.title2, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 6.dp))
                     }
                     CalendarRow.Upcoming -> item(key = "upcoming") {
-                        Text("Upcoming", style = Type.largeTitle, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 44.dp))
+                        Text("Upcoming", style = UiType.largeTitle, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 44.dp))
                     }
                     is CalendarRow.Weekend -> item(key = row.w.meetingKey) {
                         WeekendRow(app, row.w, now, focus = row.w == focus, thisSeason = current)
@@ -144,11 +144,11 @@ private fun RemindersSheet(app: AppState, close: () -> Unit) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = close,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Ink.background,
+        containerColor = UiInk.background,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
         Column(Modifier.padding(bottom = 28.dp)) {
-            Text("Session reminders", style = Type.title2, modifier = Modifier.padding(horizontal = 20.dp))
+            Text("Session reminders", style = UiType.title2, modifier = Modifier.padding(horizontal = 20.dp))
             Reminders(app)
         }
     }
@@ -165,22 +165,22 @@ private fun WeekendRow(app: AppState, w: WeekendInfo, now: Long, focus: Boolean,
         Row {
             Text(
                 w.round?.let { "$it" } ?: "T",
-                style = Type.title2.copy(color = Ink.secondary),
+                style = UiType.title2.copy(color = UiInk.secondary),
                 textAlign = TextAlign.End,
                 modifier = Modifier.width(40.dp),
             )
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(w.name, style = Type.headline.copy(color = Ink.primary))
+                Text(w.name, style = UiType.headline.copy(color = UiInk.primary))
                 Text(
                     "${w.place} · ${DayFormat.format(Date(w.startMs))} – ${DayFormat.format(Date(w.endMs))}",
-                    style = Type.subhead.copy(color = Ink.secondary),
+                    style = UiType.subhead.copy(color = UiInk.secondary),
                 )
             }
             when {
                 !thisSeason -> Unit
-                w.isCurrent(now) -> Text("This weekend", style = Type.footnote.copy(color = LIVE_RED))
-                focus -> Text(countdown(w.startMs - now), style = Type.footnote.copy(color = Ink.primary))
+                w.isCurrent(now) -> Text("This weekend", style = UiType.footnote.copy(color = LIVE_RED))
+                focus -> Text(countdown(w.startMs - now), style = UiType.footnote.copy(color = UiInk.primary))
             }
         }
         // The weekend that matters now lists its sessions, local time.
@@ -189,8 +189,8 @@ private fun WeekendRow(app: AppState, w: WeekendInfo, now: Long, focus: Boolean,
             Column(Modifier.padding(start = 56.dp, top = 8.dp)) {
                 sessions.forEach { s ->
                     Row(Modifier.padding(vertical = 3.dp)) {
-                        Text(s.title, style = Type.subhead.copy(color = if (s.startMs < now) Ink.secondary else Ink.primary), modifier = Modifier.weight(1f))
-                        Text(SessionFormat.format(Date(s.startMs)), style = Type.subhead)
+                        Text(s.title, style = UiType.subhead.copy(color = if (s.startMs < now) UiInk.secondary else UiInk.primary), modifier = Modifier.weight(1f))
+                        Text(SessionFormat.format(Date(s.startMs)), style = UiType.subhead)
                     }
                 }
             }
@@ -226,7 +226,7 @@ private fun Reminders(app: AppState) {
             .padding(top = 16.dp)
             .fillMaxWidth()
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-            .background(Ink.surface)
+            .background(UiInk.surface)
             .padding(vertical = 4.dp)
     ) {
         SwitchRow("Session reminders", app.remindersOn) { on ->
@@ -241,7 +241,7 @@ private fun Reminders(app: AppState) {
     }
     Text(
         "A notification 15 minutes before each session of the coming weekend.",
-        style = Type.footnote,
+        style = UiType.footnote,
         modifier = Modifier.padding(start = 36.dp, end = 36.dp, top = 8.dp),
     )
     Column(
@@ -250,7 +250,7 @@ private fun Reminders(app: AppState) {
             .padding(top = 16.dp)
             .fillMaxWidth()
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-            .background(Ink.surface)
+            .background(UiInk.surface)
             .padding(vertical = 4.dp)
     ) {
         SwitchRow("Record live timing", app.recordingOn, app::chooseRecording)
@@ -258,7 +258,7 @@ private fun Reminders(app: AppState) {
     }
     Text(
         "F1 only sends live timing from the moment you join it. Recording each session from its start in the background means the track map has all of it, however late you start watching or however far back you go.",
-        style = Type.footnote,
+        style = UiType.footnote,
         modifier = Modifier.padding(start = 36.dp, end = 36.dp, top = 8.dp),
     )
 }
@@ -279,7 +279,7 @@ private fun SeasonPicker(app: AppState) {
             val chosen = year == app.calendarSeason
             Text(
                 "$year",
-                style = Type.headline.copy(color = if (chosen) Ink.primary else Ink.secondary),
+                style = UiType.headline.copy(color = if (chosen) UiInk.primary else UiInk.secondary),
                 modifier = Modifier.pressable { app.chooseCalendarSeason(year) }.padding(vertical = 8.dp),
             )
         }
@@ -296,11 +296,11 @@ private fun VideoRow(app: AppState, v: CatalogItem) {
             .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         Column(Modifier.weight(1f)) {
-            Text(v.title, style = Type.headline)
-            v.subtitle?.takeIf { it != "Replay" }?.let { Text(it, style = Type.subhead) }
+            Text(v.title, style = UiType.headline)
+            v.subtitle?.takeIf { it != "Replay" }?.let { Text(it, style = UiType.subhead) }
         }
         val minutes = v.durationSec / 60
-        if (minutes > 0) Text(if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m", style = Type.subhead)
+        if (minutes > 0) Text(if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m", style = UiType.subhead)
     }
 }
 

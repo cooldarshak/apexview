@@ -3501,6 +3501,7 @@ class AppState(
     /** Bumped on each new offer, to restart its fade timer. */
     var audioHintCount by mutableIntStateOf(0)
         private set
+    var audioSheetOpen by mutableStateOf(false)
     var mapSheetOpen by mutableStateOf(false)
     var layoutSheetOpen by mutableStateOf(false)
     /**
@@ -3993,6 +3994,8 @@ class AppState(
             weekends.clear();liveNow.clear();weekendContent.clear()
             collections.clear();archive=null;homePage=null;lastYearRaces.clear();homeError=null
             pastWeekends.clear();classicVideos.clear();channelsByContent.clear();picker=null
+            catalogueQuery = ""
+            submittedCatalogueQuery = ""
             // An already installed scene retains its own timing reference until
             // retirement. Future picker offers must use current-account metadata.
             val installedContent=tiles.map{it.contentId}.toSet()
@@ -4184,9 +4187,10 @@ class AppState(
 
     /** Same exact account/generation and single-flight contract as home
      * and weekend loads. A late old account response cannot reach UI. */
-    private fun <T> loadCataloguePage(key:String,load:suspend(F1TvApi)->T,publish:(T)->Unit) {
-        if(!catalogueAccepting()||cataloguePageLoads[key]?.isActive==true)return
-        val flight=catalogueFlights.begin(key) as? CatalogueGenerationOwner.Admission.Leader<String,Unit>?:return
+    private fun <T> loadCataloguePage(key:String,load:suspend(F1TvApi)->T,publish:(T)->Unit): Job? {
+        if (!catalogueAccepting()) return null
+        cataloguePageLoads[key]?.takeIf { it.isActive }?.let { return it }
+        val flight=catalogueFlights.begin(key) as? CatalogueGenerationOwner.Admission.Leader<String,Unit>?:return null
         val generation=catalogueGeneration
         val owner=api
         val job=scope.launch(start=kotlinx.coroutines.CoroutineStart.LAZY){
@@ -4209,6 +4213,7 @@ class AppState(
             }
         }
         job.start()
+        return job
     }
 
     fun loadCollection(pageId: Int) = loadCataloguePage("collection:$pageId",{it.collection(pageId)}){collections[pageId]=it}
@@ -4367,15 +4372,24 @@ class AppState(
     /** Seasons before F1 TV's weekends: their replays and other videos. */
     val classicVideos = mutableStateMapOf<Int, List<CatalogItem>>()
 
+    internal var catalogueQuery by mutableStateOf("")
+    internal var submittedCatalogueQuery by mutableStateOf("")
+
+    internal fun catalogueSeasonAvailable(year: Int): Boolean = when {
+        year >= FIRST_WEEKEND_SEASON -> (year == season && weekends.isNotEmpty()) || year in pastWeekends
+        else -> year in classicVideos
+    }
+
+    internal fun loadCatalogueSeason(year: Int): Job? = when {
+        year !in archiveSeasons || catalogueSeasonAvailable(year) -> null
+        year >= FIRST_WEEKEND_SEASON ->
+            loadCataloguePage("calendar:$year", { it.calendar(year) }) { pastWeekends[year] = it }
+        else -> loadCataloguePage("classic:$year", { it.seasonVideos(year) }) { classicVideos[year] = it }
+    }
+
     fun chooseCalendarSeason(year: Int) {
         calendarSeason = year
-        when {
-            year == season -> Unit
-            year >= FIRST_WEEKEND_SEASON && year !in pastWeekends ->
-                loadCataloguePage("calendar:$year",{it.calendar(year)}){pastWeekends[year]=it}
-            year < FIRST_WEEKEND_SEASON && year !in classicVideos ->
-                loadCataloguePage("classic:$year",{it.seasonVideos(year)}){classicVideos[year]=it}
-        }
+        if (year != season) loadCatalogueSeason(year)
     }
 
     // Session reminders.
@@ -12690,6 +12704,7 @@ class AppState(
         targetTile = null
         helpOpen = false
         helpAnchors.clear()
+        audioSheetOpen = false
         mapSheetOpen = false
         layoutSheetOpen = false
         arranging = false

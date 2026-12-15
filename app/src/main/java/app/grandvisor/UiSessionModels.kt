@@ -220,6 +220,7 @@ sealed interface Screen {
     data object Home : Screen
     /** [artKey] names the card or hero it was opened from, whose artwork grows into the page's. */
     data class Weekend(val weekend: WeekendInfo, val artKey: String? = null) : Screen
+    data object Search : Screen
     data object Settings : Screen
     data object Calendar : Screen
     /** A show's or documentary's episodes. */

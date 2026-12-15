@@ -19,6 +19,8 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -93,6 +95,39 @@ object Type {
     val caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.01.em, color = Ink.secondary)
 }
 
+internal val LocalAppearance = compositionLocalOf { AppAppearance.DARK }
+
+/** App surfaces follow the appearance setting. Video HUD drawing keeps its own contrast. */
+internal object UiInk {
+    val background @Composable @ReadOnlyComposable get() = tone(0xFFF7F6F1, 0xFF17191C)
+    val surface @Composable @ReadOnlyComposable get() = tone(0xFFFFFEFB, 0xFF202226)
+    val surfaceLow @Composable @ReadOnlyComposable get() = tone(0xFFF3F1EB, 0xFF1A1C20)
+    val surfaceHigh @Composable @ReadOnlyComposable get() = tone(0xFFECEAE3, 0xFF2D3034)
+    val outline @Composable @ReadOnlyComposable get() = tone(0xFFD8D4CA, 0xFF545862)
+    val primary @Composable @ReadOnlyComposable get() = tone(0xFF262520, 0xFFF4F0E7)
+    val secondary @Composable @ReadOnlyComposable get() = tone(0xFF625E54, 0xFFC2BDB3)
+    val tertiary @Composable @ReadOnlyComposable get() = tone(0xFF6E695E, 0xFFA4A09A)
+    val accent @Composable @ReadOnlyComposable get() = tone(0xFF292722, 0xFFEAE4D8)
+    val onAccent @Composable @ReadOnlyComposable get() = tone(0xFFFFFEFB, 0xFF262520)
+    val live @Composable @ReadOnlyComposable get() = tone(0xFFB42119, 0xFFFF6258)
+
+    @Composable
+    @ReadOnlyComposable
+    private fun tone(light: Long, dark: Long): Color =
+        Color(if (LocalAppearance.current == AppAppearance.LIGHT) light else dark)
+}
+
+internal object UiType {
+    val largeTitle @Composable @ReadOnlyComposable get() = Type.largeTitle.copy(color = UiInk.primary)
+    val title1 @Composable @ReadOnlyComposable get() = Type.title1.copy(color = UiInk.primary)
+    val title2 @Composable @ReadOnlyComposable get() = Type.title2.copy(color = UiInk.primary)
+    val headline @Composable @ReadOnlyComposable get() = Type.headline.copy(color = UiInk.primary)
+    val body @Composable @ReadOnlyComposable get() = Type.body.copy(color = UiInk.primary)
+    val subhead @Composable @ReadOnlyComposable get() = Type.subhead.copy(color = UiInk.secondary)
+    val footnote @Composable @ReadOnlyComposable get() = Type.footnote.copy(color = UiInk.secondary)
+    val caption @Composable @ReadOnlyComposable get() = Type.caption.copy(color = UiInk.secondary)
+}
+
 /** The one curve every transition uses: fast start, gentle settle. */
 val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
@@ -121,39 +156,40 @@ internal val LocalReduceMotion = compositionLocalOf { false }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AppTheme(content: @Composable () -> Unit) {
+fun AppTheme(appearance: AppAppearance = AppAppearance.DARK, content: @Composable () -> Unit) {
     val reducedMotion = !android.animation.ValueAnimator.areAnimatorsEnabled()
     CompositionLocalProvider(
         LocalBringIntoViewSpec provides PhoneScrolling,
         LocalReduceMotion provides reducedMotion,
+        LocalAppearance provides appearance,
     ) { Theme(content) }
 }
 
 @Composable
 private fun Theme(content: @Composable () -> Unit) {
-    // Genuine stable Material 3 Expressive theme, including the platform's
-    // expressive shape/motion defaults. Keep Pitwall's high-contrast racing palette
-    // and app-owned reduced-motion settings; video rendering is unchanged.
+    val scheme = if (LocalAppearance.current == AppAppearance.LIGHT) lightColorScheme() else darkColorScheme()
     MaterialExpressiveTheme(
-        colorScheme = darkColorScheme(
-            background = Ink.background,
-            surface = Ink.surface,
-            surfaceContainer = Ink.surface,
-            surfaceContainerLowest = Ink.background,
-            surfaceContainerLow = Ink.surfaceLow,
-            surfaceContainerHigh = Ink.surfaceHigh,
-            outline = Ink.outline,
-            outlineVariant = Ink.surfaceHigh,
-            primary = Ink.accent,
-            onPrimary = Color.White,
-            secondary = Ink.secondary,
-            onSecondary = Ink.background,
-            onSurface = Ink.primary,
-            onSurfaceVariant = Ink.secondary,
-            surfaceVariant = Ink.surfaceHigh,
-            secondaryContainer = Ink.surfaceHigh,
-            onSecondaryContainer = Ink.primary,
-            error = Ink.live,
+        colorScheme = scheme.copy(
+            background = UiInk.background,
+            onBackground = UiInk.primary,
+            surface = UiInk.surface,
+            surfaceContainer = UiInk.surface,
+            surfaceContainerLowest = UiInk.background,
+            surfaceContainerLow = UiInk.surfaceLow,
+            surfaceContainerHigh = UiInk.surfaceHigh,
+            surfaceContainerHighest = UiInk.surfaceHigh,
+            outline = UiInk.outline,
+            outlineVariant = UiInk.surfaceHigh,
+            primary = UiInk.accent,
+            onPrimary = UiInk.onAccent,
+            secondary = UiInk.secondary,
+            onSecondary = UiInk.background,
+            onSurface = UiInk.primary,
+            onSurfaceVariant = UiInk.secondary,
+            surfaceVariant = UiInk.surfaceHigh,
+            secondaryContainer = UiInk.surfaceHigh,
+            onSecondaryContainer = UiInk.primary,
+            error = UiInk.live,
         ),
         shapes = Shapes(
             small = RoundedCornerShape(12.dp),
@@ -162,14 +198,14 @@ private fun Theme(content: @Composable () -> Unit) {
             extraLarge = RoundedCornerShape(36.dp),
         ),
         typography = Typography(
-            displayLarge = Type.largeTitle,
-            headlineLarge = Type.title1,
-            headlineMedium = Type.title2,
-            titleLarge = Type.headline,
-            bodyLarge = Type.body,
-            bodyMedium = Type.subhead,
-            labelLarge = Type.footnote,
-            labelMedium = Type.caption,
+            displayLarge = Type.largeTitle.copy(color = Color.Unspecified),
+            headlineLarge = Type.title1.copy(color = Color.Unspecified),
+            headlineMedium = Type.title2.copy(color = Color.Unspecified),
+            titleLarge = Type.headline.copy(color = Color.Unspecified),
+            bodyLarge = Type.body.copy(color = Color.Unspecified),
+            bodyMedium = Type.subhead.copy(color = Color.Unspecified),
+            labelLarge = Type.footnote.copy(color = Color.Unspecified),
+            labelMedium = Type.caption.copy(color = Color.Unspecified),
         ),
         content = content,
     )

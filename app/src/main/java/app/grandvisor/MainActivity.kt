@@ -24,6 +24,7 @@ import android.os.Bundle
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.fragment.app.FragmentActivity
+import androidx.core.view.WindowCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -221,7 +222,16 @@ class MainActivity : FragmentActivity() {
     private fun mountController() {
         if (!ownsController()) return
         controllerCompositionRetired = false
-        setContent { AppTheme { Root(app) } }
+        setContent {
+            val appearance = app.settings.appearance
+            androidx.compose.runtime.SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = appearance == AppAppearance.LIGHT
+                    isAppearanceLightNavigationBars = appearance == AppAppearance.LIGHT
+                }
+            }
+            AppTheme(appearance) { Root(app) }
+        }
     }
 
     private fun retireControllerComposition(force: Boolean = false) {
@@ -392,7 +402,7 @@ private fun Root(app: AppState) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Ink.background)) {
+    Box(Modifier.fillMaxSize().background(UiInk.background)) {
         when (app.auth) {
             AuthState.CHECKING -> Unit
             AuthState.SIGNED_OUT -> SignInScreen(app)
@@ -455,6 +465,7 @@ private fun Browse(app: AppState) {
             CompositionLocalProvider(LocalSharedScope provides this@SharedTransitionLayout, LocalPageScope provides this) {
                 when (val screen = stack.last()) {
                     Screen.Home -> HomeScreen(app)
+                    Screen.Search -> CatalogueSearchScreen(app)
                     is Screen.Weekend -> WeekendScreen(app, screen.weekend, screen.artKey)
                     Screen.Settings -> SettingsScreen(app)
                     Screen.Calendar -> CalendarScreen(app)

@@ -43,12 +43,27 @@ internal enum class OnboardMetric(val label: String, val description: String) {
 }
 
 /** Choices that live one level down, in Settings, and survive restarts. */
+enum class AppAppearance(val label: String) {
+    DARK("Dark"), LIGHT("Light")
+}
+
 class Settings(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("f1mv", Context.MODE_PRIVATE)
 
     // Separate phone/TV preferences; V1 remains untouched for downgrade.
     private val planJTvDevice = isTvDevice(appContext)
+    var appearance by mutableStateOf(
+        AppAppearance.entries.firstOrNull { it.name == prefs.getString("appAppearance", null) }
+            ?: AppAppearance.DARK,
+    )
+        private set
+
+    fun updateAppearance(value: AppAppearance) {
+        appearance = value
+        prefs.edit().putString("appAppearance", value.name).apply()
+    }
+
     private fun planJKey(base:String)=PlanJDevicePolicy.key(base,planJTvDevice)
     private fun planJSaved(base:String)=prefs.getString(planJKey(base),null)
         ?:prefs.getString(base+"V1",null)

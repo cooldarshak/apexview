@@ -15,6 +15,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -68,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -118,10 +127,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.key
-import androidx.compose.ui.draw.clipToBounds
 import coil.imageLoader
 import kotlinx.coroutines.delay
-import kotlin.math.floor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -149,8 +156,8 @@ fun PrimaryButton(text: String, icon: ImageVector? = null, modifier: Modifier = 
         modifier = modifier.tvFocusRing().heightIn(min = 56.dp),
         shape = ButtonShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = Ink.accent, contentColor = Color.White,
-            disabledContainerColor = Ink.surfaceHigh, disabledContentColor = Ink.tertiary,
+            containerColor = UiInk.accent, contentColor = UiInk.onAccent,
+            disabledContainerColor = UiInk.surfaceHigh, disabledContentColor = UiInk.tertiary,
         ),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
@@ -159,7 +166,7 @@ fun PrimaryButton(text: String, icon: ImageVector? = null, modifier: Modifier = 
             Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = Type.headline)
+        Text(text, style = UiType.headline.copy(color = LocalContentColor.current))
     }
 }
 
@@ -175,7 +182,7 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> 
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-    ) { Text(text, style = Type.headline) }
+    ) { Text(text, style = UiType.headline) }
 }
 
 /** A minimum 48dp, semantic icon action with TV D-pad focus feedback. */
@@ -188,10 +195,10 @@ fun GlyphButton(icon: ImageVector, description: String, modifier: Modifier = Mod
         onClick = onClick,
         interactionSource=interaction,
         modifier = modifier.tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon,backdrop,description))
-            .bakedFeedback(role?.let{"$it:feedback"},interaction,circular=true,color=Ink.primary),
+            .bakedFeedback(role?.let{"$it:feedback"},interaction,circular=true,color=UiInk.primary),
         colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = Color.Black.copy(alpha = 0.3f + 0.4f * backdrop.coerceIn(0f, 1f)),
-            contentColor = Ink.primary,
+            containerColor = UiInk.surface.copy(alpha = 0.82f + 0.18f * backdrop.coerceIn(0f, 1f)),
+            contentColor = UiInk.primary,
         ),
     ) {
         Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp))
@@ -204,9 +211,9 @@ fun GlyphButton(icon: ImageVector, description: String, modifier: Modifier = Mod
 @Composable
 fun LiveMark(modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(Ink.live))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(UiInk.live))
         Spacer(Modifier.width(6.dp))
-        Text("LIVE", style = Type.caption.copy(color = Ink.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+        Text("LIVE", style = UiType.caption.copy(color = UiInk.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
     }
 }
 
@@ -242,7 +249,7 @@ private fun ArtCard(
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(8.dp)
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).sharedArt(artKey, cornerRadius = 18).clip(RoundedCornerShape(18.dp)).background(Ink.surface)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).sharedArt(artKey, cornerRadius = 18).clip(RoundedCornerShape(18.dp)).background(UiInk.surface)) {
             AsyncImage(
                 model = F1TvApi.picture(image, 640, 360),
                 contentDescription = null,
@@ -266,11 +273,11 @@ private fun ArtCard(
             }
         }
         Spacer(Modifier.height(if (compactPortrait) 7.dp else 8.dp))
-        Text(title, style = Type.headline,
+        Text(title, style = UiType.headline,
             maxLines = BrowseLayoutPolicy.cardTitleMaxLines(portrait, config.screenWidthDp.toFloat()),
             overflow = TextOverflow.Ellipsis)
         if (!subtitle.isNullOrEmpty()) {
-            Text(subtitle, style = Type.footnote,
+            Text(subtitle, style = UiType.footnote,
                 maxLines = BrowseLayoutPolicy.cardSubtitleMaxLines(portrait, config.screenWidthDp.toFloat(), fontScale),
                 overflow = TextOverflow.Ellipsis)
         }
@@ -311,7 +318,7 @@ private fun <T> Shelf(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Text(title, style = if (compactPortrait)
-                    Type.headline.copy(fontSize = 19.sp, lineHeight = 24.sp) else Type.title2,
+                    UiType.headline.copy(fontSize = 19.sp, lineHeight = 24.sp) else UiType.title2,
                     modifier = Modifier.weight(1f))
                 action?.let { (label, onClick) -> HeaderAction(label, onClick) }
             }
@@ -346,11 +353,12 @@ internal fun TopBar(
     below: FocusRequester? = null,
     brandTitle: Boolean = false,
 ) {
+    val surface = UiInk.background
     Box(
         Modifier
             .fillMaxWidth()
             .focusProperties { if (below != null) down = below }
-            .drawBehind { drawRect(Color.Black.copy(alpha = 0.82f * fill())) }
+            .drawBehind { drawRect(surface.copy(alpha = 0.97f * fill())) }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .height(BrowseLayoutPolicy.topBarHeightDp(LocalDensity.current.fontScale).dp)
             .padding(horizontal = 12.dp)
@@ -369,7 +377,7 @@ internal fun TopBar(
             leading?.let { Box(Modifier.align(Alignment.CenterStart)) { it(1f - fill()) } }
             Text(
                 title,
-                style = Type.headline,
+                style = UiType.headline,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -413,7 +421,7 @@ internal fun ArtPage(
     val reducedMotion = LocalReduceMotion.current
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val page = remember { FocusRequester() }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Ink.background)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(UiInk.background)) {
         val compactPortrait = BrowseLayoutPolicy.compactPortrait(
             LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT,
             maxWidth.value,
@@ -452,13 +460,14 @@ internal fun ArtPage(
                         // Poster art already contains lettering that must not fight the title.
                         0f to Color.Black.copy(alpha = 0.24f),
                         0.22f to Color.Black.copy(alpha = 0.58f),
-                        0.6f to Color.Black.copy(alpha = 0.82f),
-                        1f to Ink.background,
+                        0.6f to UiInk.background.copy(alpha = 0.82f),
+                        1f to UiInk.background,
                     ) else Brush.verticalGradient(
                         0f to Color.Black.copy(alpha = 0.35f),
                         0.25f to Color.Transparent,
-                        0.5f to Color.Transparent,
-                        1f to Ink.background,
+                        0.5f to UiInk.background.copy(alpha = 0.10f),
+                        0.75f to UiInk.background.copy(alpha = 0.89f),
+                        1f to UiInk.background,
                     )
                 )
             )
@@ -471,7 +480,7 @@ internal fun ArtPage(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = 0.75f * (scrolled / heroPx) }
-                    .background(Color.Black)
+                    .background(UiInk.background)
             )
         }
 
@@ -559,7 +568,7 @@ private fun WeekendSchedule(
                 Modifier.fillMaxWidth().padding(start = SidePadding, end = SidePadding, bottom = 8.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Text(title, style = Type.title2, modifier = Modifier.weight(1f))
+                Text(title, style = UiType.title2, modifier = Modifier.weight(1f))
                 action?.let { (label, onClick) -> HeaderAction(label, onClick) }
             }
             // Every day is laid out, not just the visible ones, so the row keeps the tallest day's height while scrolling.
@@ -569,8 +578,8 @@ private fun WeekendSchedule(
             ) {
                 days.forEach { (day, list) ->
                     Column(Modifier.width(dayWidth)) {
-                        Text(day.uppercase(), style = Type.footnote.copy(color = Ink.primary, fontWeight = FontWeight.Bold), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.tertiary))
+                        Text(day.uppercase(), style = UiType.footnote.copy(color = UiInk.primary, fontWeight = FontWeight.Bold), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(UiInk.tertiary))
                         Spacer(Modifier.height(8.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             list.forEach { ScheduleRow(app, it) }
@@ -588,10 +597,10 @@ private fun HeaderAction(label: String, onClick: () -> Unit) {
     TextButton(
         onClick = onClick,
         modifier = Modifier.tvFocusRing().heightIn(min = 48.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = Ink.primary),
+        colors = ButtonDefaults.textButtonColors(contentColor = UiInk.primary),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text(label, style = Type.headline)
+        Text(label, style = UiType.headline)
         Icon(Icons.Rounded.ChevronRight, contentDescription = null,
             modifier = Modifier.size(22.dp))
     }
@@ -623,20 +632,20 @@ private fun ScheduleRow(app: AppState, item: CatalogItem) {
     ) {
         // The F1 tab, live semantic red and the original session/time remain.
         Box(Modifier.width(4.dp).fillMaxHeight()
-            .background(if (playable) ScheduleRed else Ink.tertiary))
+            .background(if (playable) ScheduleRed else UiInk.tertiary))
         Box(
             Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp)
                 .size(42.dp).clip(RoundedCornerShape(14.dp))
-                .background(if (playable) ScheduleTab else Ink.surfaceHigh),
+                .background(if (playable) ScheduleTab else UiInk.surfaceHigh),
             contentAlignment = Alignment.Center,
         ) {
-            Text("F1", style = Type.subhead.copy(color = Ink.primary,
+            Text("F1", style = UiType.subhead.copy(color = if (playable) Color.White else UiInk.primary,
                 fontWeight = FontWeight.Bold))
         }
         Text(
             item.title,
-            style = Type.subhead.copy(
-                color = if (playable) Ink.primary else Ink.secondary,
+            style = UiType.subhead.copy(
+                color = if (playable) UiInk.primary else UiInk.secondary,
                 fontWeight = FontWeight.SemiBold,
             ),
             maxLines = 2,
@@ -647,8 +656,8 @@ private fun ScheduleRow(app: AppState, item: CatalogItem) {
             when {
                 item.live -> LiveMark()
                 playable -> Icon(Icons.Rounded.Replay, contentDescription = "Watch",
-                    tint = Ink.primary, modifier = Modifier.size(22.dp))
-                else -> Text(time, style = Type.footnote.copy(color = Ink.secondary,
+                    tint = UiInk.primary, modifier = Modifier.size(22.dp))
+                else -> Text(time, style = UiType.footnote.copy(color = UiInk.secondary,
                     fontWeight = FontWeight.SemiBold))
             }
         }
@@ -681,20 +690,20 @@ private fun duration(seconds: Int): String? {
 @Composable
 fun SignInScreen(app: AppState) {
     var useToken by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(Ink.background)) {
+    Box(Modifier.fillMaxSize().background(UiInk.background)) {
         AsyncImage(
             model = F1TvApi.picture(app.featuredWeekend()?.image, 1920, 1080),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.7f },
         )
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 0.85f to Ink.background)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 0.85f to UiInk.background)))
         Column(
             Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(SidePadding).widthIn(max = 480.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             GrandVisorWordmark()
-            Text("Every feed of every session, arranged the way you want. Sign in with your F1 TV account.", style = Type.subhead)
+            Text("Every feed of every session, arranged the way you want. Sign in with your F1 TV account.", style = UiType.subhead)
             Spacer(Modifier.height(8.dp))
             PrimaryButton("Sign in", modifier = Modifier.fillMaxWidth(), enabled = !app.busy, onClick = app::startLogin)
             SecondaryButton("Receive from phone", Modifier.fillMaxWidth(), onClick = app::openTvReceiver)
@@ -702,14 +711,14 @@ fun SignInScreen(app: AppState) {
                 OutlinedTextField(
                     value = app.pastedToken,
                     onValueChange = { app.pastedToken = it },
-                    placeholder = { Text("Subscription token", style = Type.body.copy(color = Ink.tertiary)) },
+                    placeholder = { Text("Subscription token", style = UiType.body.copy(color = UiInk.tertiary)) },
                     singleLine = true,
-                    textStyle = Type.body,
+                    textStyle = UiType.body,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color(0xFF168BFF),
-                        unfocusedBorderColor = Ink.surfaceHigh,
-                        cursorColor = Ink.primary,
+                        unfocusedBorderColor = UiInk.surfaceHigh,
+                        cursorColor = UiInk.primary,
                     ),
                     modifier = Modifier.fillMaxWidth().tvFocusRing(),
                 )
@@ -717,15 +726,16 @@ fun SignInScreen(app: AppState) {
             } else {
                 Text(
                     "Use a token instead",
-                    style = Type.subhead,
+                    style = UiType.subhead,
                     modifier = Modifier.pressable { useToken = true }.padding(vertical = 8.dp),
                 )
             }
-            app.message?.let { Text(it, style = Type.footnote.copy(color = Ink.live)) }
+            app.message?.let { Text(it, style = UiType.footnote.copy(color = UiInk.live)) }
         }
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun HomeScreen(app: AppState) {
     val configuration = LocalConfiguration.current
@@ -770,8 +780,7 @@ fun HomeScreen(app: AppState) {
     }
     // Keep the selected slide and immediate neighbours warm, rather than
     // decoding EVERY 1920x1080 carousel image into cache when Home opens.
-    // A 640x360 placeholder is already the memory-cache key used by
-    // CarouselArt, which loads its actual full-resolution artwork on demand.
+    // HomeArtwork uses the cached 640x360 image while loading its larger artwork.
     val context = LocalContext.current
     LaunchedEffect(picks, pager.settledPage, homeVisible) {
         if (!homeVisible) return@LaunchedEffect
@@ -788,169 +797,239 @@ fun HomeScreen(app: AppState) {
         }
     }
 
-    ArtPage(
-        image = null,
-        artKey = null,
-        title = "GrandVisor TV",
-        brandTitle = true,
-        listState = app.homeList,
-        tvHeaderFocus = headerFocus.takeIf { app.isTv },
-        trailing = { backdrop ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlyphButton(
-                    Icons.Rounded.CalendarMonth, "Calendar and past seasons",
-                    modifier = Modifier.focusRequester(headerFocus), backdrop = backdrop,
-                ) { app.open(Screen.Calendar) }
-                GlyphButton(Icons.Rounded.Cast, "TV casting", backdrop = backdrop) { app.tvCastingMenuOpen = true }
-                GlyphButton(Icons.Rounded.Settings, "Settings", backdrop = backdrop) { app.open(Screen.Settings) }
-            }
-        },
-        backdrop = { CarouselArt(picks, pager) },
-        heroBox = {
-            if (count > 0) {
-                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().onFocusChanged { heroFocused = it.hasFocus }) { page ->
-                    Box(Modifier.fillMaxSize()) {
-                        Column(
-                            Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = SidePadding, end = SidePadding, top = 8.dp, bottom = if (count > 1) 30.dp else 8.dp)
-                                .widthIn(max = 560.dp)
-                        ) { PickHero(app, picks[page.mod(count)]) }
+    val contentFocus = remember { FocusRequester() }
+    val dockFocus = remember { FocusRequester() }
+    LaunchedEffect(app.isTv) { if (app.isTv) headerFocus.requestFocus() }
+    BoxWithConstraints(Modifier.fillMaxSize().background(UiInk.background)
+        .windowInsetsPadding(WindowInsets.safeDrawing)) {
+        val wide = maxWidth >= 700.dp
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = SidePadding, vertical = 6.dp)
+                .focusProperties { down = contentFocus }, verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    Box(Modifier.clip(CircleShape).background(Color(0xFF252421))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)) {
+                        GrandVisorWordmark(height = 24.dp, maxWidth = 164.dp)
                     }
                 }
-                if (count > 1) PageDots(count, pager, Modifier.align(Alignment.BottomStart).padding(start = SidePadding, bottom = 8.dp))
-            }
-        },
-    ) {
-        app.homeError?.let { error ->
-            item {
-                Column(Modifier.padding(SidePadding)) {
-                    Text(error, style = Type.subhead)
-                    Spacer(Modifier.height(12.dp))
-                    SecondaryButton("Try again", onClick = app::loadHome)
+                GlyphButton(Icons.Rounded.Search, "Search catalogue", Modifier.focusRequester(headerFocus)) {
+                    app.open(Screen.Search)
                 }
+                GlyphButton(Icons.Rounded.Cast, "TV casting") { app.tvCastingMenuOpen = true }
             }
-        }
-
-        fun continueWatching() {
-            app.recents.toList().takeIf { it.isNotEmpty() && app.tiles.isEmpty() }?.let { recents ->
-                item {
-                    Shelf(app, "Continue watching", recents, itemKey = { it.contentId }) { saved, width ->
-                        val left = (saved.durationMs - saved.positionMs).coerceAtLeast(0) / 1000
-                        val weekend = saved.title.substringBefore(" · ")
-                        Box(Modifier.width(width)) {
-                            ArtCard(
-                                saved.image,
-                                saved.title.substringAfter(" · "),
-                                if (saved.live) "$weekend · Live"
-                                else "$weekend · " + (if (left >= 3600) "${left / 3600}h ${left / 60 % 60}m left" else "${left / 60}m left"),
-                                width,
-                                live = saved.live,
-                                progress = if (saved.live || saved.durationMs <= 0) null else saved.positionMs.toFloat() / saved.durationMs,
-                                onClick = { app.resumeWatching(saved) },
-                            )
-                            Box(
-                                Modifier.align(Alignment.TopEnd).padding(4.dp).size(48.dp)
-                                    .pressable(scaleTo = 1f) { app.removeContinueWatching(saved.contentId) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(Modifier.size(30.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.75f)),
-                                    contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Close, "Remove ${saved.title} from Continue watching",
-                                        tint = Color.White, modifier = Modifier.size(18.dp))
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().focusProperties {
+                    exit = { direction ->
+                        when (direction) {
+                            FocusDirection.Up -> headerFocus
+                            FocusDirection.Down -> dockFocus
+                            else -> FocusRequester.Default
+                        }
+                    }
+                }.underTopBar(contentFocus),
+                state = app.homeList,
+                contentPadding = PaddingValues(bottom = 90.dp),
+            ) {
+                if (count > 0) item {
+                    Column(Modifier.padding(horizontal = SidePadding)) {
+                        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().onFocusChanged {
+                            heroFocused = it.hasFocus
+                        }) { index ->
+                            val pick = picks[index.mod(count)]
+                            val shape = RoundedCornerShape(28.dp)
+                            if (wide) {
+                                Row(Modifier.fillMaxWidth().clip(shape).background(UiInk.surface),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f).padding(24.dp)) { PickHero(app, pick) }
+                                    HomeArtwork(pick, Modifier.weight(1f).height(250.dp)
+                                        .clip(RoundedCornerShape(topStart = 30.dp, bottomStart = 30.dp)))
+                                }
+                            } else {
+                                Column(Modifier.fillMaxWidth().clip(shape).background(UiInk.surface)) {
+                                    HomeArtwork(pick, Modifier.fillMaxWidth().aspectRatio(2.25f)
+                                        .clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 30.dp)))
+                                    Column(Modifier.padding(16.dp)) { PickHero(app, pick) }
                                 }
                             }
+                        }
+                        if (count > 1) PageDots(count, pager, Modifier.padding(top = 8.dp))
+                    }
+                }
+                app.homeError?.let { error ->
+                    item {
+                        Column(Modifier.padding(SidePadding)) {
+                            Text(error, style = UiType.subhead)
+                            Spacer(Modifier.height(12.dp))
+                            SecondaryButton("Try again", onClick = app::loadHome)
+                        }
+                    }
+                }
+
+                fun continueWatching() {
+                    app.recents.toList().takeIf { it.isNotEmpty() && app.tiles.isEmpty() }?.let { recents ->
+                        item {
+                            Shelf(app, "Continue watching", recents, itemKey = { it.contentId }) { saved, width ->
+                                val left = (saved.durationMs - saved.positionMs).coerceAtLeast(0) / 1000
+                                val weekend = saved.title.substringBefore(" · ")
+                                Box(Modifier.width(width)) {
+                                    ArtCard(
+                                        saved.image,
+                                        saved.title.substringAfter(" · "),
+                                        if (saved.live) "$weekend · Live"
+                                        else "$weekend · " + (if (left >= 3600) "${left / 3600}h ${left / 60 % 60}m left" else "${left / 60}m left"),
+                                        width,
+                                        live = saved.live,
+                                        progress = if (saved.live || saved.durationMs <= 0) null else saved.positionMs.toFloat() / saved.durationMs,
+                                        onClick = { app.resumeWatching(saved) },
+                                    )
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd).padding(4.dp).size(48.dp)
+                                            .pressable(scaleTo = 1f) { app.removeContinueWatching(saved.contentId) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(Modifier.size(30.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.75f)),
+                                            contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.Close, "Remove ${saved.title} from Continue watching",
+                                                tint = Color.White, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            BrowseSectionGap()
+                        }
+                    }
+                }
+
+                item { Spacer(Modifier.height(20.dp)) }
+
+                // The carousel leads with what's live; a row only when there's more than one.
+                if (app.liveNow.size > 1) {
+                    item {
+                        Shelf(app, "Live now", app.liveNow.toList()) { item, width ->
+                            ArtCard(item.image, item.title, item.subtitle, width, live = true) {
+                                app.watch(item)
+                            }
+                        }
+                        BrowseSectionGap()
+                    }
+                }
+
+                // During a live session, getting back to it comes first.
+                if (app.liveNow.isNotEmpty()) continueWatching()
+
+                if (latest != null && latestContent != null && latestContent.schedule.isNotEmpty()) {
+                    // The weekend's schedule under the carousel, as on F1 TV's home page, until the weekend ends.
+                    if (!latestContent.scheduleOver(now)) item {
+                        WeekendSchedule(app, latest, latestContent.schedule, latestContent.sessions, latest.name, action = "Weekend" to { app.open(Screen.Weekend(latest)) })
+                        BrowseSectionGap()
+                    }
+                } else if (latest != null && latestContent != null && latestContent.sessions.isNotEmpty()) {
+                    item {
+                        Shelf(app, latest.name, latestContent.sessions.reversed()) { item, width ->
+                            ArtCard(item.image, item.title, sessionLine(item), width, live = item.live, upcoming = item.upcoming) {
+                                app.watch(item)
+                            }
+                        }
+                        BrowseSectionGap()
+                    }
+                }
+
+                // F1 TV's own rows, each video once. The weekend's rows come first (its shows, press
+                // conferences, F1 Academy), then F1 TV's catch-all row for the weekend.
+                val f1Rows = app.homePage?.rows.orEmpty()
+                // Once the schedule is gone, its sessions may show in these rows again.
+                val shown = latestContent?.takeUnless { it.schedule.isNotEmpty() && it.scheduleOver(now) }?.sessions.orEmpty().map { it.contentId }.toMutableSet()
+                fun unique(row: CatalogRow) = row.items.filter { it.pageId != null || shown.add(it.contentId) }
+                val weekendRows = f1Rows.filter { r ->
+                    r.tag == CatalogRow.WEEKEND || (r.tag != CatalogRow.ARCHIVE && !r.posters && r.items.any { it.meeting.isNotEmpty() && it.meeting == latest?.name })
+                }.sortedBy { it.tag == CatalogRow.WEEKEND }
+                weekendRows.forEach { row ->
+                    val items = unique(row)
+                    val title = if (row.tag == CatalogRow.WEEKEND) "More from the weekend" else rowTitle(row.title)
+                    item { VideoShelf(app, title, items) }
+                }
+
+                if (app.liveNow.isEmpty()) continueWatching()
+
+                item {
+                    Shelf(app, "${app.season} season", app.pastWeekends(now)) { w, width ->
+                        val key = "card-${w.meetingKey}"
+                        ArtCard(w.image, w.name, "${roundLabel(w)} · ${w.place}", width, artKey = key) {
+                            app.open(Screen.Weekend(w, key))
                         }
                     }
                     BrowseSectionGap()
                 }
-            }
-        }
 
-        item { Spacer(Modifier.height(20.dp)) }
-
-        // The carousel leads with what's live; a row only when there's more than one.
-        if (app.liveNow.size > 1) {
-            item {
-                Shelf(app, "Live now", app.liveNow.toList()) { item, width ->
-                    ArtCard(item.image, item.title, item.subtitle, width, live = true) {
-                        app.watch(item)
+                item {
+                    Shelf(app, "Coming up", upcoming) { w, width ->
+                        val key = "card-${w.meetingKey}"
+                        ArtCard(w.image, w.name, dates(w), width, dimmed = true, artKey = key) {
+                            app.open(Screen.Weekend(w, key))
+                        }
                     }
+                    BrowseSectionGap()
                 }
-                BrowseSectionGap()
-            }
-        }
 
-        // During a live session, getting back to it comes first.
-        if (app.liveNow.isNotEmpty()) continueWatching()
-
-        if (latest != null && latestContent != null && latestContent.schedule.isNotEmpty()) {
-            // The weekend's schedule under the carousel, as on F1 TV's home page, until the weekend ends.
-            if (!latestContent.scheduleOver(now)) item {
-                WeekendSchedule(app, latest, latestContent.schedule, latestContent.sessions, latest.name, action = "Weekend" to { app.open(Screen.Weekend(latest)) })
-                BrowseSectionGap()
-            }
-        } else if (latest != null && latestContent != null && latestContent.sessions.isNotEmpty()) {
-            item {
-                Shelf(app, latest.name, latestContent.sessions.reversed()) { item, width ->
-                    ArtCard(item.image, item.title, sessionLine(item), width, live = item.live, upcoming = item.upcoming) {
-                        app.watch(item)
-                    }
+                f1Rows.firstOrNull { it.tag == CatalogRow.ARCHIVE }?.let { row ->
+                    val items = unique(row)
+                    item { VideoShelf(app, "Popular races from the archive", items, action = "View all" to { app.open(Screen.Archive) }) }
                 }
-                BrowseSectionGap()
-            }
-        }
 
-        // F1 TV's own rows, each video once. The weekend's rows come first (its shows, press
-        // conferences, F1 Academy), then F1 TV's catch-all row for the weekend.
-        val f1Rows = app.homePage?.rows.orEmpty()
-        // Once the schedule is gone, its sessions may show in these rows again.
-        val shown = latestContent?.takeUnless { it.schedule.isNotEmpty() && it.scheduleOver(now) }?.sessions.orEmpty().map { it.contentId }.toMutableSet()
-        fun unique(row: CatalogRow) = row.items.filter { it.pageId != null || shown.add(it.contentId) }
-        val weekendRows = f1Rows.filter { r ->
-            r.tag == CatalogRow.WEEKEND || (r.tag != CatalogRow.ARCHIVE && !r.posters && r.items.any { it.meeting.isNotEmpty() && it.meeting == latest?.name })
-        }.sortedBy { it.tag == CatalogRow.WEEKEND }
-        weekendRows.forEach { row ->
-            val items = unique(row)
-            val title = if (row.tag == CatalogRow.WEEKEND) "More from the weekend" else rowTitle(row.title)
-            item { VideoShelf(app, title, items) }
-        }
+                item {
+                    SeasonsShelf(app)
+                    BrowseSectionGap()
+                }
 
-        if (app.liveNow.isEmpty()) continueWatching()
-
-        item {
-            Shelf(app, "${app.season} season", app.pastWeekends(now)) { w, width ->
-                val key = "card-${w.meetingKey}"
-                ArtCard(w.image, w.name, "${roundLabel(w)} · ${w.place}", width, artKey = key) {
-                    app.open(Screen.Weekend(w, key))
+                (f1Rows.filter { it.posters } + f1Rows.filter { !it.posters && it.tag != CatalogRow.ARCHIVE && it !in weekendRows }).forEach { row ->
+                    val items = unique(row)
+                    item { VideoShelf(app, rowTitle(row.title), items, posters = row.posters) }
                 }
             }
-            BrowseSectionGap()
         }
+        HomeNavigation(app, contentFocus, dockFocus, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+    }
+}
 
-        item {
-            Shelf(app, "Coming up", upcoming) { w, width ->
-                val key = "card-${w.meetingKey}"
-                ArtCard(w.image, w.name, dates(w), width, dimmed = true, artKey = key) {
-                    app.open(Screen.Weekend(w, key))
+@Composable
+private fun HomeNavigation(app: AppState, contentFocus: FocusRequester, first: FocusRequester, modifier: Modifier) {
+    val shape = CircleShape
+    val recents = app.recents.firstOrNull()
+    Row(modifier.widthIn(max = 470.dp).fillMaxWidth()
+        .focusProperties { up = contentFocus }, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.weight(1f).shadow(4.dp, shape).background(UiInk.surface, shape)
+            .border(1.dp, UiInk.outline.copy(alpha = 0.55f), shape).padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val actions = listOf(
+                Triple("Home", Icons.Rounded.Home, Screen.Home),
+                Triple("Calendar", Icons.Rounded.CalendarMonth, Screen.Calendar),
+                Triple("Archive", Icons.Rounded.VideoLibrary, Screen.Archive),
+                Triple("Settings", Icons.Rounded.Settings, Screen.Settings),
+            )
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            for ((label, icon, screen) in actions) {
+                val chosen = screen == Screen.Home
+                Column(Modifier.weight(1f).then(if (chosen) Modifier.focusRequester(first) else Modifier)
+                    .semantics { selected = chosen }.pressable(scaleTo = 1f) {
+                        if (chosen) scope.launch { app.homeList.animateScrollToItem(0) } else app.open(screen)
+                    }.clip(shape).background(if (chosen) UiInk.surfaceHigh else UiInk.surface)
+                    .heightIn(min = 52.dp).padding(vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Icon(icon, null, tint = UiInk.primary, modifier = Modifier.size(19.dp))
+                    Text(label, style = UiType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            BrowseSectionGap()
         }
-
-        f1Rows.firstOrNull { it.tag == CatalogRow.ARCHIVE }?.let { row ->
-            val items = unique(row)
-            item { VideoShelf(app, "Popular races from the archive", items, action = "View all" to { app.open(Screen.Archive) }) }
-        }
-
-        item {
-            SeasonsShelf(app)
-            BrowseSectionGap()
-        }
-
-        (f1Rows.filter { it.posters } + f1Rows.filter { !it.posters && it.tag != CatalogRow.ARCHIVE && it !in weekendRows }).forEach { row ->
-            val items = unique(row)
-            item { VideoShelf(app, rowTitle(row.title), items, posters = row.posters) }
+        if (recents != null && app.tiles.isEmpty()) {
+            FilledTonalIconButton(
+                onClick = { app.resumeWatching(recents) },
+                modifier = Modifier.tvFocusRing().size(52.dp),
+                shape = shape,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = UiInk.accent, contentColor = UiInk.onAccent),
+            ) { Icon(Icons.Rounded.PlayArrow, "Resume ${recents.title}") }
         }
     }
 }
@@ -988,7 +1067,7 @@ private fun PosterCard(item: CatalogItem, width: Dp, onClick: () -> Unit) {
             .aspectRatio(2f / 3f)
             .pressable(onClick = onClick)
             .clip(CardShape)
-            .background(Ink.surface)
+            .background(UiInk.surface)
     ) {
         AsyncImage(
             model = F1TvApi.picture(item.image, 400, 600),
@@ -1003,10 +1082,10 @@ private fun PosterCard(item: CatalogItem, width: Dp, onClick: () -> Unit) {
 @Composable
 private fun SeasonsShelf(app: AppState) {
     Column {
-        Text("Every season", style = Type.title2, modifier = Modifier.padding(horizontal = SidePadding))
+        Text("Every season", style = UiType.title2, modifier = Modifier.padding(horizontal = SidePadding))
         Text(
             "Full races back to ${app.archiveSeasons.last()}",
-            style = Type.subhead,
+            style = UiType.subhead,
             modifier = Modifier.padding(start = SidePadding, end = SidePadding, top = 2.dp, bottom = 4.dp),
         )
         LazyRow(
@@ -1017,7 +1096,7 @@ private fun SeasonsShelf(app: AppState) {
             items(app.archiveSeasons) { year ->
                 Text(
                     "$year",
-                    style = Type.title1,
+                    style = UiType.title1,
                     modifier = Modifier
                         .pressable {
                             app.chooseCalendarSeason(year)
@@ -1030,47 +1109,27 @@ private fun SeasonsShelf(app: AppState) {
     }
 }
 
-/**
- * The carousel's artwork. It slides with the pager underneath the hero text, page for page, while
- * staying put as the page scrolls up over it like every other page's artwork.
- */
 @Composable
-private fun CarouselArt(picks: List<Pick>, pager: PagerState) {
-    if (picks.isEmpty()) return
+private fun HomeArtwork(pick: Pick, modifier: Modifier) {
+    val image = pickImage(pick)
     val context = LocalContext.current
     val reducedMotion = LocalReduceMotion.current
-    val base by remember(pager) { derivedStateOf { floor(pager.currentPage + pager.currentPageOffsetFraction).toInt() } }
-    Box(Modifier.fillMaxSize().clipToBounds()) {
-        // One pick has a one-page pager: a second full-resolution painter
-        // would load the exact same artwork outside the clipped viewport.
-        for (page in carouselArtworkPages(base, picks.size)) {
-            key(page) {
-                val image = pickImage(picks[page.mod(picks.size)])
-                AsyncImage(
-                    model = remember(image, reducedMotion) {
-                        ImageRequest.Builder(context)
-                            .data(F1TvApi.picture(image, 1920, 1080))
-                            // Full-size hero belongs to the visible painter, not the global memory cache.
-                            .memoryCachePolicy(CachePolicy.DISABLED)
-                            .placeholderMemoryCacheKey(F1TvApi.picture(image, 640, 360))
-                            .crossfade(if (reducedMotion) 0 else Motion.BROWSE_FADE_MS)
-                            .build()
-                    },
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = if (picks.size == 1) 0f else
-                                (page - pager.currentPage - pager.currentPageOffsetFraction) * size.width
-                        },
-                )
-            }
-        }
-    }
+    AsyncImage(
+        model = remember(context, image, reducedMotion) {
+            ImageRequest.Builder(context)
+                .data(F1TvApi.picture(image, 1920, 1080))
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .placeholderMemoryCacheKey(F1TvApi.picture(image, 640, 360))
+                .crossfade(if (reducedMotion) 0 else Motion.BROWSE_FADE_MS).build()
+        },
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier.background(UiInk.surfaceHigh),
+    )
 }
 
 /** One slide's words and buttons: why it's here, what it is, and how to watch it. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PickHero(app: AppState, pick: Pick) {
     val config = LocalConfiguration.current
@@ -1082,7 +1141,7 @@ private fun PickHero(app: AppState, pick: Pick) {
     val resume = pick.resume
     val weekend = pick.weekend
     if (item?.live == true) LiveMark(Modifier.padding(bottom = 6.dp))
-    else Text(pick.reason, style = Type.footnote.copy(color = Ink.primary.copy(alpha = 0.8f)))
+    else Text(pick.reason, style = UiType.footnote.copy(color = UiInk.primary.copy(alpha = 0.8f)))
     val title = when {
         item != null -> item.title
         resume != null -> resume.title.substringBefore(" · ")
@@ -1103,12 +1162,22 @@ private fun PickHero(app: AppState, pick: Pick) {
         }
         else -> weekend?.place.orEmpty()
     }
-    Text(title, style = if (compactPortrait)
-        Type.title1.copy(fontSize = 30.sp, lineHeight = 36.sp) else Type.largeTitle,
+    Text(title, style = UiType.largeTitle.copy(
+        fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium,
+        fontSize = if (compactPortrait) 32.sp else 38.sp,
+        lineHeight = if (compactPortrait) 36.sp else 43.sp),
         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-    if (line.isNotEmpty()) Text(line, style = Type.subhead, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (line.isNotEmpty()) Text(line, style = UiType.subhead, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    if (resume != null && !resume.live && resume.durationMs > 0) {
+        Box(Modifier.padding(top = 10.dp).widthIn(max = 255.dp).fillMaxWidth()
+            .height(3.dp).clip(CircleShape).background(UiInk.outline)) {
+            Box(Modifier.fillMaxWidth((resume.positionMs.toFloat() / resume.durationMs).coerceIn(0f, 1f))
+                .fillMaxHeight().background(Color(0xFFB47C55)))
+        }
+    }
     Spacer(Modifier.height(if (compactPortrait) 12.dp else 16.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when {
             resume != null -> PrimaryButton("Resume", Icons.Rounded.PlayArrow) { app.resumeWatching(resume) }
             item != null -> {
@@ -1135,7 +1204,7 @@ private fun PageDots(count: Int, pager: PagerState, modifier: Modifier) {
             val on = pager.currentPage.mod(count) == i
             Box(Modifier.width(if (on) 24.dp else 8.dp).height(8.dp)
                 .clip(CircleShape)
-                .background(if (on) Ink.accent else Ink.tertiary.copy(alpha = 0.65f)))
+                .background(if (on) UiInk.accent else UiInk.tertiary.copy(alpha = 0.65f)))
         }
     }
 }
@@ -1151,9 +1220,9 @@ fun WeekendScreen(app: AppState, weekend: WeekendInfo, artKey: String?) {
         listState = rememberLazyListState(),
         leading = { backdrop -> GlyphButton(Icons.Rounded.ArrowBackIosNew, "Back", backdrop = backdrop) { app.back() } },
         hero = {
-            Text("${roundLabel(weekend)} · ${dates(weekend)}", style = Type.footnote.copy(color = Ink.primary.copy(alpha = 0.8f)))
-            Text(weekend.name, style = Type.largeTitle, modifier = Modifier.padding(top = 2.dp))
-            Text(weekend.place, style = Type.subhead)
+            Text("${roundLabel(weekend)} · ${dates(weekend)}", style = UiType.footnote.copy(color = UiInk.primary.copy(alpha = 0.8f)))
+            Text(weekend.name, style = UiType.largeTitle, modifier = Modifier.padding(top = 2.dp))
+            Text(weekend.place, style = UiType.subhead)
         },
     ) {
         item { Spacer(Modifier.height(20.dp)) }
@@ -1161,7 +1230,7 @@ fun WeekendScreen(app: AppState, weekend: WeekendInfo, artKey: String?) {
             AnimatedVisibility(content == null,
                 enter = fadeIn(tween(fadeDurationMs)),
                 exit = fadeOut(tween(fadeDurationMs))) {
-                Text("Loading sessions…", style = Type.subhead, modifier = Modifier.padding(horizontal = SidePadding))
+                Text("Loading sessions…", style = UiType.subhead, modifier = Modifier.padding(horizontal = SidePadding))
             }
         }
         if (content != null) {
@@ -1169,7 +1238,7 @@ fun WeekendScreen(app: AppState, weekend: WeekendInfo, artKey: String?) {
                 item {
                     Text(
                         "Sessions show up here once they start.",
-                        style = Type.subhead,
+                        style = UiType.subhead,
                         modifier = Modifier.padding(horizontal = SidePadding),
                     )
                 }
@@ -1229,14 +1298,14 @@ fun CollectionScreen(app: AppState, pageId: Int, title: String) {
         listState = rememberLazyListState(),
         leading = { backdrop -> GlyphButton(Icons.Rounded.ArrowBackIosNew, "Back", backdrop = backdrop) { app.back() } },
         hero = {
-            Text(page?.title?.ifBlank { null } ?: title, style = Type.largeTitle)
+            Text(page?.title?.ifBlank { null } ?: title, style = UiType.largeTitle)
             page?.description?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = Type.subhead, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                Text(it, style = UiType.subhead, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             }
         },
     ) {
         item { Spacer(Modifier.height(20.dp)) }
-        if (page == null) item { Text("Loading…", style = Type.subhead, modifier = Modifier.padding(horizontal = SidePadding)) }
+        if (page == null) item { Text("Loading…", style = UiType.subhead, modifier = Modifier.padding(horizontal = SidePadding)) }
         page?.rows?.forEachIndexed { index, row ->
             item(key = "collection-$pageId-shelf-${row.title}-$index", contentType = "video-shelf") {
                 VideoShelf(app, row.title, row.items, key = "c$pageId-${row.title}")
@@ -1256,14 +1325,14 @@ fun ArchiveScreen(app: AppState) {
         listState = rememberLazyListState(),
         leading = { backdrop -> GlyphButton(Icons.Rounded.ArrowBackIosNew, "Back", backdrop = backdrop) { app.back() } },
         hero = {
-            Text("From the archive", style = Type.largeTitle)
-            Text("The races F1 TV viewers watch most. Every season since ${app.archiveSeasons.last()} is in the calendar.", style = Type.subhead)
+            Text("From the archive", style = UiType.largeTitle)
+            Text("The races F1 TV viewers watch most. Every season since ${app.archiveSeasons.last()} is in the calendar.", style = UiType.subhead)
             Spacer(Modifier.height(16.dp))
             SecondaryButton("Every season") { app.open(Screen.Calendar) }
         },
     ) {
         item { Spacer(Modifier.height(20.dp)) }
-        if (races == null) item { Text("Loading…", style = Type.subhead, modifier = Modifier.padding(horizontal = SidePadding)) }
+        if (races == null) item { Text("Loading…", style = UiType.subhead, modifier = Modifier.padding(horizontal = SidePadding)) }
         races.orEmpty().groupBy { it.year }.toSortedMap(compareByDescending { it }).forEach { (year, list) ->
             item(key = "archive-shelf-$year", contentType = "video-shelf") {
                 VideoShelf(app, if (year > 0) "$year" else "More races", list, key = "archive-$year")

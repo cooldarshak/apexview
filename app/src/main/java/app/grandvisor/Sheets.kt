@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.HelpOutline
@@ -96,142 +98,79 @@ private fun describe(channel: Channel): Pair<String, String?> = when (channel.ti
     else -> channel.title.lowercase().replaceFirstChar { it.uppercase() } to null
 }
 
-/**
- * Picks a session's feeds. Broadcast feeds first, then every driver's onboard. Picked cards turn
- * white; feeds already playing say so.
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** Broadcast, data and driver feeds in a single D-pad navigable grid. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
-    ModalBottomSheet(
-        onDismissRequest = app::closePicker,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Ink.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-    ) {
-        // Over the viewer (adding a feed), the status bar stays hidden; while browsing it shows.
-        KeepSystemBarsHidden(enabled = app.tiles.isNotEmpty() && !app.browsing)
-        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
-            var category by rememberSaveable { mutableStateOf("Broadcast") }
-            if (picker.channels != null) {
-                Column(Modifier.padding(horizontal = 20.dp)) {
-                    Text("Pick feeds", style = Type.title2)
-                    Text("${app.pickedCount(picker)} / ${app.feedSelectionLimit} selected · existing feeds stay selected",
-                        style = Type.footnote)
-                    PlayerSheetTabs(listOf("Broadcast", "Onboards", "Data & tools"), category, { category = it })
-                }
+    PlayerOptionsPanel(app::closePicker, watching = app.tiles.isNotEmpty() && !app.browsing) {
+        val firstAction = remember { androidx.compose.ui.focus.FocusRequester() }
+        LaunchedEffect(picker.contentId) { if (app.isTv) firstAction.requestFocus() }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Choose feeds", style = UiType.title2)
+                Text("${app.pickedCount(picker)} of ${app.feedSelectionLimit} selected", style = UiType.caption)
             }
-            // Eager FlowRow/verticalScroll used to compose all onboards
-            // even when they were off-screen. Keep the same picker actions,
-            // but virtualize the driver cards in keyed, adaptive lazy rows.
-            BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-                val cardWidthDp = FeedPickerLayoutPolicy.cardWidthDp(maxWidth.value,
-                    LocalDensity.current.fontScale)
-                val columns = FeedPickerLayoutPolicy.columns(maxWidth.value,
-                    LocalDensity.current.fontScale)
-                val channels = picker.channels
-                val broadcast = remember(channels, category) {
-                    channels?.filter { it.racingNumber == null &&
-                        when (category) {
-                            "Broadcast" -> !it.title.equals("TRACKER", true) && !it.title.equals("DATA", true)
-                            "Data & tools" -> it.title.equals("TRACKER", true) || it.title.equals("DATA", true)
-                            else -> false
-                        } }.orEmpty()
+            GlyphButton(Icons.Rounded.Close, "Close camera picker", Modifier.focusRequester(firstAction),
+                onClick = app::closePicker)
+        }
+        val channels = picker.channels
+        val rows = remember(channels) { channels.orEmpty().sortedBy { it.racingNumber != null }.chunked(2) }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "picker-heading") { Text(picker.title, style = UiType.headline) }
+            val note = picker.note ?: when {
+                app.layoutMode == LayoutMode.TILE_TEST -> "Select exactly two feeds from this session."
+                app.singleFeedPlan -> "Your F1 TV plan supports one feed at a time. Multiview requires F1 TV Premium."
+                else -> null
+            }
+            if (note != null) item(key = "picker-help") { Text(note, style = UiType.footnote) }
+            when {
+                picker.error != null -> item(key = "picker-error") {
+                    Text(picker.error!!, style = UiType.subhead, modifier = Modifier.padding(vertical = 16.dp))
                 }
-                val onboardRows = remember(channels, category, columns) {
-                    if (category == "Onboards") channels?.filter { it.racingNumber != null }.orEmpty().chunked(columns)
-                    else emptyList()
+                channels == null -> item(key = "picker-loading") {
+                    Text("Loading feeds…", style = UiType.subhead, modifier = Modifier.padding(vertical = 16.dp))
                 }
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item(key = "picker-heading") { Text(picker.title, style = Type.title2) }
-                    item(key = "picker-help") {
-                        Text(
-                            picker.note ?: when {
-                                app.layoutMode == LayoutMode.TILE_TEST ->
-                                    "Tile testing: select exactly two feeds from this session. Existing feeds are already selected. Unselect extras or add a second feed, then confirm."
-                                app.singleFeedPlan -> "Your F1 TV plan may only play one feed at a time. Watching several at once needs F1 TV Premium."
-                                app.tiles.isEmpty() -> "Pick up to ${app.feedSelectionLimit} feeds in ${app.settings.decoderMode.label.lowercase()} mode. You can switch feeds while watching."
-                                else -> "Feeds on screen are already picked. Unpick one to make room for another."
-                            },
-                            style = Type.footnote.copy(color = if (picker.note != null || app.singleFeedPlan) Ink.primary else Ink.secondary),
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    when {
-                        picker.error != null -> item(key = "picker-error") {
-                            Text(picker.error!!, style = Type.subhead, modifier = Modifier.padding(vertical = 24.dp))
-                        }
-                        channels == null -> item(key = "picker-loading") {
-                            Text("Loading feeds…", style = Type.subhead, modifier = Modifier.padding(vertical = 24.dp))
-                        }
-                        else -> {
-                            if (broadcast.isEmpty() && onboardRows.isEmpty()) item(key = "empty-category") {
-                                Text("No feeds in this category for this session.", style = Type.footnote,
-                                    modifier = Modifier.padding(vertical = 20.dp))
-                            }
-                            if (broadcast.isNotEmpty()) {
-                                item(key = "broadcast-heading") {
-                                    Text(category, style = Type.headline, modifier = Modifier.padding(top = 12.dp))
-                                }
-                                item(key = "broadcast-feeds") {
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        broadcast.forEach { channel ->
-                                            val (name, about) = describe(channel)
-                                            PickCard(app, picker, channel, Modifier.widthIn(min = 150.dp, max = 220.dp)) { onColor ->
-                                                Text(name, style = Type.headline.copy(color = onColor))
-                                                about?.let { Text(it, style = Type.footnote.copy(color = onColor.copy(alpha = 0.65f))) }
-                                            }
-                                        }
-                                    }
+                rows.isEmpty() -> item(key = "picker-empty") {
+                    Text("No feeds are available for this session.", style = UiType.subhead)
+                }
+                else -> items(rows.size, key = { "feed-row-$it" }) { index ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (channel in rows[index]) {
+                            PickCard(app, picker, channel, Modifier.weight(1f)) { onColor ->
+                                if (channel.racingNumber != null) {
+                                    Text(channel.tla ?: channel.title, style = UiType.headline.copy(color = onColor))
+                                    Text(listOfNotNull(channel.racingNumber.toString(), channel.driverName).joinToString(" · "),
+                                        style = UiType.caption.copy(color = UiInk.secondary), maxLines = 2)
+                                } else {
+                                    val (name, detail) = describe(channel)
+                                    Text(name, style = UiType.headline.copy(color = onColor), maxLines = 2)
+                                    detail?.let { Text(it, style = UiType.caption, maxLines = 2) }
                                 }
                             }
-                            if (onboardRows.isNotEmpty()) {
-                                item(key = "onboard-heading") {
-                                    Text("Onboards", style = Type.headline, modifier = Modifier.padding(top = 24.dp))
-                                }
-                                items(
-                                    count = onboardRows.size,
-                                    key = { i -> "onboard-row-${onboardRows[i].first().racingNumber}" },
-                                    contentType = { "onboard-row" },
-                                ) { i ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        onboardRows[i].forEach { channel ->
-                                            PickCard(app, picker, channel, Modifier.width(cardWidthDp.dp)) { onColor ->
-                                                Text(
-                                                    "${channel.racingNumber}",
-                                                    style = Type.title1.copy(color = channel.teamColor?.let { Color(it) } ?: onColor),
-                                                )
-                                                Text(channel.tla ?: "", style = Type.headline.copy(color = onColor))
-                                                Text(channel.driverName ?: "", style = Type.caption.copy(color = onColor.copy(alpha = 0.65f)), maxLines = 1)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            item(key = "picker-bottom-space") { Spacer(Modifier.height(16.dp)) }
                         }
+                        if (rows[index].size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
+        }
 
-            val adds = picker.selected.size
-            val drops = picker.removing.size
-            // On air and nothing playing: where to start is chosen before anything shows, so
-            // joining late never shows how it's gone.
-            if (picker.live && app.tiles.isEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SecondaryButton("From the start", Modifier.weight(1f)) { if (adds > 0) app.watchPicked(fromStart = true) }
-                    PrimaryButton("Watch live", modifier = Modifier.weight(1f), enabled = adds > 0) { app.watchPicked() }
-                }
-                return@Column
+        val adds = picker.selected.size
+        val drops = picker.removing.size
+        if (picker.live && app.tiles.isEmpty()) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PrimaryButton("From the start", enabled = adds > 0) { app.watchPicked(fromStart = true) }
+                PrimaryButton("Watch live", enabled = adds > 0) { app.watchPicked() }
             }
+        } else {
             val tileTest = app.layoutMode == LayoutMode.TILE_TEST
             val picked = app.pickedCount(picker)
             PrimaryButton(
@@ -244,8 +183,8 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
                     adds == 0 -> if (drops == 1) "Remove 1 feed" else "Remove $drops feeds"
                     else -> "Update feeds"
                 },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                enabled = if (tileTest) picker.channels != null && picked == 2 else adds > 0 || drops > 0,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                enabled = if (tileTest) channels != null && picked == 2 else adds > 0 || drops > 0,
                 onClick = { app.watchPicked() },
             )
         }
@@ -266,27 +205,26 @@ private fun PickCard(
     val picked = channel in picker.selected || (playing && !dropping)
     val reducedMotion = LocalReduceMotion.current
     val background by animateColorAsState(
-        if (picked) Ink.accent.copy(alpha = 0.30f)
+        if (picked) UiInk.accent.copy(alpha = 0.30f)
         else MaterialTheme.colorScheme.surfaceContainerHigh,
         tween(if (reducedMotion) 0 else Motion.PRESS_MS * 2, easing = EaseOut), label = "pick")
-    Box(
+    Row(
         modifier
-            // F1 feeds are multiselect options. Expose the checked state to
-            // TalkBack and keep the existing single D-pad press target.
             .semantics { role = Role.Checkbox; toggleableState = ToggleableState(picked) }
             .pressable { app.togglePick(channel) }
             .clip(RoundedCornerShape(16.dp))
             .background(background)
-            .padding(12.dp)
+            .heightIn(min = 60.dp)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Column { content(Ink.primary) }
+        Column(Modifier.weight(1f)) { content(UiInk.primary) }
         when {
-            playing && !dropping -> Text("On", style = Type.caption,
-                modifier = Modifier.align(Alignment.TopEnd))
-            dropping -> Text("Off", style = Type.caption,
-                modifier = Modifier.align(Alignment.TopEnd))
-            picked -> Icon(Icons.Rounded.Check, "Selected feed", tint = Ink.primary,
-                modifier = Modifier.align(Alignment.TopEnd).size(20.dp))
+            playing && !dropping -> Text("On", style = UiType.caption)
+            dropping -> Text("Off", style = UiType.caption)
+            picked -> Icon(Icons.Rounded.Check, "Selected feed", tint = UiInk.primary,
+                modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -303,7 +241,7 @@ internal fun TvCastingMenu(app: AppState) {
     ModalBottomSheet(
         onDismissRequest = { app.tvCastingMenuOpen = false },
         sheetState = sheetState,
-        containerColor = Ink.background,
+        containerColor = UiInk.background,
     ) {
         androidx.compose.runtime.LaunchedEffect(sheetState.currentValue) {
             if (app.isTv && sheetState.currentValue == androidx.compose.material3.SheetValue.Expanded) {
@@ -326,7 +264,7 @@ internal fun TvCastingMenu(app: AppState) {
 @Composable
 private fun Group(title: String, footer: String? = null, content: @Composable () -> Unit) {
     Column(Modifier.widthIn(max = 860.dp).fillMaxWidth()) {
-        Text(title, style = Type.headline.copy(color = Ink.primary, fontWeight = FontWeight.SemiBold),
+        Text(title, style = UiType.headline.copy(color = UiInk.primary, fontWeight = FontWeight.SemiBold),
             modifier = Modifier.padding(start = 32.dp, end = 20.dp, top = 28.dp, bottom = 12.dp))
         Column(
             Modifier.padding(horizontal = 20.dp).fillMaxWidth()
@@ -335,13 +273,13 @@ private fun Group(title: String, footer: String? = null, content: @Composable ()
                 .padding(vertical = 8.dp)
         ) { content() }
         footer?.let {
-            Text(it, style = Type.footnote, modifier = Modifier.padding(start = 36.dp, end = 36.dp, top = 8.dp))
+            Text(it, style = UiType.footnote, modifier = Modifier.padding(start = 36.dp, end = 36.dp, top = 8.dp))
         }
     }
 }
 
 @Composable
-private fun SettingRow(label: String, value: String? = null, valueColor: Color = Ink.secondary,
+private fun SettingRow(label: String, value: String? = null, valueColor: Color = UiInk.secondary,
     onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, selected: Boolean = false,
     trailing: @Composable (() -> Unit)? = null,
 ) {
@@ -357,8 +295,8 @@ private fun SettingRow(label: String, value: String? = null, valueColor: Color =
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = Type.body, modifier = Modifier.weight(1f))
-        value?.let { Text(it, style = Type.body.copy(color = valueColor)) }
+        Text(label, style = UiType.body, modifier = Modifier.weight(1f))
+        value?.let { Text(it, style = UiType.body.copy(color = valueColor)) }
         trailing?.invoke()
     }
 }
@@ -385,16 +323,16 @@ internal fun SwitchRow(
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = Type.body, modifier = Modifier.weight(1f))
+        Text(label, style = UiType.body, modifier = Modifier.weight(1f))
         Switch(
             checked = checked,
             onCheckedChange = null,
             modifier = Modifier.clearAndSetSemantics {},
             colors = SwitchDefaults.colors(
-                checkedTrackColor = Ink.accent,
-                checkedThumbColor = Color.White,
-                uncheckedTrackColor = Ink.surfaceHigh,
-                uncheckedThumbColor = Color.White,
+                checkedTrackColor = UiInk.accent,
+                checkedThumbColor = UiInk.onAccent,
+                uncheckedTrackColor = UiInk.surfaceHigh,
+                uncheckedThumbColor = UiInk.secondary,
                 uncheckedBorderColor = Color.Transparent,
             ),
         )
@@ -411,7 +349,7 @@ internal fun ChoiceRow(label: String, chosen: Boolean, onClick: () -> Unit) {
     ) {
         if (chosen) {
             Box(Modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                .background(Ink.accent), contentAlignment = Alignment.Center) {
+                .background(UiInk.accent), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
@@ -441,15 +379,15 @@ private fun SettingsSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                .background(Ink.surfaceHigh), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = Ink.primary, modifier = Modifier.size(22.dp))
+                .background(UiInk.surfaceHigh), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = UiInk.primary, modifier = Modifier.size(22.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = Type.headline.copy(color = Ink.primary, fontWeight = FontWeight.SemiBold))
-                Text(summary, style = Type.footnote)
+                Text(title, style = UiType.headline.copy(color = UiInk.primary, fontWeight = FontWeight.SemiBold))
+                Text(summary, style = UiType.footnote)
             }
             Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                null, tint = Ink.secondary, modifier = Modifier.size(24.dp))
+                null, tint = UiInk.secondary, modifier = Modifier.size(24.dp))
         }
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
@@ -510,13 +448,13 @@ private fun PlanVTransportControls(app: AppState) {
 
 @Composable
 private fun SettingsHint(message: String) {
-    Text(message, style = Type.footnote,
+    Text(message, style = UiType.footnote,
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp))
 }
 
 @Composable
 private fun SettingsSubheading(label: String) {
-    Text(label, style = Type.subhead.copy(fontWeight = FontWeight.SemiBold, color = Ink.primary),
+    Text(label, style = UiType.subhead.copy(fontWeight = FontWeight.SemiBold, color = UiInk.primary),
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp))
 }
 
@@ -534,26 +472,26 @@ private fun <T> SettingsDropdown(
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)
                 .pressable(scaleTo = 0.99f) { expanded = !expanded }
                 .semantics { role = Role.Button; stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                .clip(RoundedCornerShape(12.dp)).background(Ink.surfaceHigh)
+                .clip(RoundedCornerShape(12.dp)).background(UiInk.surfaceHigh)
                 .heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(label, style = Type.footnote)
-                    Text(optionLabel(current), style = Type.body)
+                    Text(label, style = UiType.footnote)
+                    Text(optionLabel(current), style = UiType.body)
                 }
-                Icon(Icons.Rounded.ExpandMore, null, tint = Ink.secondary)
+                Icon(Icons.Rounded.ExpandMore, null, tint = UiInk.secondary)
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { option ->
                     val chosen = option == current
                     DropdownMenuItem(
-                        text = { Text(optionLabel(option), style = Type.body) },
+                        text = { Text(optionLabel(option), style = UiType.body) },
                         onClick = { expanded = false; onSelect(option) },
                         modifier = Modifier.then(if (chosen) Modifier.focusRequester(selectedFocus) else Modifier)
                             .tvFocusRing().semantics { role = Role.RadioButton; selected = chosen },
                         trailingIcon = if (chosen) {
-                            { Icon(Icons.Rounded.Check, "Selected", tint = Ink.accent) }
+                            { Icon(Icons.Rounded.Check, "Selected", tint = UiInk.accent) }
                         } else null,
                     )
                 }
@@ -650,12 +588,12 @@ fun SettingsScreen(app: AppState) {
     }
     val span = with(density) { 50.dp.toPx() }
     val page = remember { androidx.compose.ui.focus.FocusRequester() }
-    Box(Modifier.fillMaxSize().background(Ink.background)) {
+    Box(Modifier.fillMaxSize().background(UiInk.background)) {
         LazyColumn(Modifier.fillMaxSize().underTopBar(page), state = list,
             horizontalAlignment = Alignment.CenterHorizontally) {
             item(key = "header") {
                 Spacer(Modifier.statusBarsPadding().height(BrowseLayoutPolicy.topBarHeightDp(density.fontScale).dp))
-                Text("Settings", style = Type.largeTitle,
+                Text("Settings", style = UiType.largeTitle,
                     modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp))
             }
             item(key = "account") {
@@ -664,11 +602,19 @@ fun SettingsScreen(app: AppState) {
                     SettingRow("F1 TV", app.tier.lowercase().replaceFirstChar { it.uppercase() })
                     SettingsHint("The subscription currently linked to this app.")
                     SettingRow("Manage F1 TV account", onClick = app::openAccountPage) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Opens in your browser", tint = Ink.secondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Opens in your browser", tint = UiInk.secondary, modifier = Modifier.size(18.dp))
                     }
                     SettingsHint("Open F1's website to manage your account and subscription.")
                     SettingRow("Sign out", onClick = app::signOut)
                     SettingsHint("Disconnect this device from your F1 TV account.")
+                }
+            }
+            item(key = "appearance") {
+                SettingsSection("Appearance", s.appearance.label, Icons.Rounded.Palette,
+                    openSection == "appearance", { toggle("appearance") }) {
+                    AppAppearance.entries.forEach { appearance ->
+                        ChoiceRow(appearance.label, s.appearance == appearance) { s.updateAppearance(appearance) }
+                    }
                 }
             }
             item(key = "decoder") {
@@ -885,7 +831,7 @@ fun SettingsScreen(app: AppState) {
                     .padding(start = 36.dp, end = 36.dp, top = 24.dp, bottom = 40.dp)) {
                     GrandVisorWordmark(height = 22.dp, maxWidth = 160.dp)
                     Text("${BuildConfig.VERSION_NAME} · built ${BuildConfig.BUILT_AT}",
-                        style = Type.caption, modifier = Modifier.padding(top = 6.dp))
+                        style = UiType.caption, modifier = Modifier.padding(top = 6.dp))
                 }
             }
         }
@@ -912,19 +858,19 @@ fun PlanPrompt(app: AppState) {
             Modifier
                 .widthIn(max = 460.dp)
                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
-                .background(Ink.surface)
+                .background(UiInk.surface)
                 .padding(24.dp)
         ) {
             val context = androidx.compose.ui.platform.LocalContext.current
-            Text("This account can't play video yet", style = Type.title2)
+            Text("This account can't play video yet", style = UiType.title2)
             Text(
                 "You're signed in, but this F1 TV account doesn't have a plan that includes video, so F1 won't stream anything to it.",
-                style = Type.subhead,
+                style = UiType.subhead,
                 modifier = Modifier.padding(top = 8.dp),
             )
             Text(
                 "Get F1 TV Premium with Apple TV in the US? Link your Apple account to this F1 TV account on F1 TV's website or app (look for Activate). Once your F1 account shows Premium, reopen GrandVisor.",
-                style = Type.subhead,
+                style = UiType.subhead,
                 modifier = Modifier.padding(top = 10.dp),
             )
             Row(
@@ -941,7 +887,7 @@ fun PlanPrompt(app: AppState) {
             }
             Text(
                 "Use another account",
-                style = Type.subhead,
+                style = UiType.subhead,
                 modifier = Modifier.align(Alignment.End).pressable { app.closePlanPrompt(true) }.padding(top = 14.dp),
             )
         }

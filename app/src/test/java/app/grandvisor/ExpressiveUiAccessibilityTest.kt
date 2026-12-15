@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,17 +72,30 @@ class ExpressiveUiAccessibilityTest {
         node.assertIsOff()
         assertEquals(2, changed)
     }
-    @Test fun realExpressiveThemePreservesRacingContrast() {
-        var primary = Color.Unspecified
+    @Test fun bothExpressiveThemesKeepTextAndPrimaryActionsReadable() {
+        var appearance by mutableStateOf(AppAppearance.DARK)
+        lateinit var scheme: androidx.compose.material3.ColorScheme
         rule.setContent {
-            AppTheme {
-                val actualPrimary = MaterialTheme.colorScheme.primary
-                SideEffect { primary = actualPrimary }
-                Text("Pitwall")
+            AppTheme(appearance) {
+                val actual = MaterialTheme.colorScheme
+                SideEffect { scheme = actual }
+                Text("GrandVisor")
             }
         }
+        fun contrast(foreground: Color, background: Color): Float {
+            val first = foreground.luminance()
+            val second = background.luminance()
+            return (maxOf(first, second) + 0.05f) / (minOf(first, second) + 0.05f)
+        }
         rule.waitForIdle()
-        assertEquals(Ink.accent, primary)
+        val darkSurface = scheme.surface
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        assertTrue(contrast(scheme.onSurface, darkSurface) >= 4.5f)
+        rule.runOnIdle { appearance = AppAppearance.LIGHT }
+        rule.waitForIdle()
+        assertTrue(scheme.surface.luminance() > darkSurface.luminance())
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        assertTrue(contrast(scheme.onSurface, scheme.surface) >= 4.5f)
     }
 
     @Test fun material15SliderReceivesRemoteArrowsWithoutLosingRepeatedChanges() {

@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,10 +49,12 @@ private val labelShadow = Shadow(Color.Black, blurRadius = 8f)
 private val BAR_HELP = listOf(
     "close" to ("Close" to "stop watching"),
     "lock" to ("Arrange" to "move, resize, snap"),
-    "add" to ("Add" to "more feeds, up to the limit for your decoder mode"),
+)
+
+private val RAIL_HELP = listOf(
+    "add" to ("Cameras" to "choose which feeds to watch"),
     "layout" to ("Layout" to "TV, F1-style presets, saved layouts"),
-    "radio-button" to ("Radio" to "team radio and dockable transcription"),
-    "map" to ("Map" to "style, timing, opacity"),
+    "map" to ("Race data" to "map, tower and team radio controls"),
 )
 
 /**
@@ -110,6 +113,16 @@ fun HelpOverlay(app: AppState, width: Float, height: Float, feedScale: Float, co
                     )
                 }
             }
+            if (app.chromeVisible) {
+                RAIL_HELP.forEach { (key, text) ->
+                    anchors[key]?.let { r ->
+                        Callout(r.left - gap, r.center.y - row / 2, width, side = Side.END_AT) {
+                            Text("${text.first} · ${text.second}", style = Type.footnote.copy(shadow = labelShadow),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
             val belowBar = if (bar.isEmpty()) 0f else barTop + gap + row * bar.size + gap
 
             // Where the feeds really are on screen.
@@ -132,7 +145,7 @@ fun HelpOverlay(app: AppState, width: Float, height: Float, feedScale: Float, co
             }
 
             anchors["mute"]?.takeIf { app.chromeVisible && !app.arranging }?.let { r ->
-                Callout(r.center.x, r.top - gap, width, side = Side.ABOVE) { Title("Mute all") }
+                Callout(r.center.x, r.top - gap, width, side = Side.ABOVE) { Title("Audio") }
             }
         }
     }
