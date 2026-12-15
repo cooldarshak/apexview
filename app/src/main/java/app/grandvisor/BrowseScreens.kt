@@ -18,6 +18,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Search
@@ -784,7 +786,7 @@ fun SignInScreen(app: AppState) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun HomeScreen(app: AppState) {
+internal fun HomeScreen(app: AppState, focusHeaderOnEntry: () -> Boolean) {
     val configuration = LocalConfiguration.current
     val fontScale = LocalDensity.current.fontScale
     LaunchedEffect(configuration.orientation, configuration.screenWidthDp, configuration.screenHeightDp, fontScale) {
@@ -855,8 +857,7 @@ fun HomeScreen(app: AppState) {
     }
 
     val contentFocus = remember { FocusRequester() }
-    val dockFocus = remember { FocusRequester() }
-    LaunchedEffect(app.isTv) { if (app.isTv) headerFocus.requestFocus() }
+    LaunchedEffect(app.isTv) { if (app.isTv && focusHeaderOnEntry()) headerFocus.requestFocus() }
     BoxWithConstraints(Modifier.fillMaxSize().background(UiInk.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
         val wide = maxWidth >= 700.dp
@@ -867,15 +868,11 @@ fun HomeScreen(app: AppState) {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().focusProperties {
                     exit = { direction ->
-                        when (direction) {
-                            FocusDirection.Up -> if (app.isTv) headerFocus else FocusRequester.Default
-                            FocusDirection.Down -> dockFocus
-                            else -> FocusRequester.Default
-                        }
+                        if (app.isTv && direction == FocusDirection.Up) headerFocus else FocusRequester.Default
                     }
                 }.underTopBar(contentFocus),
                 state = app.homeList,
-                contentPadding = PaddingValues(bottom = 90.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
             ) {
                 if (!app.isTv) item(key = "home-header") {
                     HomeHeader(app, headerFocus, wordmarkMotion = Modifier.graphicsLayer {
@@ -1045,7 +1042,6 @@ fun HomeScreen(app: AppState) {
                 }
             }
         }
-        HomeNavigation(app, contentFocus, dockFocus, Modifier.align(Alignment.BottomCenter).padding(12.dp))
     }
 }
 
@@ -1071,30 +1067,41 @@ private fun HomeHeader(
 }
 
 @Composable
-private fun HomeNavigation(app: AppState, contentFocus: FocusRequester, first: FocusRequester, modifier: Modifier) {
+internal fun BrowseNavigation(
+    app: AppState,
+    contentFocus: FocusRequester,
+    selectedTabFocus: FocusRequester,
+    onDockFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val shape = CircleShape
     val recents = app.recents.firstOrNull()
     val reducedMotion = LocalReduceMotion.current
+    val actions = listOf(
+        Triple("Home", Icons.Rounded.Home, Screen.Home),
+        Triple("Calendar", Icons.Rounded.CalendarMonth, Screen.Calendar),
+        Triple("Archive", Icons.Rounded.VideoLibrary, Screen.Archive),
+        Triple("Settings", Icons.Rounded.Settings, Screen.Settings),
+    )
+    val currentPage = app.backStack.last()
+    val selectedTab = app.backStack.lastOrNull { page -> actions.any { it.third == page } } ?: Screen.Home
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Row(modifier.widthIn(max = 470.dp).fillMaxWidth()
-        .focusProperties { up = contentFocus }, verticalAlignment = Alignment.CenterVertically,
+        .focusProperties { up = contentFocus }
+        .onFocusChanged { onDockFocusChanged(it.hasFocus) }
+        .focusGroup(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.weight(1f).shadow(4.dp, shape).background(UiInk.surface, shape)
             .border(1.dp, UiInk.outline.copy(alpha = 0.55f), shape).padding(4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            val actions = listOf(
-                Triple("Home", Icons.Rounded.Home, Screen.Home),
-                Triple("Calendar", Icons.Rounded.CalendarMonth, Screen.Calendar),
-                Triple("Archive", Icons.Rounded.VideoLibrary, Screen.Archive),
-                Triple("Settings", Icons.Rounded.Settings, Screen.Settings),
-            )
-            val scope = androidx.compose.runtime.rememberCoroutineScope()
             for ((label, icon, screen) in actions) {
-                val chosen = screen == Screen.Home
-                Column(Modifier.weight(1f).then(if (chosen) Modifier.focusRequester(first) else Modifier)
-                    .semantics { selected = chosen }.pressable(scaleTo = 1f, selection = true, feedbackRadius = 26.dp) {
-                        if (chosen) scope.launch {
+                val chosen = screen == selectedTab
+                Column(Modifier.weight(1f).then(if (chosen) Modifier.focusRequester(selectedTabFocus) else Modifier)
+                    .semantics { selected = chosen; role = Role.Tab }
+                    .pressable(scaleTo = 1f, selection = true, feedbackRadius = 26.dp) {
+                        if (screen == Screen.Home && currentPage == Screen.Home) scope.launch {
                             if (reducedMotion) app.homeList.scrollToItem(0) else app.homeList.animateScrollToItem(0)
-                        } else app.open(screen)
+                        } else app.openBrowseTab(screen)
                     }.clip(shape).background(if (chosen) UiInk.selectedSurface else UiInk.surface)
                     .heightIn(min = 52.dp).padding(vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,

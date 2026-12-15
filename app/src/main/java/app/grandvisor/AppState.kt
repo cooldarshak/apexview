@@ -3953,6 +3953,12 @@ class AppState(
         }
     }
 
+    internal fun openBrowseTab(screen: Screen) {
+        val index = backStack.indexOfLast { it == screen }
+        if (index == -1) open(screen)
+        else if (index < backStack.lastIndex) backStack.subList(index + 1, backStack.size).clear()
+    }
+
     /** Returns false when there's nowhere further back to go. */
     fun back(): Boolean = when {
         picker != null -> { closePicker(); true }
