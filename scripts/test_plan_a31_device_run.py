@@ -139,31 +139,44 @@ class DeviceRun(unittest.TestCase):
         self.assertNotIn("savedPairCount",read())
 
     def test_one_tap_fresh_and_resumed_paths_to_final_receipt(self):
-        for action in ("COMPLETE","REMAINING"):
+        for action in ("COMPLETE", "REMAINING", "QUALIFICATION", "QUALIFICATION_REMAINING"):
             with self.subTest(action=action), TemporaryDirectory() as tmp:
                 directory=Path(tmp)
                 device=Device()
                 apk=device.apk()
+                short = action in runner.SHORT_ACTIONS
+                stem = f"{'GrandVisor-A31' if short else 'GrandVisor-A22'}-300"
                 report=dict(run=300,admissionRequest="first",sourceSha="a"*40,apkSha256=apk,
                             resumeSchema=31,resumeScope=dict(apkSha256=apk,sourceSha="a"*40),
-                            campaignMode="COMPLETE",terminalProtocol=1,terminalAttempt="attempt",
+                            campaignMode="QUALIFICATION" if short else "COMPLETE",
+                            terminalProtocol=1,terminalAttempt="attempt",
                             terminalViewerSelectionCleared=True,cleanupStartedMs=100,cleanupFinishedMs=200,
                             catalogueFrameMs=250, result="PARTIAL")
                 phases=["STARTING","RUNNING","FINISHED"]
-                if action=="REMAINING":
+                if action.endswith("REMAINING"):
                     report["originalRun"]=100
                     phases.insert(0,"CHECKING")
-                path=directory/"GrandVisor-A22-300.zip"
+                path=directory/(stem+".zip")
                 with zipfile.ZipFile(path,"w") as archive:
                     archive.writestr("summary.json",json.dumps(report))
-                receipt=dict(**report,terminalPhase="FINISHED",budgetMs=1200000,archiveReadbackVerified=True,
+                    if short:
+                        archive.writestr("build-identity.json", json.dumps({
+                            "apkSha256": "b" * 64 if action.endswith("REMAINING") else apk,
+                            "sourceSha": report["sourceSha"],
+                        }))
+                        archive.writestr("a31-ownership-manifest.json", json.dumps(runner.authority.load_manifest()))
+                        archive.writestr("logs/segment-0.log",
+                            "A31_OWNER session=fixture operation=selection.begin owner=1 generation=3 ticket=3 "
+                            "sequence=1 invoked=true accepted=true consumed=true reference=false route=ORDINARY reason=NONE\n")
+                receipt=dict(**report,terminalPhase="FINISHED",budgetMs=600000 if short else 1200000,
+                             archiveReadbackVerified=True,
                              archiveSha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                              elapsedThroughZipPublicationMs=300,elapsedThroughReceiptAttemptMs=330,
                              elapsedThroughNotificationMs=350,notificationDispatched=True,
                              terminalWithinBudget=True,publicReceiptSaved=True,checkpointSaved=True,
                              terminalReceiptSaved=True,zipPublished=True,withinBudget=True,measurementResult="PARTIAL")
-                (directory/"GrandVisor-A22-300-completion.json").write_text(json.dumps(receipt))
-                (directory/"GrandVisor-A22-300-receipt.json").write_text(
+                (directory/(stem+"-completion.json")).write_text(json.dumps(receipt))
+                (directory/(stem+"-receipt.json")).write_text(
                     json.dumps(dict(receipt,terminalPhase="ZIP_FINISHED")))
                 def shell(*args):
                     text=Device.shell(device,*args)
@@ -175,7 +188,8 @@ class DeviceRun(unittest.TestCase):
                     eventElapsedMs=300+i,phase=phase) for i,phase in enumerate(phases)]) if device.taps else {}
                 device.files=lambda: {p.name for p in directory.iterdir()} if device.taps else set()
                 device.pull=lambda name,d: d/name
-                device.private_json=lambda name: (dict(report=report) if name=="plan-a22-last"
+                journal = "plan-a31-last" if short else "plan-a22-last"
+                device.private_json=lambda name: (dict(report=report) if name==journal
                                                   else dict(receipt,publicCompletionSaved=True))
                 device.recovery=lambda attempt,digest: runner.Device.recovery(device,attempt,digest)
                 checked=runner.run(device,action,directory,[])
@@ -184,6 +198,17 @@ class DeviceRun(unittest.TestCase):
                 self.assertTrue(checked["recovery"]["canInspectResume"])
                 self.assertEqual("PARTIAL",checked["recovery"]["terminalResult"])
                 self.assertFalse(checked["audit"]["gates"]["allCurrentPairs"])
+                if action == "QUALIFICATION":
+                    audit = checked["ownershipAudit"]
+                    self.assertEqual("APK_HASH_MATCHES_EXPORTS", audit["receiptAudit"]["packageBinding"])
+                    self.assertEqual(1, audit["receiptAudit"]["operations"]["selection.begin"]["consumed"])
+                    self.assertEqual("PROCESS_COUNTERS_ONLY", audit["windowAudit"]["scope"])
+                elif action == "QUALIFICATION_REMAINING":
+                    audit = checked["ownershipAudit"]["receiptAudit"]
+                    self.assertEqual("FAIL", audit["packageBinding"])
+                    self.assertEqual("EXPORTED_APK_MISMATCH", audit["evidenceInputs"][0]["reason"])
+                else:
+                    self.assertNotIn("ownershipAudit", checked)
 
     def test_zip_receipt_notification_and_request_must_all_match(self):
         with TemporaryDirectory() as tmp:

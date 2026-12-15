@@ -13,7 +13,9 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 
+import plan_a31_authority as authority
 import plan_a31_evidence as campaign
+import plan_a31_ownership as ownership
 import plan_a31_player as player
 from plan_a31_taps import launches
 
@@ -67,10 +69,12 @@ def new_request(events, old_ids, action):
     return attempt
 
 
-def inspect_campaign(directory, attempt, prior):
+def inspect_campaign(directory, attempt, prior, *, installed_apk_sha256=None):
     stem = campaign_prefix(attempt["action"])+"-"+str(attempt["run"])
     path = directory/(stem+".zip")
     report = campaign.read(path)
+    if installed_apk_sha256 is not None and report.get("apkSha256") != installed_apk_sha256:
+        raise ValueError("Campaign APK differs from installed package")
     if (report.get("run")!=attempt["run"] or report.get("admissionRequest")!=attempt["request"]
             or attempt["state"]!="FINISHED"):
         raise ValueError("ZIP does not belong to this finished request")
@@ -91,8 +95,15 @@ def inspect_campaign(directory, attempt, prior):
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream,"sha256").hexdigest()
     result = campaign.audit(report,archive_sha256=digest,prior=prior)
-    return dict(launch=attempt,publicationAndExit=all(result["gates"][k] for k in
-                ("publication","cleanupReturnAndNotification","stopped")),audit=result)
+    checked = dict(launch=attempt,publicationAndExit=all(result["gates"][k] for k in
+                   ("publication","cleanupReturnAndNotification","stopped")),audit=result)
+    if action in SHORT_ACTIONS:
+        checked["ownershipAudit"] = {
+            "receiptAudit": authority.check_runtime(authority.load_manifest(), [path],
+                                                    apk_sha256=installed_apk_sha256),
+            "windowAudit": ownership.audit(report),
+        }
+    return checked
 
 
 def recovery_state(checkpoint, terminal, attempt, digest):
@@ -237,10 +248,8 @@ def run(device, action, directory, prior):
                             device.pull(stem+suffix,directory)
                         except (ValueError,zipfile.BadZipFile,subprocess.SubprocessError):
                             return dict(launch=attempt,publicationAndExit=False,unreadable=stem+suffix,recovery=recovery)
-                    if campaign.read(directory/(stem+".zip")).get("apkSha256")!=digest:
-                        raise ValueError("Campaign APK differs from installed package")
                     final = campaign.read(directory/(stem+"-completion.json"))
-                    result = inspect_campaign(directory,attempt,prior)
+                    result = inspect_campaign(directory,attempt,prior,installed_apk_sha256=digest)
                     result["recovery"] = recovery
                     result["publicationAndExit"] &= (recovery["publicationConfirmed"] and
                         recovery.get("terminalResult")==final.get("result") and

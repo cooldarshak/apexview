@@ -444,7 +444,19 @@ Run the packaged audit with `python3 scripts/plan_a31_authority.py --apk app-deb
 
 The host ownership audit checks each campaign export's APK SHA-256 against the supplied APK before counting its receipts. An exported ownership manifest must match the audited inventory when present. Raw logs remain available for review with package binding unverified. A matching export still requires a device run, ordinary-route coverage and independent acceptance.
 
+The ADB device runner includes both the operation receipts and the existing process-counter audit in `audit.json` for a short qualification or resume. It hashes the installed APK before the tap and checks the exported identity against that hash. The report separates ownership findings from publication, viewer cleanup and physical acceptance.
+
 Build 1208 emits unified ownership records for selection begin, accept and cancel, map pose, tower rank and origin admission. Other manifest operations still need correlation through their existing diagnostics and actual platform effects. The unified receipt audit leaves those operations unexercised until it can reconcile their invocation, consumption and fallback evidence.
+
+| Operation | Existing diagnostics and remaining correlation |
+| --- | --- |
+| Session control | JNI and callback counters separate candidate, shadow and reference work. Match each callback to the actual platform change and its generation. |
+| Session seek | `A3_SEEK` records the native seek decision. Match the decision to the applied Media3 seek and advancing output at the requested target. |
+| HUD draw | `HUD_GLES` and JNI counters show submissions and retirement. Match submitted work to the presented frame and check for duplicate drawing. |
+| Archive scheduling | Archive lane, work and fetch admission records identify decisions. Match the chosen lane to the read and output actually consumed. |
+| Metadata mutation | `A2_METADATA_INDEX` records validated index operations. Match an authorized cache hit to payload use and byte release. |
+| Archive stitching | `GB_CLEAR_NATIVE_FRAGMENT` identifies generated output. Match the fragment and generation to decoder consumption and presented media. |
+| Platform playback | Player and diagnostic records show route and internal progress. Verify the actual display and audio path, protected playback and lifecycle on each device. |
 
 Local verification covered 2,322 Android unit tests, Android instrumentation compilation, app and macrobenchmark compilation, Android lint with zero errors, 220 Rust tests, strict Clippy, and 826 Python cases with five skips. The session probe exercised ranked recovery across JNI and verified retirement, stale effects and reference counters. Local inspection found the ten required JNI exports in all four Android libraries. The offline Cast receiver pixel proof passed. These results leave installed runtime activation and independent physical acceptance open.
 

@@ -176,11 +176,7 @@ def log_lines(paths, manifest, apk_sha256, inputs):
                 yield from stream
 
 
-def check_runtime(manifest, paths, apk=None):
-    apk_sha256 = None
-    if apk is not None and paths:
-        with apk.open("rb") as stream:
-            apk_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+def check_runtime(manifest, paths, *, apk_sha256=None):
     inputs = []
     result = reconcile(manifest, log_lines(paths, manifest, apk_sha256, inputs))
     states = {entry["status"] for entry in inputs}
@@ -201,9 +197,13 @@ def main():
     parser.add_argument("--logs", nargs="*", type=Path, default=[])
     args = parser.parse_args()
     manifest = load_manifest()
+    apk_sha256 = None
+    if args.apk is not None and args.logs:
+        with args.apk.open("rb") as stream:
+            apk_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
     result = {"source": check_source(manifest),
               "package": check_apk(manifest, args.apk, args.readelf) if args.apk else {"status": "UNVERIFIED"},
-              "runtime": check_runtime(manifest, args.logs, args.apk)}
+              "runtime": check_runtime(manifest, args.logs, apk_sha256=apk_sha256)}
     print(json.dumps(result, indent=2))
     return int(any(stage["status"] == "FAIL" for stage in result.values()))
 
