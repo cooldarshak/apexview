@@ -443,3 +443,19 @@ The active ledger tracks all 12 active checkpoints, carries all 156 inherited ob
 Run the packaged audit with `python3 scripts/plan_a31_authority.py --apk app-debug.apk --logs GrandVisor-A31-RUN.zip`. To automate the visible short action on an attached debug device, use `scripts/plan_a31_device_run.py` with `--action QUALIFICATION` or `--action QUALIFICATION_REMAINING`. The tool verifies publication, cleanup and package identity separately from the scenario results.
 
 Local verification covered 2,322 Android unit tests, Android instrumentation compilation, app and macrobenchmark compilation, Android lint with zero errors, 220 Rust tests, strict Clippy, and 826 Python cases with five skips. The session probe exercised ranked recovery across JNI and verified retirement, stale effects and reference counters. Local inspection found the ten required JNI exports in all four Android libraries. The offline Cast receiver pixel proof passed. These results leave installed runtime activation and independent physical acceptance open.
+
+### Build 1208 package verification
+
+Build 1208 packaged `25336aeb77147eb5ed369fa8b1f6ac857504d6f6`. All four selected jobs succeeded. The candidate reports 792 focused JVM tests and the emulator log records 35 passing tests. The full release matrix was outside this candidate run. [Workflow run](https://github.com/cooldarshak/apexview/actions/runs/49527832909) · [Signed candidate](https://github.com/cooldarshak/apexview/actions/runs/49527832909/artifacts/16873261826)
+
+Both APK hashes matched the workflow receipts. Android build tools verified v2 signatures with the same signer for both APKs and checked 16 KiB alignment. The app APK identifies `app.grandvisor`, version code `102416`. The authority verifier found the source anchors, compared the packaged manifest to source and found the required symbols on all four ABIs. Hashes and separate evidence states are in the [checkpoint ledger](PLAN_A3_1_CODING_STATUS.json).
+
+| Checkpoints | Evidence still required |
+| --- | --- |
+| 01–02, 07 | Installed ordinary-path receipts that pair each eligible Rust decision with the consumed effect and establish whether unintended Kotlin work ran. |
+| 03–04, 08 | Clear and authorized protected playback through feed changes and origin recovery. Capture programme audio, retained and added camera motion, active canvas dimensions and the four input and presentation stages. |
+| 05–06, 11 | Matched map-only, tower-only and combined measurements. Compare process CPU, PSS, energy and thermal results on matched workloads. |
+| 10 | Physical qualification, compatible resume and exported evidence, plus a fresh advanced 20-minute run covering the original matrix. |
+| 12–13 | Independent phone and TV results, including lifecycle and parity, and review of the exact candidate against the plan. |
+
+Package verification is scoped to the checks above. The ownership audit reports runtime `UNVERIFIED` without installed receipts. Phone and TV acceptance remain pending separately, and Media3 stays in production with A3.1-09 on hold.
