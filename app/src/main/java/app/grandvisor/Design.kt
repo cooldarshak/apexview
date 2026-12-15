@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -390,7 +391,10 @@ fun AppleSlider(
                     .graphicsLayer { scaleX = thumbScale; scaleY = thumbScale }
                     .shadow(3.dp, androidx.compose.foundation.shape.CircleShape)
                     .controlFeedback(feedback, radius = 11.dp)
-                    .background(UiInk.onAccent, androidx.compose.foundation.shape.CircleShape)
+                    // The playback scrim stays dark in both themes. The perimeter also
+                    // distinguishes the thumb from light settings and layout panels.
+                    .background(Color.White, androidx.compose.foundation.shape.CircleShape)
+                    .border(1.dp, Color(0xFF414145), androidx.compose.foundation.shape.CircleShape)
             )
         },
         track = { state ->
