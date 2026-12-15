@@ -1978,7 +1978,7 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertNotIn("canApplyCompactAtlasTrial", sender)
         viewer = contents(base + "Viewer.kt")
         self.assertNotIn("Apply atlas A/B setting", viewer)
-        self.assertIn('Glyph(Icons.Rounded.Refresh, "Retry single decoder", onClick = app::retrySingleDecoder)', viewer)
+        self.assertIn('GlyphButton(Icons.Rounded.Refresh, "Retry single decoder", hint, onClick = app::retrySingleDecoder)', viewer)
         self.assertIn("suppressCompactTrial = true", sender)
         self.assertIn("ClearCompactAtlasTrial.retire(atlasDiagnosticSession)", archive)
 

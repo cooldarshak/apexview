@@ -3,14 +3,19 @@ package app.grandvisor
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -50,6 +55,40 @@ class PlayerControlsFocusTest {
             rule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         }
         rule.runOnIdle { assertEquals(listOf("quality", "captions", "audio"), actions) }
+    }
+
+    @Test fun mapAndTowerQuickTogglesStayFocusableAndReportState() {
+        val mapFocus = FocusRequester()
+        val mapVisible = mutableStateOf(true)
+        val towerVisible = mutableStateOf(false)
+        rule.setContent {
+            AppTheme(AppAppearance.LIGHT) {
+                Row {
+                    PlayerOverlayToggle(Icons.Rounded.Map, "track map", mapVisible.value,
+                        Modifier.focusRequester(mapFocus)) { mapVisible.value = !mapVisible.value }
+                    PlayerOverlayToggle(Icons.Rounded.FormatListNumbered, "timing tower", towerVisible.value) {
+                        towerVisible.value = !towerVisible.value
+                    }
+                }
+            }
+        }
+        rule.runOnIdle { mapFocus.requestFocus() }
+        rule.onNodeWithContentDescription("Hide track map").assertIsOn()
+        rule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.onNodeWithContentDescription("Show track map").assertIsOff().assertIsFocused()
+        rule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+        rule.onNodeWithContentDescription("Show timing tower").assertIsOff().assertIsFocused()
+        rule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.onNodeWithContentDescription("Hide timing tower").assertIsOn().assertIsFocused()
+    }
+
+    @Test fun reopeningMapRestoresItsLastStyleAndHonorsTheTvLayout() {
+        for (style in listOf(MapMode.EDGE, MapMode.TRACK, MapMode.PIT)) {
+            assertEquals(MapMode.OFF, style.toggledVisibility(null, trackOnly = false))
+            assertEquals(style, MapMode.OFF.toggledVisibility(style, trackOnly = false))
+            assertEquals(MapMode.TRACK, MapMode.OFF.toggledVisibility(style, trackOnly = true))
+        }
+        assertEquals(MapMode.TRACK, MapMode.OFF.toggledVisibility(null, trackOnly = false))
     }
 
     @Test fun appearanceIsPersistedWithoutRecreatingTheActivity() {

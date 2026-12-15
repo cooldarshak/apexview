@@ -11036,6 +11036,12 @@ class AppState(
         layoutRequest++
     }
 
+    fun toggleMapVisibility() {
+        val prior = prefs.getString(PREF_LAST_VISIBLE_MAP_MODE, null)
+            ?.let { name -> MapMode.entries.firstOrNull { it.name == name } }
+        chooseMapMode(mapMode.toggledVisibility(prior, trackOnly = layoutMode == LayoutMode.TV))
+    }
+
     fun chooseMapMode(mode: MapMode) {
         mapGrabbed = false
         if (layoutMode == LayoutMode.TV && mode != MapMode.TRACK && mode != MapMode.OFF) {
@@ -11043,8 +11049,12 @@ class AppState(
             return
         }
         if (mode == mapMode) return
+        val visibleMode = if (mode == MapMode.OFF) mapMode else mode
         mapMode = mode
-        prefs.edit().putString(PREF_MAP_MODE, mode.name).apply()
+        prefs.edit()
+            .putString(PREF_MAP_MODE, mode.name)
+            .putString(PREF_LAST_VISIBLE_MAP_MODE, visibleMode.name)
+            .apply()
         if (layoutMode == LayoutMode.TV || layoutMode.isF1Style || trackLogoAnchored || mapReserve || towerOpen && (towerReserve || snapMode)) {
             // Overlay reservations take priority over any hand-placed feed layout.
             requestOverlayLayout()
@@ -14584,6 +14594,7 @@ class AppState(
         private const val DEFAULT_MAP_OFFSET_MS = -7_000L
         private const val PREF_SAVED_WATCH = "savedWatch"
         private const val PREF_MAP_MODE = "mapMode"
+        private const val PREF_LAST_VISIBLE_MAP_MODE = "lastVisibleMapMode"
         private const val ACCOUNT_URL = "https://account.formula1.com/"
         private const val VOTE_URL = "https://www.formula1.com/en/page/vote"
         private const val PREF_VOTE_ASKED = "voteAskedFor"

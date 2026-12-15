@@ -49,6 +49,8 @@ private val labelShadow = Shadow(Color.Black, blurRadius = 8f)
 private val BAR_HELP = listOf(
     "close" to ("Close" to "stop watching"),
     "lock" to ("Arrange" to "move, resize, snap"),
+    "map-toggle" to ("Map" to "show or hide the track map"),
+    "tower-toggle" to ("Tower" to "show or hide the timing tower"),
 )
 
 private val RAIL_HELP = listOf(

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -25,13 +26,15 @@ import androidx.compose.ui.window.DialogProperties
 internal fun PlayerOptionsPanel(
     onDismiss: () -> Unit,
     watching: Boolean = true,
+    preferredWidth: Dp? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         KeepSystemBarsHidden(watching)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp)) {
-            val panelWidth = if (maxWidth >= 650.dp) (maxWidth * 0.46f).coerceIn(310.dp, 460.dp)
+            val defaultWidth = if (maxWidth >= 650.dp) (maxWidth * 0.46f).coerceIn(310.dp, 460.dp)
                 else maxWidth.coerceAtMost(380.dp)
+            val panelWidth = (preferredWidth ?: defaultWidth).coerceAtMost(maxWidth)
             Box(Modifier.fillMaxSize().pointerInput(onDismiss) {
                 detectTapGestures { onDismiss() }
             })

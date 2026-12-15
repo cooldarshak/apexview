@@ -71,6 +71,12 @@ enum class MapMode(val label: String) {
 
     /** Drawn in the map's own window, which the feeds can be kept clear of. */
     val inWindow get() = this == TRACK || this == PIT
+
+    internal fun toggledVisibility(lastVisible: MapMode?, trackOnly: Boolean): MapMode = when {
+        this != OFF -> OFF
+        trackOnly || lastVisible == null || lastVisible == OFF -> TRACK
+        else -> lastVisible
+    }
 }
 
 /**

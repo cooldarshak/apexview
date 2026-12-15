@@ -188,17 +188,27 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> 
 /** A minimum 48dp, semantic icon action with TV D-pad focus feedback. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GlyphButton(icon: ImageVector, description: String, modifier: Modifier = Modifier, backdrop: Float = 1f, onClick: () -> Unit) {
+fun GlyphButton(
+    icon: ImageVector,
+    description: String,
+    modifier: Modifier = Modifier,
+    backdrop: Float = 1f,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val foreground = if (selected) UiInk.onAccent else UiInk.primary
+    val background = if (selected) UiInk.accent
+        else UiInk.surface.copy(alpha = 0.82f + 0.18f * backdrop.coerceIn(0f, 1f))
     val role=rememberBakedRole("glyph-button")
     val interaction=rememberBakedInteractionSource(role?.let{"$it:indication"})
     val button:@Composable ()->Unit={ FilledTonalIconButton(
         onClick = onClick,
         interactionSource=interaction,
-        modifier = modifier.tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon,backdrop,description))
-            .bakedFeedback(role?.let{"$it:feedback"},interaction,circular=true,color=UiInk.primary),
+        modifier = modifier.tvFocusRing().size(48.dp).bakedVisual(role,listOf(icon, description, background, foreground))
+            .bakedFeedback(role?.let{"$it:feedback"},interaction,circular=true,color=foreground),
         colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = UiInk.surface.copy(alpha = 0.82f + 0.18f * backdrop.coerceIn(0f, 1f)),
-            contentColor = UiInk.primary,
+            containerColor = background,
+            contentColor = foreground,
         ),
     ) {
         Icon(icon, contentDescription = description, modifier = Modifier.size(22.dp))

@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -143,6 +144,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -1159,24 +1162,83 @@ private fun Modifier.clear(of: Clearance, base: androidx.compose.ui.unit.Dp): Mo
 
 @Composable
 private fun TopChrome(app: AppState, cutout: Clearance) {
-    Row(
+    val showOverlayToggles = !app.laptopActive
+    val retryAvailable = app.singleDecoderFailure != null
+    val actionCount = 3 + (if (showOverlayToggles) 2 else 0) + (if (retryAvailable) 1 else 0)
+    val actionWidth = actionCount * 48
+    val title: @Composable RowScope.() -> Unit = {
+        PlayerHint("Stop watching") { hint ->
+            GlyphButton(Icons.Rounded.Close, "Stop watching", Modifier.helpAnchor(app, "close").then(hint)) {
+                app.requestViewerExit(CampaignExit.Source.CLOSE)
+            }
+        }
+        Text(app.playingTitle, style = Type.headline, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+    }
+    val actions: @Composable () -> Unit = {
+        GoogleCastPlayerButton(app)
+        val lockDescription = if (app.arranging) "Lock layout" else "Unlock to move and resize"
+        PlayerHint(lockDescription) { hint ->
+            GlyphButton(if (app.arranging) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                lockDescription, Modifier.helpAnchor(app, "lock").then(hint), onClick = app::toggleArranging)
+        }
+        if (showOverlayToggles) {
+            PlayerOverlayToggle(Icons.Rounded.Map, "track map", app.mapMode != MapMode.OFF,
+                Modifier.helpAnchor(app, "map-toggle")) {
+                app.toggleMapVisibility()
+                app.showChrome()
+            }
+            PlayerOverlayToggle(Icons.Rounded.FormatListNumbered, "timing tower", app.towerOpen,
+                Modifier.helpAnchor(app, "tower-toggle")) {
+                app.toggleTower()
+                app.showChrome()
+            }
+        }
+        if (retryAvailable) {
+            PlayerHint("Retry single decoder") { hint ->
+                GlyphButton(Icons.Rounded.Refresh, "Retry single decoder", hint, onClick = app::retrySingleDecoder)
+            }
+        }
+        PlayerHint("What everything does") { hint ->
+            GlyphButton(Icons.Rounded.HelpOutline, "What everything does", hint, onClick = app::showHelp)
+        }
+    }
+
+    BoxWithConstraints(
         Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.88f), Color.Transparent)))
             .clear(cutout, 8.dp).padding(top = 6.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Glyph(Icons.Rounded.Close, "Stop watching",
-            modifier = Modifier.helpAnchor(app, "close"), onClick = { app.requestViewerExit(CampaignExit.Source.CLOSE) })
-        Text(app.playingTitle, style = Type.headline, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-        GoogleCastPlayerButton(app)
-        Glyph(if (app.arranging) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-            if (app.arranging) "Lock layout" else "Unlock to move and resize",
-            modifier = Modifier.helpAnchor(app, "lock"), onClick = app::toggleArranging)
-        if (app.singleDecoderFailure != null) {
-            Glyph(Icons.Rounded.Refresh, "Retry single decoder", onClick = app::retrySingleDecoder)
+        if (maxWidth >= (actionWidth + 152).dp) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                title()
+                actions()
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = title)
+                Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    actions()
+                }
+            }
         }
-        Glyph(Icons.Rounded.HelpOutline, "What everything does", 22, onClick = app::showHelp)
+    }
+}
+
+@Composable
+internal fun PlayerOverlayToggle(
+    icon: ImageVector,
+    label: String,
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val description = if (visible) "Hide $label" else "Show $label"
+    PlayerHint(description) { hint ->
+        GlyphButton(icon, description, modifier.then(hint).semantics {
+            role = Role.Switch
+            toggleableState = ToggleableState(visible)
+        }, selected = visible, onClick = onClick)
     }
 }
 
@@ -1191,15 +1253,15 @@ private fun PlayerRail(
         .padding(end = 10.dp).shadow(3.dp, CircleShape, clip = false).background(UiInk.surface, CircleShape)
         .padding(3.dp).focusProperties { if (returnFocus != null) left = returnFocus }.focusGroup(),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        PlaybackControl("Cameras", icon = Icons.Rounded.Videocam, label = "Cameras",
+        PlaybackControl("Cameras", icon = Icons.Rounded.Videocam,
             modifier = Modifier.helpAnchor(app, "add")
                 .then(if (entryFocus != null) Modifier.focusRequester(entryFocus) else Modifier),
             onClick = app::openPickerForPlaying)
-        PlaybackControl("Layout", icon = Icons.Rounded.GridView, label = "Layout", modifier = Modifier.helpAnchor(app, "layout")) {
+        PlaybackControl("Layout", icon = Icons.Rounded.GridView, modifier = Modifier.helpAnchor(app, "layout")) {
             app.layoutSheetOpen = true
             app.showChrome()
         }
-        PlaybackControl("Race data", icon = Icons.Rounded.FormatListNumbered, label = "Race data",
+        PlaybackControl("Race data", icon = Icons.Rounded.FormatListNumbered,
             modifier = Modifier.helpAnchor(app, "map")) {
             app.mapSheetOpen = true
             app.showChrome()
@@ -1214,29 +1276,24 @@ internal fun PlaybackControl(
     icon: ImageVector? = null,
     value: String? = null,
     emphasized: Boolean = false,
-    label: String? = null,
     onClick: () -> Unit,
 ) {
     PlayerHint(description) { hint ->
         Box(
-            modifier.then(hint).widthIn(min = if (label == null) 48.dp else 64.dp).heightIn(min = 48.dp)
+            modifier.then(hint).widthIn(min = 48.dp).heightIn(min = 48.dp)
                 .semantics { contentDescription = description; role = Role.Button }
                 .pressable(scaleTo = 1f, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.height(30.dp).widthIn(min = 36.dp).clip(CircleShape)
-                        .background(if (emphasized) UiInk.surfaceHigh else Color.Transparent)
-                        .padding(horizontal = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (icon != null) Icon(icon, null, tint = UiInk.primary, modifier = Modifier.size(21.dp))
-                    if (value != null) Text(value, style = UiType.footnote.copy(color = UiInk.primary,
-                        fontWeight = FontWeight.SemiBold), maxLines = 1)
-                }
-                if (label != null) Text(label, style = UiType.caption, maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 4.dp))
+            Box(
+                Modifier.height(30.dp).widthIn(min = 36.dp).clip(CircleShape)
+                    .background(if (emphasized) UiInk.surfaceHigh else Color.Transparent)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (icon != null) Icon(icon, null, tint = UiInk.primary, modifier = Modifier.size(21.dp))
+                if (value != null) Text(value, style = UiType.footnote.copy(color = UiInk.primary,
+                    fontWeight = FontWeight.SemiBold), maxLines = 1)
             }
         }
     }
@@ -3387,12 +3444,6 @@ private fun MapSheet(app: AppState) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Race data", style = UiType.title2, modifier = Modifier.weight(1f))
                 GlyphButton(Icons.Rounded.Close, "Close race data", onClick = dismiss)
-            }
-            if (app.timing != null) {
-                PlayerSecondaryButton(if (app.radioOpen) "Hide team radio" else "Show team radio", app::toggleRadio)
-            }
-            if (app.timing?.laps?.isNotEmpty() == true && !app.laptopActive) {
-                PlayerSecondaryButton(if (app.towerOpen) "Hide timing tower" else "Show timing tower", app::toggleTower)
             }
             PlayerSheetTabs(listOf("Track map", "Timing tower", "Onboard badge", "Team radio", "Overtakes"),
                 overlayTab, { overlayTab = it }, selectedMapMode)

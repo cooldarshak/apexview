@@ -4,6 +4,7 @@ package app.grandvisor
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -36,9 +37,11 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -84,8 +87,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Dp
 
 private val Rounded = RoundedCornerShape(14.dp)
 
@@ -102,7 +106,9 @@ private fun describe(channel: Channel): Pair<String, String?> = when (channel.ti
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
-    PlayerOptionsPanel(app::closePicker, watching = app.tiles.isNotEmpty() && !app.browsing) {
+    val fontScale = LocalDensity.current.fontScale
+    PlayerOptionsPanel(app::closePicker, watching = app.tiles.isNotEmpty() && !app.browsing,
+        preferredWidth = FeedPickerLayoutPolicy.panelWidthDp(fontScale).dp) {
         val firstAction = remember { androidx.compose.ui.focus.FocusRequester() }
         LaunchedEffect(picker.contentId) { if (app.isTv) firstAction.requestFocus() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
@@ -115,45 +121,48 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
                 onClick = app::closePicker)
         }
         val channels = picker.channels
-        val rows = remember(channels) { channels.orEmpty().sortedBy { it.racingNumber != null }.chunked(2) }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item(key = "picker-heading") { Text(picker.title, style = UiType.headline) }
-            val note = picker.note ?: when {
-                app.layoutMode == LayoutMode.TILE_TEST -> "Select exactly two feeds from this session."
-                app.singleFeedPlan -> "Your F1 TV plan supports one feed at a time. Multiview requires F1 TV Premium."
-                else -> null
-            }
-            if (note != null) item(key = "picker-help") { Text(note, style = UiType.footnote) }
-            when {
-                picker.error != null -> item(key = "picker-error") {
-                    Text(picker.error!!, style = UiType.subhead, modifier = Modifier.padding(vertical = 16.dp))
+        val feeds = remember(channels) { channels.orEmpty().sortedBy { it.racingNumber != null } }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val columns = FeedPickerLayoutPolicy.columns(maxWidth.value)
+            val tileSize = FeedPickerLayoutPolicy.cardSizeDp(maxWidth.value, fontScale).dp
+            val rows = remember(feeds, columns) { feeds.chunked(columns) }
+            val spacing = FeedPickerLayoutPolicy.GAP_DP.dp
+            LazyColumn(
+                Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = FeedPickerLayoutPolicy.SIDE_PADDING_DP.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(spacing),
+            ) {
+                item(key = "picker-heading") {
+                    Text(picker.title, style = UiType.footnote, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                channels == null -> item(key = "picker-loading") {
-                    Text("Loading feeds…", style = UiType.subhead, modifier = Modifier.padding(vertical = 16.dp))
+                val note = picker.note ?: when {
+                    app.layoutMode == LayoutMode.TILE_TEST -> "Select exactly two feeds from this session."
+                    app.singleFeedPlan -> "Your F1 TV plan supports one feed at a time. Multiview requires F1 TV Premium."
+                    else -> null
                 }
-                rows.isEmpty() -> item(key = "picker-empty") {
-                    Text("No feeds are available for this session.", style = UiType.subhead)
-                }
-                else -> items(rows.size, key = { "feed-row-$it" }) { index ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (channel in rows[index]) {
-                            PickCard(app, picker, channel, Modifier.weight(1f)) { onColor ->
-                                if (channel.racingNumber != null) {
-                                    Text(channel.tla ?: channel.title, style = UiType.headline.copy(color = onColor))
-                                    Text(listOfNotNull(channel.racingNumber.toString(), channel.driverName).joinToString(" · "),
-                                        style = UiType.caption.copy(color = UiInk.secondary), maxLines = 2)
-                                } else {
-                                    val (name, detail) = describe(channel)
-                                    Text(name, style = UiType.headline.copy(color = onColor), maxLines = 2)
-                                    detail?.let { Text(it, style = UiType.caption, maxLines = 2) }
+                if (note != null) item(key = "picker-help") { Text(note, style = UiType.footnote) }
+                when {
+                    picker.error != null -> item(key = "picker-error") {
+                        Text(picker.error!!, style = UiType.subhead, modifier = Modifier.padding(vertical = 16.dp))
+                    }
+                    channels == null -> item(key = "picker-loading") {
+                        Text("Loading feeds…", style = UiType.subhead, modifier = Modifier.padding(vertical = 16.dp))
+                    }
+                    rows.isEmpty() -> item(key = "picker-empty") {
+                        Text("No feeds are available for this session.", style = UiType.subhead)
+                    }
+                    else -> items(rows.size, key = { "feed-row-$it" }) { index ->
+                        // Reserve the last empty cell so an odd final tile stays in the left D-pad column.
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Row(
+                                Modifier.width(tileSize * columns + spacing * (columns - 1)),
+                                horizontalArrangement = Arrangement.spacedBy(spacing),
+                            ) {
+                                for (channel in rows[index]) {
+                                    PickCard(app, picker, channel, Modifier.size(tileSize))
                                 }
                             }
                         }
-                        if (rows[index].size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -192,39 +201,49 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
 }
 
 @Composable
-private fun PickCard(
-    app: AppState,
-    picker: FeedPicker,
-    channel: Channel,
-    modifier: Modifier,
-    content: @Composable (onColor: Color) -> Unit,
-) {
+private fun PickCard(app: AppState, picker: FeedPicker, channel: Channel, modifier: Modifier) {
     val playing = app.isPlaying(picker.contentId, channel)
     val dropping = channel in picker.removing
     // On screen counts as picked until unpicked.
     val picked = channel in picker.selected || (playing && !dropping)
+    val (name, detail) = describe(channel)
+    val label = if (channel.racingNumber != null) channel.tla?.takeIf(String::isNotBlank)
+        ?: channel.racingNumber.toString()
+    else when (name) {
+        "International" -> "INT"
+        "Driver tracker" -> "Map"
+        else -> name
+    }
+    val description = if (channel.racingNumber != null)
+        listOfNotNull(label, channel.driverName ?: channel.title, "Car ${channel.racingNumber}").distinct().joinToString(", ")
+    else listOfNotNull(name, detail).joinToString(", ")
     val reducedMotion = LocalReduceMotion.current
     val background by animateColorAsState(
-        if (picked) UiInk.accent.copy(alpha = 0.30f)
-        else MaterialTheme.colorScheme.surfaceContainerHigh,
-        tween(if (reducedMotion) 0 else Motion.PRESS_MS * 2, easing = EaseOut), label = "pick")
-    Row(
+        if (picked) UiInk.accent.copy(alpha = 0.20f) else UiInk.surfaceHigh,
+        tween(if (reducedMotion) 0 else Motion.PRESS_MS * 2, easing = EaseOut), label = "pick",
+    )
+    val shape = RoundedCornerShape(12.dp)
+    Box(
         modifier
-            .semantics { role = Role.Checkbox; toggleableState = ToggleableState(picked) }
+            .semantics {
+                role = Role.Checkbox
+                contentDescription = description
+                toggleableState = ToggleableState(picked)
+                if (dropping) stateDescription = "Will remove"
+                else if (playing) stateDescription = "Playing"
+            }
             .pressable { app.togglePick(channel) }
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(background)
-            .heightIn(min = 60.dp)
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .border(1.dp, if (picked) UiInk.secondary else UiInk.outline.copy(alpha = 0.55f), shape),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.weight(1f)) { content(UiInk.primary) }
-        when {
-            playing && !dropping -> Text("On", style = UiType.caption)
-            dropping -> Text("Off", style = UiType.caption)
-            picked -> Icon(Icons.Rounded.Check, "Selected feed", tint = UiInk.primary,
-                modifier = Modifier.size(18.dp))
+        Text(label, style = UiType.footnote.copy(color = UiInk.primary, fontWeight = FontWeight.SemiBold),
+            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp).clearAndSetSemantics { })
+        if (picked || dropping) {
+            Icon(if (dropping) Icons.Rounded.Remove else Icons.Rounded.Check, null, tint = UiInk.primary,
+                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(13.dp))
         }
     }
 }
