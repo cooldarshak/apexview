@@ -2552,6 +2552,7 @@ internal class HevcArchiveVodSession(
                     if (graph != null) route.checkReader(graph, session, number)
                     val source = if (graph != null) session else route.sourceFor(number) ?: session
                     val epoch = source.captureLocalDeliveryEpoch()
+                    source.reader.prioritizeProgramme()
                     val production = source.productionEpoch
                     val fault = source.activeDiagnosticTrial()?.let {
                         app.grandvisor.PlanSProgressiveDiagnostics.forTrial(it.id)?.segmentOpen

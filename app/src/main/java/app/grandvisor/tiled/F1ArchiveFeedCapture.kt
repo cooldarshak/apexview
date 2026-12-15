@@ -37,6 +37,8 @@ internal class F1ArchiveFeedCapture(
     val clearOutput get() = usingHls && hls.clearOutput == true
     val protection get() = if (usingHls) when (hls.clearOutput) { true -> "CLEAR"; false -> "CBCS"; null -> "UNVERIFIED" } else "CBCS"
 
+    fun prioritizeProgramme() = (factory as? app.grandvisor.MediaOriginRecovery.Factory)?.prioritizeProgramme()
+
     suspend fun prepareVod(feeds: List<F1DashFeedCapture.Feed>, positionMs: Long, clockLabel: String,
                            preferredHeight: Int, commentary: String, minimumHeight: Int = 0,
                            preferredHeights: Map<String, Int> = emptyMap(),

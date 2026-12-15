@@ -115,6 +115,60 @@ class OriginRecoveryGateTest {
         }
     }
 
+    @Test fun stalledPreparationProbeCannotBlockProgrammeOrReleaseItsProbe() {
+        val gate = OriginRecoveryGate(waitMs = 1_000L, cooldownMs = 0L)
+        outage(gate)
+        val preparation = gate.acquire(origin, ::observe, priority = OriginRecoveryPriority.PREPARATION)
+        assertTrue(preparation.probe)
+
+        val programme = gate.acquire(origin, ::observe)
+        assertTrue(programme.probe)
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val follower = pool.submit<OriginRecoveryGate.Permit> { gate.acquire(origin, ::observe) }
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500L)
+            while (gate.waitingCount(origin) == 0 && System.nanoTime() < deadline) Thread.sleep(2L)
+            assertEquals(1, gate.waitingCount(origin))
+            assertFalse(gate.progressed(preparation, observe()).probe)
+            assertFalse(follower.isDone)
+            assertFalse(gate.progressed(programme, observe()).probe)
+            assertFalse(follower.get(1, TimeUnit.SECONDS).probe)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun lateFailuresDoNotExtendTheFirstRecoveryCooldown() {
+        val clock = AtomicLong(100L)
+        val gate = OriginRecoveryGate(clockMs = clock::get, waitMs = 500L, cooldownMs = 250L)
+        val first = gate.acquire(origin, ::observe)
+        val second = gate.acquire(origin, ::observe)
+        gate.complete(first, OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        clock.set(349L)
+        gate.complete(second, OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        clock.set(350L)
+        val permit = gate.acquire(origin, ::observe, cancelled = { clock.incrementAndGet() > 360L })
+        assertTrue(permit.probe)
+    }
+
+    @Test fun aSecondOutageRetainsTheFirstPreparationSocketUntilItCloses() {
+        val gate = OriginRecoveryGate(cooldownMs = 0L, maxWaiters = 1)
+        outage(gate)
+        val preparation = gate.acquire(origin, ::observe, priority = OriginRecoveryPriority.PREPARATION)
+        val programme = gate.acquire(origin, ::observe)
+        assertTrue(preparation.probe)
+        assertTrue(programme.probe)
+        assertFalse(gate.progressed(programme, observe()).probe)
+        val nextPlaybackRequest = gate.acquire(origin, ::observe)
+        assertFalse(nextPlaybackRequest.probe)
+        gate.complete(nextPlaybackRequest, OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, observe())
+        val blocked = assertThrows(OriginAdmissionException::class.java) {
+            gate.acquire(origin, ::observe, priority = OriginRecoveryPriority.PREPARATION)
+        }
+        assertEquals(OriginAdmissionReason.WAITERS_FULL, blocked.reason)
+        assertTrue(gate.acquire(origin, ::observe).probe)
+    }
+
     @Test fun eightConcurrentRequestsHaveOneRecoveryProbeUntilReachable() {
         val gate = OriginRecoveryGate(waitMs = 4_000, cooldownMs = 0)
         outage(gate)

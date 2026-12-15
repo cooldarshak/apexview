@@ -394,8 +394,16 @@ fun main(args:Array<String>) {
     check(ranked(3,true,0,candidate)==4)
     check(ranked(3,false,0,rankedQueue)==3 && ranked(2,false,1,rankedQueue)==2)
     check(ranked(2,false,1,longArrayOf(2,20,1,3,30,0))==0)
+    recoveryGate.complete(recoveryGate.acquire("fixture", ::network),
+        OriginRecoveryGate.Outcome.TRANSIENT_FAILURE, network())
+    val cameraProbe = recoveryGate.acquire("fixture", ::network, nativeAdmission = true,
+        priority = OriginRecoveryPriority.PREPARATION)
+    val programmeProbe = recoveryGate.acquire("fixture", ::network, nativeAdmission = true)
+    check(cameraProbe.probe && programmeProbe.probe)
+    check(!recoveryGate.progressed(cameraProbe, network()).probe)
+    check(!recoveryGate.progressed(programmeProbe, network()).probe)
     val recoveryOps=recoverySession.boundaryRows().filter { it.op==PlanA2ActivationEvidence.BoundaryOp.ORIGIN_RECOVERY_JNI }
-    check(recoveryOps.sumOf{it.accepted}>=3 && recoveryOps.all { it.accepted==it.calls })
+    check(recoveryOps.sumOf{it.accepted}>=5 && recoveryOps.all { it.accepted==it.calls })
     val referenceDecision = PlanA2ActivationEvidence.Metric.ORIGIN_RECOVERY_REFERENCE_DECISION.ordinal
     check(recoverySession.metrics.get(referenceDecision) == 0L)
     recoveryGate.complete(recoveryGate.acquire("fixture",::network),

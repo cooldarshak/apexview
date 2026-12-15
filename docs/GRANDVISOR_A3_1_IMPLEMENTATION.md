@@ -477,3 +477,11 @@ The signed Build 1201 baseline and Build 1208 candidate share the same applicati
 | 12–13 | Independent phone and TV results, including lifecycle and parity, and review of the exact candidate against the plan. |
 
 Package verification is scoped to the checks above. The ownership audit reports runtime `UNVERIFIED` without installed receipts. Phone and TV acceptance remain pending separately, and Media3 stays in production with A3.1-09 on hold.
+
+### Playback recovery follow-up after Build 1208
+
+A camera preparation request could hold the sole origin recovery probe while waiting for headers. Programme refill then hit its shorter admission deadline before reaching the media server. The regression reproduces that admission timeout with the Build 1208 gate.
+
+The programme can now start one recovery probe while an earlier camera probe is still on the wire. Late failures from earlier requests no longer keep resetting the first cooldown. Preparation retries one transient open after retiring the failed request. An early EOF from a declared-length segment is also classified as retryable when OkHttp throws it before Media3 can report end of input. Clear and protected playback promote a prepared source to programme priority when it takes over. The change does not add a player or video decoder.
+
+The regression tests verify that segment 853 can be read from the programme while the camera request is still waiting for headers, and that a later camera response cannot release an active programme probe. Playback against the original provider on physical phone and TV still requires qualification.

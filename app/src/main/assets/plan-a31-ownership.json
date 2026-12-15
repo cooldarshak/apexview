@@ -98,7 +98,7 @@
       "checkpoints": ["01", "02", "08"],
       "owner": "Rust ranked admission for authorized recovery requests. Android owns the wait and transport",
       "entry": ["OriginRecoveryDataSource.kt", "permit=gate.acquire"],
-      "consumer": ["OriginRecoveryGate.kt", "state.probe=id"],
+      "consumer": ["OriginRecoveryGate.kt", "state.setProbe(priority, id)"],
       "binding": ["NativeSessionShadow.java", "nativeRankedRecoveryAdmission"],
       "symbol": ["jni_bridge.rs", "Java_app_grandvisor_NativeSessionShadow_nativeRankedRecoveryAdmission"],
       "fallback": ["NATIVE_REFUSED", "NATIVE_UNAVAILABLE", "PLATFORM_ROUTE"],

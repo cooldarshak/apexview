@@ -5943,7 +5943,8 @@ class AppState(
         val previousLayout = layoutMode
         val capture = F1ArchiveFeedCapture(userAgent, api.ascendon.orEmpty(), api.entitlement.orEmpty(),
             finiteMetadataReuse = finiteArchiveMetadataReuse, actionTrace = actionTrace,
-            recoveryPriority = if (preserveProgramme || retainingPreviousScene) OriginRecoveryPriority.PREPARATION
+            recoveryPriority = if (preserveProgramme || retainingPreviousScene ||
+                programmeClockFeed.playerOrNull?.isPlaying == true) OriginRecoveryPriority.PREPARATION
                 else OriginRecoveryPriority.PROGRAMME)
         val diagnosticGeneration = compositionDiagnosticOwner.begin()
         singleDecoderDiagnostic = null
@@ -7141,7 +7142,10 @@ class AppState(
             maximumHeight = maxHeight, fullPictures = mixedRequested,
             nativeContext = context, nativeRequested = { settings.nativeRustStitching && !castingActive && !castPlaybackHandedOff },
             autoPreferredHeight = autoPreferredHeight,
-            autoBandwidthBps = compositionBandwidthBudget(selectedQualities))
+            autoBandwidthBps = compositionBandwidthBudget(selectedQualities),
+            recoveryPriority = if (retainedRolling || previousFiniteHost != null || audioMaster.feed.playerOrNull?.isPlaying == true)
+                OriginRecoveryPriority.PREPARATION
+                else OriginRecoveryPriority.PROGRAMME)
         android.util.Log.i("GrandVisorSingleDecoder", "F1_PROTECTED_MIXED_PREFLIGHT requested=" +
             PerFeedQualityPolicy.description(labels, selectedQualities) +
             " maxSourceHeight=$maxHeight fullPictures=true cbcsGate=REQUIRED")
@@ -7775,6 +7779,7 @@ class AppState(
                         // after orientation changes and repeated seek/restarts.
                         recordProtectedRenditions(labels, window.sourceGeometry)
                         val installed = publishInstalledRollingScene(host.feed, labels, scene, selectedTiles, rollingTileBinding)
+                        capture.prioritizeProgramme()
                         activeTrace()?.let { trace ->
                             trace.bindWindowIdentities(selectedTiles.associate { it.id to it.feed.sourceStream.profileLabel })
                             observeSelectionOwner(host.feed, trace)

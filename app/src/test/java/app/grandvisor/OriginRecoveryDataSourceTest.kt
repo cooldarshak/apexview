@@ -9,6 +9,9 @@ import java.io.FileNotFoundException
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.*
 import org.junit.Test
@@ -60,6 +63,77 @@ class OriginRecoveryDataSourceTest {
     }
     private fun wrap(source: Source, gate: OriginRecoveryGate, speculative: Boolean = false) =
         OriginRecoveryDataSource(source, gate, ::observe, speculative)
+
+    @Test fun cameraOpenRetriesTheSameRangeAfterClosingTheTimedOutRequest() {
+        val gate = OriginRecoveryGate(cooldownMs = 0L)
+        val attempted = mutableListOf<DataSpec>()
+        var closed = 0
+        val upstream = object : DataSource by Source(uri) {
+            override fun open(dataSpec: DataSpec): Long {
+                attempted += dataSpec
+                assertEquals(attempted.size - 1, closed)
+                if (attempted.size == 1) throw SocketTimeoutException("no headers")
+                return 2L
+            }
+
+            override fun close() { closed++ }
+        }
+        val candidate = OriginRecoveryDataSource(upstream, gate, ::observe,
+            priority = OriginRecoveryPriority.PREPARATION)
+        assertEquals(2L, candidate.open(spec))
+        assertEquals(listOf(spec, spec), attempted)
+        assertEquals(2, candidate.read(ByteArray(2), 0, 2))
+        candidate.close()
+        assertEquals(2, closed)
+    }
+
+    @Test fun cameraOpenDoesNotRetryWhenTheSocketCouldNotBeClosed() {
+        val gate = OriginRecoveryGate(cooldownMs = 0L)
+        val upstream = Source(uri, SocketTimeoutException("no headers"))
+        upstream.closeFailure = java.io.IOException("close failed")
+        val candidate = OriginRecoveryDataSource(upstream, gate, ::observe,
+            priority = OriginRecoveryPriority.PREPARATION)
+        assertThrows(SocketTimeoutException::class.java) { candidate.open(spec) }
+        assertEquals(1, upstream.closes)
+        upstream.closeFailure = null
+        candidate.close()
+        assertEquals(2, upstream.closes)
+    }
+
+    @Test fun programmeReadsWhileRecoveryProbeForNewCameraWaitsForHeaders() {
+        val gate = OriginRecoveryGate(waitMs = 1_000L, cooldownMs = 0L)
+        val failed = wrap(Source(uri, SocketTimeoutException("origin stalled")), gate)
+        assertThrows(SocketTimeoutException::class.java) { failed.open(spec) }
+        val cameraRequested = CountDownLatch(1)
+        val cameraReady = CountDownLatch(1)
+        val upstream = object : DataSource by Source(uri) {
+            override fun open(dataSpec: DataSpec): Long {
+                cameraRequested.countDown()
+                check(cameraReady.await(4, TimeUnit.SECONDS))
+                return 2L
+            }
+        }
+        val camera = OriginRecoveryDataSource(upstream, gate, ::observe,
+            priority = OriginRecoveryPriority.PREPARATION)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val pending = executor.submit<Long> { try { camera.open(spec) } finally { camera.close() } }
+            assertTrue(cameraRequested.await(2, TimeUnit.SECONDS))
+            val segment853 = spec.buildUpon().setUri(Uri.parse("https://fixture/archive/853.m4s")).build()
+            val playing = wrap(Source(segment853.uri), gate)
+            assertEquals(2L, playing.open(segment853))
+            val bytes = ByteArray(2)
+            assertEquals(2, playing.read(bytes, 0, 2))
+            assertArrayEquals(byteArrayOf(17, 18), bytes)
+            playing.close()
+            assertFalse(pending.isDone)
+            cameraReady.countDown()
+            assertEquals(2L, pending.get(2, TimeUnit.SECONDS).toLong())
+        } finally {
+            cameraReady.countDown()
+            executor.shutdownNow()
+        }
+    }
 
     @Test fun actualOpenCarriesMandatoryOrSpeculativeRoleOnlyForItsCall() {
         val gate = OriginRecoveryGate(cooldownMs = 0)
@@ -115,6 +189,18 @@ class OriginRecoveryDataSourceTest {
         assertEquals(2, recovery.read(bytes, 0, 2))
         assertEquals(C.RESULT_END_OF_INPUT, recovery.read(bytes, 0, 2))
         recovery.close()
+    }
+
+    @Test fun providerThrowingUnexpectedEndOfDeclaredBodyIsRetryable() {
+        val prematureEnd = java.net.ProtocolException("unexpected end of stream")
+        val upstream = Source(uri, onRead = androidx.media3.datasource.HttpDataSource.HttpDataSourceException
+            .createForIOException(prematureEnd, spec, androidx.media3.datasource.HttpDataSource.HttpDataSourceException.TYPE_READ))
+        val source = wrap(upstream, OriginRecoveryGate(cooldownMs = 0L))
+        source.open(spec)
+        val error = assertThrows(OriginTruncatedBodyException::class.java) { source.read(ByteArray(2), 0, 2) }
+        assertSame(prematureEnd, error.cause?.cause)
+        assertTrue(NetworkRetryBudget.isTransient(error))
+        assertEquals(1, upstream.closes)
     }
 
     @Test fun transportFailureEntersOutageAndProbeUsesOriginalSpecAndBytes() {

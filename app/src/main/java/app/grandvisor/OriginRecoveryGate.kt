@@ -16,7 +16,8 @@ internal enum class OriginRecoveryPriority { PROGRAMME, PREPARATION }
 
 /** Bounded process-wide outage admission, separate from Media3 retry delays.
  * Healthy origins are never serialized. A confirmed transport failure allows
- * one real recovery request at a time on that origin/network generation.
+ * one programme recovery probe at a time. A preparation probe already on the
+ * wire cannot consume that slot or delay programme refill until its timeout.
  * No URLs, response bodies, credentials, tasks or sockets are stored here. */
 internal class OriginRecoveryGate(
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
@@ -29,11 +30,24 @@ internal class OriginRecoveryGate(
     init { require(waitMs > 0 && cooldownMs >= 0 && expiryMs > waitMs && maxOrigins > 0 && maxWaiters > 0) }
     data class Observation(val sequence: Long, val handle: Long?)
     enum class Outcome { REACHABLE, TRANSIENT_FAILURE, CANCELLED }
-    data class Permit internal constructor(val origin: String, val generation: Long, val id: Long, val probe: Boolean)
+    data class Permit internal constructor(val origin: String, val generation: Long, val id: Long,
+                                           val probe: Boolean, val priority: OriginRecoveryPriority)
     private data class Waiter(val id:Long,val deadlineMs:Long,val priority:OriginRecoveryPriority)
     private class Outage(var lastFailure: Long, var nextProbe: Long) {
-        var probe: Long? = null
+        var recovering = true
+        var programmeProbe: Long? = null
+        var preparationProbe: Long? = null
         val waiters = mutableListOf<Waiter>()
+
+        fun probe(priority: OriginRecoveryPriority) =
+            if (priority == OriginRecoveryPriority.PROGRAMME) programmeProbe else preparationProbe
+
+        fun busy(priority: OriginRecoveryPriority) = programmeProbe != null ||
+            priority == OriginRecoveryPriority.PREPARATION && preparationProbe != null
+
+        fun setProbe(priority: OriginRecoveryPriority, id: Long?) {
+            if (priority == OriginRecoveryPriority.PROGRAMME) programmeProbe = id else preparationProbe = id
+        }
     }
     private val origins = linkedMapOf<String, Outage>()
     private val overloadUntil = linkedMapOf<String,Long>()
@@ -77,7 +91,7 @@ internal class OriginRecoveryGate(
     private fun prune(now: Long) {
         overloadUntil.entries.removeAll { it.value <= now }
         origins.entries.removeAll { (_, state) ->
-            state.probe == null && state.waiters.isEmpty() && now - state.lastFailure >= expiryMs
+            !state.busy(OriginRecoveryPriority.PREPARATION) && state.waiters.isEmpty() && now - state.lastFailure >= expiryMs
         }
     }
 
@@ -90,12 +104,15 @@ internal class OriginRecoveryGate(
         if (speculative && (overloadUntil[origin] ?: Long.MIN_VALUE) > now)
             throw OriginSpeculativeOverloadException()
         val state = origins[origin]
-        if (state == null) {
-            if (now < overflowUntil) throw OriginAdmissionException(OriginAdmissionReason.INVENTORY_FULL,"Media origin recovery inventory is full",origin)
-            return Permit(origin, generation, id, false)
+        if (state == null || !state.recovering) {
+            if (state == null && now < overflowUntil)
+                throw OriginAdmissionException(OriginAdmissionReason.INVENTORY_FULL,"Media origin recovery inventory is full",origin)
+            return Permit(origin, generation, id, false, priority)
         }
         // Optional prefetch must not consume the only foreground recovery probe.
         if (speculative) throw OriginAdmissionException(OriginAdmissionReason.SPECULATIVE_RECOVERY,"Speculative media request deferred during origin recovery",origin)
+        val busy = state.busy(priority)
+        val nextProbe = state.nextProbe
         if (nativeAdmission && maxWaiters<=16 && !nativeRecoveryUnavailable) {
             // Only while recovering. Healthy GETs have no JNI or snapshot.
             // This is the same locked waiter list used by the wake-up logic.
@@ -108,13 +125,13 @@ internal class OriginRecoveryGate(
             val start=PlanA2ActivationEvidence.boundaryStart()
             val decision=try {
                 NativeSessionShadow.nativeRankedRecoveryAdmission(NativeSessionShadow.VERSION,
-                    id,deadlineMs,now,state.nextProbe,state.probe!=null,maxWaiters,priority.ordinal,pending)
+                    id,deadlineMs,now,nextProbe,busy,maxWaiters,priority.ordinal,pending)
             } catch (_:LinkageError) { nativeRecoveryUnavailable = true; 0 } catch (_:Exception) { 0 }
             val valid=when(decision) {
                 1 -> state.waiters.size==maxWaiters ||
                     priority==OriginRecoveryPriority.PREPARATION && state.waiters.size==maxWaiters-1
                 2 -> state.waiters.isNotEmpty()
-                3 -> state.probe==null && now>=state.nextProbe
+                3 -> !busy && now >= nextProbe
                 in 4..4+state.waiters.size -> state.waiters.size<maxWaiters
                 else -> false
             }
@@ -127,8 +144,8 @@ internal class OriginRecoveryGate(
                 2 -> return null
                 3 -> {
                     if (state.waiters.firstOrNull()?.id==id) state.waiters.removeAt(0)
-                    state.probe=id
-                    return Permit(origin,generation,id,true)
+                    state.setProbe(priority, id)
+                    return Permit(origin,generation,id,true,priority)
                 }
                 else -> {
                     val position=decision-4
@@ -150,17 +167,17 @@ internal class OriginRecoveryGate(
                     (it.deadlineMs > deadlineMs || it.deadlineMs == deadlineMs && it.id > id)
             }
             val grantsNow = (index == 0 || state.waiters.isEmpty()) &&
-                state.probe == null && now >= state.nextProbe
+                !busy && now >= nextProbe
             if (priority == OriginRecoveryPriority.PREPARATION && state.waiters.size == maxWaiters-1 && !grantsNow)
                 throw OriginAdmissionException(OriginAdmissionReason.WAITERS_FULL,
                     "Media origin recovery reserved for programme refill",origin)
             state.waiters.add(if(index<0)state.waiters.size else index,next)
             if(oldHead!=null && state.waiters.first().id!=oldHead)signal()
         }
-        if (state.probe != null || now < state.nextProbe || state.waiters.firstOrNull()?.id != id) return null
+        if (busy || now < nextProbe || state.waiters.firstOrNull()?.id != id) return null
         state.waiters.removeAt(0)
-        state.probe = id
-        return Permit(origin, generation, id, true)
+        state.setProbe(priority, id)
+        return Permit(origin, generation, id, true, priority)
     }
 
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
@@ -183,7 +200,7 @@ internal class OriginRecoveryGate(
                         throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
                     val permit=attempt(origin,id,deadline,observed,speculative,nativeAdmission,priority)
                     val state=origins[origin]
-                    val wake=if(state!=null&&state.probe==null&&state.waiters.firstOrNull()?.id==id)
+                    val wake=if(state?.recovering==true && !state.busy(priority) && state.waiters.firstOrNull()?.id==id)
                         state.nextProbe else Long.MAX_VALUE
                     Admission(permit,revision,wake)
                 }
@@ -231,10 +248,33 @@ internal class OriginRecoveryGate(
         observe(observation)
         if (!permit.probe || permit.generation != generation) return permit
         val state = origins[permit.origin]
-        if (state?.probe != permit.id) return permit
-        origins.remove(permit.origin)
-        signal()
+        if (state?.probe(permit.priority) != permit.id) return permit
+        finishProbe(permit, state, Outcome.REACHABLE, clockMs())
         return permit.copy(probe = false)
+    }
+
+    private fun finishProbe(permit: Permit, state: Outage, outcome: Outcome, now: Long) {
+        state.setProbe(permit.priority, null)
+        // Once the programme has its own probe, only its bytes can end that
+        // recovery. A candidate segment can succeed while the programme stalls.
+        if (!state.recovering) {
+            origins.remove(permit.origin)
+        } else if (permit.priority == OriginRecoveryPriority.PROGRAMME || state.programmeProbe == null) {
+            when (outcome) {
+                Outcome.REACHABLE -> {
+                    // Restore healthy admission but retain the older in-flight
+                    // preparation permit across another outage, if one starts.
+                    if (state.preparationProbe == null) origins.remove(permit.origin)
+                    else {
+                        state.recovering = false
+                        state.waiters.clear()
+                    }
+                }
+                Outcome.TRANSIENT_FAILURE -> { state.lastFailure = now; state.nextProbe = now + cooldownMs }
+                Outcome.CANCELLED -> { state.lastFailure = now; state.nextProbe = now }
+            }
+        }
+        signal()
     }
 
     /** HTTP response means reachable, but 429/503 is explicit backpressure.
@@ -256,22 +296,22 @@ internal class OriginRecoveryGate(
         prune(now)
         val state = origins[permit.origin]
         if (permit.probe) {
-            if (state?.probe != permit.id) return
-            state.probe = null
-            when (outcome) {
-                Outcome.REACHABLE -> origins.remove(permit.origin)
-                Outcome.TRANSIENT_FAILURE -> { state.lastFailure = now; state.nextProbe = now + cooldownMs }
-                Outcome.CANCELLED -> { state.lastFailure = now; state.nextProbe = now }
-            }
-            signal()
+            if (state?.probe(permit.priority) != permit.id) return
+            finishProbe(permit, state, outcome, now)
             return
         }
         // A request started before an outage is not its elected recovery
         // probe. Its success cannot admit a retry herd during that probe.
         if (outcome != Outcome.TRANSIENT_FAILURE) return
         if (state != null) {
+            // In-flight requests from before the outage may fail in a burst.
+            // The elected probe owns cooldown, so late failures cannot keep
+            // resetting the deadline before a refill can reach the wire.
             state.lastFailure = now
-            if (state.probe == null) state.nextProbe = maxOf(state.nextProbe, now + cooldownMs)
+            if (!state.recovering) {
+                state.recovering = true
+                state.nextProbe = now + cooldownMs
+            }
         } else if (origins.size < maxOrigins) {
             origins[permit.origin] = Outage(now, now + cooldownMs)
         } else {

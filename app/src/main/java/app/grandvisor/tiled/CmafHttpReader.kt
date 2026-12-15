@@ -7,6 +7,8 @@ import androidx.media3.datasource.DataSpec
 
 /** Bounded authorised reads only. Does not request keys or interpret licence endpoints. */
 internal class CmafHttpReader(private val factory: DataSource.Factory) {
+    fun prioritizeProgramme() = (factory as? app.grandvisor.MediaOriginRecovery.Factory)?.prioritizeProgramme()
+
     internal class ReadCharge {
         private var bytes = 0L
         fun add(count: Int) { bytes = Math.addExact(bytes,count.toLong()); record() }

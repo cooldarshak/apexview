@@ -6,11 +6,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import java.io.EOFException
+import java.net.ProtocolException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 internal class OriginTruncatedBodyException(val originKey:String) :
-    java.io.EOFException("F1 media response ended before its declared byte count")
+    EOFException("F1 media response ended before its declared byte count")
 
 /** Only media GET/HEAD requests use this gate; license/authentication calls
  * continue using their original independent HttpDataSource. */
@@ -31,7 +33,11 @@ internal object MediaOriginRecovery {
         return OriginRecoveryGate.Observation(observed.sequence, observed.snapshot.generation)
     }
     internal class Factory(private val upstream: DataSource.Factory,
-                           private val priority:OriginRecoveryPriority = OriginRecoveryPriority.PROGRAMME) : DataSource.Factory {
+                           @Volatile private var priority:OriginRecoveryPriority = OriginRecoveryPriority.PROGRAMME) : DataSource.Factory {
+        fun prioritizeProgramme() {
+            if (priority != OriginRecoveryPriority.PROGRAMME) priority = OriginRecoveryPriority.PROGRAMME
+        }
+
         override fun createDataSource(): DataSource = create(false)
         fun create(speculative: Boolean, receipt: OptionalGroupReceipt? = null,
                    recoveryPriority: OriginRecoveryPriority? = null): DataSource =
@@ -133,6 +139,20 @@ internal class OriginRecoveryDataSource(
     }
 
     override fun open(dataSpec: DataSpec): Long {
+        try {
+            return openOnce(dataSpec)
+        } catch (error: Exception) {
+            // The candidate has not exposed bytes and cannot replace the
+            // programme yet. Replay only an idempotent authorized read, once,
+            // after the failed socket and its admission permit have retired.
+            if (priority != OriginRecoveryPriority.PREPARATION || speculative || origin(dataSpec) == null ||
+                !upstreamClosed || permit != null || Thread.currentThread().isInterrupted ||
+                PlanRProduction.current?.comparison != null || !NetworkRetryBudget.isTransient(error)) throw error
+            return openOnce(dataSpec)
+        }
+    }
+
+    private fun openOnce(dataSpec: DataSpec): Long {
         check(permit == null && optionalLease==null && upstreamClosed) { "Media origin request not closed" }
         reachable = false;terminal=null;upstreamClosed=true
         requestId=0L;trace=false;failure=null
@@ -197,8 +217,16 @@ internal class OriginRecoveryDataSource(
             }
             return count
         } catch (error: Exception) {
-            failed(error)
-            throw error
+            val origin = bodyOrigin
+            // OkHttp can throw from read() before Media3 can report end of
+            // input for a short body with a declared length.
+            val failure = if (origin != null && remainingBodyBytes > 0 &&
+                NetworkRetryBudget.classify(error) == NetworkRetryBudget.Failure.OTHER &&
+                generateSequence(error as Throwable) { it.cause }.take(16).any {
+                    it is EOFException || it is ProtocolException && it.message == "unexpected end of stream"
+                }) OriginTruncatedBodyException(origin).apply { initCause(error) } else error
+            failed(failure)
+            throw failure
         }
     }
 
