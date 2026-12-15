@@ -27,7 +27,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal const val CONTROL_FEEDBACK_MS = 350
+internal const val CONTROL_FEEDBACK_MS = 700
+private const val CONTROL_FEEDBACK_SWEEP_MS = 125f
 
 /** Feedback starts on activation. A repeated press replaces the previous sweep. */
 internal class ControlFeedback(private val scope: CoroutineScope) {
@@ -85,7 +86,9 @@ internal fun Modifier.controlFeedback(
                 val progress = feedback.progress
                 if (progress < 1f && outline.width > 0f && outline.height > 0f) {
                     val alpha = ((1f - progress) * 1.7f).coerceAtMost(1f)
-                    val visibleWidth = size.width * (0.25f + 0.75f * (progress * 2.8f).coerceAtMost(1f))
+                    val sweepProgress = (progress * CONTROL_FEEDBACK_MS / CONTROL_FEEDBACK_SWEEP_MS)
+                        .coerceAtMost(1f)
+                    val visibleWidth = size.width * (0.25f + 0.75f * sweepProgress)
                     clipRect(right = visibleWidth) {
                         drawRoundRect(
                             brush, topLeft = Offset(inset, inset), size = outline,

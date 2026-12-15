@@ -105,7 +105,7 @@ class PlayerControlsFocusTest {
             }
         }
         rule.runOnIdle { feedback.acknowledge() }
-        rule.mainClock.advanceTimeBy(130)
+        rule.mainClock.advanceTimeBy(400)
         rule.runOnIdle {
             assertTrue(feedback.progress > 0f && feedback.progress < 1f)
             feedback.acknowledge()
