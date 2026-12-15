@@ -5767,7 +5767,11 @@ class AppState(
         val speed = host.player.playbackParameters.speed
         return app.grandvisor.tiled.ArchiveCameraChange.prepare(
             discardedGroup = discardedGroup,
-            next = { graph.nextSplice(candidate, host.player.currentPosition, retained, speed) },
+            initialGroup = candidate.preparedMovingCameraGroup ?: 0,
+            positionMs = { host.player.currentPosition },
+            next = { minimumGroup ->
+                graph.nextSplice(candidate, host.player.currentPosition, retained, speed, minimumGroup)
+            },
             speed = speed,
             current = {
                 current()
@@ -5782,7 +5786,7 @@ class AppState(
                     cached = candidate.tryRetainCachedHandoffAt(exactPosition)
                     if (!cached) {
                         kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                            candidate.prepareHandoffAt(exactPosition, retainForDecoder = true)
+                            candidate.prepareHandoffAt(exactPosition, retainForDecoder = true, cameraChange = true)
                         }
                     } else candidate.startupStage("FINAL_FRAGMENT_READY")
                     candidate.hasRetainedHandoffAt(exactPosition)
@@ -5843,6 +5847,30 @@ class AppState(
         val runningGraph = runningOwner?.archiveVideoGraph
         val preserveProgramme = preserveProgrammeOnSelection && allowPersistentVideoSplice &&
             (runningGraph != null || PlanRBenchmarkRequest.running && singleDecoderScenePlayer?.archiveVideoGraph != null)
+        if (preserveProgramme && adaptiveSurvivor && diagnosticAnchorMs == null && !bakedQualityReplacement &&
+            playbackWork.capture == null && compositionHandoffOwner == null &&
+            compositionReleaseGateOwner == null && cameraPublication == null && observedActiveVideoDecoders == 1) {
+            val tile = selected.single()
+            val owner = singleDecoderScenePlayer
+            val scene = owner?.archiveSceneSession
+            val binding = clearSceneBinding
+            val label = tile.feed.sourceStream.profileLabel
+            val height = qualityFor(tile).targetHeight
+            if (owner === tile.feed && scene != null && binding != null && tile.audible &&
+                owner.installedArchiveProgrammeLabel == label && scene.sourceLabels.singleOrNull() == label &&
+                installedAtlasFor(owner) === binding.atlas && binding.tiles.source(tile.id, label) != null &&
+                owner.hasRenderedFirstFrame && owner.player.isPlaying && owner.hasCameraProgramme(mutedAll) &&
+                (!settings.hasQualityOverride(label) || height == 0 || scene.actualSourceDimensions[label]?.second == height)) {
+                // A failed addition can leave the original one-feed graph live.
+                // Restoring that exact selection has no camera splice to perform.
+                if (singleDecoderFailure != null && message?.startsWith("Camera change could not finish.") == true)
+                    message = null
+                singleDecoderFailure = null
+                observeSelectionOwner(owner, actionTrace)
+                android.util.Log.i("GrandVisorSingleDecoder", "CAMERA_HANDOFF_RETAINED_IDENTICAL_SINGLE")
+                return
+            }
+        }
         fun leaveProgrammePlaying(reason: String) {
             singleDecoderFailure = reason
             recordPlaybackActionError("ARCHIVE_SELECTION_RESTART_REQUIRED",reason)

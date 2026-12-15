@@ -131,7 +131,11 @@ internal object PlanA2AutomaticRunner {
                     val tower=if(pair.factor.overlayOnly)true else original.third
                     row.put("map",map.name).put("tower",tower).put("layout",original.first.name)
                     visuals(Triple(original.first,map,tower),"A2_VISUALS_$id")
-                    if(measurementLeadMs==5_000L||!pair.factor.overlayOnly)seek(anchor,"A2_ANCHOR_$id")
+                    if (pair.factor.metadataCandidate && app.benchmarkPlaybackOwner?.archiveSceneSession != null) {
+                        // Returning to one feed can preserve the adaptive graph.
+                        // Only this test needs a deliberately cold direct baseline.
+                        coldSingle(anchor,"A3_METADATA_DIRECT_RESET_$id")
+                    } else if(measurementLeadMs==5_000L||!pair.factor.overlayOnly)seek(anchor,"A2_ANCHOR_$id")
                     if(pair.factor.metadataCandidate){
                         guard()
                         if(!app.planA2ResetIdleMetadata(app.tiles.single().contentId)){

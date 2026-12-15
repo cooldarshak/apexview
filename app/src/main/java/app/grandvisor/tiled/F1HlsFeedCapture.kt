@@ -464,7 +464,8 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                     // Optional catch-up shares the existing bounded prefetch lane
                     // and overlaps remaining sidecar work; it never blocks preflight.
                     startupClock?.invoke()?.let { clock ->
-                        if (clock.advancing) preparedSession.startStartupWarmup(clock)
+                        if (clock.advancing && preparedSession.preparedMovingCameraGroup == null)
+                            preparedSession.startStartupWarmup(clock)
                     }
                     val (audioReadyMs, captionReadyMs) = requiredTracks.await()
                     coroutineContext.ensureActive()

@@ -27,6 +27,12 @@ internal class OriginRecoveryGate(
     private val maxOrigins: Int = 32,
     private val maxWaiters: Int = 16,
 ) {
+    private companion object {
+        // Keep a mandatory programme group together through one ordinary
+        // 8 s transport timeout and recovery cooldown. The group has its own
+        // outer deadline and still cancels all requests when superseded.
+        const val PROGRAMME_GROUP_WAIT_MS = 9_000L
+    }
     init { require(waitMs > 0 && cooldownMs >= 0 && expiryMs > waitMs && maxOrigins > 0 && maxWaiters > 0) }
     data class Observation(val sequence: Long, val handle: Long?)
     enum class Outcome { REACHABLE, TRANSIENT_FAILURE, CANCELLED }
@@ -183,10 +189,13 @@ internal class OriginRecoveryGate(
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     fun acquire(origin: String, observation: () -> Observation, speculative: Boolean = false,
                 nativeAdmission:Boolean=false,priority:OriginRecoveryPriority=OriginRecoveryPriority.PROGRAMME,
+                programmeSegmentGroup: Boolean = false,
                 cancelled:(()->Boolean)?=null): Permit {
         val id = ids.incrementAndGet()
         val started = clockMs()
-        val deadline=if(started>Long.MAX_VALUE-waitMs)Long.MAX_VALUE else started+waitMs
+        val admissionBudget = if (programmeSegmentGroup && !speculative && priority == OriginRecoveryPriority.PROGRAMME)
+            maxOf(waitMs, PROGRAMME_GROUP_WAIT_MS) else waitMs
+        val deadline=if(started>Long.MAX_VALUE-admissionBudget)Long.MAX_VALUE else started+admissionBudget
         fun isCancelled()=cancelled?.invoke()==true||Thread.currentThread().isInterrupted
         try {
             while (true) {
@@ -196,7 +205,7 @@ internal class OriginRecoveryGate(
                 val observed=observation()
                 val admission=synchronized(this){
                     // Network observation can consume the entire budget on the first attempt.
-                    if(clockMs()-started>=waitMs)
+                    if(clockMs()-started>=admissionBudget)
                         throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
                     val permit=attempt(origin,id,deadline,observed,speculative,nativeAdmission,priority)
                     val state=origins[origin]
@@ -218,7 +227,7 @@ internal class OriginRecoveryGate(
                     }
                 }
                 val now=clockMs()
-                val remaining=waitMs-(now-started)
+                val remaining=admissionBudget-(now-started)
                 if(remaining<=0)throw OriginAdmissionException(OriginAdmissionReason.DEADLINE,"Media origin recovery admission timed out",origin)
                 val untilCooldown=if(admission.nextWakeMs==Long.MAX_VALUE)remaining
                     else (admission.nextWakeMs-now).coerceAtLeast(1L)

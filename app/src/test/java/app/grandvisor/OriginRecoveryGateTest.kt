@@ -138,6 +138,50 @@ class OriginRecoveryGateTest {
         }
     }
 
+    @Test fun programmeSegmentCanWaitPastTheOrdinaryDeadlineForTheProgrammeProbe() {
+        val clock = AtomicLong(0L)
+        val gate = OriginRecoveryGate(clockMs = clock::get, cooldownMs = 0)
+        outage(gate)
+        val probe = gate.acquire(origin, ::observe)
+        val observedPastOrdinaryDeadline = CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val follower = pool.submit<OriginRecoveryGate.Permit> {
+                gate.acquire(origin, {
+                    if (clock.get() > 2_000L) observedPastOrdinaryDeadline.countDown()
+                    observe()
+                }, programmeSegmentGroup = true, cancelled = { false })
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (gate.waitingCount(origin) == 0 && System.nanoTime() < deadline) Thread.sleep(2L)
+            assertEquals(1, gate.waitingCount(origin))
+            clock.set(3_000L)
+            assertTrue(observedPastOrdinaryDeadline.await(1, TimeUnit.SECONDS))
+            gate.progressed(probe, observe())
+            assertFalse(follower.get(1, TimeUnit.SECONDS).probe)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun programmeSegmentWaitIsCappedAndPreparationRetainsTheShortDeadline() {
+        val clock = AtomicLong(0L)
+        val gate = OriginRecoveryGate(clockMs = clock::get, cooldownMs = 0)
+        outage(gate)
+        val probe = gate.acquire(origin, ::observe)
+        fun expired(priority: OriginRecoveryPriority, elapsedMs: Long) =
+            assertThrows(OriginAdmissionException::class.java) {
+                gate.acquire(origin, {
+                    clock.addAndGet(elapsedMs)
+                    observe()
+                }, priority = priority, programmeSegmentGroup = true)
+            }.reason
+        assertEquals(OriginAdmissionReason.DEADLINE, expired(OriginRecoveryPriority.PREPARATION, 2_000L))
+        assertEquals(OriginAdmissionReason.DEADLINE, expired(OriginRecoveryPriority.PROGRAMME, 9_000L))
+        gate.progressed(probe, observe())
+        assertFalse(gate.acquire(origin, ::observe).probe)
+    }
+
     @Test fun lateFailuresDoNotExtendTheFirstRecoveryCooldown() {
         val clock = AtomicLong(100L)
         val gate = OriginRecoveryGate(clockMs = clock::get, waitMs = 500L, cooldownMs = 250L)

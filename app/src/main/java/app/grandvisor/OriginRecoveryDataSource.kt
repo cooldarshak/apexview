@@ -40,9 +40,9 @@ internal object MediaOriginRecovery {
 
         override fun createDataSource(): DataSource = create(false)
         fun create(speculative: Boolean, receipt: OptionalGroupReceipt? = null,
-                   recoveryPriority: OriginRecoveryPriority? = null): DataSource =
+                   recoveryPriority: OriginRecoveryPriority? = null, programmeSegmentGroup: Boolean = false): DataSource =
             OriginRecoveryDataSource(upstream.createDataSource(), gate, ::observe, speculative, receipt,
-                priority = recoveryPriority ?: priority, nativeAdmission = true)
+                priority = recoveryPriority ?: priority, nativeAdmission = true, programmeSegmentGroup = programmeSegmentGroup)
     }
 }
 
@@ -60,6 +60,7 @@ internal class OriginRecoveryDataSource(
     private val optionalSlots:SpeculativeRequestSlots=SpeculativeRequestSlots.process,
     private val priority:OriginRecoveryPriority=OriginRecoveryPriority.PROGRAMME,
     private val nativeAdmission:Boolean=false,
+    private val programmeSegmentGroup: Boolean = false,
 ) : DataSource by upstream, PlanRHttpStatus {
     override fun planRResponseCode():Int=(upstream as? PlanRHttpStatus)?.planRResponseCode()
         ?: (upstream as? HttpDataSource)?.responseCode ?: -1
@@ -169,7 +170,8 @@ internal class OriginRecoveryDataSource(
         }
         try {
             if(key!=null){
-                permit=gate.acquire(key,observation,speculative,nativeAdmission=nativeAdmission,priority=priority)
+                permit=gate.acquire(key,observation,speculative,nativeAdmission=nativeAdmission,priority=priority,
+                    programmeSegmentGroup=programmeSegmentGroup)
                 if(speculative)optionalLease=optionalSlots.reserve()?:throw OriginAdmissionException(
                     OriginAdmissionReason.SPECULATIVE_CAPACITY,"Speculative media admission capacity reached",key)
             }

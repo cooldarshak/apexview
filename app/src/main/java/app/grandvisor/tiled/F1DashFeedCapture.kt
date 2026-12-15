@@ -476,6 +476,7 @@ internal class F1DashFeedCapture(
                                 MAX_MEDIA_FRAGMENT_BYTES,
                                 if (archive) "archive media fragment" else "media fragment",
                                 mediaFraming=true,
+                                programmeSegmentGroup=archive,
                                 protectedPrefix=transaction?.takeIf{it.acceptsPrefixes}?.let{tx->{bytes:ByteArray,committed:Int->
                                     tx.prefix(feed.feed.label,bytes,committed)
                                 }}
@@ -792,6 +793,7 @@ internal class F1DashFeedCapture(
         maximumBytes: Int,
         kind: String,
         mediaFraming:Boolean=false,
+        programmeSegmentGroup: Boolean = false,
         protectedPrefix:((ByteArray,Int)->Unit)?=null,
     ): ByteArray {
         val dataSpec = DashUtil.buildDataSpec(
@@ -802,16 +804,17 @@ internal class F1DashFeedCapture(
             emptyMap(),
         )
         return readDataSpec(dataSpec, maximumBytes, "${feed.feed.label} $kind", mediaFraming,
-            protectedPrefix=protectedPrefix)
+            programmeSegmentGroup=programmeSegmentGroup,protectedPrefix=protectedPrefix)
     }
 
     private fun readDataSpec(
         dataSpec: DataSpec, maximumBytes: Int, context: String, mediaFraming:Boolean=false,
+        programmeSegmentGroup: Boolean = false,
         protectedPrefix:((ByteArray,Int)->Unit)?=null,
         onOpened: (Uri) -> Unit = {}
     ): ByteArray {
         val response = if(mediaFraming) reader.read(dataSpec,maximumBytes,verifyEnd=true,validateContainerFraming=true,
-            protectedPrefix=protectedPrefix)
+            programmeSegmentGroup=programmeSegmentGroup,protectedPrefix=protectedPrefix)
             else reader.read(dataSpec, maximumBytes, verifyEnd = true)
         if (response.bytes.size < 8) {
             response.bytes.fill(0)

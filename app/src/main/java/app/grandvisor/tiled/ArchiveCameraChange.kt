@@ -135,6 +135,7 @@ internal object ArchiveCameraChange {
 
     const val QUEUE_LEAD_MS = 350L
     const val MAX_PREPARATIONS = 2
+    private const val MAX_LOOKAHEAD_PREPARATION_MS = 10_000L
 
     /** A rearm is still part of the original overall output cap. Reserve time
      * for the decoder queue and never refetch a discarded group. */
@@ -164,31 +165,43 @@ internal object ArchiveCameraChange {
         return (durationUs / (speed.toDouble() * 1000)).toLong().coerceIn(3_000L, 6_000L)
     }
 
+    private fun timeToBoundaryMs(spec: ArchiveVideoSplice.Spec<*>, positionMs: Long, speed: Float): Double =
+        (spec.startUs - ArchiveTimelineSearch.msToUs(positionMs)) / (1000.0 * speed)
+
     /** The first group can finish after the admissible point has passed.
      * Never repeat a failed group or transfer a stale lease to the renderer. */
     suspend fun <T : Any> prepare(
-        next: suspend () -> ArchiveVideoSplice.Spec<T>?,
+        next: suspend (minimumGroup: Int) -> ArchiveVideoSplice.Spec<T>?,
         speed: Float,
         current: () -> Unit,
         load: suspend (ArchiveVideoSplice.Spec<T>) -> Boolean,
         discardedGroup: Int? = null,
+        initialGroup: Int = 0,
+        positionMs: (() -> Long)? = null,
         report: (String, Int, Long) -> Unit,
     ): ArchiveVideoSplice.Spec<T>? {
         current()
-        var target = next() ?: return null
+        var minimum = maxOf(initialGroup, discardedGroup?.plus(1) ?: 0)
+        var target = next(minimum) ?: return null
         if (discardedGroup != null && target.group <= discardedGroup) {
             report("BOUNDARY_MOVED",target.group,0L)
             return null
         }
-        repeat(if (discardedGroup == null) MAX_PREPARATIONS else 1) {
+        var lookedAhead = false
+        val attempts = if (discardedGroup == null) MAX_PREPARATIONS else 1
+        repeat(attempts) { attempt ->
             val spec = target
-            val budget = if (spec.adaptive) preparationMs(spec.endUs - spec.startUs, speed) else 2_500L
+            val baseBudget = if (spec.adaptive) preparationMs(spec.endUs - spec.startUs, speed) else 2_500L
+            val budget = if (lookedAhead && positionMs != null)
+                (timeToBoundaryMs(spec, positionMs(), speed) - QUEUE_LEAD_MS).toLong()
+                    .coerceIn(baseBudget, MAX_LOOKAHEAD_PREPARATION_MS)
+            else baseBudget
             val loaded = withTimeoutOrNull(budget) {
                 if (!spec.adaptive) load(spec)
-                else loadWhileAdmissible(spec,next,current,load)
+                else loadWhileAdmissible(spec, { next(minimum) }, current, load)
             }
             current()
-            val remaining = next()
+            val remaining = next(minimum)
             val outcome = when {
                 remaining == null -> "END_OF_TIMELINE"
                 remaining.group != spec.group -> "BOUNDARY_MOVED"
@@ -199,8 +212,20 @@ internal object ArchiveCameraChange {
             report(outcome, spec.group, budget)
             if (remaining == null) return null
             if (loaded == true && remaining.group == spec.group) return spec
-            if (!spec.adaptive || remaining.group <= spec.group || loaded == false) return null
+            if (attempt + 1 == attempts || !spec.adaptive || remaining.group <= spec.group || loaded == false) return null
             target = remaining
+            if (positionMs != null) {
+                // The next boundary can leave the same short load window as
+                // the one we missed. Leave a full extra group of runway when
+                // the later boundary still fits the existing output budget.
+                val later = next(remaining.group + 1)
+                if (later != null && later.group > remaining.group &&
+                    timeToBoundaryMs(later, positionMs(), speed) <= MAX_OUTPUT_MS - OUTPUT_MARGIN_MS) {
+                    target = later
+                    minimum = later.group
+                    lookedAhead = true
+                }
+            }
         }
         return null
     }
@@ -237,7 +262,9 @@ internal object ArchiveCameraChange {
      * five sources onward. Keep every explicit feed at its selected height.
      * Only reduce inherited values on this local composition, never in prefs. */
     fun localHeights(requested: Map<String, Int>, pinned: Set<String>): Map<String, Int> {
-        if (requested.values.count { it == 1080 } <= 4) return requested
+        // Four 1080p pictures already fill a 2×2 coded atlas. Even a
+        // fifth 540p source can overflow it when those four are inherited.
+        if (requested.size <= 4 || requested.values.count { it == 1080 } < 4) return requested
         return requested.mapValues { (label, height) ->
             if (label !in pinned && height == 1080) 540 else height
         }

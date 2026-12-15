@@ -487,3 +487,28 @@ The programme can now start one recovery probe while an earlier camera probe is 
 The regression tests verify that segment 853 can be read from the programme while the camera request is still waiting for headers, and that a later camera response cannot release an active programme probe. Playback against the original provider on physical phone and TV still requires qualification.
 
 Build 1209 packages the repair at `ac4a0c4ef419058571f0ad8173976d9c7cec6d0c`. Local verification passed 2,333 Android unit tests and 220 Rust tests. The Python suite ran 828 cases with five skips and zero failures. The Kotlin/JNI recovery probe passed with zero reference decisions on the native path. All four selected CI jobs passed, including 803 focused JVM tests and 35 emulator tests. The downloaded app and instrumentation APKs matched their receipts, shared the verified signer and passed 16 KiB alignment. The app version code advances from Build 1208's `102416` to `102418`. [Workflow run](https://github.com/cooldarshak/apexview/actions/runs/49538607149) · [Signed candidate](https://github.com/cooldarshak/apexview/actions/runs/49538607149/artifacts/16879777308)
+
+### Build 1209 replay and short qualification audit
+
+The device export contained seven Android logs and six campaigns, all bound to the signed Build 1209 APK on one Galaxy S22 Ultra with clear replay. Each campaign saved its checkpoint, published and read back its ZIP, and produced a matching completion receipt. The session cleanup stopped the owned replay in all six. Each result was partial.
+
+| Run | Status | Evidence |
+| --- | --- | --- |
+| `552315494` | Short measurement deadline | Two matched pairs, 108 of 108 geometry probes and all six HUD windows. Both continuity rounds were skipped at the deadline. |
+| `552875482` | Continuity incomplete | Resume reached six of seven matched pairs. Both rounds hit recoverable camera failures. |
+| `553277717` | Terminal composition failure | One partial round, one terminal failure and an exact mixed-rendition transition without a rendered result. |
+| `553616328` | Both rounds incomplete | Five-feed mixed rendition was rejected. The separate exact-rendition check reached readiness. |
+| `553982617` | Both rounds incomplete | One recoverable failure and one unsupported count. |
+| `554375873` | Terminal composition failure | A provider DNS failure coincided with an unstable network route. The second round did not run. |
+
+The screenshot appears during `A22_ANCHOR_1`, which reached readiness in 1,893 ms. The preceding `A31_RECOVERY_0_5` selection failed after 4,885 ms by attempting to splice the same single source already installed. Three identical-selection refusals appear in the raw logs. The code now recognizes the exact bound one-feed graph and resumes the selection without rebuilding it when the installed video, programme, and requested explicit quality still match.
+
+The raw logs recorded 14 failures to prepare an independent part in time and two late handoff groups. A retry could start the very next group with less time than the preceding read needed. The retry now targets one further independent group when it fits the output deadline. It retires the old candidate reader, verifies and retains the exact fragment lease, and checks the running decoder's clock again before arming. The counter across startup attempts was 110 ready groups, 71 moved boundaries, and one timeout. The change can trade a later boundary for a successful handoff under slow I/O.
+
+Four rejected selections combined four 1920×1088 coded sources and one 960×544 source. The local quality policy now considers the fifth source even when only four are 1080p. It lowers inherited resolutions for the new atlas, keeps explicit per-camera qualities and recalculates on removal.
+
+The provider also logged a socket timeout and DNS failures. After the socket timeout, a mandatory group request hit the two-second admission deadline behind its own active programme probe. The group then cancelled the probe while the playback clock and frame counter were stalled. Programme segment requests in a bounded archive group now have up to nine seconds for admission, which gives the elected probe a full transport timeout to make progress. Camera preparation keeps the shorter wait. The outer group still limits retries and retires cancelled requests. Provider outages can still exhaust playback buffers. The logs cannot identify which transient message was seen separately.
+
+The fresh metadata pair exercised the misses but lacked provider freshness for a valid match. On all five resumes, the idle reset saw an active one-feed archive graph and rejected both arms. The benchmark now uses its cold single-feed restart before that reset if a retained graph is active. The existing authorization, freshness, activation and matched-window requirements still apply.
+
+The packaged ownership audit reconciled selection, map pose, tower rank and origin admission receipts. It still lacks ordinary-path proof for every intended Rust operation. No advanced 20-minute export, physical audio/display measurement, sustained resource qualification, TV run or protected run was present in this export. Media3 remains the production player.

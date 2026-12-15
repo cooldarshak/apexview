@@ -173,6 +173,36 @@ class ArchiveCameraChangeTest {
         assertEquals(listOf("BOUNDARY_MOVED","READY"),results)
     }
 
+    @Test fun retryUsesLaterBoundaryWithoutLoadingTheInterveningGroup() = runBlocking<Unit> {
+        val reports = mutableListOf<Triple<String, Int, Long>>()
+        var earliest = 674
+        val loads = mutableListOf<Int>()
+        val result = ArchiveCameraChange.prepare(next = { minimum -> group(maxOf(earliest, minimum)) },
+            speed = 1f, current = {}, positionMs = { earliest * 5760L - 1200L }, load = { target ->
+                loads += target.group
+                // The decoder itself remains live through both earlier groups.
+                earliest++
+                true
+            }) { status, number, ms -> reports.add(Triple(status, number, ms)) }
+        assertEquals(listOf(674, 676), loads)
+        assertEquals(676, result?.group)
+        assertEquals(listOf(Triple("BOUNDARY_MOVED", 674, 5760L), Triple("READY", 676, 6610L)), reports)
+    }
+
+    @Test fun finalHandoffStartsAtTheProvedGroupButNeverReusesItAfterTheClockPasses() = runBlocking<Unit> {
+        var earliest = 674
+        val loads = mutableListOf<Int>()
+        suspend fun arm(discarded: Int? = null) = ArchiveCameraChange.prepare(
+            next = { minimum -> group(maxOf(earliest, minimum)) }, speed = 1f, current = {},
+            initialGroup = 676, discardedGroup = discarded, load = { loads.add(it.group) },
+            report = { _, _, _ -> })
+        assertEquals(676, arm()?.group)
+        assertEquals(677, arm(discarded = 676)?.group)
+        earliest = 679
+        assertEquals(679, arm()?.group)
+        assertEquals(listOf(676, 677, 679), loads)
+    }
+
     @Test fun rearmCannotRestartAnExpiredBudgetOrRefetchTheDiscardedGroup() = runBlocking<Unit> {
         assertEquals(0L,ArchiveCameraChange.rearmBudgetMs(10_000,9_650))
         assertEquals(0L,ArchiveCameraChange.rearmBudgetMs(10_000,10_001))
@@ -264,5 +294,14 @@ class ArchiveCameraChangeTest {
         assertEquals(listOf(1080,720,1080,540,540,540,540,540),adjusted.values.toList())
         val fit = mixed.filterKeys { it in setOf("camera-0","camera-1","camera-2","camera-3") }
         assertEquals(fit, ArchiveCameraChange.localHeights(fit, mixedPins))
+    }
+
+    @Test fun fifthCameraFitsWhenFour1080pSourcesIncludeInheritedQuality() {
+        val requested = mapOf("main" to 1080, "ver" to 1080, "ham" to 1080, "nor" to 1080, "had" to 540)
+        val pinned = setOf("main", "had")
+        assertEquals(mapOf("main" to 1080, "ver" to 540, "ham" to 540, "nor" to 540, "had" to 540),
+            ArchiveCameraChange.localHeights(requested, pinned))
+        assertEquals(requested - "had", ArchiveCameraChange.localHeights(requested - "had", pinned))
+        assertEquals(requested, ArchiveCameraChange.localHeights(requested, requested.keys))
     }
 }

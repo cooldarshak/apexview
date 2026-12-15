@@ -900,17 +900,30 @@ internal class HevcArchiveVodSession(
     // The interrupted probe cannot wait on its own cancellation path. Its
     // successor runs on IO and must observe real network-worker retirement.
     private val retiringCameraBatch = java.util.concurrent.atomic.AtomicReference<ArchiveFetchBatch<*>?>()
+    @Volatile private var cameraGroupBeingPrepared: Int? = null
+    internal var preparedMovingCameraGroup: Int? = null
+        private set
 
-    private fun prepareProbe(positionMs: Long, clock: ArchiveStartupClock?, cameraGroup: Int?) {
-        if (cameraGroup != null) retiringCameraBatch.get()?.let { prior ->
-            if (!prior.awaitWorkerExit(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250))) {
+    private fun awaitRetiringCameraReaders() {
+        retiringCameraBatch.get()?.let { prior ->
+            if (!prior.awaitWorkerExit(java.util.concurrent.TimeUnit.SECONDS.toNanos(1))) {
                 throw IOException("Previous camera readers are still retiring")
             }
             retiringCameraBatch.compareAndSet(prior, null)
             checkOpen()
         }
+    }
+
+    private fun prepareProbe(positionMs: Long, clock: ArchiveStartupClock?, cameraGroup: Int?) {
+        if (cameraGroup != null) awaitRetiringCameraReaders()
+        cameraGroupBeingPrepared = cameraGroup
         startupSourceClock=clock?.let{it to System.nanoTime()}
-        try{prepareInternal(positionMs, cameraGroup)}finally{startupSourceClock=null}
+        try {
+            prepareInternal(positionMs, cameraGroup)
+        } finally {
+            startupSourceClock = null
+            cameraGroupBeingPrepared = null
+        }
     }
 
     /** The initial format proof must obey the same admissible window as the later handoff. */
@@ -919,11 +932,11 @@ internal class HevcArchiveVodSession(
         var currentClock = clock
         var probeStartedNs = 0L
         val prepared = ArchiveCameraChange.prepare(
-            next = {
+            next = { minimumGroup ->
                 currentClock = observeClock()
                 if (!currentClock.upcomingCameraChange || currentClock.speed != clock.speed)
                     throw CancellationException("Camera probe clock changed")
-                nextSplice(this, currentClock.positionMs, emptySet(), clock.speed)
+                nextSplice(this, currentClock.positionMs, emptySet(), clock.speed, minimumGroup)
             },
             speed = clock.speed,
             current = { checkOpen() },
@@ -931,14 +944,16 @@ internal class HevcArchiveVodSession(
                 if (actionTrace != null) probeStartedNs = System.nanoTime()
                 val sample = currentClock
                 runInterruptible(Dispatchers.IO) { prepareProbe(sample.positionMs, sample, spec.group) }
-                true
+                tryRetainCachedHandoffAt((spec.startUs + 999L) / 1000L)
             },
+            positionMs = { currentClock.positionMs },
         ) { outcome, group, budget ->
             if (probeStartedNs > 0L) actionTrace?.recordStartupCameraGroup(group,probeStartedNs,System.nanoTime(),budget,outcome)
             android.util.Log.i("GrandVisorSingleDecoder",
                 "CAMERA_STARTUP_PROBE group=$group result=$outcome budgetMs=$budget")
         }
         if (prepared == null) throw IOException("No independent camera group could be prepared in time")
+        preparedMovingCameraGroup = prepared.group
     }
 
     private fun prepareInternal(positionMs: Long, cameraGroup: Int?) {
@@ -1038,7 +1053,7 @@ internal class HevcArchiveVodSession(
      * decoder. Retain the verified geometry and first fragment, never restart
      * manifests or native proof for ordinary forward clock movement. The caller
      * chooses the final handoff clock once; this must not chase it in a loop. */
-    internal fun prepareHandoffAt(positionMs: Long, retainForDecoder: Boolean = false) {
+    internal fun prepareHandoffAt(positionMs: Long, retainForDecoder: Boolean = false, cameraChange: Boolean = false) {
         val target = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         if(coldReady(target,productionEpoch)){
             if(retainForDecoder)startupStage("FINAL_NATIVE_PREFIX_READY")
@@ -1054,7 +1069,17 @@ internal class HevcArchiveVodSession(
         // A contains-only check is not a lease. Verify actual ownership for
         // this exact segment and seek epoch, even on a cache hit.
         val cached = synchronized(cacheLock) { checkOpen(); cache.readLease(target) }
-        val lease = cached ?: delivery.obtainLease(target) { !closed && productionEpoch == epoch }
+        val lease = cached ?: run {
+            if (cameraChange) {
+                awaitRetiringCameraReaders()
+                cameraGroupBeingPrepared = target
+            }
+            try {
+                delivery.obtainLease(target) { !closed && productionEpoch == epoch }
+            } finally {
+                if (cameraChange) cameraGroupBeingPrepared = null
+            }
+        }
         var transferred = false
         try {
             synchronized(cacheLock) {
@@ -1164,9 +1189,12 @@ internal class HevcArchiveVodSession(
 
     internal fun nextSplice(
         next: HevcArchiveVodSession, positionMs: Long, retainedSlots: Set<Int>, speed: Float = 1f,
+        minimumGroup: Int = 0,
     ): ArchiveVideoSplice.Spec<HevcArchiveVodSession>? {
-        val number = unopenedVideoGroup(positionMs, speed) ?: return null
-        val group = groups[number]
+        val first = unopenedVideoGroup(positionMs, speed) ?: return null
+        if (!adaptiveVideoEligible && first < minimumGroup) return null
+        val number = maxOf(first, minimumGroup)
+        val group = groups.getOrNull(number) ?: return null
         return ArchiveVideoSplice.Spec(next, number, group.startUs, group.startUs + group.durationUs, retainedSlots, adaptiveVideoEligible)
     }
 
@@ -1202,6 +1230,7 @@ internal class HevcArchiveVodSession(
         val started = System.nanoTime()
         val target = segmentAt(ArchiveTimelineSearch.msToUs(positionMs))
         nativeDemand = null // never use the pre-seek clock for the new target
+        preparedMovingCameraGroup = null
         bufferProduction.reset()
         synchronized(cacheLock) {
             if (!closed) {
@@ -2200,7 +2229,7 @@ internal class HevcArchiveVodSession(
                     val alternate = reader.read(UriUtil.resolveToUri(input.playlist.baseUri, map.url),
                         2 * 1024 * 1024, map.byteRangeOffset, map.byteRangeLength,
                         speculative = speculativeOpen(), optionalReceipt = receipt,
-                        recoveryPriority = recoveryPriority()).bytes
+                        recoveryPriority = recoveryPriority(), programmeSegmentGroup = true).bytes
                     try {
                         sourceInitialization.read { inits ->
                             require(alternate.contentEquals(inits[i])) {
@@ -2226,7 +2255,7 @@ internal class HevcArchiveVodSession(
                 reader.read(uri,8*1024*1024, segment.byteRangeOffset,segment.byteRangeLength,
                     speculative=speculativeOpen(), cacheMetadata=reuseKey!=null&&cacheTicket!=null,
                     validateClearFraming=true,progressive=progressiveFeed,trackClearMemory=planRTrial==null,
-                    optionalReceipt=receipt,recoveryPriority=recoveryPriority())
+                    optionalReceipt=receipt,recoveryPriority=recoveryPriority(),programmeSegmentGroup=true)
             } else null
             val bytes=cachedSource?:requireNotNull(response).bytes
             val inspectionOwner=Any()
@@ -2334,7 +2363,7 @@ internal class HevcArchiveVodSession(
             retirement.run{
                 val drained=batch.awaitWorkerExit(minOf(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250),
                     ArchiveFetchDeadline.remainingNs(fetchStartedNs,System.nanoTime())))
-                if (!drained && startupSourceClock?.first?.upcomingCameraChange == true)
+                if (!drained && cameraGroupBeingPrepared == number)
                     retiringCameraBatch.compareAndSet(null, batch)
                 if(app.grandvisor.DiagnosticLogs.recording)android.util.Log.i("GrandVisorSingleDecoder",
                     "A2_ARCHIVE_FETCH_DRAIN segment=$number workerExit=$drained outstanding=${batch.outstandingWorkers()} providerClose=SEPARATE_EVIDENCE")
