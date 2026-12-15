@@ -78,6 +78,15 @@
         "ownershipRuntime": "UNVERIFIED",
         "fullReleaseMatrix": "NOT_RUN"
       },
+      "upgradeFromBaseline": {
+        "build": 1201,
+        "source": "7121cd0c1ebea841b1c39cac254de8742b51e73c",
+        "artifactId": 16759233584,
+        "apkSha256": "60d3e8c1f92c2c5e497b3d3e1ec42549f275df021a6dc81e16477a51e4243818",
+        "versionCode": 102402,
+        "staticPackageCompatibility": "PASSED",
+        "inPlaceInstallAndStateRetention": "PENDING"
+      },
       "physical": {
         "phone": "PENDING",
         "tv": "PENDING"

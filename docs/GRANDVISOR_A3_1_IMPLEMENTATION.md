@@ -450,6 +450,8 @@ Build 1208 packaged `25336aeb77147eb5ed369fa8b1f6ac857504d6f6`. All four selecte
 
 Both APK hashes matched the workflow receipts. Android build tools verified v2 signatures with the same signer for both APKs and checked 16 KiB alignment. The app APK identifies `app.grandvisor`, version code `102416`. The authority verifier found the source anchors, compared the packaged manifest to source and found the required symbols on all four ABIs. Hashes and separate evidence states are in the [checkpoint ledger](PLAN_A3_1_CODING_STATUS.json).
 
+The signed Build 1201 baseline and Build 1208 candidate share the same application ID, signing certificate, supported ABIs, SDK levels, permission declarations and launcher activity. The version code advances from `102402` to `102416`. These APK checks establish the package prerequisites for an in-place upgrade. Installing over Build 1201 and confirming retention of app state and settings remain pending on a device. [Build 1201 baseline artifact](https://github.com/cooldarshak/apexview/actions/runs/49299922838/artifacts/16759233584)
+
 | Checkpoints | Evidence still required |
 | --- | --- |
 | 01–02, 07 | Installed ordinary-path receipts that pair each eligible Rust decision with the consumed effect and establish whether unintended Kotlin work ran. |
