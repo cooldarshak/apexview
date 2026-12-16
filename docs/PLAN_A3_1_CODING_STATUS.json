@@ -376,6 +376,17 @@
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
     },
+    "ownershipCaptureIntegrityFollowUp": {
+      "source": "755749031b88f0531fbaa7c9c7c56c7f0b9b123d",
+      "scope": "CURRENT_OWNERSHIP_CAPTURE_INTEGRITY",
+      "affectedCheckpoints": [
+        "A3.1-01",
+        "A3.1-02",
+        "A3.1-10"
+      ],
+      "physicalAcceptance": "PENDING",
+      "fullyClosedCheckpoints": []
+    },
     "priorBuild1212DeviceAudit": {
       "build": 1212,
       "source": "2129864fdc4318fa554060a8aec2d8ed15888f8b",
@@ -772,6 +783,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "755749031b88f0531fbaa7c9c7c56c7f0b9b123d",
         "6a380ff11f5f6fb8e85b9c1cf1987b24277180ff",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "5276c59f461d52343d8ccb2e049a34d5b9679e2b",
@@ -838,6 +850,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "755749031b88f0531fbaa7c9c7c56c7f0b9b123d",
         "6a380ff11f5f6fb8e85b9c1cf1987b24277180ff",
         "afee5be63a9d8a07319f8777d04f817dd316c9d4",
         "01d251fe7ef3302fec0c86c7bcb04a7e2bd49ded",
@@ -1395,6 +1408,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "755749031b88f0531fbaa7c9c7c56c7f0b9b123d",
         "4ede67fa7939dbf171b10cf35534fe507c77a206",
         "6a380ff11f5f6fb8e85b9c1cf1987b24277180ff",
         "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
