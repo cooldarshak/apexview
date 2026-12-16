@@ -244,6 +244,28 @@
         "unattributedImplementationCommits": 0
       },
       "workflowRun": 49783409783,
+      "signedCandidate": {
+        "source": "9c13ac6b42029abded138b0205d5711d32147944",
+        "version": "1.0.2434",
+        "versionCode": 102434,
+        "apkSha256": "63e8c1f539de0645f31a3f5d7e97222bcd691558a5e7597556d6cfed6e0b1094",
+        "testApkSha256": "ab28e6b79529a1e92fd039d3073f1486974647cdc7c0784f6e47d6b287ec70bd",
+        "signerSha256": "c516e293e32336bb001975263e3f69665acf62b9fc674eb588fcd7e821089359",
+        "run": 49783409783,
+        "artifact": 16992618257,
+        "artifactSha256": "fb6c026284c2864bfcbb8879de2c5e90db5e322fc8dca56121cd8d6b5be589ba",
+        "focusedJvmPassed": 874,
+        "emulatorPassed": 36,
+        "verifiedAbis": [
+          "arm64-v8a",
+          "armeabi-v7a",
+          "x86",
+          "x86_64"
+        ],
+        "alignmentKiB": 16,
+        "fullReleaseMatrix": "NOT_RUN",
+        "physicalAcceptance": "PENDING"
+      },
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
     },
