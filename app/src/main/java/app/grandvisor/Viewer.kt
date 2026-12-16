@@ -2860,7 +2860,7 @@ private fun VideoQualitySheet(app: AppState) {
             VideoQualityAdvisory.atlasNotice(app.activeAtlasQualityEvidence())?.let { notice ->
                 Text(notice, style = UiType.footnote, modifier = Modifier.padding(top = 12.dp))
             }
-            VideoQualityAdvisory.thermalNotice(app.playbackThermalStatus, app.settings.decoderMode,
+            VideoQualityAdvisory.thermalNotice(app.playbackThermalStatus, app.playbackDecoderPreference,
                 app.settings.videoQuality)?.let { notice ->
                 Text(notice, style = UiType.footnote.copy(color = UiInk.live),
                     modifier = Modifier.padding(top = 8.dp))
@@ -2924,7 +2924,11 @@ private fun VideoQualitySheet(app: AppState) {
                         }
                     }
                 }
-                if (app.settings.decoderMode == DecoderMode.SINGLE && active.size > 1 &&
+                if (app.playbackDecoderPreference == DecoderMode.MULTIPLE && app.settings.decoderMode == DecoderMode.SINGLE) {
+                    Text("This replay uses multiple decoders for AVC compatibility.",
+                        style = UiType.footnote, modifier = Modifier.padding(top = 16.dp))
+                }
+                if (app.playbackDecoderPreference == DecoderMode.SINGLE && active.size > 1 &&
                     PerFeedQualityPolicy.commonDecoderQuality(active.map { app.settings.videoQualityForFeed(it.feed.sourceStream.profileLabel) }) == null) {
                     Text("Mixed quality uses the one-decoder HEVC atlas when source tiles are compatible. " +
                         "An incompatible stream will show its exact composition failure rather than opening extra decoders.",

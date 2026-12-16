@@ -525,6 +525,22 @@ class AppState(
 
     var decoderMode by mutableStateOf(settings.decoderMode)
         private set
+    private data class OrdinaryAvcArchive(val contentId: Long, val inspected: app.grandvisor.tiled.F1DashFeedCapture.Feed)
+    private var ordinaryAvcArchive by mutableStateOf<OrdinaryAvcArchive?>(null)
+    private fun localAvcArchiveEligible(contentId: Long) = settings.decoderMode == DecoderMode.SINGLE &&
+        contentId in knownArchiveContentIds && !isLive &&
+        !castingActive && !castBusy && !castPlaybackHandedOff && !externalDisplayActive &&
+        !externalDisplayRequested && !replayClipRunning && !replayClipRequested &&
+        !PlanRBenchmarkRequest.running && !PlanJBenchmarkRequest.running && !planA23ReplayProbePreparing
+
+    private fun matchesOrdinaryAvcArchive(): Boolean = ordinaryAvcArchive?.let { route ->
+        localAvcArchiveEligible(route.contentId) && tiles.all {
+            it.contentId == route.contentId && it.feed.playerOrNull != null && !it.feed.deferredClearOrdinarySource
+        } && ArchiveCompositionSourcePolicy.matchesOrdinaryAvcOffer(tiles.map { it.feed.sourceStream }, route.inspected)
+    } == true
+
+    internal val playbackDecoderPreference: DecoderMode
+        get() = if (tiles.size in 1..MAX_FEEDS && matchesOrdinaryAvcArchive()) DecoderMode.MULTIPLE else settings.decoderMode
     private var archiveCompositionStarting by mutableStateOf(false)
     private var compactTrialPreparationOwner: Any? = null
     private val compactTrialPreparing: Boolean get() =
@@ -549,7 +565,7 @@ class AppState(
         get() = archiveCompositionStarting && settings.decoderMode == DecoderMode.SINGLE &&
             !castingActive && !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested
     internal val awaitingLocalMultiview: Boolean
-        get() = settings.decoderMode == DecoderMode.SINGLE && tiles.size > 1 &&
+        get() = playbackDecoderPreference == DecoderMode.SINGLE && tiles.size > 1 &&
             protectedCompositionHost == null && !castingActive && !castPlaybackHandedOff &&
             !externalDisplayActive && !externalDisplayRequested
     // Preserve the exact ordinary output geometry while its sole rendered
@@ -3017,6 +3033,7 @@ class AppState(
             singleDecoderFailure = null
             singleDecoderFallbackTileId = null
         } else if (tiles.size > 1 && !singleDecoderSceneActive) {
+            if (playbackDecoderPreference == DecoderMode.MULTIPLE) return
             tiles.forEach { it.feed.playerOrNull?.playWhenReady = false }
             applyVideoBudget()
         }
@@ -3260,19 +3277,21 @@ class AppState(
             tiles.forEach{it.feed.setProtectedCompositionVideoRole(false,it.w.toInt().coerceAtLeast(1),it.h.toInt().coerceAtLeast(1))}
             return
         }
-        if (singleDecoderSceneActive || singleDecoderVideoRole(settings.decoderMode, tiles.size, false, browsing) != null) {
+        val localPreference = playbackDecoderPreference
+        if (singleDecoderSceneActive || singleDecoderVideoRole(localPreference, tiles.size, false, browsing) != null) {
             // A failed/slow archive preflight must not turn a working source into a black
             // screen. The fallback is exactly one native video decoder, never all feeds.
             val owner = protectedCompositionHost ?: tiles.firstOrNull { it.id == singleDecoderFallbackTileId }
             tiles.forEach { tile ->
                 tile.coolingOff = false; tile.heldForDecoder = false; tile.heldForSpeed = false
                 val enabled = if (singleDecoderSceneActive) tile === owner && !browsing
-                    else singleDecoderVideoRole(settings.decoderMode, tiles.size, tile === owner, browsing) == true
+                    else singleDecoderVideoRole(localPreference, tiles.size, tile === owner, browsing) == true
                 tile.feed.setProtectedCompositionVideoRole(enabled,
                     canvasW.toInt().coerceAtLeast(1), canvasH.toInt().coerceAtLeast(1))
             }
             return
         }
+        if (localPreference != settings.decoderMode) tiles.forEach { it.feed.clearProtectedCompositionVideoRole() }
         if (tiles.isEmpty()) {
             speedHeld = false
             return
@@ -5396,10 +5415,10 @@ class AppState(
                                       allowClearProjection:Boolean = true) {
         if (allowClearProjection && adds.isEmpty() && !fromStart && projectFiniteArchiveSelection(contentId,freed)!=null) return
         val snapshot = tiles.map { it.id to it.feed }
-        val single = settings.decoderMode == DecoderMode.SINGLE
+        val single = playbackDecoderPreference == DecoderMode.SINGLE
         val finalCount = tiles.size - freed.size + adds.size
         if (finalCount !in 0..feedSelectionLimit ||
-            single && tiles.any { it.contentId != contentId }) {
+            settings.decoderMode == DecoderMode.SINGLE && tiles.any { it.contentId != contentId }) {
             message = "Choose compatible feeds within the current decoder limit."
             return
         }
@@ -5411,7 +5430,7 @@ class AppState(
         val selectionJob = taskWithJob("Updating selected feeds", playbackOffer = true) {
             fun currentSelection() = selectionTransitions.isPending(transition) &&
                 snapshot == tiles.map { it.id to it.feed } &&
-                single == (settings.decoderMode == DecoderMode.SINGLE)
+                single == (playbackDecoderPreference == DecoderMode.SINGLE)
             if(!currentSelection())return@taskWithJob
             val failures = mutableListOf<String>()
             val offers = linkedMapOf<Channel,PlayInfo>()
@@ -5708,7 +5727,8 @@ class AppState(
                 else applyCaptionPreference()
                 leaderTile()?.contentId?.takeIf { it!=timingContentId }?.let(::loadTiming)
                 requestFeedSelectionLayout(plan.removals.isNotEmpty())
-                if (single && (tiles.size>=2 || keepHost && adaptiveSingle)) {
+                decoderMode = playbackDecoderPreference
+                if (decoderMode == DecoderMode.SINGLE && (tiles.size>=2 || keepHost && adaptiveSingle)) {
                     if (preview != null) preview.feed.playerOrNull?.playWhenReady=playing
                     applyVideoBudget()
                     startArchiveSingleDecoderComposition(contentId, actionTrace = actionTrace,
@@ -5848,6 +5868,18 @@ class AppState(
         if (castPlaybackHandedOff) { applyVideoBudget(); return }
         playbackWork.cancelRetry()
         val selected = tiles.filter { it.contentId == contentId }
+        if (!bakedQualityReplacement && diagnosticAnchorMs == null && !singleDecoderSceneActive &&
+            protectedCompositionHost == null && matchesOrdinaryAvcArchive()) {
+            if (selected.size <= MAX_FEEDS) {
+                rememberDirectPreviewGeometry(null)
+                finishMultipleDecoderMode()
+            } else {
+                resumeLocalSingleFallback(selected)
+                singleDecoderFailure = "This replay uses AVC. Remove feeds until four remain to play them together."
+                message = singleDecoderFailure
+            }
+            return
+        }
         val reserveAtStartup = reservedStartupPositionMs != null && selected.size == 1
         val adaptiveSurvivor = selected.size == 1 && preserveProgrammeOnSelection &&
             singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true
@@ -6907,6 +6939,31 @@ class AppState(
                 if (rolledBack == null &&
                     (!compositionDiagnosticOwner.isOwner(diagnosticGeneration) || playbackWork.capture !== capture)) {
                     android.util.Log.i("GrandVisorSingleDecoder", "F1_COMPOSITION_IGNORED_OBSOLETE_ERROR path=CLEAR class=${error.javaClass.simpleName}")
+                    return@launchCapture
+                }
+                val avcOffer = generateSequence(error as Throwable) { it.cause }.take(16)
+                    .filterIsInstance<app.grandvisor.tiled.AvcOnlyHlsOffer>().firstOrNull()
+                if (avcOffer != null && rolledBack == null && !transferred && !startup.sourceDecodersTouched &&
+                    !bakedQualityReplacement && diagnosticAnchorMs == null && protectedCompositionHost == null &&
+                    localAvcArchiveEligible(contentId) && !inPip && !browsing &&
+                    selected.all { it.feed.playerOrNull != null && (reserveAtStartup || !it.feed.deferredClearOrdinarySource) } &&
+                    ArchiveCompositionSourcePolicy.matchesOrdinaryAvcOffer(selected.map { it.feed.sourceStream }, avcOffer.source)) {
+                    validateSelection()
+                    ordinaryAvcArchive = OrdinaryAvcArchive(contentId, avcOffer.source)
+                    phase = "ORDINARY_AVC_COMPATIBILITY"
+                    diagnostic()
+                    android.util.Log.i("GrandVisorSingleDecoder",
+                        "ARCHIVE_AVC_COMPATIBILITY content=$contentId selected=${selected.size} limit=$MAX_FEEDS")
+                    if (reserveAtStartup) restore()
+                    else if (selected.size <= MAX_FEEDS) {
+                        rememberDirectPreviewGeometry(null)
+                        finishMultipleDecoderMode()
+                        message = "Using multiple decoders for this replay’s AVC feeds."
+                    } else {
+                        resumeNativeFallback()
+                        singleDecoderFailure = "This replay uses AVC. Remove feeds until four remain to play them together."
+                        message = singleDecoderFailure
+                    }
                     return@launchCapture
                 }
                 if (reserveAtStartup && !transferred) {
@@ -8699,7 +8756,8 @@ class AppState(
     }
 
     /** Single-decoder selections are still checked against actual renditions and decoder capacity. */
-    val feedSelectionLimit get() = if (settings.decoderMode == DecoderMode.SINGLE) MAX_SINGLE_DECODER_FEEDS else MAX_FEEDS
+    val feedSelectionLimit get() = if (settings.decoderMode == DecoderMode.SINGLE && !matchesOrdinaryAvcArchive())
+        MAX_SINGLE_DECODER_FEEDS else MAX_FEEDS
     private fun feedLimitNote(limit: Int) = "Up to $limit feeds can be selected in this mode. Unpick one to make room."
     val roomForFeeds get() = (feedSelectionLimit - tiles.size).coerceAtLeast(0)
 
@@ -8785,12 +8843,12 @@ class AppState(
         val picks = requested.take(roomForFeeds)
         val dropped = requested.size - picks.size
         val selection=tiles.map{Triple(it.id,it.feed,it.channel)}
-        val requestedMode=settings.decoderMode
+        val requestedMode=playbackDecoderPreference
         val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(emptyList(),picks))
         if (!selectionTransitions.isPending(transition)) return
         val addJob=task("Starting feeds", playbackOffer = true) {
             fun currentAddition()=selectionTransitions.isPending(transition)&&
-                selection==tiles.map{Triple(it.id,it.feed,it.channel)}&&requestedMode==settings.decoderMode
+                selection==tiles.map{Triple(it.id,it.feed,it.channel)}&&requestedMode==playbackDecoderPreference
             if(!currentAddition())return@task
             val failures = mutableListOf<String>()
             // The catalog already tells us whether this is live or a replay. Start timing
@@ -8930,7 +8988,7 @@ class AppState(
             if ((singleDecoderSceneActive||protectedRollingSceneActive)&&!keepFiniteHost)
                 restoreCompositionForSelection(keepSourceVideoDisabled = true,
                     restoreOnly=tiles.filter{it !in stagedSurvivors}.toSet(),ownsSelection=::currentAddition)
-            if (requestedMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
+            decoderMode = requestedMode
             // A shared TV offer can supersede the standalone authorization.
             // Transfer only after each staged owner exists, and release before
             // granting the replacement a video role.
@@ -10009,17 +10067,17 @@ class AppState(
                            actionTrace:SelectionPresentationTrace? = null) {
         tileMenu = null
         if (tile !in tiles || channel == tile.channel) { directCandidate?.close(); return }
-        val restartComposition = settings.decoderMode == DecoderMode.SINGLE || isTv && playbackWork.captureJob != null
+        val restartComposition = playbackDecoderPreference == DecoderMode.SINGLE || isTv && playbackWork.captureJob != null
         // The feed up top in laptop mode switched from its own menu: offer the way back too.
         if (laptopActive && tile.id == bigTileId) rememberBroadcast()
         val requestedOwner = tile.feed
         val requestedChannel = tile.channel
-        val requestedMode=settings.decoderMode
+        val requestedMode=playbackDecoderPreference
         val transition=selectionTransitions.begin(currentInstalledSceneBinding(),BatchSelectionIntent(listOf(tile.id),listOf(channel)))
         if (!selectionTransitions.isPending(transition)) { directCandidate?.close(); return }
         val switchJob = taskWithJob("Switching to ${channel.title}", playbackOffer = true) {
             fun currentSwitch()=selectionTransitions.isPending(transition)&&tile in tiles&&
-                tile.feed===requestedOwner&&tile.channel==requestedChannel&&settings.decoderMode==requestedMode
+                tile.feed===requestedOwner&&tile.channel==requestedChannel&&playbackDecoderPreference==requestedMode
             if(!currentSwitch())return@taskWithJob
             val failures = mutableListOf<String>()
             val stream = try {
@@ -10055,13 +10113,12 @@ class AppState(
                 if (isLive) C.TIME_UNSET else castFramePositionMs.coerceAtLeast(0L)
             } else if (clock.isCurrentMediaItemLive) C.TIME_UNSET else {
                 val position=clock.currentPosition.coerceAtLeast(0L)
-                if(settings.decoderMode==DecoderMode.SINGLE)position else{
+                if(requestedMode==DecoderMode.SINGLE)position else{
                     val target=position+if(playing)FeedPlayer.typicalStartMs else 0L
                     val chunk=FeedPlayer.chunkMs
                     if(chunk>0)target/chunk*chunk else target
                 }
             }
-            if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = DecoderMode.SINGLE
             val keepFiniteHost=restartComposition&&canRetainFiniteHost(tile.contentId,
                 tiles.map{if(it===tile)stream else it.feed.sourceStream},tile)
             // Construct the replacement without a video decoder before changing
@@ -10130,7 +10187,8 @@ class AppState(
                 feed.playerOrNull?.playWhenReady = playing&&!keepFiniteHost&&!castPlaybackHandedOff
                 if (failures.isNotEmpty()) message = failures.joinToString("\n")
                 selectionTransitions.accept(transition)
-                if (restartComposition && decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
+                decoderMode = playbackDecoderPreference
+                if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
                     startArchiveSingleDecoderComposition(tile.contentId, actionTrace = actionTrace, preserveProgrammeOnSelection = true)
                 else { tiles.forEach { it.feed.clearProtectedCompositionVideoRole() }; applyVideoBudget() }
             } finally {
@@ -12748,7 +12806,7 @@ class AppState(
             // The rest close up to fill the space.
             handPlaced = false
             requestFeedSelectionLayout(removedFeeds = true)
-            if (settings.decoderMode == DecoderMode.SINGLE && tiles.all { it.contentId == tile.contentId }) decoderMode = DecoderMode.SINGLE
+            if (tiles.all { it.contentId == tile.contentId }) decoderMode = playbackDecoderPreference
             if (decoderMode == DecoderMode.SINGLE && (tiles.size >= 2 ||
                     keepFiniteHost && singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true))
                 startArchiveSingleDecoderComposition(tile.contentId, actionTrace = actionTrace, preserveProgrammeOnSelection = true)
@@ -12816,6 +12874,7 @@ class AppState(
             rustSelectionCandidateEnabled=false
         }
         rollingRouteHint.clear()
+        ordinaryAvcArchive = null
         finishSelectionTrace("PLAYBACK_STOPPED")
         lastCompositionFailure = null
         lastPlaybackActionError = null
@@ -13079,7 +13138,7 @@ class AppState(
             if (nativeComposedCast != null) return tile.feed.capturedSourceVideoSizes.orEmpty()
         }
         singleDecoderScenePlayer?.archiveSceneSession?.offeredSourceDimensions?.get(label)?.let { return it }
-        if (settings.decoderMode == DecoderMode.SINGLE && tiles.size > 1)
+        if (playbackDecoderPreference == DecoderMode.SINGLE && tiles.size > 1)
             tile.feed.capturedSourceVideoSizes?.let { return it }
         return tile.feed.offeredSourceVideoSizes
     }
@@ -13350,7 +13409,7 @@ class AppState(
 
     private fun applyQualityChoice(tile:Tile,label:String) {
         val selected = tiles.filter { it.contentId == tile.contentId }
-        val composed = selected.size > 1 && settings.decoderMode == DecoderMode.SINGLE
+        val composed = selected.size > 1 && playbackDecoderPreference == DecoderMode.SINGLE
         singleDecoderFailure = null
         tiles.filter { it.feed.sourceStream.profileLabel == label }.forEach {
             it.feed.setVideoQuality(qualityFor(it))
@@ -13369,7 +13428,7 @@ class AppState(
             requestDirectCastQuality(it)
         }
         val contentId = changed.firstOrNull()?.contentId
-        if (contentId != null && !requestComposedCastQuality() && settings.decoderMode == DecoderMode.SINGLE &&
+        if (contentId != null && !requestComposedCastQuality() && playbackDecoderPreference == DecoderMode.SINGLE &&
             tiles.size > 1 && tiles.all { it.contentId == contentId } && !castPlaybackHandedOff)
             scheduleQualityRestart(contentId)
         qualitySheetOpen = false

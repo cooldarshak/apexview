@@ -16,6 +16,13 @@ internal object ArchiveCompositionSourcePolicy {
         val feeds: List<F1DashFeedCapture.Feed>,
     )
 
+    /** A codec rejection authorizes compatibility mode only for the same
+     * selected ordinary HLS offer. A separate trial URL or a protected feed
+     * cannot put an entire replay into the compatibility route. */
+    fun matchesOrdinaryAvcOffer(sources: List<PlayInfo>, inspected: F1DashFeedCapture.Feed): Boolean =
+        sources.all { it.licenseUrl == null && ManifestProtocol.fromUrl(it.url) == ManifestProtocol.HLS } &&
+            sources.any { it.profileLabel == inspected.label && it.url == inspected.manifestUrl }
+
     // This is the isolated sample export gate only. Ordinary composition
     // still verifies actual init and sample protection independently.
     fun canPreparePlayerProbe(rolling: Boolean, sources: List<PlayInfo>): Boolean =

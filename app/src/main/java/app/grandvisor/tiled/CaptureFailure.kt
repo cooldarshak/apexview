@@ -5,7 +5,12 @@ import androidx.media3.datasource.HttpDataSource
 import java.io.IOException
 import java.util.concurrent.TimeoutException
 
-internal class PermanentCaptureException(message: String) : IOException(message)
+internal open class PermanentCaptureException(message: String) : IOException(message)
+
+/** An inspected master playlist declared AVC video exclusively. The source URL
+ * is retained for ownership checks and is deliberately absent from the message. */
+internal class AvcOnlyHlsOffer(val source: F1DashFeedCapture.Feed) :
+    PermanentCaptureException("${source.label}: HLS offers AVC video only")
 
 /** No finished replay yet; retry without weakening the CMAF/DRM contract. */
 internal class ArchivePlaylistPending(message: String) : IOException(message)

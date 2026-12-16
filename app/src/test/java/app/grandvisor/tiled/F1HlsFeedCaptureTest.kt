@@ -1101,6 +1101,26 @@ seg.m4s
         }
     }
 
+    @Test fun legacyAvcMasterReportsTheExactOrdinaryOfferWithoutTryingCmaf() = runBlocking<Unit> {
+        val main = feeds(2).first()
+        for ((codec, expectedAvc) in listOf("avc1.640028" to true, "avc3.640028" to true, "vp09.00.40.08" to false)) {
+            val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720,CODECS=\"$codec,mp4a.40.2\"\nvideo.m3u8\n"
+            val network = Network(mapOf(main.manifestUrl to master.toByteArray()))
+            val capture = F1HlsFeedCapture(network.factory)
+            try {
+                val error = try {
+                    capture.prepareVod(listOf(main), 0, main.label).close()
+                    fail("Non-HEVC master accepted for composition")
+                    error("Expected permanent capture failure")
+                } catch (error: PermanentCaptureException) { error }
+                assertEquals(expectedAvc, error is AvcOnlyHlsOffer)
+                if (error is AvcOnlyHlsOffer) assertEquals(main, error.source)
+                assertFalse(CaptureFailure.from(error).retryable)
+                assertEquals(listOf(main.manifestUrl), network.requested)
+            } finally { capture.reset() }
+        }
+    }
+
     @Test fun initialCameraProbeRetiresAnOvertakenReadAndUsesTheNextBoundary() = runBlocking<Unit> {
         val net = Network(archiveSwitchInputs(groupCount = 3))
         val playbackMs = java.util.concurrent.atomic.AtomicLong(0)

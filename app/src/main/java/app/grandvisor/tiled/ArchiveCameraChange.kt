@@ -170,6 +170,9 @@ internal object ArchiveCameraChange {
     private fun timeToBoundaryMs(spec: ArchiveVideoSplice.Spec<*>, positionMs: Long, speed: Float): Double =
         (spec.startUs - ArchiveTimelineSearch.msToUs(positionMs)) / (1000.0 * speed)
 
+    private fun startupRunwayMs(spec: ArchiveVideoSplice.Spec<*>, speed: Float, targetMs: Long): Double =
+        minOf(targetMs.toDouble(), ((spec.endUs - spec.startUs) / (1000.0 * speed) - QUEUE_LEAD_MS).coerceAtLeast(0.0))
+
     /** The first group can finish after the admissible point has passed.
      * Never repeat a failed group or transfer a stale lease to the renderer. */
     suspend fun <T : Any> prepare(
@@ -200,7 +203,8 @@ internal object ArchiveCameraChange {
         // Startup needs a complete independent group. The final handoff may
         // use an already cached group, so it still tries the nearest boundary.
         if (startupMediaPreparation && target.adaptive && positionMs != null &&
-            timeToBoundaryMs(target, positionMs(), speed) - QUEUE_LEAD_MS < MIN_ADAPTIVE_PREPARATION_MS) {
+            timeToBoundaryMs(target, positionMs(), speed) - QUEUE_LEAD_MS <
+                startupRunwayMs(target, speed, MIN_ADAPTIVE_PREPARATION_MS)) {
             laterBoundary(target)?.let { later ->
                 target = later
                 minimum = later.group
@@ -244,8 +248,9 @@ internal object ArchiveCameraChange {
                 target = remaining
                 if (positionMs != null) {
                     val runway = timeToBoundaryMs(remaining, positionMs(), speed) - QUEUE_LEAD_MS
-                    val required = if (startupMediaPreparation) preparationMs(remaining.endUs - remaining.startUs, speed)
-                        else ADJACENT_RETRY_RUNWAY_MS
+                    val required = if (startupMediaPreparation)
+                        startupRunwayMs(remaining, speed, preparationMs(remaining.endUs - remaining.startUs, speed))
+                    else ADJACENT_RETRY_RUNWAY_MS.toDouble()
                     if (runway < required) laterBoundary(remaining)?.let { later ->
                         target = later
                         minimum = later.group

@@ -51,6 +51,21 @@ class ArchiveCompositionSourcePolicyTest {
         assertTrue(choice.feeds.all { it.manifestUrl.endsWith(".mpd") })
     }
 
+    @Test fun avcCompatibilityRequiresTheExactOrdinaryOfferAndClearHlsSelection() {
+        val main = stream("international", "m3u8").copy(licenseUrl = null)
+        val onboard = (1..3).map { stream("onboard-$it", "m3u8").copy(licenseUrl = null) }
+        val inspected = app.grandvisor.tiled.F1DashFeedCapture.Feed(main.profileLabel, main.url)
+        assertTrue(ArchiveCompositionSourcePolicy.matchesOrdinaryAvcOffer(listOf(main) + onboard.take(1), inspected))
+        assertTrue(ArchiveCompositionSourcePolicy.matchesOrdinaryAvcOffer(listOf(main) + onboard, inspected))
+        assertFalse(ArchiveCompositionSourcePolicy.matchesOrdinaryAvcOffer(onboard, inspected))
+        assertFalse(ArchiveCompositionSourcePolicy.matchesOrdinaryAvcOffer(
+            listOf(main.copy(url = "${main.url}?refreshed")) + onboard, inspected))
+        assertFalse(ArchiveCompositionSourcePolicy.matchesOrdinaryAvcOffer(
+            listOf(main.copy(url = "https://f1.test/international.mpd", authorizedHlsCandidateUrl = main.url)), inspected))
+        assertFalse(ArchiveCompositionSourcePolicy.matchesOrdinaryAvcOffer(
+            listOf(main, stream("licensed", "m3u8")), inspected))
+    }
+
     @Test fun rollingHintRequiresFreshExactOwnersAndManualRenditions() {
         val hint = ArchiveRollingRouteHint<Any>(20L)
         val first = Any()

@@ -6,6 +6,7 @@ import app.grandvisor.ManifestProtocol
 import androidx.media3.common.C
 import androidx.media3.common.DrmInitData
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UriUtil
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
@@ -1291,6 +1292,16 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         android.util.Log.i("GrandVisorPlaybackOffer", "${feed.label}: actualManifest=HLS acquisition=NATIVE_HLS_CMAF")
         return when (playlist) {
             is HlsMultivariantPlaylist -> {
+                val videoCodecs = playlist.variants.mapNotNull { variant ->
+                    val format = variant.format
+                    val codecs = format.codecs.orEmpty().split(',').mapNotNull {
+                        MimeTypes.getMediaMimeType(it.trim())
+                    }.filter(MimeTypes::isVideo)
+                    codecs.takeIf { it.isNotEmpty() || format.width > 0 || format.height > 0 }
+                }
+                if (videoCodecs.isNotEmpty() && videoCodecs.all { codecs ->
+                        codecs.isNotEmpty() && codecs.all { it == MimeTypes.VIDEO_H264 }
+                    }) throw AvcOnlyHlsOffer(feed)
                 val variants = playlist.variants.filter {
                     it.format.codecs?.split(',')?.any { codec -> codec.trim().startsWith("hvc1") || codec.trim().startsWith("hev1") } == true &&
                         it.format.width > 0 && it.format.height > 0
