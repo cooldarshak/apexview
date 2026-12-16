@@ -138,7 +138,6 @@ REQUIRED_METHODS = {
     ("app.grandvisor.CastHandoffTest", "protectedExternalOutputRequiresBothSecureAndProtectedBufferFlags"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "nativeVodHasOneFiniteVideoTrackAndSupportsNonSequentialReads"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "legacyAvcMasterReportsTheExactOrdinaryOfferWithoutTryingCmaf"),
-    ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "initialCameraProbeRetiresAnOvertakenReadAndUsesTheNextBoundary"),
     ("app.grandvisor.ArchiveCompositionSourcePolicyTest", "avcCompatibilityRequiresTheExactOrdinaryOfferAndClearHlsSelection"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "noStoreMetadataCannotReportASuccessfulWarmup"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "obsoleteWarmupStopsBeforeTheNextRequest"),

@@ -462,6 +462,25 @@
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
     },
+    "imola2436MultiviewFollowUp": {
+      "logSha256": "addec85880200f5f668712cba79d6f7d85018fa52c91ef6ea7c0785625b19330",
+      "logLines": 11858,
+      "previousSegmentPrefixLines": 9228,
+      "internationalReopenAtSavedPosition": "AVC_FRAMES_AND_CLOCK_ADVANCE_VERIFIED",
+      "authorizedHlsChannels": [1025, 1007, 1015, 1016],
+      "selectedFeeds": 4,
+      "activeVideoDecoders": 1,
+      "failedHevcPreflights": 4,
+      "repairSource": "969833f06c7035dc498c229b5226ceee5d0b5a63",
+      "requiredRegressionsSource": "eb43cd3501859cce4eb8b47dd77218d0d50fbeaa",
+      "affectedCheckpoints": ["A3.1-03", "A3.1-08", "A3.1-12"],
+      "ordinaryCompatibilityLimit": 4,
+      "watchdogDelayMs": 6818,
+      "watchdogStack": "UNAVAILABLE",
+      "mpegTsExtractorWarnings": 26,
+      "physicalAcceptance": "PENDING",
+      "fullyClosedCheckpoints": []
+    },
     "priorBuild1212DeviceAudit": {
       "build": 1212,
       "source": "2129864fdc4318fa554060a8aec2d8ed15888f8b",

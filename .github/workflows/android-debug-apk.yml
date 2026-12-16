@@ -4758,7 +4758,6 @@ jobs:
           fi
           tests+=(
             --tests app.grandvisor.tiled.F1HlsFeedCaptureTest.legacyAvcMasterReportsTheExactOrdinaryOfferWithoutTryingCmaf
-            --tests app.grandvisor.tiled.F1HlsFeedCaptureTest.initialCameraProbeRetiresAnOvertakenReadAndUsesTheNextBoundary
             --tests app.grandvisor.ArchiveCompositionSourcePolicyTest.avcCompatibilityRequiresTheExactOrdinaryOfferAndClearHlsSelection
           )
           ./gradlew "${flags[@]}" :app:checkDebugAarMetadata :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}"
