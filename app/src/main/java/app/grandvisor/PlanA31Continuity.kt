@@ -7,6 +7,25 @@ import org.json.JSONObject
 internal object PlanA31Continuity {
     private val change = Regex("""A22_CONTINUITY_(\d+)_TO_(\d+)""")
 
+    /** Keep provider-blocked comparisons open without recommending the same
+     * replay again. Never change a comparison, a seal or a campaign gate. */
+    fun recordRetryAdvice(report: JSONObject, comparisons: JSONArray): Boolean {
+        val retry = JSONArray()
+        val blocked = JSONArray()
+        for (i in 0 until comparisons.length()) {
+            val row = comparisons.optJSONObject(i) ?: continue
+            if (row.optString("status") in setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")) continue
+            val pair = row.optString("pair")
+            if (pair == "A3_METADATA_PAYLOAD_4" &&
+                row.optString("qualificationReason") == "PROVIDER_DID_NOT_OFFER_FRESH_CACHEABLE_METADATA" &&
+                row.optBoolean("networkRouteStable") && row.optBoolean("artifactIdentityVerified")) {
+                blocked.put(pair)
+            } else retry.put(pair)
+        }
+        report.put("rerunRecommendedPairs",retry).put("requiresCacheableResponsePairs",blocked)
+        return blocked.length() == 1 && retry.length() == 0
+    }
+
     private fun retainedProof(w:JSONObject):Boolean {
         val gap=w.optLong("retainedSwitchGapUs",-1)
         val last=w.optLong("previousSwapUs",Long.MIN_VALUE)

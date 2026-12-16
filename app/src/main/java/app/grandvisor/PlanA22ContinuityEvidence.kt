@@ -75,6 +75,14 @@ internal fun planA22PostSeekProgrammeReady(previousStarts: Long, currentStarts: 
     previousStarts >= 0 && currentStarts > previousStarts && activeTracks == 1 &&
         ProgrammeSinkTrace.verdict(landedSink, currentSink) == "ADVANCING"
 
+internal fun planA22QualityProgrammeReady(starts: Long, current: Long, tracks: Int, flushes: Long,
+                                          landed: JSONObject, now: JSONObject): Boolean {
+    val landedFlushes = landed.optLong("flushes", -1)
+    if (flushes < 0 || landedFlushes < flushes || starts < 0 || current < starts) return false
+    if (landedFlushes > flushes) return planA22PostSeekProgrammeReady(starts,current,tracks,landed,now)
+    return current > 0 && tracks == 1 && ProgrammeSinkTrace.verdict(landed,now) == "ADVANCING"
+}
+
 /** Media3 AudioTrack and decoder receipts describe the platform audio path.
  * Actual acoustic continuity is a device qualification measurement. */
 internal fun planA25AudioContinuity(before:JSONObject?,after:JSONObject?,sameOwner:Boolean,muted:Boolean):JSONObject {

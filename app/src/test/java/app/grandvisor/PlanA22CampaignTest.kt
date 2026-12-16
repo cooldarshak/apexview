@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA22CampaignTest {
+    @Test fun providerBlockedPairStaysOpenWithoutRecommendingAnIdenticalRun() {
+        val report = org.json.JSONObject()
+        val pair = "A3_METADATA_PAYLOAD_4"
+        val row = org.json.JSONObject().put("pair",pair).put("status","UNVERIFIED_OR_INCOMPLETE")
+            .put("networkRouteStable",true).put("artifactIdentityVerified",true)
+            .put("qualificationReason","PROVIDER_DID_NOT_OFFER_FRESH_CACHEABLE_METADATA")
+        val rows = org.json.JSONArray().put(row)
+        assertTrue(PlanA31Continuity.recordRetryAdvice(report,rows))
+        assertEquals(0,report.getJSONArray("rerunRecommendedPairs").length())
+        assertEquals(pair,report.getJSONArray("requiresCacheableResponsePairs").getString(0))
+        assertEquals("UNVERIFIED_OR_INCOMPLETE",row.getString("status"))
+        row.put("qualificationReason","PROVIDER_METADATA_FINAL_URI_UNVERIFIED")
+        assertFalse(PlanA31Continuity.recordRetryAdvice(report,rows))
+        assertEquals(pair,report.getJSONArray("rerunRecommendedPairs").getString(0))
+    }
+
     @Test fun rapidSeekAcceptsSameHostOnlyAfterFreshExactDispatchAndTwoAdvancingFrames() {
         val target = 2_438_546L
         for (protection in listOf("CLEAR", "DRM")) {

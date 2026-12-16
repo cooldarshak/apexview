@@ -353,7 +353,7 @@ internal object PlanA22Resume {
             val egl = motion.getJSONObject("eglWindowEvidence")
             actions.put(project(action,"action","result","uiVisibilityDurationMs","videoBefore","videoAfter")
                 .put("programmeAudioContinuity",project(action.getJSONObject("programmeAudioContinuity"),"result"))
-                .put("motionEvidence",project(motion,"peakActiveVideoDecoders","ownerChanges")
+                .put("motionEvidence",project(motion,"peakActiveVideoDecoders","ownerChanges","postSeekContinuityBaseline")
                     .put("eglWindowEvidence",project(egl,"result","sourceRevision","expectedRevision","windows"))))
         }
         rounds.put(copy.put("actionEnd",actions.length()))

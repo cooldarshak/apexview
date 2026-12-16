@@ -1597,21 +1597,28 @@ internal object PlanRProductionBenchmark {
             val baselineCorrelation = baselineOwner?.sceneCodecCorrelation
             val baseline = if (measuresContinuity)
                 app.benchmarkSourceTarget(baselineOwner,app.tiles.map { it.channel }) else null
-            val probe = if (baseline != null && baselineCorrelation != null) {
-                val observer = SelectionSwapEvidence(System.nanoTime())
-                baselineCorrelation.selectionEvidence = observer
+            // Journal I/O and snapshots can take multiple frames. Keep the same
+            // observer attached until dispatch freezes the latest matched swap.
+            val probe = if (baseline != null && baselineCorrelation != null)
+                SelectionSwapEvidence(System.nanoTime()) else null
+            suspend fun observeThroughDispatch(block: suspend () -> Unit) {
                 try {
-                    val end = SystemClock.elapsedRealtime() + if (rewind == null) 125L else 500L
-                    while (!observer.hasBaseline(baseline) && SystemClock.elapsedRealtime()<end) {
-                        guard()
-                        delay(8L)
+                    if (probe != null && baselineCorrelation != null && baseline != null) {
+                        baselineCorrelation.selectionEvidence = probe
+                        val end = SystemClock.elapsedRealtime() + 500L
+                        while (!probe.advanced(baseline) && SystemClock.elapsedRealtime()<end) {
+                            guard()
+                            delay(8L)
+                        }
                     }
-                    observer
+                    block()
                 } finally {
-                    if (baselineCorrelation.selectionEvidence === observer) baselineCorrelation.selectionEvidence = null
+                    // Also covers cancellation before action() enters its body.
+                    if (probe != null && baselineCorrelation?.selectionEvidence === probe)
+                        baselineCorrelation.selectionEvidence = null
                 }
-            } else null
-            action(name){
+            }
+            observeThroughDispatch { action(name) {
                 val priorOwner=app.benchmarkPlaybackOwner
                 val priorSerial=priorOwner?.planRFirstFrameSerial?:-1L
                 val priorFrames=priorOwner?.renderedVideoFrames?:-1
@@ -1760,7 +1767,7 @@ internal object PlanRProductionBenchmark {
                     if(expected.size!=1||app.planA22AcknowledgeSettledSingle(checkNotNull(contentId),app.playbackActionErrorRevision))
                         explicitActionFailure="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE"
                 }
-            }
+            } }
             return explicitActionFailure
         }
         suspend fun rapidSelect(first:List<Channel>,final:List<Channel>,target:Long,name:String):String? {
@@ -1933,7 +1940,32 @@ internal object PlanRProductionBenchmark {
             val originalOverride=app.settings.feedVideoQualityOverride(label)
             val requested=app.settings.videoQualityForFeed(label)
             var admitted = false
+            // A format change can flush the programme twice (change, restore).
+            // Drain each restart separately so the first cannot satisfy the second.
+            suspend fun settleQuality(key:String, owner:FeedPlayer?, starts:Long, flushes:Long) {
+                val receipt = exactReceipt ?: return
+                val landed = owner?.programmeTrace?.snapshot()
+                val start = SystemClock.elapsedRealtime()
+                val ready = owner != null && landed != null && kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                    while (app.captionSourceFeed === owner) {
+                        guard()
+                        if (planA22QualityProgrammeReady(starts,owner.audioPositionStarts,owner.activeAudioTracks,
+                                flushes,landed,owner.programmeTrace.snapshot())) return@withTimeoutOrNull true
+                        delay(16L)
+                    }
+                    false
+                } == true
+                receipt.put(key,JSONObject().put("programmeReady",ready)
+                    .put("elapsedMs",SystemClock.elapsedRealtime()-start).put("startsBefore",starts)
+                    .put("startsAfter",owner?.audioPositionStarts).put("flushesBefore",flushes)
+                    .put("flushesLanded",landed?.optLong("flushes")))
+                if (!ready && receipt.optString("result") == "IN_PROGRESS")
+                    receipt.put("result","QUALITY_PROGRAMME_BASELINE_UNVERIFIED")
+            }
             action(changeName){
+                val programme = app.captionSourceFeed
+                val starts = programme?.audioPositionStarts ?: -1L
+                val flushes = programme?.programmeTrace?.snapshot()?.optLong("flushes") ?: -1L
                 val generation=app.planRHostGeneration
                 val before=app.benchmarkPlaybackOwner
                 val started=SystemClock.elapsedRealtime()
@@ -1959,12 +1991,16 @@ internal object PlanRProductionBenchmark {
                     if (!exact1080To540) throw timeout
                 }
                 if (!rendered) explicitActionFailure = "EXACT_RENDITION_NOT_RENDERED"
+                else settleQuality("changeBaseline",programme,starts,flushes)
             }
             // Keep the transition in progress until the viewer's actual
             // quality is back. A failure must survive the restoration action.
             explicitActionFailure?.let { exactReceipt?.put("result",it) }
             if (!admitted) return
             action("QUALITY_RESTORE_$count"){
+                val programme = app.captionSourceFeed
+                val starts = programme?.audioPositionStarts ?: -1L
+                val flushes = programme?.programmeTrace?.snapshot()?.optLong("flushes") ?: -1L
                 val generation=app.planRHostGeneration
                 check(app.settings.feedVideoQualityOverride(label)==originalOverride)
                 check(app.planRScenarioQuality(tile,null)){"Quality restoration not admitted"}
@@ -1975,6 +2011,7 @@ internal object PlanRProductionBenchmark {
                          else app.actualSourceRendition(label)?.second==size.second)&&
                         (count==1||app.planRHostGeneration>generation)
                 }
+                settleQuality("restoreBaseline",programme,starts,flushes)
             }
             exactReceipt?.let {
                 it.put("restored",true)
@@ -2072,9 +2109,11 @@ internal object PlanRProductionBenchmark {
                         report.put("hudCpuEffects",PlanA22BaselineRunner.cpuEffects(it,networkStable,identityVerified))
                     }
                 }
-                if(a3)report.put("rerunRecommendedPairs",JSONArray((0 until comparisonRows.length()).mapNotNull{i->
-                    comparisonRows.optJSONObject(i)?.takeIf{it.optString("status") !in setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")}?.optString("pair")
-                }))
+                if (a3) {
+                    val blocked = PlanA31Continuity.recordRetryAdvice(report,comparisonRows)
+                    if (focused && blocked && result == "PARTIAL: focused metadata pair unqualified; both continuity rounds observed")
+                        result = "PARTIAL: both continuity rounds observed. Replay metadata was not cacheable. No repeat needed on unchanged responses."
+                }
                 report.put("physicalAcceptance","UNVERIFIED").put("promotion","NONE")
                     .put("networkAtEnd",endingNetwork.json()).put("networkRouteStable",networkStable)
                     .put("artifactIdentityVerified",identityVerified)

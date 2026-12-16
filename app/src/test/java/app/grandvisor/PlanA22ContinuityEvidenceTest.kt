@@ -3,6 +3,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA22ContinuityEvidenceTest {
+    @Test fun qualityRestartsCannotBorrowThePreviousCallback() {
+        val trace = ProgrammeSinkTrace()
+        val owner = trace.attach()
+        trace.position(owner,100,1)
+        for (starts in 7L..8L) {
+            val flushes = trace.snapshot().getLong("flushes")
+            trace.flush(owner)
+            val landed = trace.snapshot()
+            trace.write(owner,4,100+starts)
+            trace.position(owner,100+starts,starts)
+            val now = trace.snapshot()
+            assertFalse(planA22QualityProgrammeReady(starts,starts,1,flushes,landed,now))
+            assertFalse(planA22QualityProgrammeReady(starts,starts+1,1,flushes,landed,landed))
+            assertTrue(planA22QualityProgrammeReady(starts,starts+1,1,flushes,landed,now))
+            assertTrue(planA22QualityProgrammeReady(starts,starts,1,flushes+1,landed,now))
+            trace.pause(owner)
+            assertFalse(planA22QualityProgrammeReady(starts,starts+1,1,flushes,landed,trace.snapshot()))
+        }
+    }
+
     @Test fun rewindBaselineRequiresAStartedTrackAndProgressOnTheLandedSink() {
         val trace = ProgrammeSinkTrace()
         val owner = trace.attach()

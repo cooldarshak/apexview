@@ -7,6 +7,29 @@ class SelectionSwapEvidenceTest {
     private val scene = VideoScene(1f,1f,8,4,2,
         listOf(VideoWindow(7,0,0f,0f,1f,1f,0f),VideoWindow(8,1,0f,0f,1f,1f,1f)),atlasGeneration=3,sourceRevision=1)
 
+    @Test fun journalFramesRefreshBaselineButRealStallsRemainVisible() {
+        fun gap(observeJournal:Boolean, firstAfter:Long):Long {
+            val probe = SelectionSwapEvidence(0)
+            val target = SelectionSwapEvidence.Target(1,mapOf(7 to 0,8 to 1))
+            fun submit(ms:Long,revision:Long) {
+                val ns=ms*1_000_000
+                probe.observe(scene.copy(sourceRevision=revision),4,ns,
+                    SceneCodecTimestampCorrelation.FrameIdentity(1,ns-1,ms*1000,ns-2))
+            }
+            submit(15,1)
+            if (observeJournal) for (ms in 35L..95L step 20) submit(ms,1)
+            probe.beginCommand(101_000_000,target)
+            submit(firstAfter,1)
+            submit(firstAfter+20,2)
+            submit(firstAfter+40,2)
+            return probe.report(target.copy(revision=2),mapOf(7 to 7))
+                .getJSONArray("windows").getJSONObject(0).getLong("maxAdvancingGapUs")
+        }
+        assertEquals(110_000L,gap(false,125))
+        assertEquals(30_000L,gap(true,125))
+        assertEquals(110_000L,gap(true,205))
+    }
+
     @Test fun submittedTimingRequiresExactSurfaceAndRepresentationWithoutPixelAccess() {
         val correlation=SceneCodecTimestampCorrelation { 100L }
         val owner=Any()
