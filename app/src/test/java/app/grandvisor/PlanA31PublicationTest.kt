@@ -86,6 +86,36 @@ class PlanA31PublicationTest {
         assertEquals("UNVERIFIED", status(truncated, 1))
     }
 
+    @Test fun focusedCompletionRequiresAnIntactOwnershipCapture() {
+        val campaign = JSONObject().put("artifactIdentityVerified", true).put("networkRouteStable", true)
+            .put("focusedFollowUp", true).put("previouslyObservedContinuity", org.json.JSONArray(listOf(0, 1)))
+            .put("adaptiveCanvasPreviouslyObserved", true).put("renditionPreviouslyObserved", true)
+        val capture = PlanA31OwnerTrace.OperationCapture(1)
+        capture.record(1, "map.pose", 0, 1, true, true, true, false, "SCREEN_RENDER_SAMPLE", "NONE")
+        val complete = capture.finish()
+        fun setEvidence(evidence: Any) = campaign.put("operationEvidence", evidence).put("result", "Focused follow-up complete")
+        fun finalize() = PlanA31Qualification.finalizeReport(campaign, emptyList())
+        fun verdict(key: String) = campaign.getJSONObject("qualification").getString(key)
+        setEvidence(complete)
+        finalize()
+        assertEquals("FOCUSED_CASES_COMPLETE", verdict("screenResult"))
+        for ((evidence, status, reason) in listOf(
+            Triple(JSONObject(complete.toString()).put("discarded", 1), "TRUNCATED", "ownership capture discarded receipts"),
+            Triple(JSONObject(complete.toString()).put("recorded", 0), "EMPTY", "ownership receipts are missing"),
+            Triple(JSONObject(complete.toString()).put("findings", true), "INVALID", "ownership receipt counters are invalid"),
+            Triple(JSONObject.NULL, "NOT_RECORDED", "ownership receipts are missing"),
+        )) {
+            setEvidence(evidence)
+            finalize()
+            assertEquals("PARTIAL", verdict("screenResult"))
+            assertEquals(status, verdict("operationReconciliationStatus"))
+            assertEquals("PARTIAL: $reason", campaign.getString("result"))
+            campaign.put("result", "CANCELLED")
+            finalize()
+            assertEquals("CANCELLED", campaign.getString("result"))
+        }
+    }
+
     @Test fun shortReportOnlyScreensCompletedOrdinaryEffectsWithIdentifiedScope() {
         val pairs = PlanA22CampaignMode.QUALIFICATION.pairs(41L)
         val ordinary = JSONObject().put("nativeCompleted",1).put("failed",0)

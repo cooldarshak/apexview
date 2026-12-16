@@ -89,11 +89,23 @@ internal object PlanA31Qualification {
         val protected = PlanA22Resume.protectedVideo(campaign)
         val covered = identified && missingRounds.isEmpty() && (canvas || protected)
         val operationEvidence = campaign.optJSONObject("operationEvidence")
-            ?.takeIf { it.optString("scope") == "SAMPLED_CALLER_RECEIPTS" }
-        val operationFindings = operationEvidence?.optInt("findings", -1)
-        val reconciledOperations = operationEvidence?.takeIf {
-            identified && operationFindings == 0 && it.optInt("discarded", -1) == 0
+        val operationStatus = when {
+            campaign.isNull("operationEvidence") -> "NOT_RECORDED"
+            operationEvidence?.optString("scope") != "SAMPLED_CALLER_RECEIPTS" -> "INVALID"
+            else -> {
+                val recorded = operationEvidence.opt("recorded") as? Int ?: -1
+                val discarded = operationEvidence.opt("discarded") as? Int ?: -1
+                val findings = operationEvidence.opt("findings") as? Int ?: -1
+                when {
+                    recorded < 0 || discarded < 0 || findings !in 0..recorded -> "INVALID"
+                    findings > 0 -> "CONFLICT"
+                    discarded > 0 -> "TRUNCATED"
+                    recorded == 0 -> "EMPTY"
+                    else -> "RECONCILED"
+                }
+            }
         }
+        val reconciledOperations = operationEvidence?.takeIf { identified && operationStatus == "RECONCILED" }
         val operations = reconciledOperations?.optJSONObject("operations")
         fun consumed(operation: String, route: String): Boolean =
             (operations?.optJSONObject(operation)?.optJSONObject(route)?.optInt("consumed") ?: 0) > 0
@@ -103,8 +115,7 @@ internal object PlanA31Qualification {
         val mapSampled = consumed("map.pose", "SCREEN_RENDER_SAMPLE")
         val towerSampled = consumed("tower.rank", "SCREEN_RENDER_SAMPLE")
         val recoverySampled = consumed("origin.admit", "PROGRAMME")
-        val scheduledCasesComplete = covered && missingPairs.isEmpty() && rendition &&
-            (operationFindings ?: 0) == 0
+        val scheduledCasesComplete = covered && missingPairs.isEmpty() && rendition && operationStatus == "RECONCILED"
         val casesComplete = !focused && scheduledCasesComplete && geometry && hud
         val metadata = campaign.optJSONObject("metadataFixture")
         val cacheFixtureVerified = identified && metadata?.optString("scope") == "CONTROLLED_CACHEABLE_RESPONSE" &&
@@ -128,11 +139,16 @@ internal object PlanA31Qualification {
         }
         row(1, "Production ownership", ordinarySelection, "Sampled ordinary native selection begin and accept were consumed",
             "Full route coverage and independent owner verification")
-        val operationConflict = identified && (operationFindings ?: 0) > 0
+        val operationConflict = identified && operationStatus == "CONFLICT"
         row(2, "Duplicate execution", selectionSampled,
-            if (operationConflict) "$operationFindings caller receipts failed reconciliation"
+            if (operationConflict) "${operationEvidence?.optInt("findings")} caller receipts failed reconciliation"
             else "Sampled native selection receipts reconciled by owner, operation, generation and ticket",
-            "Full installed-route correlation and independent log verification", failed = operationConflict)
+            when (operationStatus) {
+                "TRUNCATED" -> "Ownership capture discarded ${operationEvidence?.optInt("discarded")} receipts"
+                "NOT_RECORDED", "EMPTY" -> "Ownership receipts are missing"
+                "INVALID" -> "Ownership receipt counters are invalid"
+                else -> "Full installed-route correlation and independent log verification"
+            }, failed = operationConflict)
         row(3, "Camera continuity", covered,
             if (protected) "Protected route internal continuity only" else "Clear route internal continuity and canvas",
             "Independent motion, audio and the other protection route")
@@ -170,6 +186,7 @@ internal object PlanA31Qualification {
             .put("focusedFollowUp", focused)
             .put("sessionControlEvidence",controlEvidence ?: JSONObject.NULL)
             .put("operationEvidence", operationEvidence ?: JSONObject.NULL)
+            .put("operationReconciliationStatus", operationStatus)
             .put("operationReconciliationFailed", operationConflict)
             .put("focusedBaseline", campaign.optJSONObject("focusedBaseline") ?: JSONObject.NULL)
             .put("screenResult", when {
@@ -184,9 +201,16 @@ internal object PlanA31Qualification {
         val qualification = evaluate(campaign, pairs)
         campaign.put("qualification", qualification)
         val previous = campaign.optString("result")
-        if (qualification.optBoolean("operationReconciliationFailed") && !previous.startsWith("PARTIAL")) {
+        val reason = when (qualification.getString("operationReconciliationStatus")) {
+            "CONFLICT" -> "ownership receipts did not reconcile"
+            "TRUNCATED" -> "ownership capture discarded receipts"
+            "EMPTY", "NOT_RECORDED" -> "ownership receipts are missing"
+            "INVALID" -> "ownership receipt counters are invalid"
+            else -> return
+        }
+        if (previous.isNotBlank() && previous != "CANCELLED" && !previous.startsWith("PARTIAL")) {
             campaign.put("resultBeforeOperationReconciliation", previous)
-                .put("result", "PARTIAL: ownership receipts did not reconcile")
+                .put("result", "PARTIAL: $reason")
         }
     }
 

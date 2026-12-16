@@ -1029,6 +1029,39 @@ def valid_round(report, i):
             and labels == [name for name, _ in changes(i)])
 
 
+def short_qualification(report):
+    if report.get("campaignMode") != "QUALIFICATION":
+        return None
+    qualification = report.get("qualification")
+    if not isinstance(qualification, dict):
+        return None
+    # The oldest exports predate the capture. Preserve their recorded verdicts.
+    if "operationEvidence" not in report and "operationReconciliationStatus" not in qualification:
+        return qualification
+    evidence = report.get("operationEvidence")
+    if evidence is None:
+        status = "NOT_RECORDED"
+    elif not isinstance(evidence, dict) or evidence.get("scope") != "SAMPLED_CALLER_RECEIPTS":
+        status = "INVALID"
+    else:
+        recorded, discarded, findings = (evidence.get(key) for key in ("recorded", "discarded", "findings"))
+        if any(type(count) is not int or not 0 <= count <= 2**31 - 1
+               for count in (recorded, discarded, findings)) or findings > recorded:
+            status = "INVALID"
+        elif findings:
+            status = "CONFLICT"
+        elif discarded:
+            status = "TRUNCATED"
+        elif not recorded:
+            status = "EMPTY"
+        else:
+            status = "RECONCILED"
+    reviewed = dict(qualification, operationReconciliationStatus=status)
+    if status != "RECONCILED" and qualification.get("screenResult") in ("SCREEN_COMPLETE", "FOCUSED_CASES_COMPLETE"):
+        reviewed.update(reportedScreenResult=qualification["screenResult"], screenResult="PARTIAL")
+    return reviewed
+
+
 def audit(report, *, archive_sha256=None, prior=()):
     budget = 600_000 if report.get("campaignMode") == "QUALIFICATION" else 1_200_000
     pairs = [pair_report(report, name) for name in sorted(PAIRS)]
@@ -1090,7 +1123,7 @@ def audit(report, *, archive_sha256=None, prior=()):
     return {"videoProtection": (report.get("resumeScope") or {}).get("videoProtection", "UNRECORDED"),
             "run": report.get("run"), "resume":resume, "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "singleFeedRetirement": retirement_memory(report), "inputStages": input_summary,
-            "shortQualification": report.get("qualification") if report.get("campaignMode") == "QUALIFICATION" else None,
+            "shortQualification": short_qualification(report),
             "rapidRecovery": rapid_recovery(report),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},

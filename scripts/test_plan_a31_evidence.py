@@ -120,6 +120,28 @@ class Audit(unittest.TestCase):
         self.assertFalse(screen.valid_round(report, 0))
 
 
+    def test_short_qualification_rechecks_capture_before_crediting_completion(self):
+        original = {"screenResult": "FOCUSED_CASES_COMPLETE"}
+        report = {"campaignMode": "QUALIFICATION", "qualification": original}
+        self.assertEqual(original, screen.audit(report)["shortQualification"])
+        good = {"scope": "SAMPLED_CALLER_RECEIPTS", "recorded": 2, "discarded": 0, "findings": 0}
+        for evidence, status in (
+            (good, "RECONCILED"), ({**good, "discarded": 1}, "TRUNCATED"),
+            ({**good, "recorded": 0}, "EMPTY"), ({**good, "findings": 1}, "CONFLICT"),
+            ({**good, "findings": True}, "INVALID"), ({**good, "findings": 3}, "INVALID"),
+            ({**good, "recorded": 2**31}, "INVALID"), ({**good, "scope": "OTHER"}, "INVALID"),
+            (None, "NOT_RECORDED"),
+        ):
+            with self.subTest(status=status, evidence=evidence):
+                reviewed = screen.audit(dict(report, operationEvidence=evidence))["shortQualification"]
+                self.assertEqual(status, reviewed["operationReconciliationStatus"])
+                if status == "RECONCILED":
+                    self.assertEqual(original["screenResult"], reviewed["screenResult"])
+                else:
+                    self.assertEqual("PARTIAL", reviewed["screenResult"])
+                    self.assertEqual(original["screenResult"], reviewed["reportedScreenResult"])
+        self.assertEqual("FOCUSED_CASES_COMPLETE", original["screenResult"])
+
     def test_resume_needs_original_sealed_pair_and_keeps_independent_durations(self):
         prior, report = resume_fixture()
         report["resumeScope"]["speed"] = 1.0
