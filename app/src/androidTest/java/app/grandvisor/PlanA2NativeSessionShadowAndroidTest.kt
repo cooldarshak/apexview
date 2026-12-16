@@ -168,9 +168,15 @@ class PlanA2NativeSessionShadowAndroidTest {
                 router.dispatch(1,1,1,0,{ error("Unexpected reference decision") }) { fail("No-change ran an effect") })
             assertEquals(PlaybackControlEffectPolicy.Decision.STALE,
                 router.dispatch(2,0,0,0,{ error("Unexpected reference decision") }) { fail("Stale control ran an effect") })
+            val retired = checkNotNull(coordinator.reduceControl(0,0,0,0))
+            assertEquals("ORDINARY",retired.route)
+            assertEquals(0,retired.wire)
+            assertTrue(coordinator.enableNativeCandidate {})
+            assertFalse(coordinator.enableOrdinaryCandidate {})
+            assertEquals(PlaybackControlEffectPolicy.Decision.APPLY,quality { effects++ })
             assertEquals(PlaybackControlEffectPolicy.Decision.APPLY,
                 router.dispatch(5,flags=0,fallback={PlaybackControlEffectPolicy.castPrepare(false,false,false)}) { effects++ })
-            assertEquals(2,effects)
+            assertEquals(3,effects)
             capture.finish()
         } finally {
             coordinator.disableNativeShadow()
@@ -181,6 +187,7 @@ class PlanA2NativeSessionShadowAndroidTest {
         assertEquals(1,ordinary.getInt("nativeCompleted"))
         assertEquals(1,ordinary.getInt("failed"))
         assertEquals(2,ordinary.getInt("skipped"))
+        assertEquals(1,routes.getJSONObject("CANDIDATE").getInt("nativeCompleted"))
         val platform = routes.getJSONObject("PLATFORM")
         assertEquals(1,platform.getInt("completed"))
         assertEquals(0,platform.getInt("nativeCompleted"))

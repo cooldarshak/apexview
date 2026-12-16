@@ -24,13 +24,15 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         enableNative(true,report)
 
     @Synchronized fun enableOrdinaryCandidate(report:(String)->Unit):Boolean =
-        enableNative(true,report) { DiagnosticLogs.recording }.also { if (it) ordinaryCandidate = true }
+        enableNative(true,report,ordinary=true) { DiagnosticLogs.recording }
 
-    private fun enableNative(useCandidate:Boolean,report:(String)->Unit, traceSuccess:()->Boolean={true}):Boolean {
-        if(shadow!=null)return candidate==useCandidate
+    private fun enableNative(useCandidate:Boolean,report:(String)->Unit,ordinary:Boolean=false,
+                             traceSuccess:()->Boolean={true}):Boolean {
+        if(shadow!=null)return candidate==useCandidate && ordinaryCandidate==ordinary
         if(pending!=null)return false
         shadow=NativeSelectionShadowObserver.open(epoch,installed,report,useCandidate,traceSuccess)
         candidate=shadow!=null&&useCandidate
+        ordinaryCandidate=candidate&&ordinary
         candidateReport=report.takeIf{candidate}
         return shadow!=null
     }
@@ -45,7 +47,7 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
     }
 
     private fun retireFailed(owner:NativeSelectionShadowObserver) {
-        if(shadow===owner){shadow=null;candidate=false;candidateReport=null}
+        if(shadow===owner){shadow=null;candidate=false;ordinaryCandidate=false;candidateReport=null}
         // Even a malformed native receipt retires this exact handle. close()
         // is idempotent and defers retirement if the native registry is busy.
         owner.close()
