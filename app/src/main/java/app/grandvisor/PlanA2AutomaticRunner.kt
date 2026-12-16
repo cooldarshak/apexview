@@ -249,7 +249,7 @@ internal object PlanA2AutomaticRunner {
                         row.put("nativeMetadataDecisionDeltas",delta)
                         val admissions = JSONObject()
                         for (key in to.keys()) {
-                            if (key.startsWith("PLAYLIST_STORE_NO_FRESHNESS")) {
+                            if (key.startsWith("PLAYLIST_STORE_NO_FRESHNESS") || key.startsWith("PARSE_BODY_")) {
                                 admissions.put(key, to.optLong(key) - from.optLong(key))
                             }
                         }
@@ -406,6 +406,27 @@ internal object PlanA2AutomaticRunner {
 
     /** Conservative pair report: an observed event is not owner-level
      * activation, and unmatched routes/renditions never receive a score. */
+    // Action-bound proof prevents a lookup elsewhere in the arm from
+    // qualifying a failed warm reselection. Old exports lack parse counters.
+    internal fun verifiedParseCycle(row:JSONObject, candidate:Boolean):Boolean {
+        val actions=row.optJSONArray("actions") ?: return false
+        fun change(prefix:String, metric:String):Long {
+            val action=(0 until actions.length()).mapNotNull(actions::optJSONObject)
+                .singleOrNull { it.optString("action")==prefix+row.optString("cell") } ?: return -1
+            if (action.optString("result")!="READY") return -1
+            fun counter(stage:String):Long = action.optJSONObject(stage)
+                ?.optJSONObject("finiteReplayCacheLifetimeTotals")?.optLong(metric,-1) ?: -1
+            val start=counter("before")
+            return if(start<0) -1 else counter("after")-start
+        }
+        val cold="A2_SELECT_"
+        val warm="A3_METADATA_WARM_REUSE_"
+        return change(cold,"PARSE_BODY_STORED")>0 && change(warm,"PARSE_BODY_REUSED")>0 &&
+            listOf(change(cold,"NATIVE_METADATA_PAYLOAD_STORED"),change(warm,"INDEX_CANDIDATE_HIT"),
+                change(warm,"NATIVE_METADATA_PAYLOAD_READ"),change(warm,"PARSE_BODY_NATIVE_REUSED"))
+                .all { if (candidate) it>0 else it==0L }
+    }
+
     fun comparisons(rows:JSONArray,pairs:List<PlanA2AutomaticSchedule.Pairing>,
                     networkStable:Boolean,identityVerified:Boolean):JSONArray {
         val all=(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}
@@ -480,7 +501,11 @@ internal object PlanA2AutomaticRunner {
                 transitionA.optString("scope")==transitionScope && transitionB.optString("scope")==transitionScope &&
                 transitionA.optLong("elapsedMs",-1)>0 && transitionB.optLong("elapsedMs",-1)>0 &&
                 transitionA.optLong("processCpuMs",-1)>=0 && transitionB.optLong("processCpuMs",-1)>=0
-            val qualified=networkStable && identityVerified &&
+            val parseReuse=pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD &&
+                listOf(a,b).any { (it?.optJSONObject("metadataAdmissionDeltas")?.optLong("PARSE_BODY_REUSED") ?: 0L)>0 }
+            val parseVerified=!parseReuse || (a!=null && b!=null &&
+                verifiedParseCycle(a,false) && verifiedParseCycle(b,true))
+            val qualified=networkStable && identityVerified && parseVerified &&
                 (if(timelinePair)proof=="SOURCE_TIMELINE_TRANSFER_ACKNOWLEDGED" && transitionValid
                 else proof in listOf("ACTUAL_PROCESS_EVENT_OBSERVED","RENDERER_WINDOW_VERIFIED","OBSERVER_WINDOW_RECORDED")) &&
                 a?.optString("activationEvidence")==controlProof &&
@@ -510,6 +535,7 @@ internal object PlanA2AutomaticRunner {
                 (thermalStates(a)+thermalStates(b)).any { it >= 3 }->"THERMAL_STRESS_ONLY"
                 thermalStates(a).size>1||thermalStates(a)!=thermalStates(b)->"THERMAL_SCOPE_UNMATCHED"
                 aScope==null||bScope==null||aScope!=bScope->"PLAYBACK_WINDOW_SCOPE_UNMATCHED"
+                !parseVerified->"REFETCHED_PARSE_REUSE_UNVERIFIED"
                 timelinePair && proof=="SOURCE_TIMELINE_FALLBACK_OBSERVED"->"SOURCE_TIMELINE_PREFLIGHT_FELL_BACK"
                 pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD &&
                     proof=="NATIVE_INDEX_MISS_ONLY_WARM_REUSE_NOT_EXERCISED" &&
@@ -525,6 +551,7 @@ internal object PlanA2AutomaticRunner {
             }
             output.put(JSONObject().put("pair",pair.id).put("status",if(qualified && timelinePair)"MATCHED_TRANSITION_SCREEN_ONLY" else if(qualified)"MATCHED_SCREENING_ONLY" else "UNVERIFIED_OR_INCOMPLETE")
                 .put("qualificationReason",qualificationReason?:JSONObject.NULL)
+                .put("metadataReuseMode",if(parseReuse)"REFETCHED_IDENTICAL_BODY" else JSONObject.NULL)
                 .put("candidateActivation",proof?:JSONObject.NULL).put("controlActivation",a?.optString("activationEvidence")?:JSONObject.NULL)
                 .put("controlDisplayMismatch",displayMismatch(a)?:JSONObject.NULL).put("candidateDisplayMismatch",displayMismatch(b)?:JSONObject.NULL)
                 .put("nativeTransitionStatus",if(!transitionFactor)"NOT_APPLICABLE" else if(transitionQualified)"MATCHED_TRANSITION_SCREEN_ONLY" else "UNVERIFIED")

@@ -184,7 +184,7 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             .put("measuredArms", attempts.count { it.optLong("cpuObservationMs") > 0 })
             .put("budgetSkippedArms", attempts.count { it.optString("result") == PlanA25CampaignDisposition.NOT_RUN_BUDGET })
             .put("budgetInterruptedArms", attempts.count { it.optString("result") == PlanA25CampaignDisposition.INTERRUPTED_BUDGET })
-            .put("continuityPlanned", timelineOrder().size)
+            .put("continuityPlanned", if (focused && report.optBoolean("metadataOnlyFollowUp")) 0 else timelineOrder().size)
             .put("continuityObserved", (0 until continuity.length()).count {
                 continuity.optJSONObject(it)?.optString("result") == "OBSERVED_INTERNAL_ONLY"
             })

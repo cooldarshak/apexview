@@ -307,6 +307,8 @@ def protection_matches(report, rows):
 
 def metadata_reuse(report, control, candidate):
     """Check the cold and warm action receipts in the installed campaign export."""
+    parse_mode = any((row.get("metadataAdmissionDeltas") or {}).get("PARSE_BODY_REUSED", 0)
+                     for row in (control, candidate))
     steps = ("A2_SELECT_", "A3_METADATA_WARM_RELEASE_", "A3_METADATA_WARM_REUSE_", "A3_METADATA_WARM_SEEK_")
     actions = report.get("actions")
     store, read, hit = "NATIVE_METADATA_PAYLOAD_STORED", "NATIVE_METADATA_PAYLOAD_READ", "INDEX_CANDIDATE_HIT"
@@ -352,6 +354,14 @@ def metadata_reuse(report, control, candidate):
         warm = changes(cycle[2], (read, hit))
         if cold is None or warm is None:
             return dict(result, reason="METADATA_COUNTERS_UNVERIFIED")
+        if parse_mode:
+            parsed = changes(cycle[0], ("PARSE_BODY_STORED",))
+            reused = changes(cycle[2], ("PARSE_BODY_REUSED", "PARSE_BODY_NATIVE_REUSED"))
+            if (not parsed or not reused or parsed["PARSE_BODY_STORED"] <= 0 or
+                    reused["PARSE_BODY_REUSED"] <= 0 or
+                    (reused["PARSE_BODY_NATIVE_REUSED"] > 0) != row["candidate"]):
+                return dict(result, reason="REFETCHED_PARSE_REUSE_UNVERIFIED")
+            result["mode"] = "REFETCHED_IDENTICAL_BODY"
         result["candidate" if row["candidate"] else "control"] = {**cold, **warm}
 
     events = (hit, "INDEX_CANDIDATE_MISS", "METADATA_NATIVE_PAYLOAD_READ", "METADATA_NATIVE_MUTATION_APPLIED")

@@ -193,7 +193,10 @@ internal object PlanA31Qualification {
             .put("operationReconciliationStatus", operationStatus)
             .put("operationReconciliationFailed", operationConflict)
             .put("focusedBaseline", campaign.optJSONObject("focusedBaseline") ?: JSONObject.NULL)
+            .put("metadataOnlyFollowUp", focused && campaign.optBoolean("metadataOnlyFollowUp"))
             .put("screenResult", when {
+                focused && campaign.optBoolean("metadataOnlyFollowUp") && identified && missingPairs.isEmpty() &&
+                    operationStatus == "RECONCILED" -> "METADATA_PAIR_VERIFIED"
                 casesComplete -> "SCREEN_COMPLETE"
                 focused && scheduledCasesComplete -> "FOCUSED_CASES_COMPLETE"
                 else -> "PARTIAL"
@@ -225,7 +228,8 @@ internal object PlanA31Qualification {
             append(report.getString("screenResult").replace('_', ' '))
             append(" · ").append(report.getJSONArray("missingPairs").length()).append(" pairs pending")
             if (report.optBoolean("focusedFollowUp")) {
-                append(" · ").append(report.getJSONArray("missingContinuityRounds").length()).append(" continuity rounds pending")
+                if (report.optBoolean("metadataOnlyFollowUp")) append(" · Continuity from earlier APK only")
+                else append(" · ").append(report.getJSONArray("missingContinuityRounds").length()).append(" continuity rounds pending")
                 val baseline = report.optJSONObject("focusedBaseline")
                 val priorPairs = baseline?.optJSONArray("pairIds")?.length() ?: 0
                 if (priorPairs > 0) {

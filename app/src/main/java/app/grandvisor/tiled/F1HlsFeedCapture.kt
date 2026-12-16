@@ -80,7 +80,11 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         synchronized(pendingFiniteMetadata){
             pendingFiniteMetadata.forEach{(key,pending)->
                 try {
-                    if (reuse.rememberPlaylistUntil(key,pending.playlist,pending.expires,warmup,pending.raw,pending.rawScope)) stored = true
+                    if (key.verifiedBody != null) {
+                        // This never populates the programme HTTP store or a picker warm receipt.
+                        if (!warmup && pending.rawScope != null && pending.rawScope == metadataScope())
+                            reuse.rememberParse(key,pending.playlist,pending.raw,pending.rawScope)
+                    } else if (reuse.rememberPlaylistUntil(key,pending.playlist,pending.expires,warmup,pending.raw,pending.rawScope)) stored = true
                 } finally { pending.raw.fill(0) }
             }
             pendingFiniteMetadata.clear()
@@ -1247,6 +1251,19 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         try {
             if (ManifestProtocol.fromBody(response.bytes) == ManifestProtocol.DASH) throw ArchiveVodBackendRequired("DASH offer uses the existing CMAF/Widevine backend")
             if (ManifestProtocol.fromBody(response.bytes) != ManifestProtocol.HLS) throw PermanentCaptureException("Expected a real HLS playlist response")
+            // Without an advertised lifetime, validate a new response on every
+            // request. Memoize parsing only for exact, bounded, finite sources.
+            val parseKey = if (finiteReuse != null && !speculativeMetadata &&
+                response.metadataFreshness == ArchiveResponseFreshness.Outcome.MISSING_LIFETIME &&
+                response.uri == uri && acquisitionScope != null && acquisitionScope == metadataScope() &&
+                response.bytes.size in 1..512*1024) key.forBody(response.bytes) else null
+            if (parseKey != null && acquisitionScope != null) {
+                store?.forget(uri)
+                finiteReuse?.verifiedParse(parseKey,response.bytes,acquisitionScope)?.let { verified ->
+                    finiteReuse.notePlaylistStoreNoFreshness(response.metadataFreshness)
+                    return verified
+                }
+            }
             val parsed=(if (master == null) HlsPlaylistParser() else HlsPlaylistParser(master, null))
                 .parse(response.uri, ByteArrayInputStream(response.bytes))
             if (store != null) {
@@ -1265,11 +1282,11 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             val finite = parsed is HlsMultivariantPlaylist || parsed is HlsMediaPlaylist && parsed.hasEndTag
             if (finiteReuse != null && finite && response.metadataTtlMs <= 0L)
                 finiteReuse.notePlaylistStoreNoFreshness(response.metadataFreshness)
-            if(finiteReuse!=null&&finite&&response.uri==uri&&response.metadataTtlMs>0){
+            if(finiteReuse!=null&&finite&&response.uri==uri&&(response.metadataTtlMs>0 || parseKey!=null)){
                 synchronized(pendingFiniteMetadata){
                     if(pendingFiniteMetadata.size<24 && response.bytes.size<=512*1024 &&
                         pendingFiniteMetadata.values.sumOf { it.raw.size } + response.bytes.size <= 2*1024*1024)
-                        pendingFiniteMetadata.put(key,PendingPlaylist(parsed,expiresAt,response.bytes.copyOf(),
+                        pendingFiniteMetadata.put(parseKey ?: key,PendingPlaylist(parsed,expiresAt,response.bytes.copyOf(),
                             acquisitionScope.takeIf { it != null && it == metadataScope() }))?.raw?.fill(0)
                 }
             }

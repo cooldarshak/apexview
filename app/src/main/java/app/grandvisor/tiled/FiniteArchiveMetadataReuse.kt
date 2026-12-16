@@ -20,7 +20,13 @@ internal class FiniteArchiveMetadataReuse(
     private val nowMs:()->Long={android.os.SystemClock.elapsedRealtime()}
 ){
     internal enum class IndexMode { OFF, SHADOW, CANDIDATE }
-    data class PlaylistKey(val uri:String,val master:HlsMultivariantPlaylist?)
+    // Parse-only keys cannot match URL-only lookups, even when both entries
+    // belong to the same account, network and master playlist.
+    data class PlaylistKey(val uri:String,val master:HlsMultivariantPlaylist?,
+                           val verifiedBody:java.math.BigInteger? = null) {
+        fun forBody(bytes:ByteArray) = copy(verifiedBody = java.math.BigInteger(1,
+            MessageDigest.getInstance("SHA-256").digest(bytes)))
+    }
     data class InitKey(val uri:String,val offset:Long,val length:Long)
     data class FragmentKey(val uri:String,val offset:Long,val length:Long,
                            val initDigest:String,val startUs:Long,val durationUs:Long,val discontinuity:Int)
@@ -261,7 +267,8 @@ internal class FiniteArchiveMetadataReuse(
         WARMED_PLAYLIST_STORED, WARMED_INIT_STORED, WARMED_PLAYLIST_USED, WARMED_INIT_USED, WARMED_PLAYLIST_DISCARDED, WARMED_INIT_DISCARDED,
         INDEX_CANDIDATE_HIT, INDEX_CANDIDATE_MISS, INDEX_CANDIDATE_FALLBACK,
         NATIVE_METADATA_PAYLOAD_STORED, NATIVE_METADATA_PAYLOAD_READ, NATIVE_METADATA_PAYLOAD_FALLBACK,
-        NATIVE_METADATA_PAYLOAD_RETIRE_FAILED, PLAYLIST_STORE_NO_FRESHNESS
+        NATIVE_METADATA_PAYLOAD_RETIRE_FAILED, PLAYLIST_STORE_NO_FRESHNESS,
+        PARSE_BODY_STORED, PARSE_BODY_REUSED, PARSE_BODY_NATIVE_REUSED
     }
 
     private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
@@ -401,6 +408,12 @@ internal class FiniteArchiveMetadataReuse(
             owner.rememberPlaylist(epoch,key,playlist,ttl,warmup,raw,rawScope,null,warmReceipt)
         fun rememberPlaylistUntil(key:PlaylistKey,playlist:HlsPlaylist,expiresAtMs:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?)=
             owner.rememberPlaylist(epoch,key,playlist,0,warmup,raw,rawScope,expiresAtMs,warmReceipt)
+        /** No HTTP freshness is inferred. Only a fresh full download can
+         * address this parse, and its bytes must also match the retained body. */
+        fun verifiedParse(key:PlaylistKey, bytes:ByteArray, network:Any):HlsPlaylist? =
+            owner.verifiedParse(epoch,key,bytes,network)
+        fun rememberParse(key:PlaylistKey, value:HlsPlaylist, bytes:ByteArray, network:Any):Boolean =
+            owner.rememberPlaylist(epoch,key,value,MAX_TTL,false,bytes,network,null,null,parseOnly=true)
         fun initialization(key:InitKey,speculative:Boolean=false):ByteArray?=
             owner.initialization(epoch,key,speculative)
         fun initializationHit(key:InitKey,speculative:Boolean=false,networkScope:Any?=null):InitHit?=
@@ -467,8 +480,24 @@ internal class FiniteArchiveMetadataReuse(
     }
     private fun playlist(epoch:Long,key:PlaylistKey,speculative:Boolean):HlsPlaylist?=
         playlistHit(epoch,key,speculative,null,false,null,includeRaw=false)?.value
+    @Synchronized private fun verifiedParse(epoch:Long,key:PlaylistKey,bytes:ByteArray,network:Any):HlsPlaylist? {
+        if (epoch != generation || key.verifiedBody == null || bytes.size !in 1..512*1024) return null
+        val at = prune()
+        val entry = selectIndexed(1,key,network,true,false,at) {
+            playlists[key]?.takeIf { it.expires > at && it.rawScope == network }
+        } ?: return null
+        val payload = entry.raw ?: return null
+        val retained = copyPayload(payload)
+        try {
+            if (!retained.contentEquals(bytes)) return null
+            count(Lookup.PARSE_BODY_REUSED)
+            if (payload.nativeBacked) count(Lookup.PARSE_BODY_NATIVE_REUSED)
+            return entry.value
+        } finally { retained.fill(0) }
+    }
     @Synchronized private fun playlistHit(epoch:Long,key:PlaylistKey,speculative:Boolean,networkScope:Any?,requireNetworkScope:Boolean,
                                           expectedReceipt:WarmReceipt?,includeRaw:Boolean):PlaylistHit?{
+        if (key.verifiedBody != null) return null
         if (epoch != generation) {
             count(Lookup.STALE_SCOPE)
             return null
@@ -650,7 +679,8 @@ internal class FiniteArchiveMetadataReuse(
             indexObserver()?.prune(now,playlists.keys,inits.keys)
         return now
     }
-    @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?,expiresAtMs:Long?,receipt:WarmReceipt?): Boolean {
+    @Synchronized private fun rememberPlaylist(epoch:Long,key:PlaylistKey,value:HlsPlaylist,ttl:Long,warmup:Boolean,raw:ByteArray?,rawScope:Any?,expiresAtMs:Long?,receipt:WarmReceipt?,parseOnly:Boolean=false): Boolean {
+        if (parseOnly != (key.verifiedBody != null)) return false
         val now=nowMs()
         val expires=if(expiresAtMs!=null) minOf(expiresAtMs,now+MAX_TTL) else now+ttl.coerceAtMost(MAX_TTL)
         if(epoch!=generation||expires<=now)return false
@@ -670,6 +700,10 @@ internal class FiniteArchiveMetadataReuse(
         if(weight>MAX_PLAYLIST_WEIGHT)return false
         prune()
         val safeRaw=raw?.takeIf { rawScope != null }?.takeIf { it.size in 1..512*1024 && playlistRawBytes + it.size <= 2*1024*1024 }?.let(::storePayload)
+        if (parseOnly) {
+            if (safeRaw == null) return false
+            count(Lookup.PARSE_BODY_STORED)
+        }
         playlists.put(key,PlaylistEntry(value,expires,weight,safeRaw,rawScope,warmup,receipt.takeIf { warmup }))
             ?.let(::retirePlaylist)
         playlistRawBytes+=safeRaw?.size?:0

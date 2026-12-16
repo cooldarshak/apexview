@@ -19,6 +19,52 @@ import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 class F1HlsFeedCaptureTest {
+    @Test fun exactBodyParseCannotServeAnHttpHitOrCrossScopes() {
+        var now=100L
+        val cache=FiniteArchiveMetadataReuse { now }
+        val scope=cache.scope("ua","auth","entitlement")
+        val uri=Uri.parse("https://fixture.test/video.m3u8")
+        val raw="#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\ns.m4s\n#EXT-X-ENDLIST\n".toByteArray()
+        val parsed=androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser().parse(uri,raw.inputStream())
+        val key=FiniteArchiveMetadataReuse.PlaylistKey(uri.toString(),null)
+        val typed=key.forBody(raw)
+        assertFalse(scope.rememberParse(key,parsed,raw,"wifi"))
+        assertTrue(scope.rememberParse(typed,parsed,raw,"wifi"))
+        assertNull(scope.playlistHit(key))
+        assertNull(scope.playlistHit(typed))
+        assertNull(scope.verifiedParse(typed,raw,"mobile"))
+        assertNull(scope.verifiedParse(typed,raw+1.toByte(),"wifi"))
+        assertSame(parsed,scope.verifiedParse(key.forBody(raw),raw,"wifi"))
+        assertEquals(0L,cache.lookupTotals()["PLAYLIST_HIT"])
+        now+=FiniteArchiveMetadataReuse.MAX_TTL
+        assertNull(scope.verifiedParse(typed,raw,"wifi"))
+        assertTrue(scope.rememberParse(typed,parsed,raw,"wifi"))
+        cache.scope("ua","other","entitlement")
+        assertNull(scope.verifiedParse(typed,raw,"wifi"))
+        cache.clear()
+    }
+
+    @Test fun missingLifetimeRefetchesAndReusesOnlyIdenticalFiniteParses() = runBlocking {
+        for (policy in listOf("", "no-store", "no-cache", "max-age=0")) {
+            val net=Network(network(4).files,if(policy.isEmpty()) emptyMap() else mapOf("Cache-Control" to listOf(policy)))
+            val cache=FiniteArchiveMetadataReuse()
+            val scope=cache.scope("ua","auth","entitlement")
+            try {
+                repeat(2) {
+                    val capture=F1HlsFeedCapture(net.factory,finiteReuse=scope,metadataScope={"wifi"})
+                    try {
+                        val session=capture.prepareVod(feeds(4),100,"channel-0")
+                        try { assertTrue(session.segment(0).isNotEmpty()) } finally { session.close() }
+                    } finally { capture.reset() }
+                }
+                assertEquals(2,net.requested.count { it=="https://media.test/f0/master.m3u8" })
+                assertEquals(0L,cache.lookupTotals()["PLAYLIST_HIT"])
+                assertEquals(policy,policy.isEmpty(),cache.lookupTotals().getValue("PARSE_BODY_REUSED")>0)
+                assertEquals(policy,policy.isEmpty(),cache.lookupTotals().getValue("PARSE_BODY_STORED")>0)
+            } finally { cache.clear() }
+        }
+    }
+
     @Test fun parsedPlaylistCarriesIndependentRawBytesAndOriginalDeadline() {
         var now=100L
         val cache=FiniteArchiveMetadataReuse { now }

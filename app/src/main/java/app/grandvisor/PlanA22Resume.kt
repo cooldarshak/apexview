@@ -84,7 +84,22 @@ internal object PlanA22Resume {
             .put("pairIds", JSONArray(ids(completed).sorted()))
         if (baseline != null) current.put("focusedBaseline", baseline)
 
-        if (!same) return Admission.Continue(JSONArray())
+        // A focused upgrade can schedule only the missing pair. Never use
+        // historical rounds as current-build evidence or a promotion gate.
+        if (!same) {
+            if (previousScope && !routeChanged && saved.optBoolean("focusedFollowUp") &&
+                saved.opt("artifactIdentityVerified") == true && saved.opt("networkRouteStable") == true &&
+                saved.optLong("run") > 0 && saved.optJSONArray("requiresCacheableResponsePairs")?.let {
+                    it.length() == 1 && it.optString(0) == target.singleOrNull()?.id
+                } == true && completedRendition(saved) &&
+                completedContinuity(saved,mode) == mode.timelineOrder().indices.toSet()) {
+                current.put("metadataOnlyFollowUp",true).put("historicalContinuity", JSONObject()
+                    .put("sourceSha",saved.getJSONObject("resumeScope").getString("sourceSha"))
+                    .put("apkSha256",saved.getJSONObject("resumeScope").getString("apkSha256"))
+                    .put("run",saved.getLong("run")).put("scope","SCHEDULING_ONLY"))
+            }
+            return Admission.Continue(JSONArray())
+        }
         saved.optJSONObject("metadataFixture")
             ?.takeIf { saved.optBoolean("artifactIdentityVerified") &&
                 it.optString("scope") == "CONTROLLED_CACHEABLE_RESPONSE" &&
@@ -93,6 +108,11 @@ internal object PlanA22Resume {
             ?.let { current.put("metadataFixture", it) }
         inheritPhases(saved, current, mode, false)
         val receipts = validReceipts(saved, target)
+        if (saved.optBoolean("metadataOnlyFollowUp") && saved.has("historicalContinuity")) {
+            if (receipts.length() == target.size)
+                return Admission.Blocked("Metadata comparison already recorded. Full qualification is available separately.")
+            current.put("metadataOnlyFollowUp",true).put("historicalContinuity",saved.getJSONObject("historicalContinuity"))
+        }
         if (receipts.length() == target.size &&
             current.optJSONArray("previouslyObservedContinuity")?.length() == mode.timelineOrder().size)
             return Admission.Blocked("The metadata pair and both continuity rounds are already recorded on this APK.")

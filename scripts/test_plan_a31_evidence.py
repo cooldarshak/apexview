@@ -153,6 +153,22 @@ class Audit(unittest.TestCase):
         self.assertEqual("AUDIO_RECEIPT_MISMATCH", screen.programme_audio_screen(
             dict(action, programmeAudioContinuity={"result": "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"})))
 
+    def test_reparsed_body_needs_both_warm_arms_and_a_native_match(self):
+        report = metadata_fixture()
+        for row in report["cells"]:
+            row["metadataAdmissionDeltas"] = {"PARSE_BODY_REUSED": 1}
+            for i, action in enumerate(row["actions"]):
+                for stage in ("before", "after"):
+                    warm = int(i > 2 or (i == 2 and stage == "after"))
+                    action[stage]["finiteReplayCacheLifetimeTotals"].update(
+                        PARSE_BODY_STORED=int(i > 0 or stage == "after"), PARSE_BODY_REUSED=warm,
+                        PARSE_BODY_NATIVE_REUSED=warm * int(row["candidate"]))
+        result = screen.pair_report(report, screen.METADATA_PAIR)
+        self.assertEqual("REFETCHED_IDENTICAL_BODY", result["metadataReuse"]["mode"])
+        candidate = next(row for row in report["cells"] if row["candidate"])
+        candidate["actions"][2]["after"]["finiteReplayCacheLifetimeTotals"]["PARSE_BODY_NATIVE_REUSED"] = 0
+        self.assertEqual("REFETCHED_PARSE_REUSE_UNVERIFIED", screen.pair_report(report, screen.METADATA_PAIR)["reason"])
+
     def test_metadata_match_proves_cold_store_and_warm_readback_on_the_reselected_feeds(self):
         report = metadata_fixture()
         result = screen.pair_report(report, screen.METADATA_PAIR)

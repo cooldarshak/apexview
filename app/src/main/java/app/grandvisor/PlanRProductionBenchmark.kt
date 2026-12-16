@@ -2093,7 +2093,9 @@ internal object PlanRProductionBenchmark {
                 }
                 if (a22!=null) {
                     val hud=if(a22==PlanA22CampaignMode.QUICK)emptyList() else PlanA22CampaignMode.hudWindows.map{it.first}
-                    PlanA25CampaignDisposition.finalizePhases(report,a22.timelineOrder(),hud,actions.length(),
+                    PlanA25CampaignDisposition.finalizePhases(report,
+                        if (report.optBoolean("metadataOnlyFollowUp")) emptyList() else a22.timelineOrder(),
+                        if (focused) emptyList() else hud,actions.length(),
                         if(measurementDeadlineReached)PlanA25CampaignDisposition.BUDGET else result)
                 }
                 val endingNetwork=PlanSProgressiveNetwork.observe(context)
@@ -2111,7 +2113,10 @@ internal object PlanRProductionBenchmark {
                 }
                 if (a3) {
                     val blocked = PlanA31Continuity.recordRetryAdvice(report,comparisonRows)
-                    if (focused && blocked && result == "PARTIAL: focused metadata pair unqualified; both continuity rounds observed")
+                    if (focused && blocked && report.optBoolean("metadataOnlyFollowUp") &&
+                        result.startsWith("PARTIAL: metadata comparison unverified."))
+                        result = "PARTIAL: no reusable provider metadata. Earlier continuity results kept separately."
+                    else if (focused && blocked && result == "PARTIAL: focused metadata pair unqualified; both continuity rounds observed")
                         result = "PARTIAL: both continuity rounds observed. Replay metadata was not cacheable. No repeat needed on unchanged responses."
                 }
                 report.put("physicalAcceptance","UNVERIFIED").put("promotion","NONE")
@@ -2313,6 +2318,7 @@ internal object PlanRProductionBenchmark {
         // Separate this coroutine from replay orchestration to keep the generated
         // JVM state machines under the method size limit.
         suspend fun executeAutomatic(channels: List<Channel>,anchor: Long): Boolean {
+            val metadataOnly = focused && report.optBoolean("metadataOnlyFollowUp")
             if(a22!=null){
                 withContext(Dispatchers.IO){PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS"))}
                 visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
@@ -2321,7 +2327,7 @@ internal object PlanRProductionBenchmark {
                     report.put("mapGeometry",geometry)
                     app.planA22MapGeometry(geometry,::guard)
                 }
-                report.put("plannedContinuityArms",a22.timelineOrder().size)
+                report.put("plannedContinuityArms",if(metadataOnly) 0 else a22.timelineOrder().size)
                     .put("measurementLeadMs",a22.measurementLeadMs)
                 report.put("plannedBaselineWindows",if(focused || a22==PlanA22CampaignMode.QUICK)0 else 6)
 
@@ -2329,7 +2335,7 @@ internal object PlanRProductionBenchmark {
             if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
             var continuityCompletedSlots=0
             val priorContinuity=report.optJSONArray("previouslyObservedContinuity") ?: JSONArray()
-            val pendingContinuity=a22?.timelineOrder()?.indices?.filterNot { index ->
+            val pendingContinuity=if(metadataOnly) emptyList() else a22?.timelineOrder()?.indices?.filterNot { index ->
                 (0 until priorContinuity.length()).any { priorContinuity.optInt(it,-1)==index }
             }.orEmpty()
             suspend fun saveScenarioProgress() {
@@ -2461,6 +2467,9 @@ internal object PlanRProductionBenchmark {
                 val canvasDisposition=PlanA22Resume.canvasDisposition(report)
                 report.put("adaptiveCanvasDisposition",canvasDisposition)
                 result=when {
+                    metadataOnly && report.optJSONArray("sealedPairReceipts")?.length() == 1 ->
+                        "Metadata comparison verified. Earlier continuity results kept separately."
+                    metadataOnly -> "PARTIAL: metadata comparison unverified. Earlier continuity results kept separately."
                     !continuityComplete->"PARTIAL: continuity unavailable; "+pairResult
                     canvasDisposition=="UNVERIFIED" ->
                         "PARTIAL: adaptive canvas continuity unavailable; "+pairResult

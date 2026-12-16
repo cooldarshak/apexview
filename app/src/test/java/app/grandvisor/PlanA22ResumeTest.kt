@@ -398,6 +398,21 @@ class PlanA22ResumeTest {
             }
             arm.put("actionEnd",actions.length())
         }
+        val mode=PlanA22CampaignMode.QUALIFICATION
+        val history=JSONObject(prior.toString()).put("run",123L).put("campaignMode",mode.name)
+            .put("focusedFollowUp",true).put("requiresCacheableResponsePairs",JSONArray().put("A3_METADATA_PAYLOAD_4"))
+        fun nextBuild(): JSONObject {
+            val current=scope().put("focusedFollowUp",true)
+            current.getJSONObject("resumeScope").put("sourceSha","d".repeat(40)).put("apkSha256","c".repeat(64))
+            assertTrue(PlanA22Resume.admitFocused(history,current,mode.pairs(123)) is PlanA22Resume.Admission.Continue)
+            return current
+        }
+        val focused=nextBuild()
+        assertTrue(focused.optBoolean("metadataOnlyFollowUp"))
+        assertFalse(focused.has("previouslyObservedContinuity"))
+        assertEquals(2,PlanA31Qualification.evaluate(focused,mode.pairs(123)).getJSONArray("missingContinuityRounds").length())
+        history.getJSONArray("actions").getJSONObject(0).getJSONObject("motionEvidence").put("ownerChanges",1)
+        assertFalse(nextBuild().optBoolean("metadataOnlyFollowUp"))
         prior.put("geometryPreviouslyObserved",true)
         val upgraded=scope()
         PlanA22Resume.inheritPhases(prior,upgraded,PlanA22CampaignMode.COMPLETE,true)
