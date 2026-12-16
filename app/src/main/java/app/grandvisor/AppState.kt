@@ -5727,8 +5727,8 @@ class AppState(
                 else applyCaptionPreference()
                 leaderTile()?.contentId?.takeIf { it!=timingContentId }?.let(::loadTiming)
                 requestFeedSelectionLayout(plan.removals.isNotEmpty())
-                decoderMode = playbackDecoderPreference
-                if (decoderMode == DecoderMode.SINGLE && (tiles.size>=2 || keepHost && adaptiveSingle)) {
+                if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = playbackDecoderPreference
+                if (playbackDecoderPreference == DecoderMode.SINGLE && (tiles.size>=2 || keepHost && adaptiveSingle)) {
                     if (preview != null) preview.feed.playerOrNull?.playWhenReady=playing
                     applyVideoBudget()
                     startArchiveSingleDecoderComposition(contentId, actionTrace = actionTrace,
@@ -8988,7 +8988,7 @@ class AppState(
             if ((singleDecoderSceneActive||protectedRollingSceneActive)&&!keepFiniteHost)
                 restoreCompositionForSelection(keepSourceVideoDisabled = true,
                     restoreOnly=tiles.filter{it !in stagedSurvivors}.toSet(),ownsSelection=::currentAddition)
-            decoderMode = requestedMode
+            if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = requestedMode
             // A shared TV offer can supersede the standalone authorization.
             // Transfer only after each staged owner exists, and release before
             // granting the replacement a video role.
@@ -10140,7 +10140,7 @@ class AppState(
                 if (preloaded != null) feed.setBaseSpeed(playbackSpeed)
                 feed.playerOrNull?.playWhenReady = false
                 feed.setAudible(false)
-                if (decoderMode == DecoderMode.SINGLE && tiles.size > 1)
+                if (requestedMode == DecoderMode.SINGLE && tiles.size > 1)
                     feed.setProtectedCompositionVideoRole(false, 1, 1)
                 val renderedLocalSource = if (singleDecoderSceneActive || protectedRollingSceneActive)
                     protectedCompositionHost?.feed else old.takeIf { tiles.singleOrNull() === tile &&
@@ -10176,7 +10176,7 @@ class AppState(
                     }
                 }
                 if (restartComposition&&!keepFiniteHost) restoreCompositionForSelection(
-                    keepSourceVideoDisabled = decoderMode == DecoderMode.SINGLE,
+                    keepSourceVideoDisabled = requestedMode == DecoderMode.SINGLE,
                     restoreOnly=tiles.filter{it!==tile}.toSet(),
                     ownsSelection=::currentSwitch)
                 // Never grant replacement video ownership before old release.
@@ -10187,8 +10187,9 @@ class AppState(
                 feed.playerOrNull?.playWhenReady = playing&&!keepFiniteHost&&!castPlaybackHandedOff
                 if (failures.isNotEmpty()) message = failures.joinToString("\n")
                 selectionTransitions.accept(transition)
-                decoderMode = playbackDecoderPreference
-                if (decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
+                if (settings.decoderMode == DecoderMode.SINGLE) decoderMode = playbackDecoderPreference
+                if ((restartComposition || settings.decoderMode == DecoderMode.SINGLE) &&
+                    decoderMode == DecoderMode.SINGLE && tiles.size >= 2)
                     startArchiveSingleDecoderComposition(tile.contentId, actionTrace = actionTrace, preserveProgrammeOnSelection = true)
                 else { tiles.forEach { it.feed.clearProtectedCompositionVideoRole() }; applyVideoBudget() }
             } finally {
@@ -12806,7 +12807,8 @@ class AppState(
             // The rest close up to fill the space.
             handPlaced = false
             requestFeedSelectionLayout(removedFeeds = true)
-            if (tiles.all { it.contentId == tile.contentId }) decoderMode = playbackDecoderPreference
+            if (settings.decoderMode == DecoderMode.SINGLE && tiles.all { it.contentId == tile.contentId })
+                decoderMode = playbackDecoderPreference
             if (decoderMode == DecoderMode.SINGLE && (tiles.size >= 2 ||
                     keepFiniteHost && singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true))
                 startArchiveSingleDecoderComposition(tile.contentId, actionTrace = actionTrace, preserveProgrammeOnSelection = true)
