@@ -71,6 +71,7 @@ REQUIRED_CLASSES = {
     "app.grandvisor.PlanA2ActivationEvidenceTest",
     "app.grandvisor.PlanA2ForegroundStopTest",
     "app.grandvisor.PlanA2AutomaticScheduleTest",
+    "app.grandvisor.PickerReadCancellationTest",
     "app.grandvisor.PlanA2SessionCoreParityTest",
     "app.grandvisor.PlanAActionTraceTest",
     "app.grandvisor.PlanAPhysicalGateMatrixTest",
@@ -110,6 +111,7 @@ REQUIRED_CLASSES = {
     "app.grandvisor.scene.SceneCodecTimestampCorrelationTest",
     "app.grandvisor.scene.SceneOutputReadinessTest",
     "app.grandvisor.scene.SceneQuadBufferCacheTest",
+    "app.grandvisor.scene.SelectionSwapEvidenceTest",
     "app.grandvisor.tiled.ArchiveCompositionStartupTest",
     "app.grandvisor.tiled.ArchiveDashSegmentSelectorTest",
     "app.grandvisor.tiled.ArchiveLaneCandidateTest",
@@ -127,6 +129,11 @@ REQUIRED_CLASSES = {
     "app.grandvisor.tiled.ProgressiveReuseGateTest",
 }
 REQUIRED_METHODS = {
+    ("app.grandvisor.PickerReadCancellationTest", "cancelledMediaOpenClosesItsBodyOnEitherSideOfResponseDelivery"),
+    ("app.grandvisor.PickerReadCancellationTest", "completedMediaOpenLeavesBodyOwnedByDataSource"),
+    ("app.grandvisor.scene.SelectionSwapEvidenceTest", "codecResetReportsRecoveryWithoutQualifyingContinuity"),
+    ("app.grandvisor.SharedPlayOfferTest", "legacyArchiveMissingSharedOfferAllowsTheSameChannelStandalone"),
+    ("app.grandvisor.tiled.NativePlanVGeometryTest", "fullCanvasHasDistinctPacketAndCacheIdentity"),
     ("app.grandvisor.CastHandoffTest", "diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline"),
     ("app.grandvisor.CastHandoffTest", "protectedExternalOutputRequiresBothSecureAndProtectedBufferFlags"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "nativeVodHasOneFiniteVideoTrackAndSupportsNonSequentialReads"),
