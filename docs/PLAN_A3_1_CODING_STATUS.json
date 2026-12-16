@@ -252,6 +252,22 @@
         "syntaxFindings": 0
       },
       "preservedClearPhoneContinuity": {"build": 2440, "run": 642310369, "windows": [17, 12]},
+      "signedCandidate": {
+        "source": "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
+        "run": 49823682828,
+        "artifact": 17012924845,
+        "artifactSha256": "cf6b337637ccb54d600d182905287665b92bcc07c9a275ac5030fbd0f2ea6884",
+        "version": "1.0.2442",
+        "versionCode": 102442,
+        "apkSha256": "5c1cfa0c2670f0b5a7ef2b23a9e7dcb3c485480f49aad344ff217aa20979e067",
+        "testApkSha256": "a47fd80abdbc08b61cd49dee67c2efede2c0dddb28250d0add47e812f610c122",
+        "signerSha256": "c516e293e32336bb001975263e3f69665acf62b9fc674eb588fcd7e821089359",
+        "focusedJvmPassed": 890,
+        "emulatorPassed": 36,
+        "verifiedAbis": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"],
+        "alignmentKiB": 16,
+        "physicalAcceptance": "PENDING"
+      },
       "providerPair": "ELIGIBLE_AUTHORIZED_DEVICE_RESPONSE_PENDING",
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
