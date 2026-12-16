@@ -851,6 +851,11 @@ def switch_screen(action, expected, count, kept):
         issues.append("SELECTION_NOT_READY")
     if probe.get("peakActiveVideoDecoders")!=1 or probe.get("ownerChanges")!=0:
         issues.append("OWNER_OR_DECODER_UNVERIFIED")
+    if "postSeekContinuityBaseline" in probe:
+        baseline = probe["postSeekContinuityBaseline"]
+        if (not isinstance(baseline, dict) or baseline.get("programmeReady") is not True or
+                baseline.get("preCommandFrame") is not True):
+            issues.append("POST_SEEK_CONTINUITY_BASELINE_UNVERIFIED")
     audio = programme_audio_screen(action)
     if audio != "VERIFIED_INTERNAL_ONLY":
         issues.append("AUDIO_CHANGED_OR_UNVERIFIED")

@@ -69,6 +69,12 @@ internal fun planA22QueueDelta(before:LongArray,after:LongArray,sameCapture:Bool
             out.put("nonblockingRefusals",after[0]-before[0]).put("timedDequeues",after[1]-before[1]).put("unknown",after[2]-before[2])
         }}
 
+/** Use the newly advancing programme as the next switch's baseline after a deliberate rewind. */
+internal fun planA22PostSeekProgrammeReady(previousStarts: Long, currentStarts: Long, activeTracks: Int,
+                                           landedSink: JSONObject, currentSink: JSONObject): Boolean =
+    previousStarts >= 0 && currentStarts > previousStarts && activeTracks == 1 &&
+        ProgrammeSinkTrace.verdict(landedSink, currentSink) == "ADVANCING"
+
 /** Media3 AudioTrack and decoder receipts describe the platform audio path.
  * Actual acoustic continuity is a device qualification measurement. */
 internal fun planA25AudioContinuity(before:JSONObject?,after:JSONObject?,sameOwner:Boolean,muted:Boolean):JSONObject {

@@ -119,6 +119,15 @@ def metadata_fixture():
 
 
 class Audit(unittest.TestCase):
+    def test_post_seek_switch_requires_both_recovery_baselines(self):
+        action = switch_actions(1)[0]
+        probe = action["motionEvidence"]
+        for audio, frame in [(True, False), (False, True), (True, True)]:
+            with self.subTest(audio=audio, frame=frame):
+                probe["postSeekContinuityBaseline"] = dict(programmeReady=audio, preCommandFrame=frame)
+                issues = screen.switch_screen(action, action["action"], 2, 1)["issues"]
+                self.assertEqual(not (audio and frame), "POST_SEEK_CONTINUITY_BASELINE_UNVERIFIED" in issues)
+
     def test_switch_reconciles_audio_proof_even_when_the_app_reports_pass(self):
         action = switch_actions(1)[0]
         self.assertEqual("VERIFIED_INTERNAL_ONLY", screen.programme_audio_screen(action))

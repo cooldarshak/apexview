@@ -3,6 +3,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA22ContinuityEvidenceTest {
+    @Test fun rewindBaselineRequiresAStartedTrackAndProgressOnTheLandedSink() {
+        val trace = ProgrammeSinkTrace()
+        val owner = trace.attach()
+        trace.position(owner, 300, 10)
+        trace.flush(owner)
+        trace.position(owner, 100, 20)
+        val landed = trace.snapshot()
+        trace.write(owner, 4, 110)
+        trace.position(owner, 110, 30)
+        val advancing = trace.snapshot()
+        assertFalse(planA22PostSeekProgrammeReady(4, 4, 1, landed, advancing))
+        assertFalse(planA22PostSeekProgrammeReady(4, 5, 1, landed, landed))
+        assertFalse(planA22PostSeekProgrammeReady(4, 5, 0, landed, advancing))
+        assertTrue(planA22PostSeekProgrammeReady(4, 5, 1, landed, advancing))
+        trace.attach()
+        assertFalse(planA22PostSeekProgrammeReady(4, 5, 1, landed, trace.snapshot()))
+    }
+
     @Test fun sinkRequiresCurrentOwnerBytesClockAndNoInterruption() {
         val trace = ProgrammeSinkTrace()
         val owner = trace.attach()

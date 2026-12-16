@@ -56,6 +56,11 @@ internal object PlanA31Continuity {
             val probe = row.optJSONObject("motionEvidence")
             if (probe?.optInt("peakActiveVideoDecoders") != 1 || probe.optInt("ownerChanges",-1) != 0)
                 issue(name,"DECODER_OR_OWNER_UNVERIFIED")
+            if (probe?.has("postSeekContinuityBaseline") == true) {
+                val baseline = probe.optJSONObject("postSeekContinuityBaseline")
+                if (baseline?.opt("programmeReady") != true || baseline.opt("preCommandFrame") != true)
+                    issue(name,"POST_SEEK_CONTINUITY_BASELINE_UNVERIFIED")
+            }
             val egl = probe?.optJSONObject("eglWindowEvidence")
             val tiles = egl?.optJSONArray("windows")
             val windows = (0 until (tiles?.length() ?: 0)).mapNotNull { tiles?.optJSONObject(it) }

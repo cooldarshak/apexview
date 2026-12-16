@@ -1568,21 +1568,40 @@ internal object PlanRProductionBenchmark {
         }
         var pickerAction: PlanVPickerComparison.Input?=null
         var rapidRequest:Pair<List<Channel>,Long>?=null
+        data class ContinuitySeek(val dispatch:Long, val programme:FeedPlayer?, val starts:Long, val sink:JSONObject?)
+        var continuitySeek:ContinuitySeek?=null
         suspend fun selectOutcome(channels:List<Channel>,name:String):String? {
             if(rapidRequest==null && pickerAction==null && channels.toSet()==expected && app.tiles.map{it.channel}.toSet()==expected &&
                 app.planRScenarioPlaybackReady(channels.size))return null
+            val measuresContinuity = a22 != null && (name.startsWith("A22_CONTINUITY_") ||
+                name.startsWith("A22_REPLACE_") || name.startsWith("A22_RESTORE_AFTER_REPLACE_"))
+            val rewind = if (measuresContinuity) continuitySeek.also { continuitySeek = null } else null
+            val settleStarted = SystemClock.elapsedRealtime()
+            val programmeReady = rewind?.let { completed ->
+                val owner = completed.programme
+                val sink = completed.sink
+                if (owner == null || sink == null) false else kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                    while (app.captionSourceFeed === owner && app.benchmarkSeekDispatch == completed.dispatch) {
+                        guard()
+                        if (planA22PostSeekProgrammeReady(completed.starts, owner.audioPositionStarts,
+                                owner.activeAudioTracks, sink, owner.programmeTrace.snapshot())) return@withTimeoutOrNull true
+                        delay(16L)
+                    }
+                    false
+                } == true
+            }
+            val programmeSettleMs = SystemClock.elapsedRealtime()-settleStarted
             // Only continuity trials need a pre-command frame. Collect it outside
             // the latency/CPU interval and always detach on cancellation.
             val baselineOwner = app.benchmarkPlaybackOwner
             val baselineCorrelation = baselineOwner?.sceneCodecCorrelation
-            val baseline = if (a22 != null && (name.startsWith("A22_CONTINUITY_") ||
-                name.startsWith("A22_REPLACE_") || name.startsWith("A22_RESTORE_AFTER_REPLACE_")))
+            val baseline = if (measuresContinuity)
                 app.benchmarkSourceTarget(baselineOwner,app.tiles.map { it.channel }) else null
             val probe = if (baseline != null && baselineCorrelation != null) {
                 val observer = SelectionSwapEvidence(System.nanoTime())
                 baselineCorrelation.selectionEvidence = observer
                 try {
-                    val end = SystemClock.elapsedRealtime()+125L
+                    val end = SystemClock.elapsedRealtime() + if (rewind == null) 125L else 500L
                     while (!observer.hasBaseline(baseline) && SystemClock.elapsedRealtime()<end) {
                         guard()
                         delay(8L)
@@ -1601,6 +1620,10 @@ internal object PlanRProductionBenchmark {
                 val started=SystemClock.elapsedRealtime()
                 val startedNs=System.nanoTime()
                 val correlation = priorOwner?.sceneCodecCorrelation?.takeIf { a22 != null }
+                val hasBaseline = baseline != null && probe?.hasBaseline(baseline) == true &&
+                    priorOwner === baselineOwner && correlation === baselineCorrelation
+                val postSeekProgrammeReady = rewind != null && programmeReady == true &&
+                    app.captionSourceFeed === rewind.programme && app.benchmarkSeekDispatch == rewind.dispatch
                 val swaps = correlation?.let {
                     if (probe != null && it === baselineCorrelation && priorOwner === baselineOwner)
                         probe.apply { beginCommand(startedNs,baseline) }
@@ -1708,6 +1731,9 @@ internal object PlanRProductionBenchmark {
                     val newFrames = replacementSwaps
                     observeReplacement(null)
                     motionEvidence=motion.json(SystemClock.elapsedRealtime()).also { evidence ->
+                        if (rewind != null) evidence.put("postSeekContinuityBaseline",JSONObject()
+                            .put("seekDispatch",rewind.dispatch).put("programmeReady",postSeekProgrammeReady)
+                            .put("programmeSettleMs",programmeSettleMs).put("preCommandFrame",hasBaseline))
                         if (a22 != null) evidence.put("viewportBefore",viewportBefore ?: JSONObject.NULL)
                             .put("viewportAfter",app.benchmarkViewport(previous) ?: JSONObject.NULL)
                         if (newHost != null && newFrames != null && app.benchmarkPlaybackOwner === newHost)
@@ -1811,6 +1837,9 @@ internal object PlanRProductionBenchmark {
             }
         }
         suspend fun seek(target:Long,name:String){
+            val measureRewind = a22 != null && !app.mutedAll && name.startsWith("A22_SEEK_AFTER_REPLACE_")
+            val programme = if (measureRewind) app.captionSourceFeed else null
+            val starts = programme?.audioPositionStarts ?: -1L
             action(name){
                 scenarioSeekTargetMs=target
                 val prior=app.benchmarkSeekDispatch
@@ -1823,6 +1852,8 @@ internal object PlanRProductionBenchmark {
                     }
                 }finally{seekDispatch=app.benchmarkSeekDispatch;ownSeek=false}
             }
+            if (measureRewind) continuitySeek=ContinuitySeek(app.benchmarkSeekDispatch,programme,starts,
+                programme?.programmeTrace?.snapshot())
         }
         suspend fun networkFault(target:Long){
             val fault=checkNotNull(diagnosticRun).fault
