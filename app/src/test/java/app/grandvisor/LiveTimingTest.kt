@@ -19,6 +19,22 @@ import kotlin.math.sin
  * 7-digit fractional timestamps.
  */
 class LiveTimingTest {
+    @Test fun timingIndexDoesNotPublishAReplayFromAnAmbiguousSessionKey() {
+        val archive = LiveTimingArchive("fixture","fixture")
+        val index = org.json.JSONObject("""{"Meetings":[
+            {"Key":1,"Circuit":{"Key":77},"Sessions":[{"Key":42,"Path":"2026/RaceA/","Name":"Race","Type":"Race",
+            "StartDate":"2026-07-10T14:00:00","GmtOffset":"00:00:00"}]},
+            {"Key":2,"Circuit":{"Key":88},"Sessions":[{"Key":42,"Path":"2026/RaceB/","Name":"Race","Type":"Race",
+            "StartDate":"2026-07-10T14:00:00","GmtOffset":"00:00:00"}]}]}""")
+        assertNull(archive.exactArchiveSession(42,index))
+        val ref = SessionRef(year=2026,meetingKey=null,sessionKey=42,circuitKey=77,meetingName="",title="Race",
+            sessionStartUtcMs=Instant.parse("2026-07-10T14:00:00Z").toEpochMilli())
+        assertEquals("2026/RaceA/" to "Race",archive.findSession(ref,null,index,probeUnlisted=false))
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+            archive.findSession(ref.copy(circuitKey=null),null,index,probeUnlisted=false)
+        }
+    }
+
     @Test fun malformedPositionsDoNotPoisonNativeOrReferenceTrack() {
         for (native in listOf(false,true)) {
             val builder=TrackBuilder(native)

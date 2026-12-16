@@ -2406,7 +2406,7 @@ internal class HevcArchiveVodSession(
         val bytes = """<?xml version="1.0" encoding="UTF-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT${duration}S"$epoch>
 <Period id="archive-grid" start="PT0S" duration="PT${duration}S"><AdaptationSet contentType="video" mimeType="video/mp4" segmentAlignment="true">
-<Representation id="${codecFormatId}" codecs="hvc1" width="$width" height="$height" bandwidth="${sourceInputs.sumOf { it.format?.bitrate?.coerceAtLeast(0) ?: 0 }.coerceAtLeast(1)}">
+<Representation id="${codecFormatId}" codecs="${codecString()}" width="$width" height="$height" bandwidth="${sourceInputs.sumOf { it.format?.bitrate?.coerceAtLeast(0) ?: 0 }.coerceAtLeast(1)}">
 <SegmentList timescale="$timescale" presentationTimeOffset="$pto" startNumber="0"><Initialization sourceURL="init.mp4"/><SegmentTimeline>$timeline</SegmentTimeline>$urls</SegmentList>
 </Representation></AdaptationSet></Period></MPD>""".toByteArray()
         return HeapFragmentLease.take(bytes).also { manifestBacking = it }

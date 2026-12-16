@@ -244,6 +244,15 @@ internal class OriginRecoveryDataSource(
         }
         upstreamClosed=true
         optionalLease?.let(optionalSlots::release);optionalLease=null
+        // A provider can discover failure while retiring the body and then
+        // swallow the exception. Preserve any more specific read/open result.
+        if (failure == null) {
+            failure = (upstream as? PlanRHttpStatus)?.planRProviderFailure()
+            if (failure == NetworkRetryBudget.Failure.CANCELLED)
+                terminal = OriginRecoveryGate.Outcome.CANCELLED
+            else if (failure?.let(NetworkRetryBudget::isTransportFailure) == true)
+                terminal = OriginRecoveryGate.Outcome.TRANSIENT_FAILURE
+        }
         emit("CLOSED")
         trace=false
         finish(terminal?:if (reachable) OriginRecoveryGate.Outcome.REACHABLE else OriginRecoveryGate.Outcome.CANCELLED)

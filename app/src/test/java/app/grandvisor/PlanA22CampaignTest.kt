@@ -4,6 +4,47 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlanA22CampaignTest {
+    @Test fun rapidSeekAcceptsSameHostOnlyAfterFreshExactDispatchAndTwoAdvancingFrames() {
+        val target = 2_438_546L
+        for (protection in listOf("CLEAR", "DRM")) {
+            val evidence = PlanA22RapidSeekEvidence(target,protection)
+            val source = app.grandvisor.scene.SelectionSwapEvidence.Target(61L,mapOf(1 to 0,2 to 1))
+            val first = PlanA22RapidSeekEvidence.Frame(Any(),12L,source,protection,3L,target,112L,
+                410,target+120,150L)
+            val second = first.copy(count=414, positionMs=target+220, elapsedMs=250L)
+            evidence.recordAdmission(admitted = true, prepared = true, seekIssued = true)
+            evidence.recordDispatch(1L,target)
+            assertFalse(evidence.observeFrame(first.copy(firstCodecElapsedMs = -1)))
+            assertFalse(evidence.observeFrame(first.copy(firstCodecPositionMs = target - 5_000)))
+            assertFalse(evidence.observeFrame(first))
+            assertFalse(evidence.observeFrame(first.copy(elapsedMs=180L)))
+            assertTrue(evidence.observeFrame(second))
+            assertTrue(PlanA22Resume.rapidVerified(evidence.report,protection))
+            evidence.recordDispatch(2L,target)
+            assertFalse(evidence.observeFrame(second))
+            assertFalse(PlanA22Resume.rapidVerified(evidence.report,protection))
+            evidence.recordDispatch(1L,target + 1)
+            assertFalse(evidence.observeFrame(second))
+            evidence.recordDispatch(1L,target)
+            assertFalse(evidence.observeFrame(first))
+            assertFalse(evidence.observeFrame(second.copy(source = source.copy(revision=62L))))
+            assertFalse(evidence.observeFrame(second.copy(owner = Any())))
+            assertFalse(evidence.observeFrame(second.copy(protection = "UNKNOWN")))
+        }
+    }
+
+    @Test fun focusedCoverageShowsOnlyScheduledWorkAndCountsHistoricalPairIdsOnce() {
+        val report = org.json.JSONObject().put("focusedFollowUp",true)
+            .put("historicalPairIds",org.json.JSONArray(listOf("pair-1","pair-2")))
+            .put("focusedBaseline",org.json.JSONObject()
+                .put("pairIds",org.json.JSONArray(listOf("pair-2","pair-3"))))
+        val coverage = PlanA22CampaignMode.QUALIFICATION.coverage(report,org.json.JSONArray())
+        assertEquals(0,coverage.getInt("mapPositionsPlanned"))
+        assertEquals(0,coverage.getInt("hudWindowsPlanned"))
+        assertEquals(2,coverage.getInt("continuityPlanned"))
+        assertEquals(3,coverage.getInt("historicalPairs"))
+    }
+
     @Test fun enduranceNeedsRealMediaAndFrameProgressAtTheRequestedSpeed() {
         assertFalse(PlanA22Endurance.fits(1_500_000,1.5f))
         assertTrue(PlanA22Endurance.fits(1_900_000,1.5f))

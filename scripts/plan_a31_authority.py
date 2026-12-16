@@ -147,18 +147,40 @@ def archive_binding(archive, manifest, apk_sha256):
     if apk_sha256 is not None and identity["apkSha256"] != apk_sha256:
         return {**exported, "status": "FAIL", "reason": "EXPORTED_APK_MISMATCH"}
     manifests = [entry for entry in archive.infolist() if entry.filename == "a31-ownership-manifest.json"]
-    if manifests:
-        try:
-            valid = (len(manifests) == 1 and manifests[0].file_size <= 128 * 1024
-                     and json.loads(archive.read(manifests[0])) == manifest)
-        except ValueError:
-            valid = False
-        if not valid:
-            return {**exported, "status": "FAIL", "reason": "EXPORTED_OWNERSHIP_MANIFEST_MISMATCH"}
+    if not manifests:
+        return {**exported, "status": "UNVERIFIED", "reason": "NO_EXPORTED_OWNERSHIP_MANIFEST"}
+    try:
+        valid = (len(manifests) == 1 and manifests[0].file_size <= 128 * 1024
+                 and json.loads(archive.read(manifests[0])) == manifest)
+    except ValueError:
+        valid = False
+    if not valid:
+        return {**exported, "status": "FAIL", "reason": "EXPORTED_OWNERSHIP_MANIFEST_MISMATCH"}
     return {**exported, "status": "APK_HASH_MATCHES_EXPORT" if apk_sha256 else "DECLARED_APK_ONLY"}
 
 
 def log_lines(paths, manifest, apk_sha256, inputs):
+    # An export can contain a copy of an existing log segment. Keep the largest
+    # multiplicity of each exact timestamped line in any one input, so duplicate
+    # emission within a log or a conflicting receipt still fails reconciliation.
+    seen = Counter()
+    timestamped = re.compile(r"^\s*(?:\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+\s+\d+\s+\d+\s+")
+
+    def records(stream, scope=None):
+        local = Counter()
+        for line in stream:
+            if "A31_OWNER " not in line:
+                continue
+            line = line.rstrip("\r\n")
+            if scope is None or not timestamped.match(line):
+                yield line
+                continue
+            key = (*scope, line)
+            local[line] += 1
+            if local[line] > seen[key]:
+                seen[key] = local[line]
+                yield line
+
     for path in paths:
         if is_zipfile(path):
             with ZipFile(path) as archive:
@@ -166,14 +188,16 @@ def log_lines(paths, manifest, apk_sha256, inputs):
                 inputs.append({"name": path.name, **binding})
                 if binding["status"] == "FAIL":
                     continue
+                scope = (binding["sourceSha"], binding["apkSha256"]) if binding["status"] in (
+                    "APK_HASH_MATCHES_EXPORT", "DECLARED_APK_ONLY") else None
                 for entry in archive.infolist():
                     if entry.filename.endswith((".log", ".log.txt")) and entry.file_size <= 256 * 1024 * 1024:
                         with archive.open(entry) as stream:
-                            yield from (line.decode(errors="replace") for line in stream)
+                            yield from records((line.decode(errors="replace") for line in stream), scope)
         else:
             inputs.append({"name": path.name, "status": "UNVERIFIED", "reason": "RAW_LOG_WITHOUT_BUILD_IDENTITY"})
             with open(path, errors="replace") as stream:
-                yield from stream
+                yield from records(stream)
 
 
 def check_runtime(manifest, paths, *, apk_sha256=None):

@@ -100,6 +100,22 @@ class SharedPlayOfferTest {
             "contentId=1000003917&player=player_bm&channelId=1025"), requests)
     }
 
+    @Test fun imolaStandaloneRefusalIsSpecificAndLeavesTheOtherAuthorizedFeedAvailable() = runBlocking {
+        val (api,requests) = fixture { url ->
+            if (url.query.endsWith("channelId=1025"))
+                Reply(url,500,"""{"errorDescription":"ACN_1006","message":"secret fixture body","resultObj":{}}""")
+            else Reply(url,200,"""{"resultObj":{"url":"https://example.test/hamilton.m3u8","streamType":"HLS"}}""")
+        }
+        val error = runCatching { api.contentPlay(1000003917L,1025,fallback=true) }.exceptionOrNull() as F1TvHttpException
+        assertEquals(500,error.status)
+        assertEquals("ACN_1006",error.providerCode)
+        assertFalse(error.message.orEmpty().contains("secret fixture body"))
+        assertFalse(permitsOrdinaryReplayOffer(error))
+        assertEquals("channel-1006",api.contentPlay(1000003917L,1006).profileLabel)
+        assertEquals(listOf("contentId=1000003917&player=player_bm&channelId=1025",
+            "contentId=1000003917&player=player_bm&channelId=1006"),requests)
+    }
+
     @Test fun ordinaryPredicateRequiresRecognizableSecureOfferAndNoMultiviewField(){
         fun eligible(body:String)=PlaybackOffers.explicitOrdinarySharedResponse(JSONObject(body),"",null,true)
         assertTrue(eligible("""{"url":"https://example.test/feed.mpd"}"""))

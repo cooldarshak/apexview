@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,7 +43,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun CatalogueSearchScreen(app: AppState) {
@@ -65,22 +71,40 @@ internal fun CatalogueSearchScreen(app: AppState) {
         loading = false
     }
 
-    val matches = years.flatMap { year ->
-        if (query.empty) emptyList()
-        else if (year >= AppState.FIRST_WEEKEND_SEASON) {
-            val weekends = if (year == app.season && app.weekends.isNotEmpty()) app.weekends.toList()
-                else app.pastWeekends[year].orEmpty()
-            weekends.asReversed().filter { query.matches(year, it) }.map {
-                SearchResult("$year:${it.meetingKey}", it.name, listOf(year.toString(), it.place).filter(String::isNotBlank).joinToString(" · "),
-                    Screen.Weekend(it), null)
+    var matches by remember(queryText) { mutableStateOf(emptyList<SearchResult>()) }
+    LaunchedEffect(queryText) {
+        if (query.empty) return@LaunchedEffect
+        snapshotFlow {
+            val weekends = years.filter { it >= AppState.FIRST_WEEKEND_SEASON }.map { year ->
+                year to if (year == app.season && app.weekends.isNotEmpty()) app.weekends.toList()
+                    else app.pastWeekends[year].orEmpty()
             }
-        } else {
-            app.classicVideos[year].orEmpty().filter(query::matches).map {
-                SearchResult("video:${it.contentId}", it.title, listOfNotNull(year.toString(), it.subtitle).joinToString(" · "),
-                    null, it)
+            val classic = years.filter { it < AppState.FIRST_WEEKEND_SEASON }
+                .map { year -> year to app.classicVideos[year].orEmpty() }
+            weekends to classic
+        }.collectLatest { (weekends, classic) ->
+            matches = withContext(Dispatchers.Default) {
+                val owner = currentCoroutineContext()
+                buildList {
+                    for ((year, events) in weekends) {
+                        for (event in events.asReversed()) {
+                            owner.ensureActive()
+                            if (query.matches(year,event)) add(SearchResult("$year:${event.meetingKey}",event.name,
+                                listOf(year.toString(),event.place).filter(String::isNotBlank).joinToString(" · "),
+                                Screen.Weekend(event),null))
+                        }
+                    }
+                    for ((year, videos) in classic) {
+                        for (video in videos) {
+                            owner.ensureActive()
+                            if (query.matches(video)) add(SearchResult("video:${video.contentId}",video.title,
+                                listOfNotNull(year.toString(),video.subtitle).joinToString(" · "),null,video))
+                        }
+                    }
+                }.distinctBy { it.key }
             }
         }
-    }.distinctBy { it.key }
+    }
     val missing = !query.empty && !loading && years.any { !app.catalogueSeasonAvailable(it) }
     fun submit() {
         keyboard?.hide()

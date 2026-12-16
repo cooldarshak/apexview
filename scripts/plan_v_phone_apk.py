@@ -85,6 +85,10 @@ REQUIRED_CLASSES = {
     "app.grandvisor.PlanVExportWorkerTest",
     "app.grandvisor.PlanVOverlayComparisonTest",
     "app.grandvisor.PlanVTransportAttemptExportTest",
+    "app.grandvisor.PlanA22CampaignTest",
+    "app.grandvisor.PlanA22ResumeTest",
+    "app.grandvisor.ReplayCoreCacheTest",
+    "app.grandvisor.tiled.ArchiveCameraChangeTest",
     "app.grandvisor.PlanVTransportComparisonTest",
     "app.grandvisor.PlanVTransportPendingExportsTest",
     "app.grandvisor.PlanVTransportSealedAttemptTest",
@@ -124,6 +128,7 @@ REQUIRED_CLASSES = {
 REQUIRED_METHODS = {
     ("app.grandvisor.CastHandoffTest", "diagnosticEnabledStartupHandlesSynchronousPlaceholderTimeline"),
     ("app.grandvisor.CastHandoffTest", "protectedExternalOutputRequiresBothSecureAndProtectedBufferFlags"),
+    ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "nativeVodHasOneFiniteVideoTrackAndSupportsNonSequentialReads"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "noStoreMetadataCannotReportASuccessfulWarmup"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "obsoleteWarmupStopsBeforeTheNextRequest"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia"),

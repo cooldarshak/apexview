@@ -74,17 +74,53 @@ class OwnershipManifestTest(unittest.TestCase):
             self.assertEqual(result["packageBinding"], "FAIL")
             self.assertEqual(result["evidenceInputs"][0]["reason"], "EXPORTED_OWNERSHIP_MANIFEST_MISMATCH")
 
+    def test_bound_overlap_preserves_duplicate_emission_and_conflicting_receipts(self):
+        identity = {"sourceSha": "a" * 40, "apkSha256": "b" * 64}
+        receipt = ("12-16 13:07:02.036 13865 13865 I PitwallA31Owner: A31_OWNER session=s "
+                   "operation=selection.begin owner=1 generation=1 ticket=1 sequence=1 invoked=true "
+                   "accepted=true consumed=true reference=false reason=ACCEPTED")
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def exported(name, lines, bind_manifest=True):
+                path = root / name
+                with ZipFile(path, "w") as output:
+                    output.writestr("build-identity.json", json.dumps(identity))
+                    if bind_manifest:
+                        output.writestr("a31-ownership-manifest.json", json.dumps(self.manifest))
+                    output.writestr("logs/segment-0.log", "\n".join(lines) + "\n")
+                return path
+
+            first = exported("first.zip", [receipt])
+            repeated = exported("copy.zip", [receipt])
+            result = check_runtime(self.manifest, [first, repeated], apk_sha256=identity["apkSha256"])
+            self.assertEqual("APK_HASH_MATCHES_EXPORTS", result["packageBinding"])
+            self.assertEqual(1, result["operations"]["selection.begin"]["consumed"])
+            for extra in (exported("duplicated.zip", [receipt, receipt]),
+                          exported("conflicting.zip", [receipt.replace("02.036", "02.037")])):
+                with self.subTest(extra=extra.name):
+                    result = check_runtime(self.manifest, [first, extra], apk_sha256=identity["apkSha256"])
+                    self.assertEqual("FAIL", result["status"])
+                    self.assertTrue(any("DUPLICATE_RECEIPT" in x["findings"] for x in result["findings"]))
+            unbound = exported("legacy.zip", [receipt], bind_manifest=False)
+            result = check_runtime(self.manifest, [unbound], apk_sha256=identity["apkSha256"])
+            self.assertEqual("UNVERIFIED", result["packageBinding"])
+            self.assertEqual("NO_EXPORTED_OWNERSHIP_MANIFEST", result["evidenceInputs"][0]["reason"])
+
     def test_input_timeline_keeps_gesture_handler_and_submission_separate(self):
         row = {"tapMonotonicNs": 1_003_000_000, "outputCallbacksAfter": {"monoNs": 2_003_000_000},
                "input": {"source": "ANDROID_POINTER_DISPATCH", "result": "ACCEPTED",
                          "touchDownUptimeMs": 900, "touchUpUptimeMs": 1000,
                          "touchDispatchScope": "ANDROID_POINTER_OR_INJECTED",
+                         "touchDownDispatchNs": 900_000_000,
                          "touchUpDispatchUptimeMs": 1003, "touchUpDispatchNs": 1_000_000_000, "handlerNs": 1_001_000_000,
                          "feedbackFrameCommitNs": 1_020_000_000,
                          "feedbackScope": "VIEWER_HWUI_FRAME_SUBMITTED_AFTER_PICKER_CLOSED"}}
         stages = input_stages(row)
         self.assertEqual(stages["gestureMs"], 100)
         self.assertEqual(stages["dispatchToHandlerMs"], 1)
+        self.assertEqual(stages["touchDownDispatchToHandlerMs"], 101)
+        self.assertEqual(stages["touchDownDispatchToSubmissionMs"], 120)
         self.assertEqual(stages["dispatchToSubmissionMs"], 20)
         self.assertEqual(stages["completedTapToSubmissionMs"], 23)
         self.assertEqual(stages["physicalPresentation"], "UNVERIFIED")

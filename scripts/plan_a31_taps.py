@@ -175,6 +175,7 @@ def input_stages(row):
             or kind not in ("ANDROID_POINTER_DISPATCH", "NON_POINTER_BUTTON_ACTIVATION", "APP_SCRIPTED_HANDLER")):
         return {"state": "INVALID_INPUT"}
     result = {"state": "HANDLER_ONLY", "source": kind, "physicalPresentation": "UNVERIFIED"}
+    down_dispatch = receipt.get("touchDownDispatchNs")
     up_dispatch = receipt.get("touchUpDispatchNs")
     if kind == "ANDROID_POINTER_DISPATCH":
         down, up = (receipt.get(k) for k in ("touchDownUptimeMs", "touchUpUptimeMs"))
@@ -183,7 +184,11 @@ def input_stages(row):
                 or not 0 <= up_dispatch <= handler or receipt.get("touchDispatchScope") != "ANDROID_POINTER_OR_INJECTED"):
             return {"state": "INVALID_POINTER_CLOCK"}
         result.update(gestureMs=up-down, eventToDispatchMs=dispatch_uptime-up, dispatchToHandlerMs=(handler-up_dispatch)/1e6)
-    elif up_dispatch is not None:
+        if down_dispatch is not None:
+            if type(down_dispatch) is not int or not 0 <= down_dispatch <= up_dispatch:
+                return {"state": "INVALID_POINTER_CLOCK"}
+            result["touchDownDispatchToHandlerMs"] = (handler-down_dispatch)/1e6
+    elif up_dispatch is not None or down_dispatch is not None:
         return {"state": "INVALID_POINTER_SOURCE"}
     submitted = receipt.get("feedbackFrameCommitNs")
     if submitted is not None:
@@ -194,6 +199,8 @@ def input_stages(row):
         if up_dispatch is not None:
             result["dispatchToSubmissionMs"] = (submitted-up_dispatch)/1e6
             result["completedTapToSubmissionMs"] = result["eventToDispatchMs"] + result["dispatchToSubmissionMs"]
+            if down_dispatch is not None:
+                result["touchDownDispatchToSubmissionMs"] = (submitted-down_dispatch)/1e6
     requested = row.get("requestedSources")
     additions = row.get("addedSources")
     if (isinstance(additions, list) and additions and isinstance(requested, list)
@@ -323,7 +330,10 @@ def read(path, admission=None, rejected_input=None):
             elif rejected_input is not None and b"A31_PICKER_INPUT " in line:
                 try:
                     event = json.loads(line.split(b"A31_PICKER_INPUT ", 1)[1])
-                    if not isinstance(event, dict) or not str(event.get("result", "")).startswith("REJECTED_"):
+                    result = event.get("result") if isinstance(event, dict) else None
+                    if not isinstance(result, str) or not (
+                        result.startswith("REJECTED_") or result in {"TOUCH_CANCELLED", "TOUCH_UP_WITHOUT_HANDLER"}
+                    ):
                         raise ValueError("Picker rejection marker has no matching outcome")
                     rejected_input.append(event)
                 except ValueError:

@@ -88,8 +88,12 @@ internal object PlanA31Qualification {
             PlanA22Resume.completedRendition(campaign)
         val protected = PlanA22Resume.protectedVideo(campaign)
         val covered = identified && missingRounds.isEmpty() && (canvas || protected)
-        val casesComplete = !focused && identified && missingPairs.isEmpty() && missingRounds.isEmpty() &&
-            geometry && hud && rendition && (canvas || protected)
+        val scheduledCasesComplete = covered && missingPairs.isEmpty() && rendition
+        val casesComplete = !focused && scheduledCasesComplete && geometry && hud
+        val metadata = campaign.optJSONObject("metadataFixture")
+        val cacheFixtureVerified = identified && metadata?.optString("scope") == "CONTROLLED_CACHEABLE_RESPONSE" &&
+            metadata.optString("status") == "NATIVE_STORE_AND_READ_VERIFIED" &&
+            metadata.opt("parsedFromCache") == true && metadata.optLong("retiredPayloadBytes",-1L) == 0L
         val rows = JSONArray()
         fun row(number: Int, name: String, observed: Boolean, evidence: String, pending: String) {
             rows.put(JSONObject().put("id", "A3.1-%02d".format(java.util.Locale.ROOT, number))
@@ -107,7 +111,8 @@ internal object PlanA31Qualification {
         row(6, "Timing tower", identified && hud, "Matched HUD windows include tower-only and both overlays",
             "Accepted native render work and sustained matched CPU")
         row(7, "Rust session ownership", false, "", "Ordinary decisions and effect receipts per generation")
-        row(8, "Media recovery", false, "", "Cache consumption and programme refill after a controlled origin fault")
+        row(8, "Media recovery", cacheFixtureVerified, "Controlled Media3 playlist consumed from the Rust cache and retired",
+            "Eligible provider cache consumption and programme refill after controlled origin faults")
         rows.put(JSONObject().put("id","A3.1-09").put("name","Rust NDK player")
             .put("status","ON_HOLD").put("pending","Media3 is the production player"))
         row(10, "Campaign and resume", casesComplete, "Short campaign cases verified within their run scope",
@@ -126,7 +131,7 @@ internal object PlanA31Qualification {
             .put("focusedBaseline", campaign.optJSONObject("focusedBaseline") ?: JSONObject.NULL)
             .put("screenResult", when {
                 casesComplete -> "SCREEN_COMPLETE"
-                focused && identified && missingPairs.isEmpty() && missingRounds.isEmpty() -> "FOCUSED_CASES_COMPLETE"
+                focused && scheduledCasesComplete -> "FOCUSED_CASES_COMPLETE"
                 else -> "PARTIAL"
             })
             .put("physicalAcceptance", "UNVERIFIED")

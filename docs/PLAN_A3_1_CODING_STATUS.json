@@ -27,6 +27,26 @@
       "continuityArms": "0/6",
       "geometryProbes": "108/108 per full attempt"
     },
+    "build1212Remediation": {
+      "scope": "ENGINEERING_FIXES_WITH_PHYSICAL_ACCEPTANCE_PENDING",
+      "plan": "GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md",
+      "fixedAtSource": {
+        "A3.1-01": ["Require exported ownership manifest for APK binding"],
+        "A3.1-02": ["Reconcile timestamped copies without masking conflicting receipts"],
+        "A3.1-03": ["Recognize exact same-owner rapid seek and restore safely", "Prefer a viable adjacent splice group"],
+        "A3.1-04": ["Record touch-down and missed activation", "Retire unsupported TextureView scanout probing"],
+        "A3.1-05": ["Index preview UTC bounds and preserve map-only snapshots"],
+        "A3.1-06": ["Preserve tower-only snapshots and refuse ambiguous timing history"],
+        "A3.1-08": ["Trace authorized failed archive offers", "Propagate provider failure through media close", "Declare exact composed HEVC codec"],
+        "A3.1-10": ["Correct focused coverage and historical counts", "Require exact rendition and continuity proof"],
+        "A3.1-12": ["Move catalogue matching off the UI thread"],
+        "A3.1-13": ["Use active denominator and extend the candidate regression gate"]
+      },
+      "deviceEvidenceForThisChange": "PENDING",
+      "providerPair": "A3_METADATA_PAYLOAD_4",
+      "continuityRounds": [0, 1],
+      "fullyClosedCheckpoints": []
+    },
     "latestDeviceAudit": {
       "build": 1212,
       "source": "2129864fdc4318fa554060a8aec2d8ed15888f8b",

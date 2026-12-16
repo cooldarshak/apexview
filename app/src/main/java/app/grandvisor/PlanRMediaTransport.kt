@@ -26,7 +26,10 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-internal interface PlanRHttpStatus { fun planRResponseCode():Int }
+internal interface PlanRHttpStatus {
+    fun planRResponseCode(): Int
+    fun planRProviderFailure(): NetworkRetryBudget.Failure? = null
+}
 
 /** Media GET/HEAD only, no login, license, receiver authentication or API changes.
  * A trial is attached at open, not at close, so late requests cannot change
@@ -40,8 +43,9 @@ internal object PlanRMediaTransport {
         @Volatile var protocol="unknown"
         @Volatile var provider="UNCONFIRMED"
         @Volatile var fallback=false
+        @Volatile var callFailure: IOException? = null
         @Volatile var callCancelled=false
-        @Volatile var callFailed=false
+        val callFailed get() = callFailure != null
         @Volatile var requestHeadersSent=false
         @Volatile var okHttpEventsObserved=false
         @Volatile var connectionEventsObserved=false
@@ -132,7 +136,10 @@ internal object PlanRMediaTransport {
             if(marker==null || (events==null && marker.recoveryRequestId==null))okhttp3.EventListener.NONE else object:okhttp3.EventListener(){
                 init { marker.okHttpEventsObserved=true }
                 override fun requestHeadersEnd(call:Call,request:okhttp3.Request){marker.requestHeadersSent=true;marker.requestHeadersNs=SystemClock.elapsedRealtimeNanos()}
-                override fun callFailed(call: Call, ioe: java.io.IOException) { marker.callCancelled = call.isCanceled();marker.callFailed=true }
+                override fun callFailed(call: Call, ioe: IOException) {
+                    marker.callCancelled = call.isCanceled()
+                    marker.callFailure = ioe
+                }
                 override fun dnsStart(call:Call,domainName:String){ events?.dnsStarted(); marker?.sample?.dnsStartNs=SystemClock.elapsedRealtimeNanos() }
                 override fun dnsEnd(call:Call,domainName:String,inetAddressList:List<java.net.InetAddress>){marker?.sample?.dnsEndNs=SystemClock.elapsedRealtimeNanos()}
                 override fun secureConnectStart(call:Call){marker?.sample?.tlsStartNs=SystemClock.elapsedRealtimeNanos()}
@@ -288,6 +295,10 @@ internal object PlanRMediaTransport {
             ((source as? PlanRHttpStatus)?.planRResponseCode()
                 ?: (source as? HttpDataSource)?.responseCode ?: -1)
                 .takeIf { it > 0 } ?: lastResponseCode
+        override fun planRProviderFailure(): NetworkRetryBudget.Failure? = marker.callFailure?.let {
+            if (marker.callCancelled || PickerReadCancellation.cancelled()) NetworkRetryBudget.Failure.CANCELLED
+            else NetworkRetryBudget.classify(it)
+        }
         private val listeners=ArrayList<TransferListener>()
         private var source:DataSource?=null
         private var provider:Provider?=null
@@ -514,11 +525,14 @@ internal object PlanRMediaTransport {
                     provider = null
                     oldProvider?.let(::release)
                 }
+                // The provider can report a body read/retirement failure even
+                // when the data source does not rethrow it to its caller.
+                marker.callFailure?.let(::recordFailure)
                 val duration=SystemClock.elapsedRealtime()-started
-                val complete=eof||expected>=0&&bytes==expected
+                val complete=!failed && (eof||expected>=0&&bytes==expected)
                 if (retired && !responseRecorded) {
                 responseRecorded=true
-                val reason = if (marker.callCancelled && failureKind != "SOCKET_TIMEOUT") "CANCELLED_CALL" else failureKind
+                val reason = if (marker.callCancelled || PickerReadCancellation.cancelled()) "CANCELLED_CALL" else failureKind
                 marker.sample?.let { request ->
                         observed?.comparison?.finish(request,marker.protocol,bytes,lastResponseCode,
                             if(failed)reason else if(marker.callCancelled)"CANCELLED_CALL" else if(complete)"COMPLETE" else "PARTIAL",expected,SystemClock.elapsedRealtimeNanos())

@@ -93,7 +93,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         if (!candidate.isFile || candidate.length() !in 24..MAX_PREVIEW_BYTES ||
             System.currentTimeMillis() - candidate.lastModified() > MAX_AGE_MS) null
         else DataInputStream(candidate.inputStream().buffered(64)).use {
-            if (it.readInt() != PREVIEW_VERSION || it.readLong() != contentId) null
+            if (it.readInt() !in LEGACY_PREVIEW_VERSION..PREVIEW_VERSION || it.readLong() != contentId) null
             else it.readLong().takeIf { center -> center >= 0L }
         }
     } catch (_: IOException) { null }
@@ -124,7 +124,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         for ((file, _, _) in candidates) {
             checkActive()
             val restored = readFile(file, positionMs, nativeStorage, checkActive,
-                expectedSource = expectedSource, expectedDrivers = expectedDrivers) ?: continue
+                expectedSource = expectedSource, expectedDrivers = expectedDrivers, playhead = playhead) ?: continue
             checkActive()
             if (playhead == null) return restored
             val utc = playhead.utcAt(restored.startUtc)
@@ -159,7 +159,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
 
     private fun readFile(file: File, previewPositionMs: Long?, nativeStorage: Boolean, checkActive: () -> Unit,
                          mapOnly: Boolean = false, expectedSource: ReplayPreviewSource? = null,
-                         expectedDrivers: Map<String, DriverInfo>? = null): ReplayCore? {
+                         expectedDrivers: Map<String, DriverInfo>? = null, playhead: ReplayPlayhead? = null): ReplayCore? {
         val kind = if (mapOnly) "map-core" else if (previewPositionMs == null) "core" else "preview"
         fun miss(reason: String): ReplayCore? {
             diagnostic("Replay $kind cache content=$contentId result=$reason")
@@ -175,8 +175,9 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 // V6/V7 retain the binary layout of V3/V5 but use corrected
                 // retirement semantics. Old derived histories lack the raw
                 // evidence needed to repair a false resurrection; reindex them.
-                if (version != (if (previewPositionMs == null) VERSION else PREVIEW_VERSION))
-                    return miss("rebuild-version-$version")
+                val supported = if (previewPositionMs == null) version == VERSION
+                    else version in LEGACY_PREVIEW_VERSION..PREVIEW_VERSION
+                if (!supported) return miss("rebuild-version-$version")
                 if (input.readLong() != contentId) return miss("wrong-content")
                 if (previewPositionMs != null) {
                     val center = input.readLong()
@@ -188,6 +189,15 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 val startUtc = input.readLong()
                 if (expectedSource != null && ReplayPreviewSource(path, type, startUtc) != expectedSource)
                     return miss("source-mismatch")
+                if (version == PREVIEW_VERSION) {
+                    val map = input.readLong()..input.readLong()
+                    val tower = input.readLong()..input.readLong()
+                    val utc = playhead?.utcAt(startUtc)
+                    if (utc != null && utc !in map && utc !in tower) {
+                        diagnostic("Replay preview coverage content=$contentId result=outside-clock-header targetUtcMs=$utc")
+                        return null
+                    }
+                }
                 val hasStartFinish = input.readBoolean()
                 val outline = FloatArray(input.count(8192)) { input.readFloat() }
                 if (outline.any { !it.isFinite() }) return miss("invalid-outline")
@@ -285,7 +295,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 val participantTracks=tracks.filterKeys{it in drivers}
                 if(participantTracks.size!=tracks.size)diagnostic("Replay $kind cache content=$contentId ignored-position-only=${tracks.keys-drivers.keys}")
                 checkActive()
-                val withRankBaseline = if (version == PREVIEW_VERSION) {
+                val withRankBaseline = if (previewPositionMs != null) {
                     val originalRanks = input.readByDriver {
                         val rank = readInt()
                         if (rank < -1) throw IOException("Invalid preview rank baseline")
@@ -296,7 +306,7 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 } else laps
                 if (towerFrom != null && (towerThrough == null || towerFrom > towerThrough)) return miss("invalid-coverage")
                 val validMap = outline.size >= 8 && outline.size % 2 == 0 && participantTracks.isNotEmpty()
-                val independent = previewPositionMs != null && version == PREVIEW_VERSION
+                val independent = previewPositionMs != null
                 val validTopics = if (mapOnly) validMap && laps.isEmpty() && states.isEmpty() && parts.isEmpty()
                 else if (independent) (validMap || laps.isNotEmpty()) &&
                     (participantTracks.isEmpty() || validMap) else validMap && laps.isNotEmpty()
@@ -445,6 +455,22 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
                 output.writeUTF(core.path)
                 output.writeUTF(core.type)
                 output.writeLong(core.startUtc)
+                if (previewPositionMs != null) {
+                    // Bounds reject only impossible coverage. The reader still
+                    // checks interpolation gaps, driver identity and rank history.
+                    var mapStart = Long.MAX_VALUE
+                    var mapEnd = Long.MIN_VALUE
+                    for (track in core.tracks.values) {
+                        val range = trackRanges[track] ?: (0 until track.n)
+                        if (range.isEmpty()) continue
+                        mapStart = minOf(mapStart,track.timeline[range.first])
+                        mapEnd = maxOf(mapEnd,track.timeline[range.last])
+                    }
+                    output.writeLong(mapStart)
+                    output.writeLong(mapEnd)
+                    output.writeLong(if (core.laps.isEmpty()) Long.MAX_VALUE else requireNotNull(core.previewTowerFromUtc))
+                    output.writeLong(if (core.laps.isEmpty()) Long.MIN_VALUE else requireNotNull(core.previewTowerThroughUtc))
+                }
                 output.writeBoolean(core.hasStartFinish)
                 output.writeInt(core.outline.size)
                 core.outline.forEach { output.writeFloat(it) }
@@ -667,7 +693,8 @@ internal class ReplayCoreCache(directory: File, private val contentId: Long,
         const val MAX_PREVIEW_BYTES = 16L * 1024 * 1024
         // Gap-parser semantics changed; old snapshots may retain missing LDR.
         const val VERSION = 8
-        const val PREVIEW_VERSION = 9
+        const val LEGACY_PREVIEW_VERSION = 9
+        const val PREVIEW_VERSION = 10
         const val PREVIEW_REUSE_MS = 45_000L
         const val TRACK_BLOCK_SAMPLES = 4096
         const val TRACK_SAMPLE_BYTES = Long.SIZE_BYTES + 2 * Int.SIZE_BYTES

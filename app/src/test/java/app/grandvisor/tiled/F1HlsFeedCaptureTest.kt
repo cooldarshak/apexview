@@ -529,6 +529,9 @@ seg.m4s
             assertEquals(2000L, manifest.durationMs)
             assertEquals(1, manifest.getPeriod(0).adaptationSets.size)
             assertEquals(1, manifest.getPeriod(0).adaptationSets.single().representations.size)
+            val codecs = manifest.getPeriod(0).adaptationSets.single().representations.single().format.codecs
+            assertEquals(session.codecString(), codecs)
+            assertTrue(codecs.orEmpty().startsWith("hvc1."))
             assertEquals(2, session.segmentCount)
             assertEquals(0, session.segmentAt(999_999))
             assertEquals(1, session.segmentAt(1_000_000))

@@ -60,6 +60,7 @@ def reconcile(data, docs=DOCS):
     rows = data["checkpoints"]
     require(set(rows) == CHECKS, "missing or unknown checkpoint")
     scope = data.get("activeScope")
+    active = CHECKS
     if scope:
         active, on_hold = set(scope["open"]), set(scope["onHold"])
         require(active.isdisjoint(on_hold) and active | on_hold == CHECKS, "invalid active scope")
@@ -125,8 +126,12 @@ def reconcile(data, docs=DOCS):
             require(proof["localVerification"]["source"] == proof["packagedActivation"]["source"],
                     f"local verification of different source {key}")
         if row["promotion"] != "NONE":
+            require(key in active, f"promotion of held checkpoint {key}")
             require(all(key in completed[a] for a in AXES) and row["authorization"].strip(),
                     f"unsupported promotion {key}")
+    displayed = completed
+    completed = {axis: [key for key in keys if key in active] for axis, keys in displayed.items()}
+    denominator = len(active)
     packages = {(rows[k]["evidence"]["packagedActivation"]["source"],
                  rows[k]["evidence"]["packagedActivation"]["apkSha256"])
                 for k in completed["packagedActivation"]}
@@ -134,19 +139,20 @@ def reconcile(data, docs=DOCS):
     verified_sources = {rows[k]["evidence"]["localVerification"]["source"] for k in current}
     # Per-item history may legitimately span commits. Never derive an all-green
     # candidate from the union of several successful individual deliveries.
-    checked_source=next(iter(verified_sources)) if len(verified_sources)==1 and len(current)==len(rows) else None
-    closed=sorted(CHECKS.intersection(*(set(v) for v in completed.values())))
-    one_package=len(packages)==1 and len(completed["packagedActivation"])==len(rows)
+    checked_source=next(iter(verified_sources)) if len(verified_sources)==1 and len(current)==denominator else None
+    closed=sorted(active.intersection(*(set(v) for v in completed.values())))
+    one_package=len(packages)==1 and len(completed["packagedActivation"])==denominator
     return dict(verifiedCoding=current, candidateIdentities=len(packages),
-                completionPct={axis:round(100*len(v)/len(rows),2) for axis,v in completed.items()},
-                verifiedCodingPct=round(100*len(current)/len(rows),2),
-                closedPct=round(100*len(closed)/len(rows),2),
+                completionPct={axis:round(100*len(v)/denominator,2) for axis,v in completed.items()},
+                verifiedCodingPct=round(100*len(current)/denominator,2),
+                closedPct=round(100*len(closed)/denominator,2),
                 localVerificationSources=sorted(verified_sources),allCodingVerifiedAt=checked_source,
-                consolidatedAcceptance=bool(checked_source and one_package and len(closed)==len(rows)),
+                consolidatedAcceptance=bool(checked_source and one_package and len(closed)==denominator),
                 singleCandidateCoverage=one_package,
                 a1=coding_inventory(read(docs/"PLAN_A1_CODING_STATUS.json")),
-                inherited=count, total=len(rows), completed=completed,
-                remainingCode=sorted(CHECKS-set(completed["coding"])),
+                inherited=count, total=len(rows), activeTotal=denominator, completed=completed,
+                displayedCompleted=displayed,
+                remainingCode=sorted(active-set(completed["coding"])),
                 fullyClosed=closed,
                 activeScope=scope,
                 dispatchPerformed=False)

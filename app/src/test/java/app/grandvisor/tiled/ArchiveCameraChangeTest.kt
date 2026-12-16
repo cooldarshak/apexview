@@ -173,6 +173,19 @@ class ArchiveCameraChangeTest {
         assertEquals(listOf("BOUNDARY_MOVED","READY"),results)
     }
 
+    @Test fun cameraRemovalUsesAdjacentBoundaryWhenItStillHasTimeToQueue() = runBlocking<Unit> {
+        val loads = mutableListOf<Int>()
+        var earliest = 434
+        val result = ArchiveCameraChange.prepare(next = { minimum -> group(maxOf(earliest, minimum)) },
+            speed = 1f, current = {}, positionMs = { earliest * 5760L - 5_000L }, load = { target ->
+                loads += target.group
+                if (target.group == 434) earliest++
+                true
+            }, report = { _,_,_ -> })
+        assertEquals(listOf(434,435),loads)
+        assertEquals(435,result?.group)
+    }
+
     @Test fun retryUsesLaterBoundaryWithoutLoadingTheInterveningGroup() = runBlocking<Unit> {
         val reports = mutableListOf<Triple<String, Int, Long>>()
         var earliest = 674

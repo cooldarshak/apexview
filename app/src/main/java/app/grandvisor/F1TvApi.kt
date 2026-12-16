@@ -149,11 +149,23 @@ data class PlayInfo(
 /** A successful authorised shared request returned a validated ordinary offer,
  * not a transport/HTTP/parser error. Preserve the exact returned channel; do
  * not log its signed URL or label any unrelated channel as this offer. */
-internal class F1TvHttpException(val status: Int, message: String) : IOException(message)
+internal class F1TvHttpException(
+    val status: Int,
+    val endpoint: String,
+    val providerCode: String? = null,
+) : IOException("HTTP $status on $endpoint" + (providerCode?.let { " ($it)" }).orEmpty()) {
+    fun playbackMessage(): String = when {
+        status == 401 || status == 403 -> "F1 TV denied access to this feed."
+        providerCode != null -> "F1 TV could not supply this feed ($providerCode)."
+        status >= 500 -> "F1 TV temporarily could not supply this feed (HTTP $status)."
+        else -> message.orEmpty()
+    }
+}
+private val F1_PROVIDER_ERROR_CODE = Regex("[A-Z][A-Z0-9_]{1,31}")
 internal class SharedReplayFeedUnavailable : IOException("F1 returned no requested shared replay feed")
 
 internal fun permitsOrdinaryReplayOffer(error: Exception): Boolean =
-    error is SharedReplayFeedUnavailable || (error is F1TvHttpException && error.status == 404)
+    error is SharedReplayFeedUnavailable || (error is F1TvHttpException && error.status == 404 && error.providerCode == null)
 
 internal class SharedPlayOrdinaryOffer(val channelId:Int?,val offer:PlayInfo):
     IOException("F1 returned an ordinary offer instead of a multiview session")
@@ -743,8 +755,10 @@ class F1TvApi internal constructor(
                 out.toString(Charsets.UTF_8.name())
             }.orEmpty()
             if (code >= 400) {
-                val path = URL(url).path.substringAfter("/ALL/", URL(url).path)
-                throw F1TvHttpException(code, "HTTP $code on $path: ${body.take(200)}")
+                val path = conn.url.path.substringAfter("/ALL/", conn.url.path)
+                val providerCode = runCatching { JSONObject(body).optString("errorDescription") }.getOrNull()
+                    ?.takeIf { F1_PROVIDER_ERROR_CODE.matches(it) }
+                throw F1TvHttpException(code, path, providerCode)
             }
             currentCoroutineContext().ensureActive()
             JSONObject(body)

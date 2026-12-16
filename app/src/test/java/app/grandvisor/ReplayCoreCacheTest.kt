@@ -33,6 +33,20 @@ class ReplayCoreCacheTest {
         assertEquals(4096, requireNotNull(cache.read {}).states.getValue("1").timeline.size)
     }
 
+    @Test fun outOfClockPreviewIsRejectedFromHeaderBeforeReadingTheBody() {
+        val messages = mutableListOf<String>()
+        val cache = ReplayCoreCache(temporary.root,804,messages::add)
+        val track = DriverTrack(longArrayOf(100_000L,101_000L),floatArrayOf(1f,2f),floatArrayOf(1f,2f),2)
+        val session = SessionTiming("Race",mapOf("1" to DriverInfo("1","VER",42)),mapOf("1" to track),
+            emptyMap(),floatArrayOf(0f,0f,0f,5f,5f,5f,5f,0f),true,emptyList(),1_000L,
+            radioBase = LiveTimingArchive.BASE + "2026/Race/")
+        assertTrue(cache.writePreview(session,99_500L,100_500L) {})
+        assertNotNull(cache.readPreview(99_500L,playhead=ReplayPlayhead(99_500L,100_500L,0L)) {})
+        messages.clear()
+        assertNull(cache.readPreview(99_500L,playhead=ReplayPlayhead(99_500L,90_000L,0L)) {})
+        assertTrue(messages.single().contains("outside-clock-header"))
+    }
+
     @Test fun nearestCoveredMapAndTowerCanComeFromSeparateCheckpoints() {
         val cache = ReplayCoreCache(temporary.root, 805)
         val drivers = mapOf("1" to DriverInfo("1", "VER", 42))

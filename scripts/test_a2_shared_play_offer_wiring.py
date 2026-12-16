@@ -10,7 +10,7 @@ class SharedPlayOfferWiringTest(unittest.TestCase):
         self.assertIn("owner.tier !in NO_VIDEO_TIERS&&!owner.hasMultiview", offer)
         direct = offer.split("if(knownSinglePlan)", 1)[1].split("// G09 renders", 1)[0]
         self.assertIn("return@withLock", direct)
-        self.assertIn("fetch{owner.contentPlay(contentId,channel.channelId)}", direct)
+        self.assertIn('fetch("SINGLE_PLAN") { owner.contentPlay(contentId,channel.channelId) }', direct)
         shared = offer.split('stage("SHARED_REQUEST")', 1)[1].split("val session = sessions[contentId]", 1)[0]
         self.assertIn("catch (ordinary: SharedPlayOrdinaryOffer)", shared)
         self.assertNotIn("catch (e: Exception)", shared)

@@ -83,7 +83,10 @@ class TestAutomaticProgressive(unittest.TestCase):
         self.assertIn("callbackNs>=it.openedNs && latchNs>=it.openedNs",session)
         self.assertIn("S37_PROGRESSIVE_EGL_OBSERVED",session)
         self.assertIn("eglObservedBeforeParent",src("PlanSProgressiveFault.kt"))
-        self.assertIn("notifyExactPresentation",src("scene/SingleDecoderSceneView.kt"))
+        texture = src("scene/SingleDecoderSceneView.kt")
+        self.assertIn("scope=TEXTURE_VIEW_SUBMISSION_ONLY physicalPresentation=UNVERIFIED",texture)
+        self.assertNotIn("notifyExactPresentation",texture)
+        self.assertIn("notifyExactPresentation",src("scene/ProtectedDecoderSceneView.kt"))
 
     def test_parent_wait_reasons_and_first_media_read_are_distinct_from_render(self):
         session=src("tiled/HevcArchiveVodSession.kt")

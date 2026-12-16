@@ -1,6 +1,6 @@
 # GrandVisor A3.1 implementation and verification
 
-The [consolidated scope from 6cdc301c](#consolidated-scope-from-6cdc301c) is the current implementation record. Earlier sections describe prior candidates.
+The [Build 1212 remediation record](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md#changes-under-verification) tracks implemented repairs and remaining evidence against the [consolidated scope from 6cdc301c](#consolidated-scope-from-6cdc301c). Earlier sections describe prior candidates.
 
 **14 December 2026 update.** The [Build 1197 device audit](GRANDVISOR_A3_1_BUILD_1197_AUDIT.md) reopens ownership evidence, camera changes, continuity, player comparison, automation and measurement. Earlier completion figures describe historical local checks.
 

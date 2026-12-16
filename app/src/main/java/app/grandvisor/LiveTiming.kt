@@ -1124,7 +1124,17 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                     return cached
                 }
             }
-            val raw = fetchStage("${ref.year}/Index.json")
+            val indexPath = "${ref.year}/Index.json"
+            val raw = try {
+                fetchStage(indexPath)
+            } catch (error: TimingArchiveHttpException) {
+                // The static index is an idempotent read. Retry one explicit
+                // transient gateway response. Authorization and absent data
+                // keep their original disposition.
+                if (error.status !in setOf(502,503,504)) throw error
+                kotlinx.coroutines.delay(300L)
+                fetchStage(indexPath)
+            }
             val index = JSONObject(raw)
             val session = try {
                 findSession(ref, watchedUtc, index)
@@ -2435,18 +2445,19 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
     }
 
     internal fun exactArchiveSession(sessionKey: Int, index: JSONObject): Pair<String, String>? {
+        if (sessionKey <= 0) return null
         val meetings = index.getJSONArray("Meetings")
+        val matches = mutableSetOf<Pair<String, String>>()
         for (i in 0 until meetings.length()) {
             val sessions = meetings.getJSONObject(i).getJSONArray("Sessions")
             for (j in 0 until sessions.length()) {
                 val session = sessions.getJSONObject(j)
                 val path = session.optString("Path")
-                if (session.optInt("Key") == sessionKey && path.isNotBlank()) {
-                    return path to session.optString("Type")
-                }
+                if (session.optInt("Key") == sessionKey && path.isNotBlank())
+                    matches += path to session.optString("Type")
             }
         }
-        return null
+        return matches.singleOrNull()
     }
 
     /** Finds the session's archive path by F1's session key, else by meeting and session name. */
@@ -2454,7 +2465,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                              probeUnlisted: Boolean = true): Pair<String, String> {
         val lookupUtc = archiveLookupTime(watchedUtc, ref.sessionStartUtcMs)
         val meetings = index.getJSONArray("Meetings")
-        var byName: Pair<String, String>? = null
+        val exactMatches = mutableSetOf<Pair<String, String>>()
+        val byName = mutableSetOf<Pair<String, String>>()
         var byNameLength = 0
         // The meeting's sessions with their start times, for when the name doesn't say which;
         // and its folder and time zone, to look for a session the index doesn't list yet.
@@ -2474,7 +2486,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 val path = session.optString("Path")
                 if (path.isEmpty()) continue
                 val found = path to session.optString("Type")
-                if (ref.sessionKey != null && session.optInt("Key") == ref.sessionKey) return found
+                if (ref.sessionKey != null && ref.sessionKey > 0 && session.optInt("Key") == ref.sessionKey)
+                    exactMatches += found
                 val start = sessionStartUtc(session)
                 // Some catalogue editions use a different meeting/session key.
                 // Require a circuit match and the scheduled start of this exact session.
@@ -2487,14 +2500,21 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 }
                 val name = session.optString("Name")
                 // "Sprint Qualifying" also contains "Qualifying"; keep the longest matching name.
-                if (sameMeeting && name.length > byNameLength && ref.title.contains(name, ignoreCase = true)) {
-                    byName = found
+                if (sameMeeting && name.isNotBlank() && name.length >= byNameLength &&
+                    ref.title.contains(name,ignoreCase = true)) {
+                    if (name.length > byNameLength) byName.clear()
+                    byName += found
                     byNameLength = name.length
                 }
             }
         }
-        circuitTimeMatches.distinct().singleOrNull()?.let { return it }
-        byName?.let { return it }
+        exactMatches.singleOrNull()?.let { return it }
+        val matchingIdentity = if (exactMatches.isEmpty()) circuitTimeMatches.distinct()
+            else circuitTimeMatches.distinct().filter(exactMatches::contains)
+        matchingIdentity.singleOrNull()?.let { return it }
+        if (exactMatches.size > 1 || matchingIdentity.size > 1 || byName.size > 1)
+            throw IOException("F1 timing archive has multiple matches for this session")
+        byName.singleOrNull()?.let { return it }
         // F1 TV's live broadcasts (and their replays straight after) are titled with just the
         // event, with no session key: take the weekend's session that had started by the time
         // the video was broadcast, the latest such.

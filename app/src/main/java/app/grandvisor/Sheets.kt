@@ -171,31 +171,41 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
 
         val adds = picker.selected.size
         val drops = picker.removing.size
+        val context = LocalContext.current
+        val unaccepted: (PlanA31PickerInput.Touch) -> Unit = remember(picker, context) {
+            { touch ->
+                if (DiagnosticLogs.recording) {
+                    DiagnosticLogs.append(context, "A31_PICKER_INPUT " + org.json.JSONObject()
+                        .put("result", if (touch.upUptimeMs == null) "TOUCH_CANCELLED" else "TOUCH_UP_WITHOUT_HANDLER")
+                        .put("contentId", picker.contentId)
+                        .put("touchDownUptimeMs", touch.downUptimeMs)
+                        .put("touchDownDispatchNs", touch.downDispatchNs)
+                        .put("touchUpUptimeMs", touch.upUptimeMs ?: org.json.JSONObject.NULL)
+                        .put("touchUpDispatchNs", touch.upDispatchNs ?: org.json.JSONObject.NULL))
+                }
+            }
+        }
         if (picker.live && app.tiles.isEmpty()) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                PrimaryButton("From the start", enabled = adds > 0) { app.watchPicked(fromStart = true) }
-                PrimaryButton("Watch live", enabled = adds > 0) { app.watchPicked() }
+                val fromStart = remember(picker, unaccepted) { PlanA31PickerInput(unaccepted) }
+                val live = remember(picker, unaccepted) { PlanA31PickerInput(unaccepted) }
+                PrimaryButton("From the start", enabled = adds > 0,
+                    modifier = if (DiagnosticLogs.recording) fromStart.observe(Modifier) else Modifier) {
+                    app.watchPicked(fromStart = true, input = fromStart)
+                }
+                PrimaryButton("Watch live", enabled = adds > 0,
+                    modifier = if (DiagnosticLogs.recording) live.observe(Modifier) else Modifier) {
+                    app.watchPicked(input = live)
+                }
             }
         } else {
             val tileTest = app.layoutMode == LayoutMode.TILE_TEST
             val picked = app.pickedCount(picker)
-            val context = LocalContext.current
-            val input = remember(picker, context) {
-                PlanA31PickerInput { touch ->
-                    if (DiagnosticLogs.recording) {
-                        DiagnosticLogs.append(context, "A31_PICKER_INPUT " + org.json.JSONObject()
-                            .put("result", "TOUCH_UP_WITHOUT_HANDLER")
-                            .put("contentId", picker.contentId)
-                            .put("touchDownUptimeMs", touch.downUptimeMs)
-                            .put("touchUpUptimeMs", touch.upUptimeMs)
-                            .put("touchUpDispatchNs", touch.upDispatchNs))
-                    }
-                }
-            }
+            val input = remember(picker, unaccepted) { PlanA31PickerInput(unaccepted) }
             val applyModifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
             PrimaryButton(
                 when {

@@ -136,6 +136,7 @@ internal object ArchiveCameraChange {
     const val QUEUE_LEAD_MS = 350L
     const val MAX_PREPARATIONS = 2
     private const val MAX_LOOKAHEAD_PREPARATION_MS = 10_000L
+    private const val ADJACENT_RETRY_RUNWAY_MS = 2_000L
 
     /** A rearm is still part of the original overall output cap. Reserve time
      * for the decoder queue and never refetch a discarded group. */
@@ -215,15 +216,20 @@ internal object ArchiveCameraChange {
             if (attempt + 1 == attempts || !spec.adaptive || remaining.group <= spec.group || loaded == false) return null
             target = remaining
             if (positionMs != null) {
-                // The next boundary can leave the same short load window as
-                // the one we missed. Leave a full extra group of runway when
-                // the later boundary still fits the existing output budget.
-                val later = next(remaining.group + 1)
-                if (later != null && later.group > remaining.group &&
-                    timeToBoundaryMs(later, positionMs(), speed) <= MAX_OUTPUT_MS - OUTPUT_MARGIN_MS) {
-                    target = later
-                    minimum = later.group
-                    lookedAhead = true
+                // Prefer the nearest independently decodable group. Only skip
+                // it when the current clock leaves too little time to prepare
+                // and queue it. Unconditionally skipping adds a full group to
+                // the wait after Media3 has already opened the candidate.
+                val position = positionMs()
+                val runway = timeToBoundaryMs(remaining,position,speed) - QUEUE_LEAD_MS
+                if (runway < ADJACENT_RETRY_RUNWAY_MS) {
+                    val later = next(remaining.group + 1)
+                    if (later != null && later.group > remaining.group &&
+                        timeToBoundaryMs(later, positionMs(), speed) <= MAX_OUTPUT_MS - OUTPUT_MARGIN_MS) {
+                        target = later
+                        minimum = later.group
+                        lookedAhead = true
+                    }
                 }
             }
         }

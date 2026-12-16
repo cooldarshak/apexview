@@ -53,7 +53,6 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     private var lastSyncSubmitted = 0L
     @Volatile private var latestAsyncLatchNs = 0L
     private var duplicateAsyncSignals = 0L
-    private var lastQualifiedPresentationGeneration = Long.MIN_VALUE
     private var ingressNotifications = 0L
     private var ingressCoalesced = 0L
     private var ingressMaxWaitNs = 0L
@@ -250,27 +249,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
     @Volatile private var castSession: BakedCastLiveSession? = null
     private var castVideoTarget: BakedCastGpuCapture.VideoTarget? = null
     private var castVideoSurface = EGL14.EGL_NO_SURFACE
-    private var clearPresentation:app.grandvisor.HudPresentationProbe?=null
-    private var presentationAttempted=false
-    private var presentationSequence=0L
-    private var presentationPollScheduled = false
-    // Query an already submitted frame even if playback pauses immediately.
-    // No extra EGL swap is needed. This runs only while diagnostics have pending IDs.
-    private val presentationPoll = object : Runnable {
-        override fun run() {
-            presentationPollScheduled = false
-            val probe = clearPresentation ?: return
-            if (released || hasCurrentFailure() || !surfaceLifetime.matches(graphicsLifetime) ||
-                window == EGL14.EGL_NO_SURFACE || !probe.hasPending()) return
-            if (!EGL14.eglMakeCurrent(display, window, window, contextGl)) return
-            probe.poll()
-            schedulePresentationPoll()
-        }
-    }
-    private fun schedulePresentationPoll() {
-        if (presentationPollScheduled || clearPresentation?.hasPending() != true) return
-        presentationPollScheduled = gl.postDelayed(presentationPoll, 32L)
-    }
+    private var loggedSubmissionOnly = false
 
     /**
      * The independent encoder receives one rendered clear scene on demand.
@@ -701,7 +680,6 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     lastSyncLatchNs = 0L
                     lastSyncSubmitted = 0L
                     latestAsyncLatchNs = 0L
-                    lastQualifiedPresentationGeneration = Long.MIN_VALUE
                     frameDemand.discardPendingVideo()
                     firstFrameReported = false
                     lastSubmittedScene = null
@@ -1107,61 +1085,21 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 }
             }
         } finally { Trace.endSection() }
-        // Only the authorized clear local window, never protected video or
-        // an encoder target. EGL timestamp availability is device-dependent.
-        if(app.grandvisor.DiagnosticLogs.recording&&!presentationAttempted&&!producerOnly){
-            presentationAttempted=true
-            val extensions=EGL14.eglQueryString(display,EGL14.EGL_EXTENSIONS)?.split(' ').orEmpty()
-            val hasExtension="EGL_ANDROID_get_frame_timestamps" in extensions
-            if(hasExtension&&EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_TRUE)){
-                val capability=app.grandvisor.tiled.NativeHotPath.overlayPresentation(0,0)
-                if(capability==1L){
-                    clearPresentation=app.grandvisor.HudPresentationProbe(graphicsOwnerId, deferSceneQueries=true,
-                        nextId={app.grandvisor.tiled.NativeHotPath.overlayPresentation(1,0)},
-                        query={id->app.grandvisor.tiled.NativeHotPath.overlayPresentation(2,id)},
-                        trace={fields->Log.i("PitwallScenePresent","scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP outputLifetime=$graphicsLifetime "+fields.replace("sceneClock=","sampleLatchNs="))}).also { probe ->
-                        probe.observedStamped = observed@{ stamp, submitNs, presentNs ->
-                            if (stamp.revision != renderEpoch || !outputReadiness.matches(stamp.revision)) return@observed
-                            val correlation = codecCorrelation ?: return@observed
-                            // Metadata can arrive after the latch but before EGL reports
-                            // presentation. Lookup is fenced by the current codec epoch.
-                            val identity = stamp.codecIdentity ?:
-                                correlation.frameIdentity(input,stamp.sceneClock) ?: return@observed
-                            if (correlation.recordPresentation(input,identity,stamp.revision,presentNs)) {
-                                correlation.selectionTrace?.presented(correlation.atlasFence.installedDescriptor(),
-                                    stamp.selectionScene, identity, presentNs)
-                                correlation.notifyExactPresentation(identity,android.os.SystemClock.elapsedRealtime())
-                                if(lastQualifiedPresentationGeneration == identity.generation)return@observed
-                                lastQualifiedPresentationGeneration=identity.generation
-                                Log.i("PitwallScenePresent","scope=EXACT_CODEC_TEXTURE_EGL_PRESENTATION owner=$graphicsOwnerId " +
-                                    "generation=${identity.generation} revision=${stamp.revision} ptsUs=${identity.ptsUs} " +
-                                    "codecCallbackNs=${identity.callbackNs} latchNs=${identity.latchNs} submitNs=$submitNs presentNs=$presentNs")
-                            }
-                        }
-                    }
-                }else {
-                    EGL14.eglSurfaceAttrib(display,window,0x3430,EGL14.EGL_FALSE)
-                    Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=QUERY_UNAVAILABLE nativeStatus=$capability")
-                }
-            }else Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch status=${if(hasExtension) "SURFACE_ATTRIBUTE_REJECTED" else "EXTENSION_UNAVAILABLE"} eglError=0x${EGL14.eglGetError().toString(16)}")
-            EGL14.eglGetError()
+        // This EGL window feeds a TextureView. HWUI owns the display
+        // submission, so asking its producer for scanout timestamps cannot
+        // qualify presentation. The separate SurfaceView owns its probe.
+        if (app.grandvisor.DiagnosticLogs.recording && hasFrame && !producerOnly && !loggedSubmissionOnly) {
+            loggedSubmissionOnly = true
+            Log.i("PitwallScenePresent","owner=$graphicsOwnerId outputLifetime=$graphicsLifetime " +
+                "scope=TEXTURE_VIEW_SUBMISSION_ONLY physicalPresentation=UNVERIFIED")
         }
         if (!outputReadiness.matches(surfaceEpoch) || !atlasCurrent(model)) return null
-        val presentProbe=clearPresentation.takeIf{app.grandvisor.DiagnosticLogs.recording&&!producerOnly&&hasFrame&&(asyncInput==null||sampledAt>0L)}
-        val presentId=presentProbe?.beforeSwap()
         val swapStarted = System.nanoTime()
         Trace.beginSection("PitwallEglSwap")
         try { check(EGL14.eglSwapBuffers(display, window)) { "Scene output swap failed" } }
-        catch(failure:Exception){presentProbe?.failedSwap();throw failure}
         finally { Trace.endSection() }
         val swapCompleted = System.nanoTime()
         val sampledLatchNs = if (asyncInput != null) sampledAt else lastSyncLatchNs
-        val frameIdentity = if (presentId != null) codecCorrelation?.frameIdentity(input,sampledLatchNs) else null
-        if (presentProbe != null && presentId != null) {
-            presentProbe.afterSwap(presentId,app.grandvisor.HudFrameStamp(++presentationSequence,sampledLatchNs,
-                surfaceEpoch,null,frameIdentity,model))
-            schedulePresentationPoll()
-        }
         observeLocalBuffer()
         val independent = asyncInput != null
         val submittedVideo = !producerOnly && hasFrame && (!independent || sampledAt > 0L) &&
@@ -1201,10 +1139,6 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         }
         val now = System.nanoTime()
         if (now - lastLogNs >= 5_000_000_000L) {
-            clearPresentation?.let{probe->
-                probe.poll();val present=probe.take()
-                Log.i("PitwallScenePresent","owner=$graphicsOwnerId epoch=$surfaceEpoch requested=${present.presentRequested} completed=${present.presentCompleted} invalid=${present.presentInvalid} queryFailed=${present.presentQueryFailed} idFailed=${present.presentIdFailed} expired=${present.presentExpired} maxDelayNs=${present.maxPresentDelayNs} scope=CLEAR_TEXTURE_COMPOSITOR_TIMESTAMP outputLifetime=$graphicsLifetime ${probe.counters()}")
-            }
             drainAsyncStats()
             if (asyncInput != null) Log.i("PitwallGraphics",
                 "SCENE_ASYNC_FENCE_WAIT owner=$graphicsOwnerId waits=$asyncFenceWaits " +
@@ -1382,8 +1316,6 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         steps.run("codec-correlation") { input?.let { codecCorrelation?.detach(it) } }
         steps.run("display-clock") { displayClock?.removeFrameCallback(displayFrame) }
         displayClock = null
-        gl.removeCallbacks(presentationPoll)
-        presentationPollScheduled = false
         frameDemand.reset()
         cadenceGate.reset()
         lastLogNs = 0L;lastPlanJStageCaptureId=null
@@ -1417,7 +1349,6 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         lastSyncSubmitted = 0L
         latestAsyncLatchNs = 0L
         duplicateAsyncSignals = 0L
-        lastQualifiedPresentationGeneration = Long.MIN_VALUE
         pacing.reset()
         latchContentionDraws=0L
         steps.run("decoder-texture") { if (independent == null) oldTexture?.release() }
@@ -1433,11 +1364,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     window != EGL14.EGL_NO_SURFACE &&
                     EGL14.eglMakeCurrent(display, window, window, contextGl)
             }
-            steps.run("clear-presentation"){
-                // Old output identity may not survive an Android lifecycle retirement.
-                clearPresentation?.let { if(canDeleteGlObjects && surfaceLifetime.matches(graphicsLifetime)) it.close() else it.abandon() }
-            }
-            clearPresentation=null;presentationAttempted=false;presentationSequence=0L
+            loggedSubmissionOnly = false
             if (canDeleteGlObjects) {
                 steps.run("gl-program") { if (program != 0) GLES20.glDeleteProgram(program) }
                 steps.run("gl-texture") { if (texture != 0 && latchRetired) GLES20.glDeleteTextures(1, intArrayOf(texture), 0) }

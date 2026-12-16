@@ -203,6 +203,25 @@ class OriginRecoveryDataSourceTest {
         assertEquals(1, upstream.closes)
     }
 
+    @Test fun terminalProviderFailureIsObservedEvenWhenCloseDoesNotThrow() {
+        for (reason in listOf(NetworkRetryBudget.Failure.SOCKET_TIMEOUT,NetworkRetryBudget.Failure.CANCELLED)) {
+            val gate = OriginRecoveryGate(cooldownMs = 0)
+            val body = Source(uri)
+            val upstream = object : DataSource by body, PlanRHttpStatus {
+                override fun planRResponseCode() = 200
+                override fun planRProviderFailure() = reason.takeIf { body.closes > 0 }
+            }
+            val source = OriginRecoveryDataSource(upstream,gate,::observe)
+            source.open(spec)
+            source.close()
+            source.close()
+            assertEquals(1,body.closes)
+            val next = gate.acquire(key,::observe)
+            assertEquals(reason == NetworkRetryBudget.Failure.SOCKET_TIMEOUT,next.probe)
+            gate.complete(next,OriginRecoveryGate.Outcome.REACHABLE,observe())
+        }
+    }
+
     @Test fun transportFailureEntersOutageAndProbeUsesOriginalSpecAndBytes() {
         val gate = OriginRecoveryGate(cooldownMs = 0)
         val timeout = SocketTimeoutException("fixture")

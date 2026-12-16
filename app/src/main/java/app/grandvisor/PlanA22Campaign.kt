@@ -56,6 +56,65 @@ internal object PlanA25CampaignDisposition {
     }
 }
 
+/** Correlates a rapid request's one exact dispatch with advancing output on its committed atlas. */
+internal class PlanA22RapidSeekEvidence(private val targetMs: Long, private val protection: String) {
+    data class Frame(
+        val owner: Any,
+        val generation: Long,
+        val source: app.grandvisor.scene.SelectionSwapEvidence.Target,
+        val protection: String,
+        val serial: Long,
+        val firstCodecPositionMs: Long,
+        val firstCodecElapsedMs: Long,
+        val count: Int,
+        val positionMs: Long,
+        val elapsedMs: Long,
+    )
+
+    val report = JSONObject().put("seekTargetMs",targetMs)
+        .put("seekDispatchObserved",false).put("admitted",false)
+        .put("compositionPreparationObserved",false).put("seekIssued",false)
+    private var first: Frame? = null
+
+    fun recordAdmission(admitted: Boolean, prepared: Boolean, seekIssued: Boolean) {
+        report.put("admitted",admitted).put("compositionPreparationObserved",prepared).put("seekIssued",seekIssued)
+    }
+
+    fun recordDispatch(delta: Long, target: Long) {
+        report.put("seekDispatchObserved",delta == 1L && target == targetMs)
+    }
+
+    fun observeFrame(frame: Frame?): Boolean {
+        if (frame == null || !report.getBoolean("seekDispatchObserved") || frame.protection != protection ||
+            frame.serial < 0L || frame.count < 0 || frame.firstCodecElapsedMs > frame.elapsedMs ||
+            !PlanSTransitionEvidence.positionMatches(targetMs,frame.firstCodecPositionMs,frame.firstCodecElapsedMs) ||
+            !PlanSTransitionEvidence.positionMatches(targetMs,frame.positionMs,frame.elapsedMs)) {
+            first = null
+            clearMotion()
+            return false
+        }
+        val baseline = first
+        if (baseline == null || baseline.owner !== frame.owner || baseline.generation != frame.generation ||
+            baseline.source != frame.source || baseline.serial != frame.serial || frame.count < baseline.count) {
+            first = frame
+            clearMotion()
+            report.put("videoProtection",protection).put("firstPositionMs",frame.positionMs)
+                .put("firstElapsedMs",frame.elapsedMs)
+            return false
+        }
+        if (frame.count <= baseline.count || frame.positionMs <= baseline.positionMs || frame.elapsedMs <= baseline.elapsedMs)
+            return false
+        report.put("lastPositionMs",frame.positionMs).put("lastElapsedMs",frame.elapsedMs)
+            .put("renderedDelta",frame.count-baseline.count)
+        return PlanA22Resume.rapidVerified(report,protection)
+    }
+
+    private fun clearMotion() {
+        for (key in listOf("firstPositionMs","firstElapsedMs","lastPositionMs","lastElapsedMs","renderedDelta"))
+            report.remove(key)
+    }
+}
+
 /** One-click campaign inventory; never counts an unsupported test as a pass. */
 internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val continuityRepetitions:Int) {
     QUICK("Quick",10*60_000L,1),
@@ -103,16 +162,23 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
         val attempts = (0 until rows.length()).mapNotNull(rows::optJSONObject)
         val continuity = report.optJSONArray("continuity") ?: org.json.JSONArray()
         val baseline = report.optJSONArray("baselineWindows") ?: org.json.JSONArray()
+        val focused = report.optBoolean("focusedFollowUp")
+        val historicalIds = listOf(report.optJSONArray("historicalPairIds"),
+            report.optJSONObject("focusedBaseline")?.optJSONArray("pairIds")).flatMap { ids ->
+            (0 until (ids?.length() ?: 0)).mapNotNull { index ->
+                (ids?.opt(index) as? String)?.takeIf(String::isNotBlank)
+            }
+        }.toSet()
         return org.json.JSONObject()
             .put("qualifiedCurrentPairs",(0 until comparisons.length()).count {
                 comparisons.optJSONObject(it)?.optString("status") in setOf("MATCHED_SCREENING_ONLY","MATCHED_TRANSITION_SCREEN_ONLY")
             })
             .put("qualifiedResumedPairs",report.optInt("resumedPairCount"))
-            .put("historicalPairs",report.optJSONArray("historicalPairIds")?.length() ?: 0)
+            .put("historicalPairs",historicalIds.size)
             .put("mapPositionsPreviouslyObserved",if(report.optBoolean("geometryPreviouslyObserved"))108 else 0)
             .put("continuityPreviouslyObserved",report.optJSONArray("previouslyObservedContinuity")?.length() ?: 0)
             .put("hudWindowsPreviouslyObserved",if(report.optBoolean("hudPreviouslyObserved") && this != QUICK)6 else 0)
-            .put("mapPositionsPlanned",108)
+            .put("mapPositionsPlanned",if(focused) 0 else 108)
             .put("mapPositionsObserved",report.optJSONObject("mapGeometry")?.optJSONArray("positions")?.length()?:0)
             .put("startedArms", attempts.count { it.optBoolean("started") })
             .put("measuredArms", attempts.count { it.optLong("cpuObservationMs") > 0 })
@@ -122,7 +188,7 @@ internal enum class PlanA22CampaignMode(val label:String,val budgetMs:Long,val c
             .put("continuityObserved", (0 until continuity.length()).count {
                 continuity.optJSONObject(it)?.optString("result") == "OBSERVED_INTERNAL_ONLY"
             })
-            .put("hudWindowsPlanned", if (this == QUICK) 0 else 6)
+            .put("hudWindowsPlanned", if (focused || this == QUICK) 0 else 6)
             .put("hudWindowsObserved", (0 until baseline.length()).count {
                 baseline.optJSONObject(it)?.optString("result") == "OBSERVED"
             })
@@ -332,10 +398,20 @@ internal object PlanA22ContinuityRunner {
                     seek(anchor,"A22_SEEK_AFTER_REPLACE_$index")
                 }
             }
+            var safelyRestoredRapidFailure = false
             if(failed==null&&channels.size>=4&&app.feedSelectionLimit>=4){
                 failed=rapid(channels.take(4),channels.take(2),anchor+2_000,"A22_RAPID_$index")
-                if(failed==null)failed=select(channels.take(1),"A22_RAPID_RESTORE_ONE_$index")
                 arm.put("rapidSupersession",report.optJSONObject("lastRapidDispatch")?:org.json.JSONObject.NULL)
+                if (failed==null || app.planA22SelectionSettled && app.planRScenarioPlaybackReady(app.tiles.size)) {
+                    val restore = select(channels.take(1),"A22_RAPID_RESTORE_ONE_$index")
+                    safelyRestoredRapidFailure = failed != null && restore == null &&
+                        app.planA22SelectionSettled && app.planRScenarioPlaybackReady(1)
+                    if (safelyRestoredRapidFailure) arm.put("rapidFailureRestored",true)
+                    if (restore != null) {
+                        arm.put("rapidRestoreFailure",restore)
+                        failed = restore
+                    }
+                }
             }
             val continuityEvidence = PlanA31Continuity.review(arm,actions,counts,channels.size>=5)
             arm.put("continuityEvidence",continuityEvidence)
@@ -346,7 +422,7 @@ internal object PlanA22ContinuityRunner {
                 .put("unsupportedCounts",unsupported).put("actionEnd",actions.length())
 
             checkpoint(index)
-            if(failed!=null&&failed!="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")return failed
+            if(failed!=null&&!safelyRestoredRapidFailure&&failed!="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")return failed
         }
         configure(null,false)
         return null

@@ -8786,7 +8786,8 @@ class AppState(
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (e: Exception) {
-                    failures += "${channel.title}: ${e.message}"
+                    failures += "${channel.title}: " + ((e as? F1TvHttpException)?.playbackMessage()
+                        ?: DiagnosticRedaction.redact(e.message.orEmpty()).take(180))
                     null
                 }
             }
@@ -8800,7 +8801,13 @@ class AppState(
                 if (!hasVideoPlan) {
                     planPromptOpen = true
                     message = null
-                } else message = "No feed would start.\n" + failures.joinToString("\n")
+                } else {
+                    val detail = failures.distinct().joinToString("\n")
+                    recordPlaybackActionError("PLAY_OFFER_UNAVAILABLE",detail)
+                    val summary = if (tiles.isEmpty()) "No feed would start." else
+                        "The requested feed could not be added. Current feeds are still selected."
+                    message = if (detail.isBlank()) summary else "$summary\n$detail"
+                }
                 return@task
             }
             if (!fromStart && requestedMode == DecoderMode.SINGLE &&
@@ -9126,7 +9133,7 @@ class AppState(
         return playOfferMutex.withLock {
             requireCurrent()
             onAcquired()
-            suspend fun <T> fetch(block: suspend () -> T): T {
+            suspend fun <T> fetch(phase: String, block: suspend () -> T): T {
                 requireCurrent()
                 val network = DefaultNetworkEpoch.snapshot()
                 val result = try { block() } catch (error: Exception) {
@@ -9134,6 +9141,12 @@ class AppState(
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     if (PlayOfferEpoch.networkSuperseded(network, DefaultNetworkEpoch.snapshot()))
                         throw PlayOfferNetworkChanged()
+                    if (DiagnosticLogs.recording) {
+                        val http = error as? F1TvHttpException
+                        android.util.Log.i("PitwallPlayback","event=offer_failure content=$contentId " +
+                            "channel=${channel.channelId} phase=$phase type=${error.javaClass.simpleName} " +
+                            "httpStatus=${http?.status} providerCode=${http?.providerCode}")
+                    }
                     throw error
                 }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -9162,7 +9175,7 @@ class AppState(
             if(knownSinglePlan){
                 stage("SINGLE_PLAN_REQUEST")
                 return@withLock traced(PlanAActionTrace.Stage.OFFER_FETCH){
-                    fetch{owner.contentPlay(contentId,channel.channelId)}
+                    fetch("SINGLE_PLAN") { owner.contentPlay(contentId,channel.channelId) }
                 }
             }
             var ordinaryOfferAttempted = false
@@ -9172,7 +9185,7 @@ class AppState(
                 try {
                     ordinaryOfferAttempted = true
                     stage("STANDALONE_REQUEST")
-                    val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch { owner.contentPlay(contentId, channel.channelId) } }
+                    val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch("STANDALONE") { owner.contentPlay(contentId, channel.channelId) } }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     stage("STANDALONE_COMPLETE")
                     sessions.remove(contentId)
@@ -9180,11 +9193,11 @@ class AppState(
                 } catch (e: PlayOfferNetworkChanged) {
                     throw e
                 } catch (e: IOException) {
-                    android.util.Log.w("PitwallVideo", "Single-channel offer unavailable. Trying the shared F1 offer.")
-                    if (contentId in singleSessionOnly) throw e
+                    if (contentId in singleSessionOnly || !permitsOrdinaryReplayOffer(e)) throw e
+                    android.util.Log.w("PitwallVideo", "Single-channel offer absent. Trying the shared F1 offer.")
                 }
             }
-            fun canRequestOrdinaryArchive() = !ordinaryOfferAttempted && tiles.isEmpty() && catalogTimingSource(
+            fun canRequestOrdinaryArchive() = !ordinaryOfferAttempted && catalogTimingSource(
                 knownLive = contentId in knownLiveContentIds,
                 knownArchive = contentId in knownArchiveContentIds,
                 completedLive = contentId in completedLiveTimingContentIds,
@@ -9192,11 +9205,9 @@ class AppState(
             suspend fun requestOrdinaryArchive(): PlayInfo {
                 stage("ARCHIVE_SINGLE_REQUEST")
                 val offer = traced(PlanAActionTrace.Stage.OFFER_FETCH) {
-                    fetch { owner.contentPlay(contentId, channel.channelId, fallback = true) }
+                    fetch("ARCHIVE_SINGLE") { owner.contentPlay(contentId, channel.channelId, fallback = true) }
                 }
                 requireCurrent()
-                singleSessionOnly += contentId
-                sessions.remove(contentId)
                 stage("ARCHIVE_SINGLE_COMPLETE")
                 return offer
             }
@@ -9205,7 +9216,7 @@ class AppState(
                 val default = list.firstOrNull { it.isDefault } ?: list.firstOrNull()
                 try {
                     stage("SHARED_REQUEST")
-                    val offer = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch { owner.multiPlay(contentId, default?.channelId) } }
+                    val offer = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch("SHARED") { owner.multiPlay(contentId, default?.channelId) } }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     stage("SHARED_COMPLETE")
                     sessions[contentId] = offer
@@ -9224,7 +9235,7 @@ class AppState(
             }
             val session = sessions[contentId] ?: run {
                 stage("FALLBACK_REQUEST")
-                val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch { owner.contentPlay(contentId, channel.channelId, fallback = true) } }
+                val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch("ORDINARY_SESSION") { owner.contentPlay(contentId, channel.channelId, fallback = true) } }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 stage("FALLBACK_COMPLETE")
                 return@withLock stream
@@ -9420,13 +9431,10 @@ class AppState(
                         val changed = timing !== partial
                         if (changed) traceTimingWork("PitwallReplayPublicationInstall"){showTiming(partial)}
                         inspectPlayback(observed = sample, updatePublication = false)
-                        // Cache the actual replay window once the independently
-                        // parsed map and timing tower both have usable data.
-                        // The remainder of the archive continues loading.
-                        if (partial.tracks.isNotEmpty() && partial.laps.isNotEmpty() &&
-                            partial.outline.size >= 8) {
-                            saveReplayPreview(contentId, playhead.get().positionMs)
-                        }
+                        // Persist whichever panel covers the actual replay
+                        // clock. A later topic can upgrade this same checkpoint.
+                        if (changed && incoming.publicationStage != ReplayTimingStage.SAVED_WINDOW)
+                            saveReplayPreview(contentId,sample.positionMs)
                         val observedAt=android.os.SystemClock.elapsedRealtime()
                         val backing=if(DiagnosticLogs.recording&&changed&&
                             (lastBackingReportMs==Long.MIN_VALUE||observedAt-lastBackingReportMs>=1_000L)){

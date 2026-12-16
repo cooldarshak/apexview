@@ -1628,11 +1628,22 @@ internal object PlanRProductionBenchmark {
                     alternateSelection=channels.toSet()
                     val pickerRequest=pickerAction
                     val rapid=rapidRequest
-                    val admitted=if(rapid!=null){
-                        val dispatch=app.planA22ScenarioRapidSelect(checkNotNull(contentId),rapid.first,channels,rapid.second,::guard)
-                        report.put("lastRapidDispatch",JSONObject().put("admitted",dispatch.admitted)
-                            .put("compositionPreparationObserved",dispatch.preparationObserved).put("seekIssued",dispatch.seekIssued))
-                        dispatch.admitted
+                    val priorSeek = app.benchmarkSeekDispatch
+                    val rapidEvidence = rapid?.let {
+                        scenarioSeekTargetMs = it.second
+                        PlanA22RapidSeekEvidence(it.second,
+                            report.getJSONObject("resumeScope").getString("videoProtection")).also { evidence ->
+                            report.put("lastRapidDispatch", evidence.report)
+                        }
+                    }
+                    val admitted=if(rapid!=null && rapidEvidence!=null){
+                        try {
+                            val dispatch=app.planA22ScenarioRapidSelect(checkNotNull(contentId),rapid.first,channels,rapid.second,::guard)
+                            rapidEvidence.recordAdmission(dispatch.admitted, dispatch.preparationObserved, dispatch.seekIssued)
+                            dispatch.admitted
+                        } finally {
+                            rapidEvidence.recordDispatch(app.benchmarkSeekDispatch-priorSeek, app.benchmarkSeekTargetMs)
+                        }
                     } else if(pickerRequest==null)app.planRScenarioSelect(checkNotNull(contentId),channels,
                         allowClearProjection=a22!=null && PlanA22CampaignMode.productionSelection(name))
                         else app.planVScenarioPickerSelect(checkNotNull(contentId),channels,pickerRequest.dwellMs,pickerRequest.warm,pickerRequest.invalidate)
@@ -1646,8 +1657,22 @@ internal object PlanRProductionBenchmark {
                             observeReplacement(owner)
                             motion.sample(SystemClock.elapsedRealtime(),owner,owner?.renderedVideoFrames?:-1,
                                 app.captionSourceFeed?.observedAudioDecoderCount?:-1,app.observedActiveVideoDecoders)
-                            val ready=app.tiles.map{it.channel}.toSet()==alternateSelection&&app.planRScenarioPlaybackReady(channels.size)&&
-                                owner!=null&&
+                            val selectionReady = owner != null && app.tiles.map{it.channel}.toSet()==alternateSelection &&
+                                app.planRScenarioPlaybackReady(channels.size)
+                            val ready = if (rapidEvidence != null) {
+                                val dispatchAt = app.benchmarkSeekDispatchAtMs
+                                rapidEvidence.recordDispatch(app.benchmarkSeekDispatch-priorSeek, app.benchmarkSeekTargetMs)
+                                val target = app.benchmarkSourceTarget(owner,channels)
+                                val sample = if (selectionReady && owner != null && target != null &&
+                                    app.planA22SelectionSettled && !app.benchmarkSeekPending)
+                                    PlanA22RapidSeekEvidence.Frame(owner, app.planRHostGeneration, target,
+                                        app.benchmarkVideoProtection, owner.planRFirstFrameSerial,
+                                        owner.planRFirstFrameMediaPositionMs, owner.planRFirstFrameAtMs-dispatchAt,
+                                        owner.renderedVideoFrames, app.castFramePositionMs,
+                                        SystemClock.elapsedRealtime()-dispatchAt)
+                                    else null
+                                rapidEvidence.observeFrame(sample)
+                            } else selectionReady && owner != null &&
                                 (if(channels.size==1) (owner.planRFirstFrameAtMs>=started&&
                                     (owner!==priorOwner||owner.planRFirstFrameSerial>priorSerial)) ||
                                     (owner===priorOwner&&owner.renderedVideoFrames>priorFrames)
@@ -1708,49 +1733,19 @@ internal object PlanRProductionBenchmark {
         suspend fun rapidSelect(first:List<Channel>,final:List<Channel>,target:Long,name:String):String? {
             report.remove("lastRapidDispatch")
             rapidRequest=first to target;rapidIntermediateSelection=first.toSet();ownSeek=true
-            val beforeSeek=app.benchmarkSeekDispatch
-            return try{
-                val outcome=selectOutcome(final,name)
-                val proof=report.optJSONObject("lastRapidDispatch")
-                if (proof!=null) {
-                    proof.put("seekTargetMs",target).put("seekDispatchObserved",false)
-                    val deadline=SystemClock.elapsedRealtime()+8_000L
-                    var baseline:FeedPlayer?=null
-                    var serial=-1L
-                    var frames=0
-                    var dispatch=-1L
-                    val protection=report.getJSONObject("resumeScope").getString("videoProtection")
-                    while (outcome==null && proof.optBoolean("seekIssued") && SystemClock.elapsedRealtime()<deadline) {
-                        guard()
-                        val owner=app.benchmarkPlaybackOwner
-                        val observed=app.benchmarkSeekDispatch-beforeSeek == 1L && app.benchmarkSeekTargetMs==target
-                        proof.put("seekDispatchObserved",observed)
-                        if (observed && owner!=null && app.tiles.map{it.channel}.toSet()==final.toSet() &&
-                            app.planRScenarioPlaybackReady(final.size) && app.benchmarkVideoProtection==protection &&
-                            app.planRSeekClockMatches(target)) {
-                            val position=app.castFramePositionMs
-                            val elapsed=SystemClock.elapsedRealtime()-app.benchmarkSeekDispatchAtMs
-                            val count=owner.renderedVideoFrames
-                            if (baseline!==owner || dispatch!=app.benchmarkSeekDispatch ||
-                                serial!=owner.planRFirstFrameSerial || count<frames) {
-                                baseline=owner
-                                dispatch=app.benchmarkSeekDispatch
-                                serial=owner.planRFirstFrameSerial
-                                frames=count
-                                proof.put("videoProtection",protection).put("firstPositionMs",position)
-                                    .put("firstElapsedMs",elapsed)
-                            } else if (count>frames && position>proof.optLong("firstPositionMs")) {
-                                proof.put("lastPositionMs",position).put("lastElapsedMs",elapsed)
-                                    .put("renderedDelta",count-frames)
-                                break
-                            }
-                        } else baseline=null
-                        delay(40L)
-                    }
+            return try {
+                val outcome = selectOutcome(final,name)
+                if (outcome != null && app.planA22SelectionSettled &&
+                    app.planRScenarioPlaybackReady(app.tiles.size)) {
+                    // The final or intermediate selection may be the safe incumbent.
+                    // Adopt it only so the normal restore is guarded against outside input.
+                    expected = app.tiles.map { it.channel }.toSet()
+                    alternateSelection = null
                 }
                 outcome
+            } finally {
+                rapidRequest=null;rapidIntermediateSelection=null;seekDispatch=app.benchmarkSeekDispatch;ownSeek=false
             }
-            finally{rapidRequest=null;rapidIntermediateSelection=null;seekDispatch=app.benchmarkSeekDispatch;ownSeek=false}
         }
         suspend fun select(channels:List<Channel>,name:String){
             val failure=selectOutcome(channels,name)
@@ -2352,7 +2347,10 @@ internal object PlanRProductionBenchmark {
                 }
                 result=if(measurementDeadlineReached)"PARTIAL: Plan A2.6 budget insufficient for next paired window"
                 else "PARTIAL: "+(phaseFailure?:PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs))
-                return false
+                if (!focused || measurementDeadlineReached || !app.planA22SelectionSettled ||
+                    !app.planRScenarioPlaybackReady(app.tiles.size)) return false
+                guard()
+                report.put("focusedPairExecutionFailure", result)
             } else result=PlanA2AutomaticRunner.screeningCompletion(rows,a2Pairs)
             if(a22!=null){
                 // Measurement pairs precede repeated continuity actions:

@@ -108,13 +108,18 @@ class LedgerTest(unittest.TestCase):
                 proof[axis][field]=before
 
     def test_full_acceptance_cannot_be_combined_across_candidates(self):
-        for row in self.data["checkpoints"].values():
+        for key, row in self.data["checkpoints"].items():
+            if key in self.data["activeScope"]["onHold"]:
+                continue
             receipt=dict(source="a"*40,apkSha256="b"*64,receipt="fixture")
             evidence=dict(coding=receipt,localVerification=receipt,packagedActivation=receipt,
                           phone=dict(receipt,device="phone"),tv=dict(receipt,device="tv"),independentReview=receipt)
             row.update({k:"PASSED" for k in evidence},coding="COMPLETE",remainingCode=[],evidence=evidence)
         result=reconcile(self.data)
         self.assertEqual(100,result["verifiedCodingPct"])
+        self.assertEqual(12,result["activeTotal"])
+        self.assertEqual(13,result["total"])
+        self.assertNotIn("A3.1-09",result["fullyClosed"])
         self.assertTrue(result["consolidatedAcceptance"])
         self.assertFalse(result["dispatchPerformed"])
         for proof in self.row["evidence"].values():
