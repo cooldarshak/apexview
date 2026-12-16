@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +20,26 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class PlanA31PickerInputTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun cancelledGestureRetainsItsDownEventWithoutInventingAnActivation() {
+        var cancelled: PlanA31PickerInput.Touch? = null
+        val input = PlanA31PickerInput { cancelled = it }
+        var activations = 0
+        rule.setContent {
+            AppTheme {
+                PrimaryButton("Add feed",modifier = input.observe(Modifier)) { activations++ }
+            }
+        }
+        rule.onNodeWithText("Add feed").performTouchInput {
+            down(center)
+            cancel()
+        }
+        rule.runOnIdle {
+            assertNull(checkNotNull(cancelled).upUptimeMs)
+            assertEquals(0,activations)
+            assertNull(input.take(System.nanoTime()))
+        }
+    }
 
     @Test fun pointerReceiptBelongsToTheButtonThatAcceptedTheGesture() {
         val input = PlanA31PickerInput()
@@ -38,7 +59,9 @@ class PlanA31PickerInputTest {
         }
         rule.runOnIdle {
             assertNotNull(receipt)
-            assertEquals(90L, checkNotNull(receipt).let { it.upUptimeMs-it.downUptimeMs })
+            val touch = checkNotNull(receipt)
+            assertEquals(90L,checkNotNull(touch.upUptimeMs)-touch.downUptimeMs)
+            assertTrue(touch.downDispatchNs <= checkNotNull(touch.upDispatchNs))
         }
         button.performSemanticsAction(SemanticsActions.OnClick) { it() }
         rule.runOnIdle { assertNull(receipt) }

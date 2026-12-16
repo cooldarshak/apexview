@@ -87,6 +87,7 @@ REQUIRED_CLASSES = {
     "app.grandvisor.PlanVTransportAttemptExportTest",
     "app.grandvisor.PlanA22CampaignTest",
     "app.grandvisor.PlanA22ResumeTest",
+    "app.grandvisor.PlanA31PickerInputTest",
     "app.grandvisor.ReplayCoreCacheTest",
     "app.grandvisor.tiled.ArchiveCameraChangeTest",
     "app.grandvisor.PlanVTransportComparisonTest",
