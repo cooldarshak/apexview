@@ -163,6 +163,48 @@
       "fullyClosedCheckpoints": []
     },
     "latestDeviceAudit": {
+      "build": 2436,
+      "source": "1a8d5b6031233bc935730bd2555f6a5d6e785bd7",
+      "apkSha256": "749ae23622dd310084e4e8fdb0c02821e6f8e3b252571933e5409ae24f7b71a1",
+      "run": 637654952,
+      "device": "Samsung Galaxy S22 Ultra SM-S908E, Android 16",
+      "route": "CLEAR_PHONE",
+      "terminal": "TERMINAL_COMPOSITION_FAILURE",
+      "logPositions": 62921,
+      "distinctRecords": 30729,
+      "previouslyQualifiedPairsPreserved": 6,
+      "openPair": "A3_METADATA_PAYLOAD_4",
+      "candidateNativeIndexMisses": 36,
+      "candidateNativeIndexHits": 0,
+      "controlledCache": "NATIVE_STORE_READ_AND_RETIRE_VERIFIED",
+      "qualifiedContinuityRounds": 1,
+      "scheduledContinuityRounds": 2,
+      "verifiedSwitchWindows": [
+        17,
+        4
+      ],
+      "attemptedSwitchWindows": [
+        17,
+        7
+      ],
+      "plannedSwitchWindows": [
+        17,
+        12
+      ],
+      "round0RapidSeekObservationMs": 793,
+      "round1TerminalStage": "A31_RECOVERY_1_4",
+      "imolaInternational": "SAME_CHANNEL_AUTHORIZED_DEFAULT_HLS_DIRECT_AVC_ADVANCING_AFTER_SWITCH",
+      "imolaInternationalColdStart": "NOT_EXERCISED_IN_THIS_EXPORT",
+      "otherAffected2021Races": "NOT_EXERCISED_IN_THIS_EXPORT",
+      "rawZeroWaitQueueRefusals": 312,
+      "queueAggregateMarkers": 245,
+      "lastOwnedStop": "ZERO_OBSERVED",
+      "packageBoundOwnershipReceipts": 328,
+      "activeCampaignOwnershipReceipts": 194,
+      "physicalAcceptance": "PENDING",
+      "fullyClosedCheckpoints": []
+    },
+    "priorBuild2434DeviceAudit": {
       "build": 2434,
       "source": "9c13ac6b42029abded138b0205d5711d32147944",
       "apkSha256": "63e8c1f539de0645f31a3f5d7e97222bcd691558a5e7597556d6cfed6e0b1094",
@@ -384,6 +426,39 @@
         "A3.1-02",
         "A3.1-10"
       ],
+      "signedCandidate": {
+        "source": "d881907245cc46beed4ec38e8c2f22b1a0470528",
+        "run": 49796122941,
+        "artifact": 16999031390,
+        "artifactSha256": "520ef0ee1d0d50d273031da96417f6ea500c9d76f6cf1f86bf06778f1f0aaa18",
+        "version": "1.0.2438",
+        "versionCode": 102438,
+        "apkSha256": "0f333bb0ed7bcc317cc957f6fae6dec503dbd9333680012a66dc8a2ab18070b4",
+        "testApkSha256": "43d95fbdb6b54289c34af0e877a6e9c3faffc6096c06809df4ef6b35b37dfe9f",
+        "signerSha256": "c516e293e32336bb001975263e3f69665acf62b9fc674eb588fcd7e821089359",
+        "focusedJvmPassed": 881,
+        "emulatorPassed": 36,
+        "verifiedAbis": [
+          "arm64-v8a",
+          "armeabi-v7a",
+          "x86",
+          "x86_64"
+        ],
+        "alignmentKiB": 16,
+        "fullReleaseMatrix": "NOT_RUN",
+        "physicalAcceptance": "PENDING"
+      },
+      "physicalAcceptance": "PENDING",
+      "fullyClosedCheckpoints": []
+    },
+    "camera2436RunwayFollowUp": {
+      "source": "1b84657b89a719b2e38d62d1ca8ea017c40aabff",
+      "affectedCheckpoints": [
+        "A3.1-03",
+        "A3.1-08",
+        "A3.1-10"
+      ],
+      "scope": "BOUNDED_MOVING_ARCHIVE_STARTUP_GROUP_SELECTION",
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
     },
@@ -916,6 +991,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "1b84657b89a719b2e38d62d1ca8ea017c40aabff",
         "4ede67fa7939dbf171b10cf35534fe507c77a206",
         "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
@@ -1264,6 +1340,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "1b84657b89a719b2e38d62d1ca8ea017c40aabff",
         "12a62ae882728c478c8301573ec1714288a6c155",
         "4ede67fa7939dbf171b10cf35534fe507c77a206",
         "6a380ff11f5f6fb8e85b9c1cf1987b24277180ff",
@@ -1408,6 +1485,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "1b84657b89a719b2e38d62d1ca8ea017c40aabff",
         "755749031b88f0531fbaa7c9c7c56c7f0b9b123d",
         "4ede67fa7939dbf171b10cf35534fe507c77a206",
         "6a380ff11f5f6fb8e85b9c1cf1987b24277180ff",
