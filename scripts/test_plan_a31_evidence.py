@@ -25,6 +25,29 @@ def canvas_fixture():
     return dict(result="OBSERVED_INTERNAL_ONLY",actions=rows,plannedCounts=[1]+counts)
 
 
+def switch_actions(round_count):
+    actions = []
+    for index in range(round_count):
+        previous = 1
+        for name, count in screen.changes(index):
+            keep = min(previous, count) if name.startswith("A22_CONTINUITY_") else 3
+            previous = count
+            windows = []
+            for feed in range(count):
+                row = dict(tile=feed, source=feed, expectedSource=feed, firstPtsUs=100, secondPtsUs=104,
+                           firstSwapUs=30, secondSwapUs=34, maxAdvancingGapUs=4, submittedFrames=2, retained=feed < keep)
+                if row["retained"]:
+                    row.update(previousSource=feed, previousTile=feed, preCommandSwapUs=-1, previousSwapUs=26,
+                               previousPtsUs=96, retainedPtsAdvanced=True, retainedSwitchGapUs=4)
+                windows.append(row)
+            actions.append(dict(action=name, result="READY", uiVisibilityDurationMs=dict.fromkeys(screen.WAIT_ROLES, 0),
+                                programmeAudioContinuity=dict(result="NO_AUDIO_DISRUPTION_EVENT_OBSERVED"),
+                                motionEvidence=dict(peakActiveVideoDecoders=1, ownerChanges=0,
+                                    eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS", sourceRevision=1,
+                                                           expectedRevision=1, windows=windows))))
+    return actions
+
+
 def resume_fixture():
     source, apk = "a"*40, "b"*64
     scope = dict(sourceSha=source, apkSha256=apk, device="test-device", content="same replay",
@@ -374,22 +397,7 @@ class Audit(unittest.TestCase):
         self.assertFalse(screen.audit(data)["gates"]["allCurrentPairs"])
 
     def test_missing_motion_cannot_be_hidden_by_another_round(self):
-        actions = [dict(result="READY", action=name,uiVisibilityDurationMs=dict.fromkeys(screen.WAIT_ROLES, 0),
-                        programmeAudioContinuity=dict(result="NO_AUDIO_DISRUPTION_EVENT_OBSERVED"),
-                        motionEvidence=dict(peakActiveVideoDecoders=1,ownerChanges=0,
-                            eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS",sourceRevision=1,expectedRevision=1,windows=[
-                                dict(tile=j,source=j,expectedSource=j,firstPtsUs=100,secondPtsUs=104,firstSwapUs=30,secondSwapUs=34,maxAdvancingGapUs=4,submittedFrames=2)
-                                for j in range(n)]))) for i in range(6) for name,n in screen.changes(i)]
-        previous = 1
-        for action in actions:
-            rows = action["motionEvidence"]["eglWindowEvidence"]["windows"]
-            keep = min(previous, len(rows)) if "CONTINUITY" in action["action"] else 3
-            previous = len(rows)
-            for j, row in enumerate(rows):
-                row["retained"] = j < keep
-                if j < keep:
-                    row.update(previousSource=j, previousTile=j, preCommandSwapUs=-1, previousSwapUs=26,
-                               previousPtsUs=96, retainedPtsAdvanced=True, retainedSwitchGapUs=4)
+        actions = switch_actions(6)
         self.assertEqual(77,len(actions))
         summary=screen.audit(dict(actions=actions))["switches"]
         self.assertEqual(77,summary["verified"])
@@ -442,6 +450,38 @@ class Audit(unittest.TestCase):
         self.assertTrue(passed(actions))
         actions[1]["motionEvidence"]["eglWindowEvidence"]["windows"][0]["maxAdvancingGapUs"]=100001
         self.assertFalse(passed(actions))
+
+    def test_short_continuity_checks_both_rounds_without_crediting_rendition(self):
+        actions = switch_actions(2)
+        for action in actions:
+            action.update(videoBefore="CLEAR", videoAfter="CLEAR")
+        rapid = dict(admitted=True, seekIssued=True, seekDispatchObserved=True, compositionPreparationObserved=True,
+                     videoProtection="CLEAR", seekTargetMs=2000, firstPositionMs=2000, lastPositionMs=2100,
+                     firstElapsedMs=10, lastElapsedMs=110, renderedDelta=3)
+        boundary = len(list(screen.changes(0)))
+        rounds = [dict(index=i, candidate=bool(i), result="OBSERVED_INTERNAL_ONLY", unsupportedCounts=[],
+                       videoProtection="CLEAR", adaptiveStartReady=True, rapidSupersession=dict(rapid),
+                       actionStart=start, actionEnd=end)
+                  for i, (start, end) in enumerate(((0, boundary), (boundary, len(actions))))]
+        report = dict(campaignMode="QUALIFICATION", resumeScope=dict(videoProtection="CLEAR"), actions=actions,
+                      continuity=rounds, adaptiveCanvasSelection=canvas_fixture())
+        for focused in (False, True):
+            with self.subTest(focused=focused):
+                data = dict(report, focusedFollowUp=focused)
+                result = screen.audit(data)
+                self.assertEqual(29, result["switches"]["planned"])
+                self.assertTrue(result["gates"]["advancingWindows"])
+                self.assertTrue(result["gates"]["allRounds"])
+                self.assertFalse(result["gates"]["quality"])
+                self.assertFalse(result["gates"]["fullCurrentCampaign"])
+                self.assertFalse(screen.audit(dict(data, continuity=rounds[:1]))["gates"]["allRounds"])
+                self.assertFalse(screen.audit(dict(data, continuity=rounds + rounds[1:]))["gates"]["allRounds"])
+                no_seek = dict(rounds[1], rapidSupersession=dict(rapid, seekDispatchObserved=False))
+                self.assertFalse(screen.audit(dict(data, continuity=[rounds[0], no_seek]))["gates"]["allRounds"])
+                no_frame = dict(actions[-1], motionEvidence={})
+                bad = screen.audit(dict(data, actions=actions[:-1] + [no_frame]))
+                self.assertFalse(bad["gates"]["allRounds"])
+                self.assertEqual([True, False], [row["internalProofVerified"] for row in bad["switches"]["rounds"]])
 
     def test_loaded_track_must_reopen_on_both_simulated_canvases(self):
         from itertools import product

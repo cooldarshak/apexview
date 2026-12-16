@@ -784,8 +784,8 @@ def switch_audit(report):
     """Keep missing actions in their own round. Only an exact global order can pass."""
     actions = [a for a in report.get("actions", []) if (a.get("action") or "").startswith(
         ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
-    focused = report.get("campaignMode") == "QUALIFICATION" and report.get("focusedFollowUp") is True
-    schedule = [list(changes(i)) for i in range(2 if focused else 6)]
+    short = report.get("campaignMode") in ("QUALIFICATION", "QUICK")
+    schedule = [list(changes(i)) for i in range(2 if short else 6)]
     expected = [name for group in schedule for name, _ in group]
     names = [a["action"] for a in actions]
     screens, rounds = [], []
@@ -807,9 +807,11 @@ def switch_audit(report):
                     row["issues"].append("VIDEO_PROTECTION_CHANGED_OR_UNKNOWN")
             rows.append(row)
         screens.extend(rows)
+        verified = sum(not r["issues"] for r in rows)
+        ordered = [r["action"] for r in observed] == [name for name, _ in group]
         rounds.append(dict(index=index, planned=len(group), observed=len(observed),
-                           verified=sum(not r["issues"] for r in rows),
-                           ordered=[r["action"] for r in observed] == [name for name, _ in group]))
+                           verified=verified, ordered=ordered,
+                           internalProofVerified=ordered and verified == len(group) and valid_round(report, index)))
     return dict(scope="SELECTION_DISPATCH_TO_MATCHED_EGL_ONLY", planned=len(expected),
                 observed=len(names), verified=sum(r["verified"] for r in rounds),
                 ordered=names == expected, rounds=rounds, rows=screens,
@@ -927,7 +929,8 @@ def resume_review(report, prior, current, switch_summary):
             verified[name] = source_id
     # A previous-round marker alone cannot prove that any frame moved.
     earlier_rounds = {}
-    if (not isinstance(skipped, list) or any(type(i) is not int or not 0 <= i < 6 for i in skipped)
+    if (not isinstance(skipped, list) or
+            any(type(i) is not int or not 0 <= i < len(switch_summary["rounds"]) for i in skipped)
             or len(set(skipped)) != len(skipped)):
         issues.append("INVALID_EARLIER_ROUNDS")
         skipped = []
@@ -940,7 +943,7 @@ def resume_review(report, prior, current, switch_summary):
             if i in (original.get("previouslyObservedContinuity") or []):
                 continue
             stats = checks[run]["rounds"][i]
-            if stats["ordered"] and stats["verified"] == stats["planned"] and valid_round(original, i):
+            if stats["internalProofVerified"]:
                 earlier_rounds[i] = run
             break
         if i not in earlier_rounds:
@@ -1003,8 +1006,6 @@ def valid_round(report, i):
     protection = (report.get("resumeScope") or {}).get("videoProtection")
     if i == 0 and protection != "DRM" and not adaptive_canvas_complete(report.get("adaptiveCanvasSelection") or {}):
         return False
-    if i == 1 and not quality_complete(report):
-        return False
     rows = [r for r in report.get("continuity", []) if type(r.get("index")) is int and r["index"] == i]
     if len(rows) != 1:
         return False
@@ -1047,7 +1048,8 @@ def audit(report, *, archive_sha256=None, prior=()):
     gates = {
         "fullCurrentCampaign": report.get("campaignMode") == "COMPLETE" and resume["mode"] == "FRESH",
         "allCurrentPairs": len(successful) + len(transitions) == 15 and len(report.get("cells", [])) == 30,
-        "allRounds": len(continuity) == 6 and all(valid_round(report, i) for i in range(6)),
+        "allRounds": len(continuity) == len(switch_summary["rounds"]) and switch_summary["ordered"] and
+            all(row["internalProofVerified"] for row in switch_summary["rounds"]),
         "hud": hud["qualified"] and hud.get("feeds") == 4,
         "geometry": geometry_complete(geometry),
         "restoredCanvases": restored_canvases_complete(geometry),

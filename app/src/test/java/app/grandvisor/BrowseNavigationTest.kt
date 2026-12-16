@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -71,6 +72,7 @@ class BrowseNavigationTest {
     @Test
     @Config(qualifiers = "w960dp-h540dp-land-television")
     fun dpadKeepsFocusOnTheDockWhileChangingTabs() = withBrowse(AppAppearance.DARK, television = true) { app ->
+        rule.onNodeWithContentDescription("Search catalogue").assertIsFocused()
         tab("Home").performSemanticsAction(SemanticsActions.RequestFocus)
         for ((label, screen) in tabs.drop(1)) {
             rule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }

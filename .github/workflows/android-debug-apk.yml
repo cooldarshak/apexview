@@ -4595,6 +4595,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_pitwall_production_wiring.py' -v 2>&1 | tee "$report/production-wiring.txt"
           if [[ "$GITHUB_REF" == "refs/heads/native-rust" ]]; then
             PYTHONPATH=scripts python3 -m unittest discover -s scripts -p 'test_plan_a3_footprint.py' -v 2>&1 | tee "$report/a3-footprint.txt"
+            python3 -m unittest discover -s scripts -p 'test_plan_a31_evidence.py' -v 2>&1 | tee "$report/a31-evidence.txt"
           fi
           echo "$GITHUB_SHA" > "$report/source-sha.txt"
       - uses: actions/upload-artifact@v4
@@ -4751,7 +4752,7 @@ jobs:
             for name in A3DeviceQualificationTest NativeRetainedHudGlTest HudDeadlineQueueTest OverlayTowerSamplerTest RollingTimingIndexTest PickerWarmSelectionPolicyTest tiled.ArchiveBufferPolicyTest tiled.ArchiveVideoSpliceTest PlanA25PlayerComparisonTest PlanA25LoopbackOriginTest PlanA22ContinuityEvidenceTest; do
               tests+=(--tests "app.grandvisor.$name")
             done
-            for name in CampaignControlsTest PlanA31PickerInputTest PlanA31PublicationTest SelectionTransitionCoordinatorTest tiled.ArchiveCameraChangeTest; do
+            for name in BrowseNavigationTest CampaignControlsTest PlanA31PickerInputTest PlanA31PublicationTest SelectionTransitionCoordinatorTest tiled.ArchiveCameraChangeTest; do
               tests+=(--tests "app.grandvisor.$name")
             done
           fi

@@ -857,13 +857,16 @@ internal fun HomeScreen(app: AppState, focusHeaderOnEntry: () -> Boolean) {
     }
 
     val contentFocus = remember { FocusRequester() }
-    LaunchedEffect(app.isTv) { if (app.isTv && focusHeaderOnEntry()) headerFocus.requestFocus() }
     BoxWithConstraints(Modifier.fillMaxSize().background(UiInk.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
         val wide = maxWidth >= 700.dp
         Column(Modifier.fillMaxSize()) {
             if (app.isTv) {
                 HomeHeader(app, headerFocus, Modifier.focusProperties { down = contentFocus })
+                // BoxWithConstraints attaches the header in this subcomposition.
+                LaunchedEffect(headerFocus) {
+                    if (focusHeaderOnEntry()) headerFocus.requestFocus()
+                }
             }
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().focusProperties {

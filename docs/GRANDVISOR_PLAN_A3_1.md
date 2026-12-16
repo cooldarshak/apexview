@@ -23,6 +23,8 @@ The [remediation plan](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) includes the f
 
 For the S22 Ultra follow-up, install the verified candidate, open the same recorded race and play it at 1× with the previous benchmark settings. Use **Layout → Diagnostics → Run remaining A3.1 tests**. On a dedicated test host, the [remote device procedure](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md#remote-device-automation) uses Artemis for navigation and the A3.1 launcher for the same focused run. Keep the APK-bound benchmark receipts as the qualification record for each target and route.
 
+For a manual run, share the matching `GrandVisor-A31-<run>.zip`, `GrandVisor-A31-<run>-receipt.json` and `GrandVisor-A31-<run>-completion.json` from `Downloads/Pitwall/Benchmark/PlanR`. The two JSON files let the offline audit verify archive publication and final notification. If Android only exposes the ZIP, share it so the partial result can still be examined.
+
 ## Active scope after Build 1201
 
 This section preserves the consolidated scope and its Build 1201 evidence. The Build 1212 remediation takes precedence for implementation and verification order. Preserve all 156 inherited obligations and record coding, local verification, packaged activation, phone, TV and independent review separately.
