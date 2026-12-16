@@ -1,6 +1,8 @@
 package app.grandvisor
 
 import app.grandvisor.PlanA2ActivationEvidence.Metric
+import app.grandvisor.PlanA31OwnerTrace.Effect
+import app.grandvisor.PlaybackControlEffectPolicy.Decision
 
 /** Called on the playback owner thread. Decide before touching the platform.
  * A consumer exception propagates. It never retries via the reference policy. */
@@ -13,6 +15,17 @@ internal class PlaybackControlRouter(
 ) {
     private val rustSelectionCandidateEnabled get() = candidate()
     private val rustSelectionShadowEnabled get() = shadow()
+    private val ownership = PlanA31OwnerTrace.Owner()
+    private var command = 0L
+
+    private data class Control(
+        val decision: Decision,
+        val reduction: SelectionTransitionCoordinator.ControlReduction?,
+        val reference: Boolean,
+        val observedShadow: Boolean = false,
+    ) {
+        val accepted get() = !reference && reduction != null && reduction.wire > 0 && decision.ordinal + 1 == reduction.wire
+    }
 
     private enum class Counter(val requested:Metric, val completed:Metric, val failed:Metric, val skipped:Metric) {
         QUALITY(Metric.CONTROL_QUALITY_REQUESTED, Metric.CONTROL_QUALITY_COMPLETED, Metric.CONTROL_QUALITY_FAILED, Metric.CONTROL_QUALITY_SKIPPED),
@@ -24,31 +37,50 @@ internal class PlaybackControlRouter(
     }
 
     fun dispatch(op: Int, a: Int = 0, b: Int = 0, flags: Int,
-                 fallback: () -> PlaybackControlEffectPolicy.Decision,
-                 apply: () -> Unit): PlaybackControlEffectPolicy.Decision {
+                 fallback: () -> Decision, apply: () -> Unit): Decision {
         val observer = PlanA2ActivationEvidence.controlObserver()
-        val result = controlDecision(op, a, b, flags, fallback)
+        val capture = PlanA31OwnerTrace.controlCapture
+        val ticket = if (DiagnosticLogs.recording) ++command else 0L
+        val control = controlDecision(op, a, b, flags, fallback)
+        val result = control.decision
         val metrics = observer?.metrics
-        val counters = if (metrics == null) null else Counter.entries.getOrNull(op - 1)
-        if (metrics == null || counters == null) {
-            if (result == PlaybackControlEffectPolicy.Decision.APPLY) apply()
-        } else if (result != PlaybackControlEffectPolicy.Decision.APPLY) {
-            metrics.incrementAndGet(counters.skipped.ordinal)
-        } else {
-            metrics.incrementAndGet(counters.requested.ordinal)
-            var completed = false
-            try {
+        val counters = Counter.entries.getOrNull(op - 1)
+        var completed = false
+        try {
+            if (result == Decision.APPLY) {
+                counters?.let { metrics?.incrementAndGet(it.requested.ordinal) }
                 apply()
                 completed = true
-            } finally {
-                metrics.incrementAndGet(if (completed) counters.completed.ordinal else counters.failed.ordinal)
+            } else counters?.let { metrics?.incrementAndGet(it.skipped.ordinal) }
+        } finally {
+            if (result == Decision.APPLY)
+                counters?.let { metrics?.incrementAndGet(if (completed) it.completed.ordinal else it.failed.ordinal) }
+            if (ticket != 0L || capture != null) {
+                val reduction = control.reduction
+                val effect = when {
+                    result != Decision.APPLY -> Effect.SKIPPED
+                    completed -> Effect.COMPLETED
+                    else -> Effect.FAILED
+                }
+                val reason = when {
+                    control.accepted -> "NONE"
+                    !control.reference -> "STALE"
+                    reduction != null -> "NATIVE_REFUSED"
+                    else -> "PLATFORM_ROUTE"
+                }
+                val route = reduction?.route ?: if (control.observedShadow) "SHADOW" else "PLATFORM"
+                val consumed = control.accepted && (result != Decision.APPLY || completed)
+                capture?.record(route,effect,consumed)
+                if (ticket != 0L) ownership.decision("session.control",reduction?.epoch ?: 0L,ticket,
+                    reduction != null || control.observedShadow,control.accepted,consumed,control.reference,
+                    route,reason,effect)
             }
         }
         return result
     }
 
     private fun controlDecision(op:Int,a:Int=0,b:Int=0,flags:Int,
-        fallback:()->PlaybackControlEffectPolicy.Decision):PlaybackControlEffectPolicy.Decision {
+        fallback:()->Decision):Control {
         // Rust owns eligible clear scalar pre-effects. Cast and protected,
         // live, or retired routes remain the established platform policy.
         if(PlaybackControlEffectPolicy.retireNativeSelection(rustSelectionCandidateEnabled,
@@ -66,20 +98,22 @@ internal class PlaybackControlRouter(
                 start,result in 1..4,20L,4L)
             return result
         }
+        var reduction: SelectionTransitionCoordinator.ControlReduction? = null
         if(rustSelectionCandidateEnabled){
             val started = PlanA2ActivationEvidence.boundaryStart()
-            val wire = selectionTransitions.reduceControl(op,a,b,flags)
+            reduction = selectionTransitions.reduceControl(op,a,b,flags)
+            val wire = reduction?.wire ?: 0
             PlanA2ActivationEvidence.boundaryFinish(PlanA2ActivationEvidence.BoundaryOp.CONTROL_JNI,
                 started,wire in 1..4,44L,4L)
             if (wire == -1) {
                 PlanA2ActivationEvidence.record(Metric.CONTROL_DISCARDED)
-                return PlaybackControlEffectPolicy.Decision.STALE
+                return Control(Decision.STALE,reduction,reference=false)
             }
             val result=PlaybackControlEffectPolicy.nativeReceipt(op,a,b,flags,wire)
             if (result != null && !nativeSelectionCandidateEligible()) {
                 disableNativeSelection()
                 PlanA2ActivationEvidence.record(Metric.CONTROL_DISCARDED)
-                return PlaybackControlEffectPolicy.Decision.STALE
+                return Control(Decision.STALE,reduction?.copy(wire=-1),reference=false)
             }
             if(result!=null){
                 PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.CONTROL_CANDIDATE_MATCH)
@@ -91,7 +125,7 @@ internal class PlaybackControlRouter(
                     if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2","A3_CONTROL_ROUTE_TRANSFER owner=RETIRED_BEFORE_DECODER_EFFECT")
                     disableNativeSelection()
                 }
-                return result
+                return Control(result,reduction,reference=false)
             }
             PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SELECTION_FALLBACK)
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2","A3_CONTROL op=$op verdict=UNQUALIFIED reason=NATIVE_RECEIPT")
@@ -99,7 +133,8 @@ internal class PlaybackControlRouter(
         }
         PlanA2ActivationEvidence.record(PlanA2ActivationEvidence.Metric.CONTROL_REFERENCE_DECISION)
         val decision=fallback()
-        if(rustSelectionShadowEnabled){
+        val observedShadow = rustSelectionShadowEnabled
+        if(observedShadow){
             val expected=decision.ordinal+1
             val result=native()
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanA2",
@@ -107,6 +142,6 @@ internal class PlaybackControlRouter(
             if(result==expected)PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.CONTROL_SHADOW_MATCH)
             if(result!=expected&&rustSelectionShadowEnabled)disableNativeSelection()
         }
-        return decision
+        return Control(decision,reduction,reference=true,observedShadow=observedShadow)
     }
 }

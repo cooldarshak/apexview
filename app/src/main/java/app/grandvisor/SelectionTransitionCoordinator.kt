@@ -73,16 +73,20 @@ internal class SelectionTransitionCoordinator<Installed, Request>(
         return ok
     }
 
-    @Synchronized fun reduceControl(op:Int,a:Int,b:Int,flags:Int):Int {
-        if (!candidateActive()) return 0
-        val owner = shadow ?: return 0
+    data class ControlReduction(val epoch: Long, val route: String, val wire: Int)
+
+    @Synchronized fun reduceControl(op:Int,a:Int,b:Int,flags:Int):ControlReduction? {
+        if (!candidateActive()) return null
+        val owner = shadow ?: return null
         val issuingEpoch = epoch
+        val route = if (ordinaryCandidate) "ORDINARY" else "CANDIDATE"
         val result = owner.control(issuingEpoch,op,a,b,flags)
         // Reporting can synchronously retire or replace this owner. A valid
         // reply from that session must not replay via the new owner's fallback.
-        if (shadow !== owner || issuingEpoch != epoch || !candidateActive()) return -1
+        if (shadow !== owner || issuingEpoch != epoch || !candidateActive())
+            return ControlReduction(issuingEpoch,route,-1)
         if (result !in 1..4) retireFailed(owner)
-        return result
+        return ControlReduction(issuingEpoch,route,result)
     }
 
     enum class DelayedEffect(val wire:Int) { QUALITY(1), COMMENTARY(2) }

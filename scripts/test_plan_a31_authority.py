@@ -64,6 +64,35 @@ class OwnershipManifestTest(unittest.TestCase):
             self.assertEqual(result["evidenceInputs"][0]["reason"], "EXPORTED_APK_MISMATCH")
             self.assertEqual(result["operations"]["selection.begin"]["status"], "UNEXERCISED")
 
+    def test_session_controls_require_a_correlated_terminal_effect_for_effect_credit(self):
+        prefix = "A31_OWNER session=fixture operation=session.control owner=1 generation=3 "
+        native = "invoked=true accepted=true reference=false route=ORDINARY reason=NONE"
+        lines = [
+            prefix + "ticket=1 sequence=1 consumed=true " + native + " effect=COMPLETED",
+            prefix + "ticket=2 sequence=2 consumed=false " + native + " effect=FAILED",
+            prefix + "ticket=3 sequence=3 consumed=true " + native + " effect=SKIPPED",
+            prefix + "ticket=4 sequence=4 consumed=false invoked=false accepted=false reference=true "
+            "route=PLATFORM reason=PLATFORM_ROUTE effect=COMPLETED",
+            prefix + "ticket=5 sequence=5 consumed=true " + native,
+        ]
+        result = reconcile(self.manifest, lines)
+        self.assertEqual("OBSERVED_RECEIPTS_ONLY", result["status"])
+        scope = result["operations"]["session.control"]
+        self.assertEqual(1, scope["nativeEffectCompleted"])
+        self.assertEqual(2, scope["effectCompleted"])
+        self.assertEqual(1, scope["effectFailed"])
+        self.assertEqual(1, scope["effectSkipped"])
+        self.assertEqual(1, scope["effectUnreported"])
+        invalid = reconcile(self.manifest, lines + [
+            lines[0].replace("sequence=1", "sequence=6"),
+            lines[1].replace("ticket=2 sequence=2 consumed=false", "ticket=7 sequence=7 consumed=true"),
+            lines[0].replace("ticket=1 sequence=1 consumed=true", "ticket=8 sequence=8 consumed=false"),
+        ])
+        self.assertEqual("FAIL", invalid["status"])
+        self.assertEqual(["DUPLICATE_CONTROL_OUTCOME", "UNRECONCILED_CONTROL_EFFECT",
+                          "UNRECONCILED_CONTROL_EFFECT"],
+                         [row["findings"][0] for row in invalid["findings"]])
+
     def test_matching_apk_with_different_exported_inventory_fails(self):
         with TemporaryDirectory() as directory:
             archive = Path(directory) / "campaign.zip"

@@ -110,6 +110,12 @@ Version 1.0.2426 (102426) built and signed from `7911f87be6f6eb549bb61d4331cf8f8
 
 A3.1-09 remains on hold. The latest historical device figures are still 0/1 remaining provider pairs and 0/2 continuity rounds. Host fixtures exercise defined conditions. The account-specific F1 TV refusal, actual cache freshness, visible and audible output and physical decoder behavior need their own evidence.
 
+### Session control receipts
+
+The production control dispatcher emits one terminal receipt per control ticket. It records the issuing epoch and route, whether Rust was consulted or its decision accepted, whether the reference policy ran, and whether the Android effect callback returned, failed or was skipped. A callback failure propagates without retrying the action through the reference policy. The offline verifier detects a replayed control outcome and reports completed Rust-controlled callbacks separately from failures, skips and platform callbacks.
+
+The short campaign collects those outcomes only from dispatches issued during its active capture. Ordinary, experimental, shadow and platform routes stay separate. A verified build and stable route with an ordinary completed Rust-controlled callback can screen the session-control subcheck. Media3 playback, selection and seek effects, first physical picture, audio, retirement and the full A3.1-07 checkpoint still require their own coverage. Focused Android CI drives the real bound Rust reducer through callback success, failure, no change, stale audio and Cast fallback.
+
 ## Next-device gate
 
 Fix and reproduce the Imola disposition, rapid timeout, long camera boundary and lifecycle cases in automated fixtures before asking the owner to test again. Run one focused session per relevant route once the candidate gates pass, collecting the remaining provider pair if eligible, both continuity rounds, ordinary camera/seek regression and affected title outcomes. Prior valid evidence stays bound to its source and scope. An ineligible provider response stays open with a recorded explanation while independent tests continue. Use the advanced 20-minute campaign for final integrated qualification, major playback changes or reproduced long-duration defects. Each test closes its own subcheck. Full active checkpoints close only when all required evidence is present.

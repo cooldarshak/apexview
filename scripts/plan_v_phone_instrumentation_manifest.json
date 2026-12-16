@@ -26,6 +26,7 @@
     "app.grandvisor.cast.local.PitwallTlsAndroidTest#realAndroidKeyStoreMutualTlsAndPinnedMediaOnBothVersions",
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#schedulerShadowRetiresExactGroupAcrossSeekGeneration",
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#nativeControlPreEffectsMatchKotlinAndRejectUnknownWire",
+    "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#controlReceiptsProveCallbackOutcomeOnTheActualBoundReducer",
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#batchedNativeMapPoseMatchesActualKotlinDrawOwner",
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#shadowChannelChecksVersionAndOwnerGeneration",
     "app.grandvisor.PlanA2NativeSessionShadowAndroidTest#metadataLookupCandidateUsesFreshExactMembershipAndRetiresOnMismatch",

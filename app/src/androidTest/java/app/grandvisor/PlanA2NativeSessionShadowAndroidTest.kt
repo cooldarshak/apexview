@@ -151,6 +151,41 @@ class PlanA2NativeSessionShadowAndroidTest {
         assertEquals(0,NativeSessionShadow.nativeControlDecision(version,4,0,0,16))
     }
 
+    @Test fun controlReceiptsProveCallbackOutcomeOnTheActualBoundReducer() {
+        val coordinator = SelectionTransitionCoordinator<Unit,Unit>()
+        val router = PlaybackControlRouter(coordinator,
+            { coordinator.authority().mode == "RUST_CANDIDATE" }, { false }, { true },
+            coordinator::disableNativeShadow)
+        val capture = checkNotNull(PlanA31OwnerTrace.beginControls())
+        var effects = 0
+        val failure = IllegalStateException("platform test callback")
+        val report = try {
+            assertTrue(coordinator.enableOrdinaryCandidate {})
+            fun quality(apply: () -> Unit) = router.dispatch(1,0,1,0,{ error("Unexpected reference decision") },apply)
+            assertEquals(PlaybackControlEffectPolicy.Decision.APPLY,quality { effects++ })
+            assertSame(failure,runCatching { quality { throw failure } }.exceptionOrNull())
+            assertEquals(PlaybackControlEffectPolicy.Decision.NO_CHANGE,
+                router.dispatch(1,1,1,0,{ error("Unexpected reference decision") }) { fail("No-change ran an effect") })
+            assertEquals(PlaybackControlEffectPolicy.Decision.STALE,
+                router.dispatch(2,0,0,0,{ error("Unexpected reference decision") }) { fail("Stale control ran an effect") })
+            assertEquals(PlaybackControlEffectPolicy.Decision.APPLY,
+                router.dispatch(5,flags=0,fallback={PlaybackControlEffectPolicy.castPrepare(false,false,false)}) { effects++ })
+            assertEquals(2,effects)
+            capture.finish()
+        } finally {
+            coordinator.disableNativeShadow()
+            capture.finish()
+        }
+        val routes = report.getJSONObject("routes")
+        val ordinary = routes.getJSONObject("ORDINARY")
+        assertEquals(1,ordinary.getInt("nativeCompleted"))
+        assertEquals(1,ordinary.getInt("failed"))
+        assertEquals(2,ordinary.getInt("skipped"))
+        val platform = routes.getJSONObject("PLATFORM")
+        assertEquals(1,platform.getInt("completed"))
+        assertEquals(0,platform.getInt("nativeCompleted"))
+    }
+
     @Test fun batchedNativeMapPoseMatchesActualKotlinDrawOwner() {
         val native=NativeMapPoseCandidate(floatArrayOf(0f,1f,2f,10f,20f,-5f,30f),listOf("1","2"))
         val reference=MapDotMotion()

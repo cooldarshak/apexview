@@ -26,6 +26,25 @@ import java.util.zip.ZipFile
 class PlanA31PublicationTest {
     private val app:Context get() = RuntimeEnvironment.getApplication()
 
+    @Test fun shortReportOnlyScreensCompletedOrdinaryEffectsWithIdentifiedScope() {
+        val pairs = PlanA22CampaignMode.QUALIFICATION.pairs(41L)
+        val ordinary = JSONObject().put("nativeCompleted",1).put("failed",0)
+        val routes = JSONObject().put("CANDIDATE",JSONObject().put("nativeCompleted",2).put("failed",0))
+        val evidence = JSONObject().put("scope","CONTROL_CALLBACKS_ONLY").put("routes",routes)
+        val campaign = JSONObject().put("artifactIdentityVerified",true).put("networkRouteStable",true)
+            .put("sessionControlEvidence",evidence)
+        fun status() = PlanA31Qualification.evaluate(campaign,pairs)
+            .getJSONArray("checkpoints").getJSONObject(6).getString("status")
+        assertEquals("UNVERIFIED",status())
+        routes.put("ORDINARY",ordinary)
+        assertEquals("SCREENED",status())
+        ordinary.put("failed",1)
+        assertEquals("UNVERIFIED",status())
+        ordinary.put("failed",0)
+        campaign.put("artifactIdentityVerified",false)
+        assertEquals("UNVERIFIED",status())
+    }
+
     @Test fun shortCampaignRetainsAnIndependentCheckpointAndPreservesFullInventory() {
         val mode = PlanA22CampaignMode.QUALIFICATION
         val pairs = mode.pairs(41L)

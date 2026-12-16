@@ -1269,6 +1269,7 @@ internal object PlanRProductionBenchmark {
         val a3Count=a3TargetCount
         val a22=a22Suite
         val qualification = a22 == PlanA22CampaignMode.QUALIFICATION
+        private var controlCapture:PlanA31OwnerTrace.ControlCapture? = null
         val focused = qualification && launch?.action == PlanA22Launch.Action.QUALIFICATION_REMAINING
         val prior=a22Resume
         var resumeAdmitted=a22==null
@@ -1972,6 +1973,10 @@ internal object PlanRProductionBenchmark {
         // Keeping cleanup out of the enormous scenario state machine avoids
         // duplicated finally bytecode at every suspension/early return.
         suspend fun finishScenario(){
+            controlCapture?.let {
+                report.put("sessionControlEvidence",it.finish())
+                controlCapture=null
+            }
             if (!resumeAdmitted) {
                 clearScenarioRequests()
                 running=false;stopRequested=false
@@ -2470,6 +2475,7 @@ internal object PlanRProductionBenchmark {
                     withContext(Dispatchers.IO) { PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS")) }
                     resumeAdmitted=true
                     guard()
+                    if (qualification) controlCapture=PlanA31OwnerTrace.beginControls()
                     disable();stopRequested=false
                     report.put("profile",trial.profile.name)
                     app.layoutSheetOpen=false

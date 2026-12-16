@@ -94,6 +94,11 @@ internal object PlanA31Qualification {
         val cacheFixtureVerified = identified && metadata?.optString("scope") == "CONTROLLED_CACHEABLE_RESPONSE" &&
             metadata.optString("status") == "NATIVE_STORE_AND_READ_VERIFIED" &&
             metadata.opt("parsedFromCache") == true && metadata.optLong("retiredPayloadBytes",-1L) == 0L
+        val controlEvidence = campaign.optJSONObject("sessionControlEvidence")
+            ?.takeIf { it.optString("scope") == "CONTROL_CALLBACKS_ONLY" }
+        val ordinaryControls = controlEvidence?.optJSONObject("routes")?.optJSONObject("ORDINARY")
+        val ordinaryControlsObserved = identified && (ordinaryControls?.optLong("nativeCompleted") ?: 0L) > 0 &&
+            ordinaryControls?.optLong("failed",-1L) == 0L
         val rows = JSONArray()
         fun row(number: Int, name: String, observed: Boolean, evidence: String, pending: String) {
             rows.put(JSONObject().put("id", "A3.1-%02d".format(java.util.Locale.ROOT, number))
@@ -110,7 +115,9 @@ internal object PlanA31Qualification {
             "Device map interaction, incremental CPU and retained Rust pose")
         row(6, "Timing tower", identified && hud, "Matched HUD windows include tower-only and both overlays",
             "Accepted native render work and sustained matched CPU")
-        row(7, "Rust session ownership", false, "", "Ordinary decisions and effect receipts per generation")
+        row(7, "Rust session ownership", ordinaryControlsObserved,
+            "Ordinary Rust control consumed by a completed Android callback",
+            "Selection and seek effects per generation, physical playback and retirement")
         row(8, "Media recovery", cacheFixtureVerified, "Controlled Media3 playlist consumed from the Rust cache and retired",
             "Eligible provider cache consumption and programme refill after controlled origin faults")
         rows.put(JSONObject().put("id","A3.1-09").put("name","Rust NDK player")
@@ -128,6 +135,7 @@ internal object PlanA31Qualification {
             .put("hudVerified", hud).put("renditionVerified", rendition).put("canvasVerified", canvas)
             .put("route", campaign.optJSONObject("resumeScope")?.optString("videoProtection") ?: JSONObject.NULL)
             .put("focusedFollowUp", focused)
+            .put("sessionControlEvidence",controlEvidence ?: JSONObject.NULL)
             .put("focusedBaseline", campaign.optJSONObject("focusedBaseline") ?: JSONObject.NULL)
             .put("screenResult", when {
                 casesComplete -> "SCREEN_COMPLETE"

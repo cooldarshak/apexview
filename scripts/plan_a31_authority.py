@@ -78,6 +78,7 @@ def reconcile(manifest, lines):
     seen = set()
     applied_selection = set()
     reference_selection = set()
+    seen_controls = set()
     findings = []
     for event in receipts(lines):
         operation = event.get("operation")
@@ -103,6 +104,17 @@ def reconcile(manifest, lines):
             reasons.append("UNAUTHORIZED_FALLBACK")
         if consumed == "true" and event.get("reason") == "STALE":
             reasons.append("STALE_CONSUMPTION")
+        effect = event.get("effect")
+        if operation == "session.control" and "INVALID_IDENTITY" not in reasons:
+            command = (*key[:2], event["generation"], event["ticket"])
+            if command in seen_controls:
+                reasons.append("DUPLICATE_CONTROL_OUTCOME")
+            seen_controls.add(command)
+            if effect is not None and (effect not in ("COMPLETED", "FAILED", "SKIPPED")
+                    or (effect == "FAILED" and consumed == "true")
+                    or (effect == "COMPLETED" and consumed != accepted)
+                    or (effect != "SKIPPED" and accepted != "true" and reference != "true")):
+                reasons.append("UNRECONCILED_CONTROL_EFFECT")
         if operation in ("selection.begin", "selection.accept", "selection.cancel") and "INVALID_IDENTITY" not in reasons:
             decision = (*key[:2], operation, event["generation"], event["ticket"])
             if consumed == "true":
@@ -122,6 +134,11 @@ def reconcile(manifest, lines):
             for label, value in (("invoked", invoked), ("accepted", accepted),
                                  ("consumed", consumed), ("reference", reference)):
                 scope[label] += value == "true"
+            if operation == "session.control":
+                scope[{"COMPLETED": "effectCompleted", "FAILED": "effectFailed",
+                       "SKIPPED": "effectSkipped"}.get(effect, "effectUnreported")] += 1
+                if effect == "COMPLETED" and consumed == "true":
+                    scope["nativeEffectCompleted"] += 1
             scope["records"] += 1
     return {"status": "FAIL" if findings else "OBSERVED_RECEIPTS_ONLY" if seen else "UNVERIFIED",
             "findings": findings, "operations": {
