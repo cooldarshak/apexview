@@ -71,7 +71,99 @@ def resume_fixture():
     return original, next_run
 
 
+def metadata_fixture():
+    report, _ = resume_fixture()
+    name = screen.METADATA_PAIR
+    actions = []
+    keys = ("NATIVE_METADATA_PAYLOAD_STORED", "NATIVE_METADATA_PAYLOAD_READ", "INDEX_CANDIDATE_HIT")
+    source_renditions = dict.fromkeys(("main", "radio", "north", "south"), [1920, 1080])
+
+    def snapshot(n, stored, warm):
+        return dict(sourceRenditions=source_renditions if n == 4 else {"main": [1920, 1080]},
+                    finiteReplayCacheLifetimeTotals=dict(zip(keys, (stored, warm, warm))))
+
+    for row in report["cells"]:
+        candidate = row["candidate"]
+        delta = int(candidate)
+        cell = name + ("_CANDIDATE" if candidate else "_CONTROL")
+        steps = [
+            ("A2_SELECT_", snapshot(1, 4, 3), snapshot(4, 4 + delta, 3)),
+            ("A3_METADATA_WARM_RELEASE_", snapshot(4, 4 + delta, 3), snapshot(1, 4 + delta, 3)),
+            ("A3_METADATA_WARM_REUSE_", snapshot(1, 4 + delta, 3), snapshot(4, 4 + delta, 3 + delta)),
+            ("A3_METADATA_WARM_SEEK_", snapshot(4, 4 + delta, 3 + delta), snapshot(4, 4 + delta, 3 + delta)),
+        ]
+        cycle = [dict(action=prefix + cell, result="READY", before=before, after=after)
+                 for prefix, before, after in steps]
+        cycle[-1]["seekTargetMs"] = 1000
+        row.update(pair=name, cell=cell, feeds=4, replayAnchorMs=1000, warmReplayCycle="EXACT_SOURCE_RESELECTION",
+                   actionIndexStartInclusive=len(actions), actionIndexEndExclusive=len(actions) + len(cycle),
+                   actions=cycle, activationEvidence="ACTUAL_PROCESS_EVENT_OBSERVED" if candidate else "CONTROL_REQUEST_ONLY",
+                   nativeActivation={"counts": {"INDEX_CANDIDATE_HIT": delta, "INDEX_CANDIDATE_MISS": delta,
+                       "METADATA_NATIVE_PAYLOAD_READ": delta, "METADATA_NATIVE_MUTATION_APPLIED": delta}})
+        for point in (row["start"], row["end"]):
+            point["sourceRenditions"] = source_renditions
+        actions.extend(cycle)
+    report.update(actions=actions, comparisons=[dict(pair=name, status="MATCHED_SCREENING_ONLY")])
+    return report
+
+
 class Audit(unittest.TestCase):
+    def test_metadata_match_proves_cold_store_and_warm_readback_on_the_reselected_feeds(self):
+        report = metadata_fixture()
+        result = screen.pair_report(report, screen.METADATA_PAIR)
+        self.assertEqual("PAIRED_SCREEN_ONLY", result["screen"])
+        self.assertTrue(result["metadataReuse"]["verified"])
+        self.assertEqual(1, result["metadataReuse"]["candidate"]["NATIVE_METADATA_PAYLOAD_READ"])
+
+        # There was a native read in the arm, but none during the actual warm reselection.
+        warm = report["cells"][0]["actions"][2]
+        warm["before"]["finiteReplayCacheLifetimeTotals"]["NATIVE_METADATA_PAYLOAD_READ"] = 4
+        result = screen.pair_report(report, screen.METADATA_PAIR)
+        self.assertEqual("PROVIDER_NATIVE_WARM_REUSE_UNVERIFIED", result["reason"])
+        self.assertNotIn("cpuDeltaPoints", result)
+
+    def test_metadata_rejects_unbound_actions_wrong_sources_or_unproven_counters(self):
+        def reason(report):
+            return screen.pair_report(report, screen.METADATA_PAIR)["reason"]
+
+        report = metadata_fixture()
+        candidate = report["cells"][0]
+        candidate["actions"] = copy.deepcopy(candidate["actions"])
+        report["actions"][2]["result"] = "FAILED"
+        self.assertEqual("WARM_RESELECTION_UNVERIFIED", reason(report))
+
+        report = metadata_fixture()
+        report["actions"][2]["after"]["sourceRenditions"] = {str(i): [1920, 1080] for i in range(4)}
+        self.assertEqual("WARM_RESELECTION_UNVERIFIED", reason(report))
+
+        report = metadata_fixture()
+        report["actions"][3]["seekTargetMs"] = 2000
+        self.assertEqual("WARM_RESELECTION_UNVERIFIED", reason(report))
+
+        report = metadata_fixture()
+        del report["actions"][0]["after"]["finiteReplayCacheLifetimeTotals"]["NATIVE_METADATA_PAYLOAD_STORED"]
+        self.assertEqual("METADATA_COUNTERS_UNVERIFIED", reason(report))
+
+        report = metadata_fixture()
+        report["cells"][1]["nativeActivation"]["counts"]["INDEX_CANDIDATE_MISS"] = 1
+        self.assertEqual("METADATA_CONTROL_CONTAMINATION", reason(report))
+
+    def test_short_qualification_keeps_an_unproven_reported_metadata_match_open(self):
+        report = metadata_fixture()
+        report.update(campaignMode="QUALIFICATION", focusedFollowUp=True,
+                      qualification={"screenResult": "FOCUSED_CASES_COMPLETE", "scheduledPairs": [screen.METADATA_PAIR]},
+                      operationEvidence={"scope": "SAMPLED_CALLER_RECEIPTS", "recorded": 1,
+                                         "discarded": 0, "findings": 0})
+        report["cells"][0]["nativeActivation"]["counts"]["METADATA_NATIVE_PAYLOAD_READ"] = 0
+        checked = screen.audit(report)
+        self.assertEqual([screen.METADATA_PAIR], checked["openPairs"])
+        self.assertEqual("PARTIAL", checked["shortQualification"]["screenResult"])
+        self.assertEqual("PROVIDER_NATIVE_WARM_REUSE_UNVERIFIED", checked["shortQualification"]["metadataReview"])
+        report["cells"] = []
+        checked = screen.audit(report)
+        self.assertEqual("PARTIAL", checked["shortQualification"]["screenResult"])
+        self.assertEqual("MISSING_OR_DUPLICATE_ARMS", checked["shortQualification"]["metadataReview"])
+
     def test_protection_evidence_covers_every_sample_in_both_arms(self):
         for expected, other in (("DRM", "CLEAR"), ("CLEAR", "DRM")):
             report = fixture()

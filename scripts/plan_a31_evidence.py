@@ -12,11 +12,12 @@ from plan_a31_taps import retained_motion, motion_time, queue_times, picker_publ
 import zipfile
 from pathlib import Path
 
+METADATA_PAIR = "A3_METADATA_PAYLOAD_4"
 PAIRS = {
     "A2_1_SOURCE_TIMELINE_4", "DESCRIPTOR_ONLY_4", "DESCRIPTOR_ONLY_8",
     "ATLAS_4", "INSTANCING_4", "ROW_OFFSCREEN_4", "SELECTION_SHADOW_1",
     "MAP_POSE_1", "SCHEDULER_SHADOW_8", "SELECTION_CANDIDATE_4",
-    "A3_METADATA_PAYLOAD_4", "NATIVE_LANE_4", "A3_FUSED_MAP_POSE_4",
+    METADATA_PAIR, "NATIVE_LANE_4", "A3_FUSED_MAP_POSE_4",
     "A3_RUST_RETAINED_HUD_4", "A3_RUST_RETAINED_TOWER_4",
 }
 HUD = {"AA_FIRST", "AA_SECOND", "HUD_OFF", "MAP_ONLY", "TOWER_ONLY", "HUD_BOTH"}
@@ -304,6 +305,70 @@ def protection_matches(report, rows):
     return True
 
 
+def metadata_reuse(report, control, candidate):
+    """Check the cold and warm action receipts in the installed campaign export."""
+    steps = ("A2_SELECT_", "A3_METADATA_WARM_RELEASE_", "A3_METADATA_WARM_REUSE_", "A3_METADATA_WARM_SEEK_")
+    actions = report.get("actions")
+    store, read, hit = "NATIVE_METADATA_PAYLOAD_STORED", "NATIVE_METADATA_PAYLOAD_READ", "INDEX_CANDIDATE_HIT"
+
+    def changes(action, counters):
+        endpoints = []
+        for key in ("before", "after"):
+            snapshot = action.get(key)
+            totals = snapshot.get("finiteReplayCacheLifetimeTotals") if isinstance(snapshot, dict) else None
+            if not isinstance(totals, dict):
+                return None
+            endpoints.append([totals.get(counter) for counter in counters])
+        if any(type(n) is not int or n < 0 for endpoint in endpoints for n in endpoint):
+            return None
+        deltas = {counter: end - start for counter, start, end in zip(counters, *endpoints)}
+        return deltas if all(n >= 0 for n in deltas.values()) else None
+
+    result = {"verified": False, "reason": "WARM_RESELECTION_UNVERIFIED"}
+    if not isinstance(actions, list) or not identical(control.get("replayAnchorMs"), candidate.get("replayAnchorMs")):
+        return result
+    for row in (control, candidate):
+        start, end = row.get("actionIndexStartInclusive"), row.get("actionIndexEndExclusive")
+        anchor = row.get("replayAnchorMs")
+        if (row.get("warmReplayCycle") != "EXACT_SOURCE_RESELECTION" or not number(anchor) or
+                type(start) is not int or type(end) is not int or not 0 <= start < end <= len(actions) or
+                not identical(actions[start:end], row.get("actions"))):
+            return result
+        expected = [prefix + row["cell"] for prefix in steps]
+        cycle = [a for a in actions[start:end] if isinstance(a, dict) and a.get("action") in expected]
+        if ([a["action"] for a in cycle] != expected or any(a.get("result") != "READY" for a in cycle) or
+                not identical(cycle[-1].get("seekTargetMs"), anchor)):
+            return result
+
+        feeds = set(row["start"]["sourceRenditions"])
+        for action, count in zip(cycle, (4, 1, 4, 4)):
+            after = action.get("after")
+            sources = after.get("sourceRenditions") if isinstance(after, dict) else None
+            if (not isinstance(sources, dict) or len(sources) != count or
+                    not set(sources) <= feeds or any(rendition is None for rendition in sources.values())):
+                return result
+
+        cold = changes(cycle[0], (store,))
+        warm = changes(cycle[2], (read, hit))
+        if cold is None or warm is None:
+            return dict(result, reason="METADATA_COUNTERS_UNVERIFIED")
+        result["candidate" if row["candidate"] else "control"] = {**cold, **warm}
+
+    events = (hit, "INDEX_CANDIDATE_MISS", "METADATA_NATIVE_PAYLOAD_READ", "METADATA_NATIVE_MUTATION_APPLIED")
+    control_evidence = control.get("nativeActivation") or {}
+    counts = control_evidence.get("counts") if isinstance(control_evidence, dict) else None
+    if (control.get("activationEvidence") != "CONTROL_REQUEST_ONLY" or any(result["control"].values()) or
+            not isinstance(counts, dict) or any(type(counts.get(k)) is not int or counts[k] != 0 for k in events)):
+        return dict(result, reason="METADATA_CONTROL_CONTAMINATION")
+    evidence = candidate.get("nativeActivation") or {}
+    counts = evidence.get("counts") if isinstance(evidence, dict) else None
+    if (candidate.get("activationEvidence") != "ACTUAL_PROCESS_EVENT_OBSERVED" or not isinstance(counts, dict) or
+            any(type(counts.get(k)) is not int or counts[k] <= 0 for k in events if k != "INDEX_CANDIDATE_MISS") or
+            not all(result["candidate"].values())):
+        return dict(result, reason="PROVIDER_NATIVE_WARM_REUSE_UNVERIFIED")
+    return dict(result, verified=True, reason=None)
+
+
 def pair_report(report, name):
     rows = [r for r in report.get("cells", []) if r.get("pair") == name]
     comparisons = [c for c in report.get("comparisons", []) if c.get("pair") == name]
@@ -315,6 +380,7 @@ def pair_report(report, name):
     result["order"] = "BA" if rows[0]["candidate"] else "AB"
     a, b = sorted(zip(rows, result["arms"]), key=lambda item: item[0]["candidate"])
     control, candidate = a[1], b[1]
+    metadata = name == METADATA_PAIR and report.get("resumeSchema") == 31
     if not protection_matches(report, rows):
         result["reason"] = "VIDEO_PROTECTION_UNVERIFIED"
     elif len(comparisons) != 1 or comparisons[0].get("status") not in MATCH:
@@ -328,6 +394,8 @@ def pair_report(report, name):
         result["reason"] = "RAW_WORKLOAD_OR_DISPLAY_MISMATCH"
     elif any(v["fallback"] for v in (control, candidate)):
         result["reason"] = "FALLBACK_OBSERVED"
+    elif metadata and not (reuse := metadata_reuse(report, a[0], b[0]))["verified"]:
+        result.update(reason=reuse["reason"], metadataReuse=reuse)
     elif control["sampleFault"] or candidate["sampleFault"]:
         result["reason"] = control["sampleFault"] or candidate["sampleFault"]
     elif control["adjusts"] != candidate["adjusts"]:
@@ -350,6 +418,8 @@ def pair_report(report, name):
         result["reason"] = "TIMELINE_REQUIRES_TRANSITION"
     else:
         result["screen"] = "PAIRED_SCREEN_ONLY"
+        if metadata:
+            result["metadataReuse"] = reuse
         for key, label in (("cpuPct", "cpuDeltaPoints"), ("peakPssMiB", "peakPssDeltaMiB"),
                            ("deviceDischargeMWh", "deviceDischargeDeltaMWh")):
             if all(v[key] is not None for v in (control, candidate)):
@@ -1077,7 +1147,7 @@ def audit(report, *, archive_sha256=None, prior=()):
     switch_summary = switch_audit(report)
     screens = switch_summary["rows"]
     focused = report.get("campaignMode") == "QUALIFICATION" and report.get("focusedFollowUp") is True
-    pending_pairs = ({"A3_METADATA_PAYLOAD_4"} if focused else PAIRS) - set(successful + transitions)
+    pending_pairs = ({METADATA_PAIR} if focused else PAIRS) - set(successful + transitions)
     resume = ({"mode": "FOCUSED_FOLLOW_UP", "pendingPairs": sorted(pending_pairs),
                "earlierPairEvidence": report.get("focusedBaseline")}
               if focused else resume_review(report, prior, set(successful + transitions), switch_summary))
@@ -1123,10 +1193,18 @@ def audit(report, *, archive_sha256=None, prior=()):
                      "addedFeedEglMsFromHandler": intervals([value for row in stage_rows
                          for value in row.get("addedFeedEglMsFromHandler", {}).values()]),
                      "physicalPresentation": "UNVERIFIED"}
+    qualification = short_qualification(report)
+    metadata_pair = next(r for r in pairs if r["pair"] == METADATA_PAIR)
+    if (qualification and report.get("resumeSchema") == 31 and metadata_pair["screen"] != "PAIRED_SCREEN_ONLY" and
+            qualification.get("screenResult") in ("SCREEN_COMPLETE", "FOCUSED_CASES_COMPLETE") and
+            (metadata_pair["arms"] or METADATA_PAIR in (qualification.get("scheduledPairs") or []) and
+             METADATA_PAIR not in (report.get("resumedPairIds") or []))):
+        qualification = dict(qualification, reportedScreenResult=qualification["screenResult"],
+                             screenResult="PARTIAL", metadataReview=metadata_pair["reason"] or "METADATA_PAIR_UNVERIFIED")
     return {"videoProtection": (report.get("resumeScope") or {}).get("videoProtection", "UNRECORDED"),
             "run": report.get("run"), "resume":resume, "switches":switch_summary, "rollback":restored, "latency": latency_groups(report), "hud": hud, "gates": gates, "pairs": pairs, "pairedScreens": len(successful),
             "singleFeedRetirement": retirement_memory(report), "inputStages": input_summary,
-            "shortQualification": short_qualification(report),
+            "shortQualification": qualification,
             "rapidRecovery": rapid_recovery(report),
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
