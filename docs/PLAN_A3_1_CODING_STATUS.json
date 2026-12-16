@@ -272,6 +272,19 @@
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
     },
+    "offlineMetadataReceiptAudit": {
+      "source": "a23aa8aeea4eb22716fbf67a46c716a45863ec28",
+      "scope": "OFFLINE_PROVIDER_WARM_REUSE_VERIFICATION",
+      "affectedCheckpoints": ["A3.1-08", "A3.1-10", "A3.1-13"],
+      "deviceCandidate": "1.0.2442",
+      "replayedDeviceRun": 642310369,
+      "preservedVerifiedSwitchWindows": [17, 12],
+      "unprovedMatchedLabelRejected": true,
+      "pythonPassed": 836,
+      "pythonSkipped": 5,
+      "providerPair": "ELIGIBLE_AUTHORIZED_DEVICE_RESPONSE_PENDING",
+      "fullyClosedCheckpoints": []
+    },
     "priorBuild2436DeviceAudit": {
       "build": 2436,
       "source": "1a8d5b6031233bc935730bd2555f6a5d6e785bd7",
@@ -1534,6 +1547,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "a23aa8aeea4eb22716fbf67a46c716a45863ec28",
         "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
         "d234106fab90be2b36d7526c82742a8b7d149629",
         "969833f06c7035dc498c229b5226ceee5d0b5a63",
@@ -1682,6 +1696,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "a23aa8aeea4eb22716fbf67a46c716a45863ec28",
         "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
         "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "55d6cf0c45bd5600ac98da36e99e8a0966eeab07",
@@ -1914,6 +1929,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "a23aa8aeea4eb22716fbf67a46c716a45863ec28",
         "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
         "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "55d6cf0c45bd5600ac98da36e99e8a0966eeab07",
