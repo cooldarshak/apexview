@@ -478,6 +478,30 @@
       "watchdogDelayMs": 6818,
       "watchdogStack": "UNAVAILABLE",
       "mpegTsExtractorWarnings": 26,
+      "localVerification": {
+        "androidJvmPassed": 2371,
+        "pythonPassed": 833,
+        "rustPassed": 220,
+        "lintErrors": 0,
+        "lintWarnings": 233
+      },
+      "signedCandidate": {
+        "source": "d234106fab90be2b36d7526c82742a8b7d149629",
+        "run": 49805908347,
+        "artifact": 17004732281,
+        "artifactSha256": "a0f138e2a9fa1e5605f890b89814e7ad842bbd45b84c33f74cba859093e78c34",
+        "version": "1.0.2440",
+        "versionCode": 102440,
+        "apkSha256": "bff6a8e8600eabcb628f412e35e14369555412033adc379d2a334e5ae60abb34",
+        "testApkSha256": "e9fc1aedbc76db384fd618b91aa305fc6432f6b629716ecc69e70836d1d15905",
+        "signerSha256": "c516e293e32336bb001975263e3f69665acf62b9fc674eb588fcd7e821089359",
+        "focusedJvmPassed": 886,
+        "emulatorPassed": 36,
+        "verifiedAbis": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"],
+        "alignmentKiB": 16,
+        "fullReleaseMatrix": "NOT_RUN",
+        "physicalAcceptance": "PENDING"
+      },
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
     },
