@@ -224,6 +224,12 @@ The S22 Ultra export for run `642310369` matches signed Build 1.0.2440 at source
 
 The focused benchmark remains partial because the provider metadata pair is unqualified. The passing continuity and Imola results above are scoped subchecks. Full checkpoint closure stays pending. A3.1-09 remains on hold and Media3 remains the production player.
 
+### Build 2440 camera boundary timing
+
+In `playback-transition-timings.json`, 25 successful continuity actions had a fresh selection receipt with a usable Media3 queue-open time, codec callback time and output sample PTS. At 1×, the media distance from the pre-action position to that sample had a 5.704 s median. Codec callback timing was within 79 ms of that distance in all 25 actions. The 1-to-4 action `642310369:36` had 7.809 s of media to the selected sample and a codec callback 7.750 s after the request. It retained group 427 at about 1.515 s, then waited 6.213 s from queue open to the callback. The archived buffer-queue receipts show zero timed dequeues for those 25 actions.
+
+This correlation narrows the camera latency work to when playback reaches the selected independent sample on these replay actions. `CAMERA_HANDOFF cached=true` credits a retained prepared group. The F1 playlist cache still needs its own eligible native hit. Measure earlier valid sample positions and their authoritative preparation deadlines before tuning the switch policy. Preserve aligned output, retained programme continuity and the one-decoder guard. Presentation, other queue warnings and other media routes still require their own evidence.
+
 ## Archive metadata follow-up
 
 The archive response policy now accepts an explicit HTTP `Expires` lifetime when `max-age` is absent. `max-age` takes precedence, and `Date`, `Age`, request time and body transfer reduce the remaining lifetime. The private cache retains its 30 s cap, exact response URI, authorization and network scope, and finite source eligibility. A response with `no-store`, `no-cache`, malformed freshness, a cookie or an unsupported `Vary` remains on the network path. Verified split-range reads carry the earliest part expiry to the fragment consumer.

@@ -200,6 +200,13 @@
       "addedWindowFirstSubmissionMedianMs": 5671.281,
       "addedWindowFirstSubmissionP95Ms": 7764.765,
       "addedWindowFirstSubmissionMaxMs": 7771.808,
+      "cameraBoundaryTiming": {
+        "scope": "CLEAR_PHONE_1X_PRE_ACTION_MEDIA_POSITION_TO_CODEC_CALLBACK",
+        "comparableActions": 25,
+        "mediaDistanceMedianMs": 5704,
+        "maxAbsoluteTimingDifferenceMs": 78.674,
+        "timedDequeues": 0
+      },
       "imolaInternational": "SAME_CHANNEL_AUTHORIZED_DEFAULT_HLS_DIRECT_AVC_ADVANCING",
       "imolaFourFeedOpen": "ALL_FOUR_AVC_FEEDS_ADVANCING",
       "imolaFourFeedAdd": "ALL_FOUR_AVC_FEEDS_ADVANCING_WITH_RETAINED_PROGRAMME_SINK",
@@ -221,6 +228,31 @@
         "A3.1-08": ["Imola authorized International default offer", "Imola four AVC feeds advancing after open and add"],
         "A3.1-10": ["Exact export binding", "Publication, final notification and zero-observed cleanup"]
       },
+      "physicalAcceptance": "PENDING",
+      "fullyClosedCheckpoints": []
+    },
+    "archiveMetadataFollowUp": {
+      "source": "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
+      "case": "A3_METADATA_PAYLOAD_4",
+      "affectedCheckpoints": ["A3.1-04", "A3.1-08", "A3.1-10", "A3.1-13"],
+      "implementation": "Explicit origin expiry, bounded response age, classified freshness refusals, split-range expiry retention and isolation of the playback clock from transport controls",
+      "localVerification": {
+        "androidJvmPassed": 2375,
+        "androidJvmPassedViaFixtureReruns": 6,
+        "androidLintErrors": 0,
+        "androidLintWarnings": 233,
+        "androidInstrumentationAndBenchmarkCompiled": true,
+        "pythonPassed": 833,
+        "pythonSkipped": 5,
+        "rustPassed": 220,
+        "rustClippyPassed": true,
+        "receiverChecksPassed": 3,
+        "trackedFilesScanned": 1765,
+        "textLinesScanned": 321758,
+        "syntaxFindings": 0
+      },
+      "preservedClearPhoneContinuity": {"build": 2440, "run": 642310369, "windows": [17, 12]},
+      "providerPair": "ELIGIBLE_AUTHORIZED_DEVICE_RESPONSE_PENDING",
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
     },
@@ -1228,6 +1260,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
         "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "55d6cf0c45bd5600ac98da36e99e8a0966eeab07",
         "4ede67fa7939dbf171b10cf35534fe507c77a206",
@@ -1485,6 +1518,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
         "d234106fab90be2b36d7526c82742a8b7d149629",
         "969833f06c7035dc498c229b5226ceee5d0b5a63",
         "1b84657b89a719b2e38d62d1ca8ea017c40aabff",
@@ -1632,6 +1666,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
         "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "55d6cf0c45bd5600ac98da36e99e8a0966eeab07",
         "1b84657b89a719b2e38d62d1ca8ea017c40aabff",
@@ -1863,6 +1898,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "f334068bf6b8bd05f1ca260c325f8ec0e01e852a",
         "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "55d6cf0c45bd5600ac98da36e99e8a0966eeab07",
         "75d522fd288b50e73028c3fb7fca0a531730cc25",
