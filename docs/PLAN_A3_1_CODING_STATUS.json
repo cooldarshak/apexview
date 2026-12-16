@@ -521,6 +521,24 @@
       "deviceCandidate": "1.0.2440",
       "fullyClosedCheckpoints": []
     },
+    "recordingScopeFollowUp": {
+      "source": "032eb0372ef35169f1b171f60b62b4aa114a52dc",
+      "scope": "OFFLINE_EXTERNAL_RECORDING_AUDIT_ONLY",
+      "affectedCheckpoints": ["A3.1-03", "A3.1-04", "A3.1-10", "A3.1-13"],
+      "replayedDeviceRun": 637654952,
+      "replayMediaEvidence": "SYNTHETIC_CLOCK_AND_FRAMES_FOR_ACTION_BINDING_ONLY",
+      "plannedSelections": 29,
+      "attemptedSelections": 24,
+      "unattemptedSelections": 5,
+      "recoveryWindows": {
+        "A31_RECOVERY_1_2": "READY",
+        "A31_RECOVERY_1_4": "TERMINAL_COMPOSITION_FAILURE"
+      },
+      "pythonPassed": 838,
+      "physicalAcceptance": "PENDING",
+      "deviceCandidate": "1.0.2440",
+      "fullyClosedCheckpoints": []
+    },
     "priorBuild1212DeviceAudit": {
       "build": 1212,
       "source": "2129864fdc4318fa554060a8aec2d8ed15888f8b",
@@ -1050,6 +1068,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "d234106fab90be2b36d7526c82742a8b7d149629",
         "eb43cd3501859cce4eb8b47dd77218d0d50fbeaa",
         "969833f06c7035dc498c229b5226ceee5d0b5a63",
@@ -1147,6 +1166,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "55d6cf0c45bd5600ac98da36e99e8a0966eeab07",
         "4ede67fa7939dbf171b10cf35534fe507c77a206",
         "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
@@ -1550,6 +1570,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "55d6cf0c45bd5600ac98da36e99e8a0966eeab07",
         "1b84657b89a719b2e38d62d1ca8ea017c40aabff",
         "755749031b88f0531fbaa7c9c7c56c7f0b9b123d",
@@ -1780,6 +1801,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "032eb0372ef35169f1b171f60b62b4aa114a52dc",
         "55d6cf0c45bd5600ac98da36e99e8a0966eeab07",
         "75d522fd288b50e73028c3fb7fca0a531730cc25",
         "d5fb2fe5dfd35b3991e3a6025cecda80f0c6b28e",

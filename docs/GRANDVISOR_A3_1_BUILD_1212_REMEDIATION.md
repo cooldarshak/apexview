@@ -202,6 +202,12 @@ Combining the Build 2436 loose logs and the benchmark ZIP gave 95 raw selection 
 
 All 836 Python tests passed. Four earlier benchmark ZIPs also replayed through the updated auditor as standalone inputs, with no overlap removal within any ZIP. The branch ledger attributes all changes outside documentation to their checkpoints. Physical presentation and the latest playback acceptance remain pending.
 
+### External recording audit scope
+
+The recording auditor now uses the two-round selection inventory for a short A3.1 campaign and the six-round inventory for an advanced campaign. It can review a single-feed recovery window when the export binds it to the preceding recoverable failure in the same round. Recovery windows remain separate from planned selections and keep the app's own outcome. Replaying the Build 2436 action inventory with synthetic recording timestamps recovered 24 attempts out of 29 planned selections and both recovery windows. The first recovery was ready and the second ended the campaign with a composition failure. That fixture verifies the audit's control flow. Physical picture and sound acceptance still require the synchronized device recording. [Recording audit repair](https://github.com/cooldarshak/apexview/commit/032eb0372ef35169f1b171f60b62b4aa114a52dc)
+
+All 838 Python tests passed. The playback candidate for the S22 Ultra remains signed Build 2440.
+
 ## Next-device gate
 
 Fix and reproduce the Imola disposition, rapid timeout, long camera boundary and lifecycle cases in automated fixtures before asking the owner to test again. Run one focused session per relevant route once the candidate gates pass, collecting the remaining provider pair if eligible, both continuity rounds, ordinary camera/seek regression and affected title outcomes. Prior valid evidence stays bound to its source and scope. An ineligible provider response stays open with a recorded explanation while independent tests continue. Use the advanced 20-minute campaign for final integrated qualification, major playback changes or reproduced long-duration defects. Each test closes its own subcheck. Full active checkpoints close only when all required evidence is present.
