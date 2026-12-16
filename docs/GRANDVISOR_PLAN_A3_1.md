@@ -1,6 +1,6 @@
 # GrandVisor A3.1 – Native Rust Architecture Completion
 
-**16 December 2026 update.** The [Build 2442 device audit](GRANDVISOR_A3_1_BUILD_2442_DEVICE_AUDIT.md) records 26/29 verified continuity windows, three programme-audio callback failures and the open provider metadata pair. The [remediation plan](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) retains earlier device findings, including the two passing Build 2440 continuity rounds and the Imola repair evidence.
+**16 December 2026 update.** The [Build 2446 device audit](GRANDVISOR_A3_1_BUILD_2446_DEVICE_AUDIT.md) records 27/29 verified continuity windows, two post-seek baseline failures and the open provider metadata pair. The [remediation plan](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) retains earlier device findings, including the two passing Build 2440 continuity rounds and the Imola repair evidence.
 
 **Plan A3 Revision 3** • 12 December 2026 • branch `native-rust` • Build 1191 baseline `df426e5ac4008b4ee4f9bb2da14117e121da9eb3`
 
