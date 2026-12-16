@@ -5,8 +5,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -22,6 +29,73 @@ class PickerReadCancellationTest {
     private fun call(port:Int=1) = client.newCall(Request.Builder().url("http://127.0.0.1:$port/fixture").build())
     private fun attach(call:Call, role:PlanVRequestRole=PlanVRequestRole.SPECULATIVE) =
         MediaRequestRole.withRole(role) { PickerReadCancellation.attach(call) }
+
+    @Test fun cancelledMediaOpenClosesItsBodyOnEitherSideOfResponseDelivery() {
+        for (cancelBeforeResponse in listOf(true, false)) {
+            val fixture = DeferredResponse()
+            if (cancelBeforeResponse) {
+                fixture.call.cancel()
+                fixture.call.endOpen()
+                fixture.deliver()
+                assertEquals(1, fixture.failures)
+                assertNull(fixture.accepted)
+            } else {
+                fixture.deliver()
+                fixture.call.cancel()
+                fixture.call.endOpen()
+                assertNotNull(fixture.accepted)
+            }
+            assertTrue(fixture.closed.get())
+        }
+    }
+
+    @Test fun completedMediaOpenLeavesBodyOwnedByDataSource() {
+        val fixture = DeferredResponse()
+        fixture.deliver()
+        fixture.call.endOpen()
+        fixture.call.cancel()
+        assertFalse(fixture.closed.get())
+        checkNotNull(fixture.accepted).close()
+        assertTrue(fixture.closed.get())
+    }
+
+    private class DeferredResponse {
+        private val request = Request.Builder().url("https://fixture.test/replay").build()
+        private var cancelled = false
+        private lateinit var callback: Callback
+        private val stub = object : Call by OkHttpClient().newCall(request) {
+            override fun enqueue(responseCallback: Callback) { callback = responseCallback }
+            override fun cancel() { cancelled = true }
+            override fun isCanceled() = cancelled
+        }
+        val call = MediaResponseCall(stub)
+        val closed = AtomicBoolean()
+        var failures = 0
+        var accepted: Response? = null
+
+        init {
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) { failures++ }
+                override fun onResponse(call: Call, response: Response) { accepted = response }
+            })
+        }
+
+        fun deliver() {
+            val stream = object : ForwardingSource(Buffer().writeUtf8("response")) {
+                override fun close() {
+                    closed.set(true)
+                    super.close()
+                }
+            }.buffer()
+            val body = object : ResponseBody() {
+                override fun contentLength() = 8L
+                override fun contentType() = null
+                override fun source() = stream
+            }
+            callback.onResponse(stub, Response.Builder().request(request).protocol(Protocol.HTTP_2)
+                .code(200).message("OK").body(body).build())
+        }
+    }
 
     @Test fun completedAndUnrelatedRequestsAreNeverCancelled() = runBlocking {
         val completed=call()

@@ -97,6 +97,20 @@ class NativePlanVGeometryTest {
         assertEquals(listOf(1,1),layout.geometry.columns)
     }
 
+    @Test fun fullCanvasHasDistinctPacketAndCacheIdentity() {
+        val cache = NativeClearGeometryCache()
+        val request = request()
+        val normal = cache.prepare(1, request, null) { geometry }
+        val full = cache.prepare(1, request.copy(fullCodedCanvas = true), null) {
+            geometry.copy(fullCodedCanvas = true)
+        }
+        assertNotSame(normal, full)
+        for (count in 1..NativeClearArchiveJob.MAX_WINDOW) {
+            val header = ByteBuffer.wrap(full.header(1, 1, 50, 1, count, progressive = false))
+            assertEquals(0x8000 or (if (count == 1) 0 else count), header.getShort(34).toInt() and 0xffff)
+        }
+    }
+
     @Test fun exactOffsetFastAndOverflowBranchesMatchIndependentIntegers() {
         val extremes=listOf(Long.MIN_VALUE,-123456L,-1L,0L,1L,123456L,Long.MAX_VALUE)
         for (a in extremes) for (b in extremes) for (c in extremes) for (d in extremes)

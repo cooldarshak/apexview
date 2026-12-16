@@ -308,7 +308,8 @@ internal class NativeClearArchiveBridge(
             requireNotNull(track.hevcConfiguration).pps.single().loopFilterAcrossTiles == true
         } ?: false
         return NativeClearArchiveJob.Geometry(geometry.codedWidth, geometry.codedHeight,
-            geometry.tileColumnWidthsInCtbs, geometry.tileRowHeightsInCtbs, request.cells, filter)
+            geometry.tileColumnWidthsInCtbs, geometry.tileRowHeightsInCtbs, request.cells, filter,
+            fullCodedCanvas = request.fullCodedCanvas)
     }
 
     /** Strict production path. The native worker independently validates the
@@ -431,6 +432,7 @@ internal class NativeClearArchiveBridge(
             val sps = cfg.sps.single()
             val pps = cfg.pps.single()
             require(sps.width == geometry.width && sps.height == geometry.height &&
+                (!geometry.fullCodedCanvas || sps.displayWidth == sps.width && sps.displayHeight == sps.height) &&
                 pps.tileColumnWidthsInCtbs == geometry.columns && pps.tileRowHeightsInCtbs == geometry.rows &&
                 (pps.loopFilterAcrossTiles == true) == geometry.loopAcrossTiles)
             require(out.sizes.size == count)
@@ -796,7 +798,7 @@ internal class NativeClearArchiveBridge(
             val pps = cfg.pps.single()
             val geometry = NativeClearArchiveJob.Geometry(sps.width, sps.height,
                 requireNotNull(pps.tileColumnWidthsInCtbs), requireNotNull(pps.tileRowHeightsInCtbs), request.cells,
-                loopAcrossTiles = pps.loopFilterAcrossTiles == true)
+                loopAcrossTiles = pps.loopFilterAcrossTiles == true, fullCodedCanvas = request.fullCodedCanvas)
             require(geometry.columns.size == request.outputGrid.columns && geometry.rows.size == request.outputGrid.rows)
             val inits = request.feeds.map { it.initializationSegment }
             val media = sources.map { it.first }

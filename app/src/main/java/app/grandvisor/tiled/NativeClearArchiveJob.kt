@@ -19,10 +19,11 @@ internal object NativeClearArchiveJob {
     class BackpressureException(val input: Int, val output: Int) :
         IllegalStateException("Native clear worker backpressure")
     const val MAX_WINDOW = 4
+    private const val FULL_CODED_CANVAS_FLAG = 0x8000
 
     data class Geometry(val width: Int, val height: Int, val columns: List<Int>,
                         val rows: List<Int>, val cells: List<HevcTizenGridComposer.CellSelection>,
-                        val loopAcrossTiles: Boolean = false)
+                        val loopAcrossTiles: Boolean = false, val fullCodedCanvas: Boolean = false)
 
     /** Immutable, validated clear packet geometry. It contains no media,
      * output sequence, session token or protection data. */
@@ -45,9 +46,11 @@ internal object NativeClearArchiveJob {
                 else if (geometry.loopAcrossTiles) 0x33 else if (count == 1) 0x31 else 0x32).toByte()))
             packet.putInt(track.toInt()).putInt(sequence.toInt()).putInt(geometry.width).putInt(geometry.height)
             packet.putInt(rateNumerator).putInt(rateDenominator)
+            val windowCount = if (count == 1 && !geometry.loopAcrossTiles) 0 else count
+            val flags = if (geometry.fullCodedCanvas) FULL_CODED_CANVAS_FLAG else 0
             packet.putShort(feedCount.toShort()).putShort(geometry.columns.size.toShort())
                 .putShort(geometry.rows.size.toShort())
-                .putShort((if (count == 1 && !geometry.loopAcrossTiles) 0 else count).toShort())
+                .putShort((windowCount or flags).toShort())
             packet.put(tail)
             check(!packet.hasRemaining())
             return packet.array()

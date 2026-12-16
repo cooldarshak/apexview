@@ -140,6 +140,18 @@ class HevcClearCmafGridComposerTest {
             feeds=feeds,outputGrid=HevcOutputGridDimensions(2,1),
             cells=listOf(HevcTizenGridComposer.CellSelection(0,0,0,0),
                 HevcTizenGridComposer.CellSelection(1,0,1,0)),outputTrackId=9,frameRateNumerator=25)
+        val fullCanvas = HevcClearCmafGridComposer.compose(preparedRequest.copy(fullCodedCanvas = true))
+        assertEquals(output.codedWidth, fullCanvas.displayWidth)
+        assertEquals(output.codedHeight, fullCanvas.displayHeight)
+        assertTrue(output.mediaFragments.zip(fullCanvas.mediaFragments).all { (original, normalized) ->
+            original.contentEquals(normalized)
+        })
+        val fullTrack = CmafBoxInspector.inspect(fullCanvas.initializationSegment).tracks.single()
+        assertEquals(output.codedHeight, fullTrack.height)
+        assertEquals(output.codedHeight, fullTrack.hevcConfiguration?.sps?.single()?.displayHeight)
+        System.getenv("PITWALL_GB_CMAF_INPUT_DIR")?.let { path ->
+            exportFixture(File(path, "full-canvas"), feeds, fullCanvas)
+        }
         try{
             assertTrue(prepared[0].take(feeds[0].copy(mediaFragments=feeds[0].mediaFragments.map{it.copyOf()}),0)==null)
             assertTrue(prepared[0].take(feeds[0],1)==null)

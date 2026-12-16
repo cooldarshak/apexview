@@ -6,7 +6,11 @@ import org.json.JSONObject
 /** Scoped to one command on one codec correlation owner. Counts only actual
  * successful video submissions with advancing matched timestamps. Does not
  * infer pixel motion, scanout, or audibility from a moving programme clock. */
-internal class SelectionSwapEvidence(private var startNs: Long) {
+internal class SelectionSwapEvidence private constructor(
+    private var startNs: Long, private val trackCodecRecovery: Boolean,
+) {
+    constructor(startNs: Long) : this(startNs, true)
+
     data class Target(val revision:Long, val slots:Map<Int,Int>)
     private data class Track(val source:Int, val first:Long, var last:Long, var pts:Long,
                         val firstFrame:SceneCodecTimestampCorrelation.FrameIdentity,
@@ -22,6 +26,8 @@ internal class SelectionSwapEvidence(private var startNs: Long) {
     private var epoch = -1L
     private var generation = -1L
     private var codecGeneration = -1L
+    private var recoveryGeneration = -1L
+    private var recovery: SelectionSwapEvidence? = null
     private var discontinuity = false
     private var uncorrelated = 0
 
@@ -52,10 +58,23 @@ internal class SelectionSwapEvidence(private var startNs: Long) {
             uncorrelated++
             return
         }
-        if (epoch != -1L && (epoch != surface || codecGeneration != identity.generation ||
-                scene.sourceRevision < revision ||
+        if (epoch != -1L && (epoch != surface || scene.sourceRevision < revision ||
                 (revision == scene.sourceRevision && generation != scene.atlasGeneration))) {
             discontinuity = true
+            return
+        }
+        if (codecGeneration != -1L && codecGeneration != identity.generation) {
+            discontinuity = true
+            // A newer correlation generation can show exact recovery within
+            // the incumbent surface. Leave cross-generation continuity failed.
+            if (trackCodecRecovery && identity.generation > codecGeneration &&
+                identity.generation >= recoveryGeneration && generation == scene.atlasGeneration) {
+                if (identity.generation > recoveryGeneration) {
+                    recoveryGeneration = identity.generation
+                    recovery = SelectionSwapEvidence(startNs, false)
+                }
+                recovery?.observe(scene, surface, now, identity)
+            }
             return
         }
         val lastWindows = visible
@@ -107,6 +126,10 @@ internal class SelectionSwapEvidence(private var startNs: Long) {
         revision == target.revision && target.slots.isNotEmpty() && visible?.size == target.slots.size &&
         target.slots.values.toSet().size == target.slots.size &&
         target.slots.all { (id,source) -> tracks[id]?.let { it.source == source && it.samples >= 2 } == true }
+
+    @Synchronized fun postCodecEpochAdvanced(target: Target?): Boolean = recovery?.advanced(target) == true
+
+    @Synchronized fun postCodecEpochReport(target: Target?): JSONObject? = recovery?.report(target, emptyMap())
 
     @Synchronized fun report(target:Target?, retained:Map<Int,Int?>):JSONObject {
         val rows = JSONArray()

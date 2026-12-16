@@ -9193,7 +9193,8 @@ class AppState(
                 } catch (e: PlayOfferNetworkChanged) {
                     throw e
                 } catch (e: IOException) {
-                    if (contentId in singleSessionOnly || !permitsOrdinaryReplayOffer(e)) throw e
+                    if (contentId in singleSessionOnly || e !is F1TvHttpException || e.providerCode != null ||
+                        !permitsOrdinaryReplayOffer(e)) throw e
                     android.util.Log.w("PitwallVideo", "Single-channel offer absent. Trying the shared F1 offer.")
                 }
             }
@@ -9222,8 +9223,8 @@ class AppState(
                     sessions[contentId] = offer
                 } catch (ordinary: SharedPlayOrdinaryOffer) {
                     // Only a successful, explicitly ordinary offer can change
-                    // this content's route. Network/HTTP/parser failures escape
-                    // without memoizing a refusal or opening another PLAY.
+                    // this content's route. A known archive may use an ordinary
+                    // offer for this request without changing its stored route.
                     requireCurrent()
                     singleSessionOnly += contentId
                     if(ordinary.channelId==channel.channelId)return@withLock ordinary.offer

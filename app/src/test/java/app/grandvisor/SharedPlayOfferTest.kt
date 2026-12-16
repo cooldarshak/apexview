@@ -116,6 +116,26 @@ class SharedPlayOfferTest {
             "contentId=1000003917&player=player_bm&channelId=1006"),requests)
     }
 
+    @Test fun legacyArchiveMissingSharedOfferAllowsTheSameChannelStandalone() = runBlocking {
+        val replay = 1000003917L
+        val channel = 1006
+        val (api, requests) = fixture { url ->
+            if (url.query.contains("player=player_tm"))
+                Reply(url, 404, """{"errorDescription":"ACN_1005","resultObj":{}}""")
+            else Reply(url, 200, """{"resultObj":{"url":"https://fixture.test/imola.m3u8","streamType":"HLS"}}""")
+        }
+        val error = runCatching { api.multiPlay(replay, channel) }.exceptionOrNull() as F1TvHttpException
+        assertTrue(permitsOrdinaryReplayOffer(error))
+        assertEquals("channel-$channel", api.contentPlay(replay, channel, fallback = true).profileLabel)
+        assertEquals(listOf("contentId=$replay&player=player_tm&channelId=$channel",
+            "contentId=$replay&player=player_bm&channelId=$channel"), requests)
+        assertFalse(permitsOrdinaryReplayOffer(F1TvHttpException(404, "CONTENT/PLAY", "ACN_1006")))
+        assertFalse(permitsOrdinaryReplayOffer(F1TvHttpException(404, "OTHER", "ACN_1005")))
+        for (status in listOf(401, 403, 429, 500)) {
+            assertFalse(permitsOrdinaryReplayOffer(F1TvHttpException(status, "CONTENT/PLAY", "ACN_1005")))
+        }
+    }
+
     @Test fun ordinaryPredicateRequiresRecognizableSecureOfferAndNoMultiviewField(){
         fun eligible(body:String)=PlaybackOffers.explicitOrdinarySharedResponse(JSONObject(body),"",null,true)
         assertTrue(eligible("""{"url":"https://example.test/feed.mpd"}"""))

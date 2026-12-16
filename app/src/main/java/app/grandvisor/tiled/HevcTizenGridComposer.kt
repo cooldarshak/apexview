@@ -148,6 +148,7 @@ internal object HevcTizenGridComposer {
         emitSampleData: Boolean = true,
         emitNalParts: Boolean = false,
         prevalidated: List<PrevalidatedSlices>? = null,
+        fullCodedCanvas: Boolean = false,
     ): Result {
         require(!emitNalParts || (!includeAnnexBOutput && !emitSampleData)) {
             "Borrowed NAL parts require the synchronous clear CMAF writer"
@@ -287,7 +288,7 @@ internal object HevcTizenGridComposer {
                 loopFilterAcrossTilesEnabled = canGateLoopFilter,
                 frameRateNumerator = frameRateNumerator,
                 frameRateDenominator = frameRateDenominator,
-                uncroppedOutputPicture = mixedSourceDimensions
+                uncroppedOutputPicture = fullCodedCanvas || mixedSourceDimensions
             )
         )
         val outputSps = HevcParameterSets.parseSps(generated.sps)

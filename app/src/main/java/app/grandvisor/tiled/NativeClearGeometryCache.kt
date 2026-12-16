@@ -15,6 +15,7 @@ internal class NativeClearGeometryCache {
             this.epoch == epoch && grid == request.outputGrid && cells == request.cells &&
                 track == request.outputTrackId && rateNumerator == request.frameRateNumerator &&
                 rateDenominator == request.frameRateDenominator &&
+                layout.geometry.fullCodedCanvas == request.fullCodedCanvas &&
                 (if (this.prior == null) prior == null else prior != null && this.prior.contentEquals(prior)) &&
                 inits.size == request.feeds.size && inits.indices.all { i ->
                     reports[i] === request.feeds[i].validatedInitialization &&

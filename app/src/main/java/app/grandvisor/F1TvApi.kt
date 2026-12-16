@@ -165,7 +165,9 @@ private val F1_PROVIDER_ERROR_CODE = Regex("[A-Z][A-Z0-9_]{1,31}")
 internal class SharedReplayFeedUnavailable : IOException("F1 returned no requested shared replay feed")
 
 internal fun permitsOrdinaryReplayOffer(error: Exception): Boolean =
-    error is SharedReplayFeedUnavailable || (error is F1TvHttpException && error.status == 404 && error.providerCode == null)
+    error is SharedReplayFeedUnavailable || (error is F1TvHttpException &&
+        error.endpoint == "CONTENT/PLAY" && error.status == HttpURLConnection.HTTP_NOT_FOUND &&
+        (error.providerCode == null || error.providerCode == "ACN_1005"))
 
 internal class SharedPlayOrdinaryOffer(val channelId:Int?,val offer:PlayInfo):
     IOException("F1 returned an ordinary offer instead of a multiview session")

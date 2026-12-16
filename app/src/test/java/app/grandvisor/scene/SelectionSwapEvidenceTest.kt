@@ -118,4 +118,33 @@ class SelectionSwapEvidenceTest {
         submit(5,5000,60)
         assertFalse(probe.advanced(ids))
     }
+
+    @Test fun codecResetReportsRecoveryWithoutQualifyingContinuity() {
+        val probe = SelectionSwapEvidence(1)
+        val baseline = SelectionSwapEvidence.Target(1, mapOf(7 to 0, 8 to 1))
+        val target = baseline.copy(revision = 2)
+        fun submit(model: VideoScene, ageMs: Long, epoch: Long, surface: Long = 4) {
+            val now = ageMs * 1_000_000
+            probe.observe(model, surface, now + 100,
+                SceneCodecTimestampCorrelation.FrameIdentity(epoch, now, ageMs * 1000, now - 10))
+        }
+        submit(scene, 10, 1)
+        probe.beginCommand(20_000_000, baseline)
+        val next = scene.copy(sourceRevision = 2)
+        submit(next, 30, 2)
+        submit(next, 40, 3)
+        submit(next, 50, 2)
+        submit(next, 55, 3, surface = 5)
+        assertFalse(probe.postCodecEpochAdvanced(target))
+        submit(next, 60, 3)
+        assertTrue(probe.postCodecEpochAdvanced(target))
+        assertFalse(probe.advanced(target))
+        val original = probe.report(target, mapOf(7 to 7, 8 to 8))
+        assertEquals("OWNER_OR_SURFACE_CHANGED", original.getString("result"))
+        val recovery = checkNotNull(probe.postCodecEpochReport(target))
+        assertEquals(3L, recovery.getLong("codecGeneration"))
+        val first = recovery.getJSONArray("windows").getJSONObject(0)
+        assertEquals(2, first.getInt("submittedFrames"))
+        assertFalse(first.has("retainedSwitchGapUs"))
+    }
 }

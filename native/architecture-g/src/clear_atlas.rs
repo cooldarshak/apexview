@@ -167,6 +167,11 @@ impl Atlas {
 
     pub fn new_with_filter(inputs: &[&[u8]], grid: Grid<'_>, track: u32,
                            loop_across_tiles: bool) -> Result<Self, Error> {
+        Self::new_with_picture_options(inputs, grid, track, loop_across_tiles, false)
+    }
+
+    pub fn new_with_picture_options(inputs: &[&[u8]], grid: Grid<'_>, track: u32,
+        loop_across_tiles: bool, full_coded_canvas: bool) -> Result<Self, Error> {
         if !(1..=MAX_FEEDS).contains(&inputs.len())
             || !(1..=MAX_COLUMNS).contains(&grid.columns.len())
             || !(1..=MAX_ROWS).contains(&grid.rows.len())
@@ -220,7 +225,7 @@ impl Atlas {
         }) {
             return Err(Error::Unsupported);
         }
-        let uncropped = sources.iter().any(|(_, source)| {
+        let uncropped = full_coded_canvas || sources.iter().any(|(_, source)| {
             let candidate = source.parameters.prefix;
             candidate.coded_width != prefix.coded_width
                 || candidate.coded_height != prefix.coded_height

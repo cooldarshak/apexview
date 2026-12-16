@@ -1696,7 +1696,8 @@ internal object PlanRProductionBenchmark {
                             val owner = app.benchmarkPlaybackOwner
                             observeReplacement(owner)
                             val observer = if (owner === priorOwner) swaps else replacementSwaps
-                            if (observer?.advanced(app.benchmarkSourceTarget(owner,channels)) == true) break
+                            val target = app.benchmarkSourceTarget(owner, channels)
+                            if (observer?.advanced(target) == true || observer?.postCodecEpochAdvanced(target) == true) break
                             delay(16L)
                         }
                     }
@@ -1711,9 +1712,13 @@ internal object PlanRProductionBenchmark {
                         if (newHost != null && newFrames != null && app.benchmarkPlaybackOwner === newHost)
                             evidence.put("replacementHostMotion",newFrames.report(
                                 app.benchmarkSourceTarget(newHost,channels),emptyMap()))
-                        if (swaps != null) evidence.put("eglWindowEvidence",
-                            swaps.report(app.benchmarkSourceTarget(priorOwner,channels),
+                        if (swaps != null) {
+                            val target = app.benchmarkSourceTarget(priorOwner, channels)
+                            evidence.put("eglWindowEvidence", swaps.report(target,
                                 app.tiles.associate { it.id to previous[it.channel] }))
+                            if (app.benchmarkPlaybackOwner === priorOwner)
+                                swaps.postCodecEpochReport(target)?.let { evidence.put("postCodecEpochMotion", it) }
+                        }
                     }
                 }
                 if(explicitActionFailure==null) {

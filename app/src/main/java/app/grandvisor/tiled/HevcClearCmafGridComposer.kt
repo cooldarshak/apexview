@@ -47,7 +47,8 @@ internal object HevcClearCmafGridComposer {
         val outputTrackId: Long = 1,
         val firstOutputSequenceNumber: Long = 1,
         val frameRateNumerator: Int = 50,
-        val frameRateDenominator: Int = 1
+        val frameRateDenominator: Int = 1,
+        val fullCodedCanvas: Boolean = false,
     )
 
     data class Output(
@@ -194,7 +195,8 @@ internal object HevcClearCmafGridComposer {
                 prevalidated = if (reuseValidatedHeaders) parsedFeeds.map { feed ->
                     HevcTizenGridComposer.PrevalidatedSlices(feed.config.sps.single(),
                         feed.config.pps.single(), feed.verifiedSliceHeaders)
-                } else null
+                } else null,
+                fullCodedCanvas = request.fullCodedCanvas,
             )
         } finally {
             // The grid composer retains only owned headers and borrowed tail ranges.

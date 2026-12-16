@@ -3,6 +3,7 @@
 //! GBC2 retains the header, then length-prefixes each of 2..=4 media fragments.
 //! GBC3 uses the same single/window layouts with an explicit filter-enabled
 //! request; Rust verifies every output seam and every selected slice.
+//! Bit 15 of the window-count field requests a full coded output canvas.
 //! Each source block carries a bounded window beginning at random access.
 use crate::bmff::{Error, Reader, MAX_ATLAS_BYTES};
 use crate::clear_atlas::{Atlas, Cell, FragmentBoundary, FragmentOutput, Grid, MAX_FEEDS};
@@ -167,7 +168,9 @@ impl Dispatcher {
         let feeds = usize::from(reader.u16()?);
         let column_count = usize::from(reader.u16()?);
         let row_count = usize::from(reader.u16()?);
-        let field = usize::from(reader.u16()?);
+        let field = reader.u16()?;
+        let full_coded_canvas = field & 0x8000 != 0;
+        let field = usize::from(field & 0x7fff);
         let window = !progressive && (magic == WINDOW_MAGIC || filter && field > 1);
         let count = if window { field } else { 1 };
         if count!=1 && matches!(&output,PacketOutput::Owned(..)) {return Err(Error::Unsupported);}
@@ -223,7 +226,7 @@ impl Dispatcher {
         });
         if !reusable {
             self.cached = None;
-            let atlas = Atlas::new_with_filter(
+            let atlas = Atlas::new_with_picture_options(
                 &inits[..feeds],
                 Grid {
                     width,
@@ -235,6 +238,7 @@ impl Dispatcher {
                 },
                 track,
                 filter,
+                full_coded_canvas,
             )?;
             let copies = PackedInitializations::new(&inits[..feeds])?;
             self.cached = Some(Cached {

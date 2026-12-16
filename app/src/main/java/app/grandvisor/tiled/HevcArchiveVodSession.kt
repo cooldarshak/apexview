@@ -1776,6 +1776,11 @@ internal class HevcArchiveVodSession(
             } else null
             val (frameRateNumerator, frameRateDenominator) = reducePositiveHevcFrameRate(trackScale, step)
             val cells = mixedAtlas?.cells ?: compact?.cells ?: uniformCells
+            // A uniform crop can become a mixed crop during a camera switch with
+            // unchanged coded dimensions. Keep the adaptive video canvas stable
+            // and let the scene sample each source's visible rectangle.
+            val fullCodedCanvas = stitchVideo && compactTrialBaseline == null && adaptiveVideoEligible &&
+                transportOwner?.profile != app.grandvisor.PlanRProductionProfile.PROGRESSIVE_NATIVE
             checkOpen()
             val sourceInputBytes=batches.sumOf { batch -> batch.sumOf { it.size.toLong() } }
             val compositionStarted = System.nanoTime()
@@ -1793,7 +1798,8 @@ internal class HevcArchiveVodSession(
                         composingFeeds,
                         mixedAtlas?.grid ?: HevcOutputGridDimensions(columns * requireNotNull(atlas).columns, rows * atlas.rows), cells,
                         firstOutputSequenceNumber = anchor + 1L,
-                        frameRateNumerator = frameRateNumerator, frameRateDenominator = frameRateDenominator)
+                        frameRateNumerator = frameRateNumerator, frameRateDenominator = frameRateDenominator,
+                        fullCodedCanvas = fullCodedCanvas)
                     // The published init is immutable. Pin its independent reader
                     // rather than allocating and wiping a duplicate on every job.
                     val expectedInit = if (nativeClear.candidate) synchronized(cacheLock) {
@@ -1966,7 +1972,7 @@ internal class HevcArchiveVodSession(
                                 HevcMixedArchiveAtlasPlan.visibleRect((i % atlasColumns) * sourceSps.width,
                                     (i / atlasColumns) * sourceSps.height, sourceSps)
                             }
-                        } else if (sourceInputs.size > 1 &&
+                        } else if (fullCodedCanvas || sourceInputs.size > 1 &&
                             mixedInputs.any { it.sps.displayWidth != sourceSps.displayWidth ||
                                 it.sps.displayHeight != sourceSps.displayHeight ||
                                 it.sps.conformanceWindowLeft != 0 || it.sps.conformanceWindowTop != 0 }) {

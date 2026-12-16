@@ -370,6 +370,12 @@ fn compose(
             .write_fragment(&[inputs[0], shorter], sequence, &mut leased_output)
             .is_err());
         assert!(leased_output.iter().all(|&byte| byte == 0x93));
+        if syntax.is_some() && index == 0 {
+            verify_full_coded_canvas(Grid {
+                width: output.prefix.coded_width, height: output.prefix.coded_height,
+                columns: &columns, rows, cells: &cells, frame_rate: (25, 1),
+            }, sequence, &source_init, &fragments, &expected_init, &expected, input);
+        }
         if let Some(assets) = lease_assets {
             let request = Grid {
                 width: output.prefix.coded_width,
@@ -410,6 +416,40 @@ fn compose(
     }
     assert_eq!(frame, 50);
     stream
+}
+
+fn verify_full_coded_canvas(grid: Grid<'_>, sequence: u32, inits: &[Vec<u8>; 2],
+    fragments: &[Vec<u8>; 2], cropped_init: &[u8], expected_media: &[u8], input: &Path) {
+    let mut packet = atlas_packet(&grid, 9, sequence, inits, fragments);
+    let full_canvas = Atlas::new_with_picture_options(&inits.each_ref().map(Vec::as_slice),
+        grid, 9, false, true).unwrap();
+    let full_init = full_canvas.initialization();
+    let parsed = Initialization::parse(full_init).unwrap();
+    let picture = Parameters::parse(parsed.configuration.parameter_sets()).unwrap();
+    assert_eq!(picture.prefix.display_height, picture.prefix.coded_height);
+    assert_ne!(full_init, cropped_init, "fixture must exercise an actual crop change");
+    let jvm = input.join("full-canvas/grid-init.mp4");
+    if jvm.is_file() {
+        assert_eq!(full_init, fs::read(jvm).unwrap());
+    }
+    let output_size = 8 + cropped_init.len().max(full_init.len()) + expected_media.len();
+    let mut engine = Engine::new_atlas(Budget {
+        slots: 2, input: packet.len(), output: output_size, ceiling: 12 * 1024 * 1024,
+    }).unwrap();
+    for (flag, init) in [(0_u16, cropped_init), (0x8000, full_init), (0, cropped_init)] {
+        packet[34..36].copy_from_slice(&flag.to_be_bytes());
+        let token = engine.submit_clear_atlas(engine.generation(), &packet, true, 5000);
+        assert!(token > 0);
+        let length = 8 + init.len() + expected_media.len();
+        assert_eq!(await_result(&engine, token), length as i64);
+        let mut output = vec![0; length];
+        assert_eq!(engine.copy(token, 0, &mut output), length as i64);
+        assert_eq!(&output[8..8 + init.len()], init);
+        assert_eq!(&output[8 + init.len()..], expected_media);
+        assert_eq!(engine.release(token), 1);
+    }
+    assert!(engine.close());
+    println!("GC_FULL_CODED_CANVAS crop=0 payloadParity=true workerCacheSeparated=true");
 }
 
 // Locate the byte-aligned header end in a fully clear, independently

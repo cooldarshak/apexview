@@ -16,8 +16,10 @@ import androidx.media3.datasource.cronet.CronetDataSource
 import com.google.android.gms.net.CronetProviderInstaller
 import com.google.android.gms.tasks.Tasks
 import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Response
 import org.chromium.net.CronetProvider
 import org.chromium.net.RequestFinishedInfo
 import org.chromium.net.CronetEngine
@@ -29,6 +31,43 @@ import java.util.concurrent.TimeUnit
 internal interface PlanRHttpStatus {
     fun planRResponseCode(): Int
     fun planRProviderFailure(): NetworkRetryBudget.Failure? = null
+}
+
+/** Media3 can leave its response future on interruption before it takes ownership of the body. */
+internal class MediaResponseCall(private val delegate: Call) : Call by delegate {
+    private val lock = Any()
+    private var pendingBody: okhttp3.ResponseBody? = null
+    private var handedOff = false
+
+    override fun enqueue(callback: Callback) = delegate.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            callback.onFailure(this@MediaResponseCall, e)
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            val cancelled = synchronized(lock) {
+                delegate.isCanceled().also { if (!it && !handedOff) pendingBody = response.body }
+            }
+            if (cancelled) {
+                response.body?.close()
+                callback.onFailure(this@MediaResponseCall, IOException("Cancelled media response"))
+            } else {
+                callback.onResponse(this@MediaResponseCall, response)
+            }
+        }
+    })
+
+    override fun cancel() {
+        delegate.cancel()
+        synchronized(lock) { pendingBody.also { pendingBody = null } }?.close()
+    }
+
+    fun endOpen() = synchronized(lock) {
+        handedOff = true
+        pendingBody = null
+    }
+
+    override fun clone(): Call = MediaResponseCall(delegate.clone())
 }
 
 /** Media GET/HEAD only, no login, license, receiver authentication or API changes.
@@ -360,15 +399,23 @@ internal object PlanRMediaTransport {
             // Use the observed ordinary HTTP pool for an eligible admission
             // fallback. Keep route fallback distinct from negotiated protocol.
             lateinit var pools: OrdinaryPools
+            var mediaCall: MediaResponseCall? = null
+            fun okHttpSource(client: OkHttpClient): DataSource {
+                val requestMarker = marker
+                val calls = Call.Factory { request ->
+                    val call = MediaResponseCall(client.newCall(request.newBuilder()
+                        .tag(Marker::class.java, requestMarker).build()))
+                    mediaCall = call
+                    PickerReadCancellation.attach(call)
+                }
+                return OkHttpDataSource.Factory(calls).setUserAgent(userAgent)
+                    .setDefaultRequestProperties(headers).createDataSource()
+            }
             fun observedOrdinary():DataSource {
                 val requestMarker=marker
                 requestMarker.provider="OKHTTP"
                 requestMarker.sample?.let { it.provider="OKHTTP";it.actualProviderVersion=okhttp3.OkHttp.VERSION }
-                val pool=pools.http2
-                val calls=Call.Factory{request->PickerReadCancellation.attach(pool.newCall(request.newBuilder()
-                    .tag(Marker::class.java,requestMarker).build()))}
-                return OkHttpDataSource.Factory(calls).setUserAgent(userAgent)
-                    .setDefaultRequestProperties(headers).createDataSource()
+                return okHttpSource(pools.http2)
             }
             try{
                 pools=poolsFor(trial)
@@ -377,10 +424,7 @@ internal object PlanRMediaTransport {
                         marker.provider="OKHTTP"
                         request?.let { it.provider="OKHTTP";it.actualProviderVersion=okhttp3.OkHttp.VERSION }
                         val selectedClient=if(profile==PlanRProductionProfile.HTTP1)pools.http1 else pools.http2
-                        val requestMarker=marker
-                        val calls=Call.Factory{request->PickerReadCancellation.attach(selectedClient.newCall(
-                            request.newBuilder().tag(Marker::class.java,requestMarker).build()))}
-                        OkHttpDataSource.Factory(calls).setUserAgent(userAgent).setDefaultRequestProperties(headers).createDataSource()
+                        okHttpSource(selectedClient)
                     }
                     PlanRProductionProfile.RUST_HTTP1,PlanRProductionProfile.RUST_HTTP2,PlanRProductionProfile.RUST_HTTP3->{
                         if(!NativePlanRMediaSource.eligible(dataSpec,profile.rustProtocol)){
@@ -480,6 +524,8 @@ internal object PlanRMediaTransport {
                 lastResponseCode = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                     ?: planRResponseCode()
                 throw error
+            } finally {
+                mediaCall?.endOpen()
             }
         }
         override fun read(buffer:ByteArray,offset:Int,length:Int):Int{
