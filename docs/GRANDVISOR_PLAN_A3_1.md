@@ -1,6 +1,6 @@
 # GrandVisor A3.1 – Native Rust Architecture Completion
 
-**14 December 2026 update.** The [Build 1197 device audit](GRANDVISOR_A3_1_BUILD_1197_AUDIT.md) reopens ownership evidence, camera changes, continuity, player comparison, automation and measurement. Earlier completion figures describe historical local checks.
+**16 December 2026 update.** The [Build 1212 re-audit and remediation](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) governs the next implementation and candidate. Earlier completion figures describe historical local checks.
 
 **Plan A3 Revision 3** • 12 December 2026 • branch `native-rust` • Build 1191 baseline `df426e5ac4008b4ee4f9bb2da14117e121da9eb3`
 
@@ -8,9 +8,22 @@
 
 **Decision.** Keep one playback session and one active video decoder. Make one Rust owner responsible for each accepted real-time operation where it improves product outcomes. Keep Android platform services and the verified Media3 path. Finish the observation and repair work below before considering a native player change. No layout redesign, second decoder, hidden parallel player, live preview or blanket language rewrite is proposed. A successful code change, an activated APK, a measured benefit and independent device acceptance are four different records.
 
+## Build 1212 active remediation
+
+Media3 remains the production player. A3.1-09 is on hold. Evaluate 12 active checkpoints and display all 13. The signed APK passed CI and all three focused phone runs exported and cleaned up. Each remained partial. The provider metadata pair is **0/1 qualified** and continuity is **0/2 rounds qualified**. The first round timed out after a successful seek to the expected codec target and the second never ran. The controlled cache fixture and six separately recorded Build 1210 pairs retain their original evidence.
+
+| Priority | Implementation and regression gate |
+| --- | --- |
+| P0 | Reproduce and fix authorized archive playback and timing failures. Cover Imola's missing International offer, the other reported catalogue and overlay cases, and valid incumbent-feed retention. |
+| P0 | Fix late normal camera publication, rapid same-host readiness/scoring, incomplete audio/video presentation probes, slow acknowledgement, queue/codec retirement and HTTP resource lifetime. Verify the same production entry points with positive and failing fixtures. |
+| P0 | Make one-click diagnostics run and score applicable checks. Prove both continuity rounds independently, restore safely on failure, bind receipts, deduplicate log copies and correct the held checkpoint denominator. |
+| P1 | Verify actual cache consumption, remaining ordinary Rust ownership, map/tower rendering and matched resources. Qualify clear and official protected playback, phone/TV parity and independent candidate acceptance. |
+
+The [remediation plan](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) includes the full checkpoint matrix, new source findings, evidence gaps and acceptance tests. Complete the deterministic fixes and applicable gates before asking for another owner-run. The next device follow-up targets the remaining cases and changed behavior. The 20-minute campaign remains an advanced qualification for major changes and final integrated acceptance.
+
 ## Active scope after Build 1201
 
-This section governs current delivery. Earlier player comparison instructions and completion figures remain historical. Media3 is the production player. A3.1-09 and its Rust NDK comparison are on hold. Evaluate 12 active checkpoints and display all 13. Preserve all 156 inherited obligations and record coding, local verification, packaged activation, phone, TV and independent review separately.
+This section preserves the consolidated scope and its Build 1201 evidence. The Build 1212 remediation takes precedence for implementation and verification order. Preserve all 156 inherited obligations and record coding, local verification, packaged activation, phone, TV and independent review separately.
 
 Build 1201 at `7121cd0c` saved and verified exports and terminal cleanup in three campaigns. Resume carried eight qualified pairs forward and reached 14/15 cumulatively. None of the six continuity arms qualified. Retain those scoped receipts and the 108/108 internal geometry checks. The remaining metadata case lacked fresh cacheable provider data. The device logs showed a provider request timeout, local admission expiry and incumbent buffer depletion. Of 114 camera actions, 102 reached ready, with median readiness of 5.73–5.78 seconds. These are readiness measurements.
 
@@ -135,7 +148,7 @@ The [camera change repair](https://github.com/cooldarshak/apexview/commit/cbefe2
 
 ## Order of work and ownership
 
-Advance the agreed Rust migrations, camera repair, benchmark reliability and player development concurrently. Remove duplicate computation before enabling any additional native owner. Measure map and tower independently before combining them. Use the same versioned session and media inputs for matched player trials. Run paired trials only after the same workload can be reproduced. For each checkpoint keep a named rollback to the last verified owner, a cancellation test and a receipt identifying the actual path used. Preserve all failed attempts. If a dependency is unavailable, continue unrelated checkpoints.
+Advance the agreed Rust operations, Media3 camera repair and benchmark reliability in the Build 1212 order. Remove duplicate computation before enabling any additional native owner. Measure map and tower independently before combining them. Run paired trials only after the same workload can be reproduced. For each checkpoint keep a named rollback to the last verified owner, a cancellation test and a receipt identifying the actual path used. Preserve all failed attempts. If a dependency is unavailable, continue unrelated checkpoints.
 
 ### A3.1-01 – Production ownership audit
 
@@ -207,6 +220,8 @@ Move eligible admission, deadline ordering, mandatory versus optional demand, la
 4. Bound native, JVM, graphics, audio, cache and external codec memory by actual device headroom. Reclaim on pressure before optional work and record retained bytes after close, including incomplete delivery, seek, terminal stop and process restoration. Remove a copy only after proving its consumer lifetime and replacement. Test allocation failure, descriptor overflow, producer/consumer cancellation and Android main-thread blocking.
 
 ### A3.1-09 – Repair comparison inputs and finish the player decision
+
+**On hold.** The following historical criteria remain in the ledger for a future explicitly authorized player comparison. The active remediation uses Media3.
 
 Use identical authorized clear bytes and the same actual hardware HEVC codec, one engine at a time. Retire ordinary playback before the isolated comparison. Persist every stage, timestamps and paired evidence independently from app process lifetime. Keep synthetic AVC/HEVC Pilot and real in-app results separate.
 
@@ -282,6 +297,6 @@ The linked JSON maps each original item to its A3.1 checkpoint or checkpoints. A
 
 ## First device run after a verified candidate is available
 
-Use an authorized long recorded race with at least eight cameras, single decoder, 1× playback, main broadcast, map and tower, and ordinary rendering settings. Start **Layout → Diagnostics → Run A3.1 qualification (up to 10 min)**. Keep the app foregrounded. For an interrupted run, reopen the same replay on the same APK and select **Run remaining A3.1 tests**. The short campaign reports all checkpoints and saves its own ZIP, launch, terminal and resume receipts. Run it independently on clear and authorized protected replay, on the phone and TV. Compare the exact scope and keep missing metrics visible.
+After the [next-device gate](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md#next-device-gate) passes, use an authorized long recorded race with at least eight cameras, single decoder, 1× playback, main broadcast, map and tower, and ordinary rendering settings. Use **Run remaining A3.1 tests** for the outstanding cases and **Run A3.1 qualification (up to 10 min)** when a full short qualification is required. Run clear, authorized protected, phone and TV checks in their own supported scopes. Save launch, resume, ZIP and terminal receipts and keep missing metrics visible.
 
 Use **Run complete Plan A2.6 benchmark (20 min)** under Advanced diagnostics for the full 15 pairs and six continuity arms. Its **Run remaining benchmark tests** shares only that campaign's matching checkpoint. A fresh attempt supplies elapsed-time evidence. A3.1-09 remains on hold and Media3 is the production owner.
