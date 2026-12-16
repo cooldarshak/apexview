@@ -26,6 +26,15 @@ def canvas_fixture():
 
 
 def switch_actions(round_count):
+    counters = {"audioEvents": 1, "audioTrackEvents": 1, "audioUnderruns": 0,
+                "audioSinkErrors": 0, "audioPositionStarts": 1}
+
+    def audio_endpoint(position):
+        return dict(decoderLifecycle=dict(counters, activeAudioTracks=1,
+            sink=dict(scope="MEDIA3_SINK_NOT_ACOUSTIC", owner=1, pauses=0, flushes=0,
+                      discontinuities=0, regressions=0, acceptedBytes=position,
+                      sampledNs=position, positionUs=position)))
+
     actions = []
     for index in range(round_count):
         previous = 1
@@ -41,7 +50,9 @@ def switch_actions(round_count):
                                previousPtsUs=96, retainedPtsAdvanced=True, retainedSwitchGapUs=4)
                 windows.append(row)
             actions.append(dict(action=name, result="READY", uiVisibilityDurationMs=dict.fromkeys(screen.WAIT_ROLES, 0),
-                                programmeAudioContinuity=dict(result="NO_AUDIO_DISRUPTION_EVENT_OBSERVED"),
+                                before=audio_endpoint(10), after=audio_endpoint(20),
+                                programmeAudioContinuity=dict(result="NO_AUDIO_DISRUPTION_EVENT_OBSERVED",
+                                                              sinkProgress="ADVANCING", deltas=dict.fromkeys(counters, 0)),
                                 motionEvidence=dict(peakActiveVideoDecoders=1, ownerChanges=0,
                                     eglWindowEvidence=dict(result="ADVANCING_SUBMISSIONS", sourceRevision=1,
                                                            expectedRevision=1, windows=windows))))
@@ -108,6 +119,31 @@ def metadata_fixture():
 
 
 class Audit(unittest.TestCase):
+    def test_switch_reconciles_audio_proof_even_when_the_app_reports_pass(self):
+        action = switch_actions(1)[0]
+        self.assertEqual("VERIFIED_INTERNAL_ONLY", screen.programme_audio_screen(action))
+        for field, value, reason in (
+                ("audioPositionStarts", 2, "POSITION_START_CALLBACK_CHANGED"),
+                ("audioUnderruns", 1, "LIFECYCLE_COUNTER_CHANGED"),
+                ("audioTrackEvents", 2, "LIFECYCLE_COUNTER_CHANGED"),
+                ("audioSinkErrors", False, "MISSING_LIFECYCLE_COUNTERS")):
+            with self.subTest(field=field):
+                changed = copy.deepcopy(action)
+                changed["after"]["decoderLifecycle"][field] = value
+                result = screen.switch_screen(changed, action["action"], 2, 1)
+                self.assertEqual(reason, result["programmeAudioScreen"])
+                self.assertIn("AUDIO_CHANGED_OR_UNVERIFIED", result["issues"])
+        for field, value, reason in (
+                ("owner", 2, "SINK_OWNER_CHANGED_OR_UNVERIFIED"),
+                ("flushes", 1, "SINK_INTERRUPTION_COUNTER_CHANGED"),
+                ("positionUs", 10, "SINK_PROGRESS_UNVERIFIED")):
+            with self.subTest(field=field):
+                changed = copy.deepcopy(action)
+                changed["after"]["decoderLifecycle"]["sink"][field] = value
+                self.assertEqual(reason, screen.programme_audio_screen(changed))
+        self.assertEqual("AUDIO_RECEIPT_MISMATCH", screen.programme_audio_screen(
+            dict(action, programmeAudioContinuity={"result": "NO_AUDIO_DISRUPTION_EVENT_OBSERVED"})))
+
     def test_metadata_match_proves_cold_store_and_warm_readback_on_the_reselected_feeds(self):
         report = metadata_fixture()
         result = screen.pair_report(report, screen.METADATA_PAIR)

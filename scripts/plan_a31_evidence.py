@@ -804,6 +804,40 @@ def retained_proof(rows, expected):
                 for row in kept))
 
 
+def programme_audio_screen(action):
+    """Check the exported lifecycle and sink endpoints independently of the verdict."""
+    receipt = action.get("programmeAudioContinuity") or {}
+    before, after = (action.get(key) or {} for key in ("before", "after"))
+    states = [point.get("decoderLifecycle") or {} for point in (before, after)]
+    counters = ("audioEvents", "audioTrackEvents", "audioUnderruns", "audioSinkErrors", "audioPositionStarts")
+    if any(type(state.get(key)) is not int or state[key] < 0 for state in states for key in counters):
+        return "MISSING_LIFECYCLE_COUNTERS"
+    if any(type(state.get("activeAudioTracks")) is not int or state["activeAudioTracks"] != 1
+           for state in states) or states[0]["audioPositionStarts"] < 1:
+        return "ACTIVE_TRACK_UNVERIFIED"
+    for key in counters:
+        if states[0][key] != states[1][key]:
+            return ("POSITION_START_CALLBACK_CHANGED" if key == "audioPositionStarts" else "LIFECYCLE_COUNTER_CHANGED")
+    first, last = (state.get("sink") or {} for state in states)
+    stable = ("pauses", "flushes", "discontinuities", "regressions")
+    advancing = ("acceptedBytes", "sampledNs", "positionUs")
+    for sink in (first, last):
+        if sink.get("scope") != "MEDIA3_SINK_NOT_ACOUSTIC" or any(
+                type(sink.get(key)) is not int or sink[key] < 0 for key in ("owner", *stable, *advancing)):
+            return "MISSING_SINK_COUNTERS"
+    if first["owner"] <= 0 or first["owner"] != last["owner"]:
+        return "SINK_OWNER_CHANGED_OR_UNVERIFIED"
+    if any(first[key] != last[key] for key in stable):
+        return "SINK_INTERRUPTION_COUNTER_CHANGED"
+    if any(first[key] >= last[key] for key in advancing):
+        return "SINK_PROGRESS_UNVERIFIED"
+    if (receipt.get("result") != "NO_AUDIO_DISRUPTION_EVENT_OBSERVED" or
+            receipt.get("sinkProgress") != "ADVANCING" or
+            not identical(receipt.get("deltas"), dict.fromkeys(counters, 0))):
+        return "AUDIO_RECEIPT_MISMATCH"
+    return "VERIFIED_INTERNAL_ONLY"
+
+
 def switch_screen(action, expected, count, kept):
     """Diagnose one scheduled change without conflating an absent measurement with zero."""
     probe=action.get("motionEvidence") or {}
@@ -817,7 +851,8 @@ def switch_screen(action, expected, count, kept):
         issues.append("SELECTION_NOT_READY")
     if probe.get("peakActiveVideoDecoders")!=1 or probe.get("ownerChanges")!=0:
         issues.append("OWNER_OR_DECODER_UNVERIFIED")
-    if (action.get("programmeAudioContinuity") or {}).get("result")!="NO_AUDIO_DISRUPTION_EVENT_OBSERVED":
+    audio = programme_audio_screen(action)
+    if audio != "VERIFIED_INTERNAL_ONLY":
         issues.append("AUDIO_CHANGED_OR_UNVERIFIED")
     if not isinstance(ui,dict) or not WAIT_ROLES.issubset(ui) or any(not number(v) for v in ui.values()):
         issues.append("MISSING_WAIT_TIMINGS")
@@ -847,7 +882,8 @@ def switch_screen(action, expected, count, kept):
     timely=(matched and action.get("action")==expected and action.get("result")=="READY" and
             len(new)==count-kept)
     motion=max((r["secondSwapUs"] for r in new),default=None) if timely else None
-    return dict(expected=expected,actual=action.get("action"),issues=issues,waitMs=waits,
+    return dict(expected=expected,actual=action.get("action"),actionId=action.get("actionId"),
+                programmeAudioScreen=audio,issues=issues,waitMs=waits,
                 expectedRetained=kept,expectedAdded=count-kept,
                 addedFirstSwapsUs=[r["firstSwapUs"] for r in new] if timely else [],
                 lastAddedSecondSwapMs=None if motion is None else motion/1000,
