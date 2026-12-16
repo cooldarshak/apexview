@@ -65,6 +65,44 @@ class SceneCodecTimestampCorrelationTest {
         assertNull(timing.frameIdentity(owner, 2200000L))
     }
 
+    @Test fun adaptiveSwapEvidenceUsesTheDrawnAtlasWhileComposeStillHasTheOldScene() {
+        val correlation = SceneCodecTimestampCorrelation { 0L }
+        val surface = Any()
+        val atlasOwner = Any()
+        val old = InstalledAtlasDescriptor(atlasOwner, listOf("main", "camera"), 640, 180, 640, 184,
+            2, 320, 184, 320, 180, emptyList(), 50.0, "old")
+        val next = InstalledAtlasDescriptor(atlasOwner, listOf("main"), 320, 180, 320, 184,
+            1, 320, 184, 320, 180, emptyList(), 50.0, "new", old.generation)
+        val main = VideoWindow(1, 0, 0f, 0f, 320f, 180f, 0f)
+        val oldScene = old.scene(640f, 180f, listOf(main, VideoWindow(2, 1, 320f, 0f, 320f, 180f, 0f)))
+        val nextScene = next.scene(640f, 180f, listOf(main))
+        val fence = correlation.atlasFence
+        fence.install(old)
+        assertTrue(fence.attach(surface, old.generation))
+        assertTrue(fence.acknowledgeOutput(surface))
+        correlation.attach(surface)
+        assertTrue(fence.stageAdaptive(old, next, nextScene, 20_000L))
+        val evidence = SelectionSwapEvidence(1L)
+        correlation.selectionEvidence = evidence
+        val target = SelectionSwapEvidence.Target(next.sourceRevision, mapOf(1 to 0))
+
+        for (ptsUs in listOf(20_000L, 40_000L)) {
+            val release = ptsUs * 1_000L
+            val callback = release - 1_000L
+            val latch = release + 1_000L
+            val swap = latch + 1_000L
+            correlation.onCodecFrame(ptsUs, release, callback, "new")
+            fence.codecFrame("new", 320, 180, ptsUs, release, callback)
+            correlation.onTextureLatched(surface, release, latch)
+            assertTrue(fence.allows(surface, old.generation, release, latch))
+            assertTrue(fence.recordSubmission(surface, old.generation, latch))
+            correlation.observeSelectionSubmission(oldScene, 1L, swap, surface, latch)
+            assertFalse(evidence.advanced(target))
+            correlation.observeSelectionSubmission(fence.sceneForSample(oldScene), 1L, swap, surface, latch)
+        }
+        assertTrue(evidence.advanced(target))
+    }
+
     @Test fun correlatesCodecPtsToLatchAndEglSubmissionOnly() {
         val timing = SceneCodecTimestampCorrelation { 0L }.apply { active = true }
         timing.onCodecFrame(1_000_000, 1_001_000_000, 1_000_000_000)

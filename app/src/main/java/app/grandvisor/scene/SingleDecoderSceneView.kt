@@ -1063,6 +1063,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         if (allowClearAtlasOwnerReuse && !producerOnly && !hasFrame && model.atlasGeneration != 0L) return null
         requestLocalBuffer(producerOnly)
         val drawStarted = System.nanoTime()
+        var sampledScene = model
         Trace.beginSection("PitwallGlDraw")
         fun clearOutput(){
             GLES20.glViewport(0, 0, outputWidth, outputHeight)
@@ -1075,7 +1076,10 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 if(independent!=null){
                     // Keep the front buffer if the latch owns the texture.
                     // Do not submit an unused full-window GPU clear.
-                    val sampled=independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }){clearOutput();drawVideoGl(model)}
+                    val sampled=independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }) {
+                        clearOutput()
+                        sampledScene = drawVideoGl(model)
+                    }
                         ?:run{latchContended=true;return null}
                     if(sampled==0L) {
                         if (model.atlasGeneration != 0L) { latchContended=true; return null }
@@ -1086,7 +1090,9 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                     if (!atlasSampleAllowed(model, decoderTexture?.timestamp ?: 0L, lastSyncLatchNs)) {
                         latchContended=true; return null
                     }
-                    clearOutput();drawVideoGl(model);0L
+                    clearOutput()
+                    sampledScene = drawVideoGl(model)
+                    0L
                 }
             }
         } finally { Trace.endSection() }
@@ -1111,7 +1117,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
             (model.atlasGeneration == 0L || codecCorrelation?.atlasFence?.recordSubmission(input,
                 model.atlasGeneration, sampledLatchNs) == true)
         if (submittedVideo) codecCorrelation?.observeSelectionSubmission(
-            model, surfaceEpoch, swapCompleted, input, sampledLatchNs)
+            sampledScene, surfaceEpoch, swapCompleted, input, sampledLatchNs)
         val newAsyncVideo = if (independent) submittedVideo && sampledAt > lastAsyncSubmitted else null
         if (newAsyncVideo == true) lastAsyncSubmitted = sampledAt
         if (!independent && submittedVideo) lastSyncSubmitted = lastSyncLatchNs
@@ -1243,7 +1249,7 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
         codecCorrelation?.atlasFence?.allows(input, model.atlasGeneration, timestampNs, latchNs)
             ?: (model.atlasGeneration == 0L)
 
-    private fun drawVideoGl(requested: VideoScene) {
+    private fun drawVideoGl(requested: VideoScene): VideoScene {
         val model = codecCorrelation?.atlasFence?.sceneForSample(requested) ?: requested
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
@@ -1261,13 +1267,14 @@ internal class SingleDecoderSceneView(context: Context, independentLatchEnabled:
                 GLES20.glVertexAttribPointer(uvAttribute, 2, GLES20.GL_FLOAT, false, 0, triangleBatch.uv)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, triangleBatch.vertexCount)
             }
-            return
+            return model
         }
         for ((positions, coordinates) in cachedQuads) {
             GLES20.glVertexAttribPointer(positionAttribute, 2, GLES20.GL_FLOAT, false, 0, positions)
             GLES20.glVertexAttribPointer(uvAttribute, 2, GLES20.GL_FLOAT, false, 0, coordinates)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
+        return model
     }
 
     private fun recordGraphicsOwner() {

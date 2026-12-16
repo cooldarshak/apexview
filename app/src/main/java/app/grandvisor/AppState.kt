@@ -5003,11 +5003,24 @@ class AppState(
     internal var playbackActionErrorRevision = 0L
         private set
 
-    private fun recordPlaybackActionError(stage: String, cause: String) {
+    private fun recordPlaybackActionError(stage: String, cause: String, trace: SelectionPresentationTrace? = selectionTrace) {
         val safeCause = DiagnosticRedaction.redact(cause).take(220)
         playbackActionErrorRevision++
         lastPlaybackActionError = "$stage · $safeCause"
-        selectionTrace?.let { android.util.Log.i("PitwallPlanT","SELECTION_ERROR id=${it.id} stage=$stage cause=$safeCause") }
+        if (trace != null && selectionTrace === trace)
+            android.util.Log.i("PitwallPlanT","SELECTION_ERROR id=${trace.id} stage=$stage cause=$safeCause")
+    }
+
+    private fun rejectFeedOffer(trace: SelectionPresentationTrace?, summary: String, detail: String) {
+        recordPlaybackActionError("PLAY_OFFER_UNAVAILABLE", detail, trace)
+        message = if (detail.isBlank()) summary else "$summary\n$detail"
+        if (trace != null) finishSelectionTrace("PLAY_OFFER_UNAVAILABLE", trace)
+    }
+
+    private fun feedOfferFailure(channel: Channel, error: Exception): String {
+        val detail = (error as? F1TvHttpException)?.playbackMessage()
+            ?: DiagnosticRedaction.redact(error.message.orEmpty()).take(180).ifBlank { error.javaClass.simpleName }
+        return "${channel.title}: $detail"
     }
 
     private fun observeSelectionOwner(feed: FeedPlayer?, trace:SelectionPresentationTrace?) {
@@ -5015,8 +5028,8 @@ class AppState(
             feed.sceneCodecCorrelation.selectionTrace = trace
     }
 
-    private fun finishSelectionTrace(reason: String) {
-        val trace = selectionTrace ?: return
+    private fun finishSelectionTrace(reason: String, trace: SelectionPresentationTrace? = selectionTrace) {
+        if (trace == null || selectionTrace !== trace) return
         selectionTrace = null
         selectionFeedbackTrace = null
         selectionTraceOwners.forEach { it.sceneCodecCorrelation.selectionTrace = null }
@@ -5403,8 +5416,18 @@ class AppState(
             val failures = mutableListOf<String>()
             val offers = linkedMapOf<Channel,PlayInfo>()
             for (channel in adds) {
-                val stream = streamFor(contentId, channel, failures,
-                    standalone = isTclG09() && finalCount == 1, actionTrace = actionTrace)
+                val stream = try {
+                    streamFor(contentId, channel, failures,
+                        standalone = isTclG09() && finalCount == 1, actionTrace = actionTrace)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (currentSelection()) rejectFeedOffer(actionTrace,
+                        "The requested feeds could not be selected. Current feeds are still playing.",
+                        feedOfferFailure(channel, error))
+                    return@taskWithJob
+                }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (!currentSelection()) return@taskWithJob
                 offers[channel] = stream
@@ -6888,7 +6911,6 @@ class AppState(
                 }
                 if (reserveAtStartup && !transferred) {
                     restore()
-                    resumeNativeFallback()
                     android.util.Log.i("GrandVisorSingleDecoder", "ARCHIVE_RESERVED_STARTUP_DECLINED class=${error.javaClass.simpleName}")
                     return@launchCapture
                 }
@@ -8786,8 +8808,7 @@ class AppState(
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (e: Exception) {
-                    failures += "${channel.title}: " + ((e as? F1TvHttpException)?.playbackMessage()
-                        ?: DiagnosticRedaction.redact(e.message.orEmpty()).take(180))
+                    failures += feedOfferFailure(channel, e)
                     null
                 }
             }
@@ -8801,12 +8822,12 @@ class AppState(
                 if (!hasVideoPlan) {
                     planPromptOpen = true
                     message = null
+                    if (actionTrace != null) finishSelectionTrace("PLAY_OFFER_UNAVAILABLE", actionTrace)
                 } else {
                     val detail = failures.distinct().joinToString("\n")
-                    recordPlaybackActionError("PLAY_OFFER_UNAVAILABLE",detail)
                     val summary = if (tiles.isEmpty()) "No feed would start." else
                         "The requested feed could not be added. Current feeds are still selected."
-                    message = if (detail.isBlank()) summary else "$summary\n$detail"
+                    rejectFeedOffer(actionTrace, summary, detail)
                 }
                 return@task
             }
@@ -9169,13 +9190,29 @@ class AppState(
                 if (trace != null) android.util.Log.i("PitwallPlanT","OFFER_STAGE id=${trace.id} stage=$kind elapsedMs=${(System.nanoTime()-queuedNs)/1_000_000}")
             }
             stage("LOCK_ACQUIRED")
+            val knownReplay = catalogTimingSource(
+                knownLive = contentId in knownLiveContentIds,
+                knownArchive = contentId in knownArchiveContentIds,
+                completedLive = contentId in completedLiveTimingContentIds,
+            ) == false
+            suspend fun ordinaryOffer(phase: String, fallback: Boolean = false): PlayInfo {
+                val channelId = channel.channelId
+                return try {
+                    fetch(phase) { owner.contentPlay(contentId, channelId, fallback) }
+                } catch (error: F1TvHttpException) {
+                    if (!knownReplay || channelId == null || !permitsArchiveDefaultOffer(error) ||
+                        channelsByContent[contentId]?.singleOrNull { it.isDefault }?.channelId != channelId) throw error
+                    stage("ARCHIVE_DEFAULT_REQUEST")
+                    fetch("ARCHIVE_DEFAULT") { owner.archiveDefaultPlay(contentId, channelId) } ?: throw error
+                }
+            }
             // A known authorised single-feed plan does not need an attempted
             // multiview PLAY. Anonymous/no-video accounts are not such a plan.
             val knownSinglePlan=owner.tier.isNotEmpty()&&owner.tier !in NO_VIDEO_TIERS&&!owner.hasMultiview
             if(knownSinglePlan){
                 stage("SINGLE_PLAN_REQUEST")
                 return@withLock traced(PlanAActionTrace.Stage.OFFER_FETCH){
-                    fetch("SINGLE_PLAN") { owner.contentPlay(contentId,channel.channelId) }
+                    ordinaryOffer("SINGLE_PLAN")
                 }
             }
             var ordinaryOfferAttempted = false
@@ -9185,7 +9222,7 @@ class AppState(
                 try {
                     ordinaryOfferAttempted = true
                     stage("STANDALONE_REQUEST")
-                    val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch("STANDALONE") { owner.contentPlay(contentId, channel.channelId) } }
+                    val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { ordinaryOffer("STANDALONE") }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     stage("STANDALONE_COMPLETE")
                     sessions.remove(contentId)
@@ -9198,15 +9235,11 @@ class AppState(
                     android.util.Log.w("PitwallVideo", "Single-channel offer absent. Trying the shared F1 offer.")
                 }
             }
-            fun canRequestOrdinaryArchive() = !ordinaryOfferAttempted && catalogTimingSource(
-                knownLive = contentId in knownLiveContentIds,
-                knownArchive = contentId in knownArchiveContentIds,
-                completedLive = contentId in completedLiveTimingContentIds,
-            ) == false
+            fun canRequestOrdinaryArchive() = !ordinaryOfferAttempted && knownReplay
             suspend fun requestOrdinaryArchive(): PlayInfo {
                 stage("ARCHIVE_SINGLE_REQUEST")
                 val offer = traced(PlanAActionTrace.Stage.OFFER_FETCH) {
-                    fetch("ARCHIVE_SINGLE") { owner.contentPlay(contentId, channel.channelId, fallback = true) }
+                    ordinaryOffer("ARCHIVE_SINGLE", fallback = true)
                 }
                 requireCurrent()
                 stage("ARCHIVE_SINGLE_COMPLETE")
@@ -9236,7 +9269,7 @@ class AppState(
             }
             val session = sessions[contentId] ?: run {
                 stage("FALLBACK_REQUEST")
-                val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch("ORDINARY_SESSION") { owner.contentPlay(contentId, channel.channelId, fallback = true) } }
+                val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { ordinaryOffer("ORDINARY_SESSION", fallback = true) }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 stage("FALLBACK_COMPLETE")
                 return@withLock stream
@@ -9989,7 +10022,18 @@ class AppState(
                 tile.feed===requestedOwner&&tile.channel==requestedChannel&&settings.decoderMode==requestedMode
             if(!currentSwitch())return@taskWithJob
             val failures = mutableListOf<String>()
-            val stream = streamFor(tile.contentId, channel, failures, standalone = isTclG09() && tiles.size == 1, actionTrace = actionTrace)
+            val stream = try {
+                streamFor(tile.contentId, channel, failures,
+                    standalone = isTclG09() && tiles.size == 1, actionTrace = actionTrace)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (currentSwitch()) rejectFeedOffer(actionTrace,
+                    "The camera could not be changed. The current feed is still selected.",
+                    feedOfferFailure(channel, error))
+                return@taskWithJob
+            }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if(!currentSwitch())return@taskWithJob
             if (requestedMode == DecoderMode.SINGLE && !awaitCameraPublication(::currentSwitch))

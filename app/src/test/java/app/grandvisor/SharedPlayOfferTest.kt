@@ -116,6 +116,39 @@ class SharedPlayOfferTest {
             "contentId=1000003917&player=player_bm&channelId=1006"),requests)
     }
 
+    @Test fun legacyDefaultOfferRequiresAnExplicitMatchAndUsesTheOrdinaryPlayEndpoint() = runBlocking {
+        for ((channelField, accepted) in listOf(
+            ",\"channelId\":1025" to true, ",\"channelId\":1006" to false, "" to false,
+        )) {
+            val (api, requests) = fixture { url ->
+                if (url.query.contains("channelId="))
+                    Reply(url, 500, """{"errorDescription":"ACN_1006","resultObj":{}}""")
+                else Reply(url, 200, """{"resultObj":{"url":"https://fixture.test/archive.m3u8","streamType":"HLS"$channelField}}""")
+            }
+            val refused = runCatching { api.contentPlay(1000003917L, 1025) }.exceptionOrNull() as F1TvHttpException
+            assertTrue(permitsArchiveDefaultOffer(refused))
+            val offer = api.archiveDefaultPlay(1000003917L, 1025)
+            assertEquals(if (accepted) "channel-1025" else null, offer?.profileLabel)
+            assertEquals(listOf("contentId=1000003917&player=player_bm&channelId=1025",
+                "contentId=1000003917&player=player_bm"), requests)
+        }
+    }
+
+    @Test fun archiveDefaultOfferDoesNotRetryAccessDenialsOrGenericServerFailures() {
+        for (status in listOf(401, 403, 429, 500, 503))
+            assertFalse(permitsArchiveDefaultOffer(F1TvHttpException(status, "CONTENT/PLAY")))
+        assertFalse(permitsArchiveDefaultOffer(F1TvHttpException(403, "CONTENT/PLAY", "ACN_1006")))
+        assertFalse(permitsArchiveDefaultOffer(F1TvHttpException(500, "OTHER", "ACN_1006")))
+    }
+
+    @Test fun aDifferentReportedChannelCannotBePassedOffAsTheRequestedCamera() = runBlocking {
+        val (api, _) = fixture { url ->
+            Reply(url, 200, """{"resultObj":{"url":"https://fixture.test/archive.m3u8","streamType":"HLS","channelId":1006}}""")
+        }
+        assertEquals("F1 returned a different channel from the one requested",
+            runCatching { api.contentPlay(1000003917L, 1025) }.exceptionOrNull()?.message)
+    }
+
     @Test fun legacyArchiveMissingSharedOfferAllowsTheSameChannelStandalone() = runBlocking {
         val replay = 1000003917L
         val channel = 1006

@@ -169,6 +169,12 @@ internal fun permitsOrdinaryReplayOffer(error: Exception): Boolean =
         error.endpoint == "CONTENT/PLAY" && error.status == HttpURLConnection.HTTP_NOT_FOUND &&
         (error.providerCode == null || error.providerCode == "ACN_1005"))
 
+internal fun permitsArchiveDefaultOffer(error: F1TvHttpException): Boolean =
+    error.endpoint == "CONTENT/PLAY" && (
+        error.status == HttpURLConnection.HTTP_NOT_FOUND && error.providerCode == "ACN_1005" ||
+        error.status == HttpURLConnection.HTTP_INTERNAL_ERROR && error.providerCode == "ACN_1006"
+    )
+
 internal class SharedPlayOrdinaryOffer(val channelId:Int?,val offer:PlayInfo):
     IOException("F1 returned an ordinary offer instead of a multiview session")
 
@@ -619,7 +625,17 @@ class F1TvApi internal constructor(
     /** One feed in its own play session (`player_bm`) or the authorised Premium multiview session (`player_tm`). */
     suspend fun contentPlay(contentId: Long, channelId: Int?, fallback: Boolean = false): PlayInfo = withContext(Dispatchers.IO) {
         val result = play(contentId, "player_bm", channelId)
+        val reportedChannel = text(result, "channelId").toIntOrNull()
+        if (channelId != null && reportedChannel != null && channelId != reportedChannel)
+            throw IOException("F1 returned a different channel from the one requested")
         resolvePlayOffer(result, result, contentId, channelId, "player_bm", fallback)
+    }
+
+    /** The ordinary PLAY form without a channel selector may resolve a legacy catalogue default. */
+    internal suspend fun archiveDefaultPlay(contentId: Long, expectedChannelId: Int): PlayInfo? = withContext(Dispatchers.IO) {
+        val result = play(contentId, "player_bm", null)
+        if (text(result, "channelId").toIntOrNull() != expectedChannelId) return@withContext null
+        resolvePlayOffer(result, result, contentId, expectedChannelId, "player_bm", fallback = true)
     }
 
     /** All channel offers come from one authorised PLAY. Never open extra sessions for preflight. */

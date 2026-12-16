@@ -778,6 +778,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         if (!outputReadiness.matches(surfaceEpoch) || !atlasCurrent(model)) return null
         if (window == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, window, window, contextGl)) return null
         val drawStartNs = System.nanoTime()
+        var sampledScene = model
         fun clearOutput() {
             GLES20.glViewport(0, 0, outputWidth, outputHeight)
             GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -787,7 +788,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             clearOutput(); 0L
         } else if (independent != null) {
             val sampled = independent.trySample(transform, { timestamp, latch -> atlasSampleAllowed(model, timestamp, latch) }) {
-                clearOutput(); drawVideoGl(model)
+                clearOutput()
+                sampledScene = drawVideoGl(model)
             } ?:run{latchContended=true;return null}
             if (sampled == 0L) {
                 if (model.atlasGeneration != 0L) { latchContended=true;return null }
@@ -798,7 +800,8 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             if (!atlasSampleAllowed(model, decoderTexture?.timestamp ?: 0L, lastSyncLatchNs)) {
                 latchContended=true;return null
             }
-            clearOutput(); drawVideoGl(model)
+            clearOutput()
+            sampledScene = drawVideoGl(model)
             0L
         }
         val sampledVideo = hasFrame && (independent == null || sampledAt > 0L)
@@ -855,11 +858,11 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         if (presentProbe != null && presentId != null) {
             val identity=codecCorrelation?.frameIdentity(input,sampledLatchNs)
             presentProbe.afterSwap(presentId,app.grandvisor.HudFrameStamp(++presentationSequence,
-                sampledLatchNs,surfaceEpoch,null,identity,model))
+                sampledLatchNs,surfaceEpoch,null,identity,sampledScene))
             schedulePresentationPoll()
         }
         if (submittedVideo) codecCorrelation?.observeSelectionSubmission(
-            model, surfaceEpoch, swapEndedNs, input, sampledLatchNs)
+            sampledScene, surfaceEpoch, swapEndedNs, input, sampledLatchNs)
         val newAsyncVideo = if (independent != null) submittedVideo && sampledAt > lastAsyncSubmitted else null
         if (newAsyncVideo == true) lastAsyncSubmitted = sampledAt
         if (independent == null && submittedVideo) lastSyncSubmitted = lastSyncLatchNs
@@ -1013,7 +1016,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         codecCorrelation?.atlasFence?.allows(input, model.atlasGeneration, timestampNs, latchNs)
             ?: (model.atlasGeneration == 0L)
 
-    private fun drawVideoGl(requested: VideoScene) {
+    private fun drawVideoGl(requested: VideoScene): VideoScene {
         val model = if (protectedOutput) requested else codecCorrelation?.atlasFence?.sceneForSample(requested) ?: requested
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
@@ -1032,13 +1035,14 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
                 GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 0, triangleBatch.uv)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, triangleBatch.vertexCount)
             }
-            return
+            return model
         }
         for ((positions, coordinates) in cachedQuads) {
             GLES20.glVertexAttribPointer(p, 2, GLES20.GL_FLOAT, false, 0, positions)
             GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 0, coordinates)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
+        return model
     }
 
     private fun recordGraphicsOwner() {
