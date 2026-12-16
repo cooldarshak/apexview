@@ -1,16 +1,20 @@
 # GrandVisor A3.1 – Native Rust Architecture Completion
 
-**16 December 2026 update.** The [Build 2448 audit](GRANDVISOR_A3_1_BUILD_2448_DEVICE_AUDIT.md) records two recovered rewind audio baselines, a frame gap and a separate post-quality failure. Both rounds remain open. Avoid identical provider retries.
+**16 December 2026 · current evidence.** The [native-rust decision review from the first commit](GRANDVISOR_A3_1_BUILD_2450_DEVICE_AUDIT.md) covers [66 campaign summaries](A21_TO_A31_RUNS.csv) and [320 comparison records](A21_TO_A31_COMPARISONS.csv). App 1.0.2450 (workflow #1225), run 655332180, passed 17/17 and 12/12 internal clear-phone windows. Close those two observations for that run. Provider metadata remains 0/1. Keep the six earlier screens separate. Full qualification remains open.
+
+**Scheduling after 2450.** The change at `c8fff26f` uses verified historical continuity and restored quality only to avoid redundant work on a compatible focused upgrade. Test metadata alone in that case. Separate exact-body parsing reuse after a fresh download from HTTP cache hits. Stop identical retries on ineligible responses. Reserve the advanced full campaign for a stable decision candidate once focused blockers are addressed.
+
+**Previous evidence.** The [Build 2448 audit](GRANDVISOR_A3_1_BUILD_2448_DEVICE_AUDIT.md) records two recovered rewind audio baselines, a frame gap and a separate post-quality failure. Both rounds remain open. Avoid identical provider retries.
 
 **Previous run.** The [Build 2446 device audit](GRANDVISOR_A3_1_BUILD_2446_DEVICE_AUDIT.md) records 27/29 verified continuity windows, two post-seek baseline failures and the open provider metadata pair. The [remediation plan](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) retains earlier device findings, including the two passing Build 2440 continuity rounds and the Imola repair evidence.
 
 **Plan A3 Revision 3** • 12 December 2026 • branch `native-rust` • Build 1191 baseline `df426e5ac4008b4ee4f9bb2da14117e121da9eb3`
 
-[A3 Revision 2](GRANDVISOR_PLAN_A3_NATIVE_RUST_REVISION_2_2026-12-10.md) remains the architectural baseline. A3.1 is its continuation. It includes the follow-ups A2 through A2.6. Existing test identifiers and ZIP formats retain their historical names to keep old runs readable. [Current device audit](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md) and [coding and acceptance ledger](PLAN_A3_1_CODING_STATUS.json) are part of this plan.
+[A3 Revision 2](GRANDVISOR_PLAN_A3_NATIVE_RUST_REVISION_2_2026-12-10.md) remains the architectural baseline. A3.1 is its continuation. It includes the follow-ups A2 through A2.6. Existing test identifiers and ZIP formats retain their historical names to keep old runs readable. [Baseline device audit](GRANDVISOR_A3_1_BUILD_1191_AUDIT.md) and [coding and acceptance ledger](PLAN_A3_1_CODING_STATUS.json) are part of this plan.
 
 **Decision.** Keep one playback session and one active video decoder. Make one Rust owner responsible for each accepted real-time operation where it improves product outcomes. Keep Android platform services and the verified Media3 path. Finish the observation and repair work below before considering a native player change. No layout redesign, second decoder, hidden parallel player, live preview or blanket language rewrite is proposed. A successful code change, an activated APK, a measured benefit and independent device acceptance are four different records.
 
-## Build 1212 active remediation
+## Build 1212 remediation baseline
 
 Media3 remains the production player. A3.1-09 is on hold. Evaluate 12 active checkpoints and display all 13. The signed APK passed CI and all three focused phone runs exported and cleaned up. Each remained partial. The provider metadata pair is **0/1 qualified** and continuity is **0/2 rounds qualified**. The first round timed out after a successful seek to the expected codec target and the second never ran. The controlled cache fixture and six separately recorded Build 1210 pairs retain their original evidence.
 
