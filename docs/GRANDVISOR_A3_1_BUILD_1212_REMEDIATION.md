@@ -92,7 +92,7 @@ Verify map-only, tower-only, both and off with observer control, 108 geometry ca
 | A3.1-12 | One clear Android 16 phone path | Steps 1–4 and 7–8. Verify protected and TV separately, original parity and recent product changes. |
 | A3.1-13 | Verified Build 1212 repository and package identity, CI and scoped host tests | Steps 6 and 8. Complete exact candidate, source attribution, independent evidence and authorized rollout. |
 
-## Changes under verification
+## Candidate implementation and verification
 
 | Checkpoint | Implemented and covered by regression fixtures | Still requires evidence or engineering |
 | --- | --- | --- |
@@ -104,7 +104,9 @@ Verify map-only, tower-only, both and off with observer control, 108 geometry ca
 | A3.1-08 | Capture the official offer phase, HTTP status and provider code. Preserve playing feeds through a refused addition. Request an exact advertised archive channel if its shared offer is absent. Propagate swallowed OkHttp body failures into recovery receipts. Prevent late scene callbacks from sending surface commands to released Media3 players. Advertise the composed HEVC profile and level in the Media3 manifest. | 2021 Imola International first frame, older archives, segment 853 production reproduction, connection-leak allocation, platform queue release, PES and acoustic continuity. The controlled cache result alone gives no warm-provider credit. |
 | A3.1-10 | The remaining campaign publishes separate plan counts, preserves historical pair IDs, requires verified rendition and motion, and allows continuity after safely settled pair failures. | Fresh verified provider pair and two rounds. Installed interruption, resume, low-storage and 20-minute coverage. |
 | A3.1-11, 12 | Move catalogue matching to a cancellable background task. | Sustained resource, thermal and energy measurements. Phone, TV, authorized DRM and wider product parity. |
-| A3.1-13 | The exact candidate workflow requires the additional camera, seek, manifest and timing cache regression tests. The ledger calculates completion across 12 active checkpoints. | Signed candidate, independent semantic review and physical acceptance. |
+| A3.1-13 | The candidate passed the added camera, seek, manifest and timing-cache regressions. All code changes have direct checkpoint attribution. The ledger calculates completion across 12 active checkpoints. | Installed activation, update and rollback, independent semantic review and physical acceptance. |
+
+Version 1.0.2426 (102426) built and signed from `7911f87be6f6eb549bb61d4331cf8f84f08ad076`. The exact revision passed 2,353 local JVM cases across the full suite and six fixture reruns, Android lint with zero errors, 220 Rust tests and Clippy, 830 Python cases including five skips, and three receiver suites. CI passed 866 focused JVM tests and 35 emulator tests. APK and test APK signatures match the prior signer. Both files passed 16 KiB ZIP alignment verification. The APK contains the expected ownership inventory and JNI symbols for all four ABIs. The focused candidate leaves the release matrix and physical acceptance open. [CI run](https://github.com/cooldarshak/apexview/actions/runs/49761971438) · [Signed candidate](https://github.com/cooldarshak/apexview/actions/runs/49761971438/artifacts/16980784583)
 
 A3.1-09 remains on hold. The latest historical device figures are still 0/1 remaining provider pairs and 0/2 continuity rounds. Host fixtures exercise defined conditions. The account-specific F1 TV refusal, actual cache freshness, visible and audible output and physical decoder behavior need their own evidence.
 
