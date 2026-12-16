@@ -132,10 +132,15 @@ internal object PlanRMediaTransport {
         .eventListenerFactory { call ->
             val marker = call.request().tag(Marker::class.java)
             val events = marker?.connections
-            if(events!=null)marker?.connectionEventsObserved=true
-            if(marker==null || (events==null && marker.recoveryRequestId==null))okhttp3.EventListener.NONE else object:okhttp3.EventListener(){
-                init { marker.okHttpEventsObserved=true }
-                override fun requestHeadersEnd(call:Call,request:okhttp3.Request){marker.requestHeadersSent=true;marker.requestHeadersNs=SystemClock.elapsedRealtimeNanos()}
+            if (events != null) marker?.connectionEventsObserved = true
+            if (marker == null) okhttp3.EventListener.NONE else object : okhttp3.EventListener() {
+                private val observeRequest = events != null || marker.recoveryRequestId != null
+                init { marker.okHttpEventsObserved = observeRequest }
+                override fun requestHeadersEnd(call: Call, request: okhttp3.Request) {
+                    if (!observeRequest) return
+                    marker.requestHeadersSent = true
+                    marker.requestHeadersNs = SystemClock.elapsedRealtimeNanos()
+                }
                 override fun callFailed(call: Call, ioe: IOException) {
                     marker.callCancelled = call.isCanceled()
                     marker.callFailure = ioe
@@ -144,6 +149,7 @@ internal object PlanRMediaTransport {
                 override fun dnsEnd(call:Call,domainName:String,inetAddressList:List<java.net.InetAddress>){marker?.sample?.dnsEndNs=SystemClock.elapsedRealtimeNanos()}
                 override fun secureConnectStart(call:Call){marker?.sample?.tlsStartNs=SystemClock.elapsedRealtimeNanos()}
                 override fun responseHeadersEnd(call:Call,response:okhttp3.Response){
+                    if (!observeRequest) return
                     marker.responseHeadersSeen=true;marker.responseObservedNs=SystemClock.elapsedRealtimeNanos()
                     marker.responseEvidence="OKHTTP_CALLBACK";marker.sample?.headersNs=marker.responseObservedNs
                 }
