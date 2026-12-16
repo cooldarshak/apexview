@@ -184,6 +184,29 @@ class FiniteArchiveMetadataReuseTest{
         changed.rememberInit(key,byteArrayOf(1,2,3),5000)
         assertNull(cache.scope("ua","token-b","entitlement").initialization(key))
     }
+    @Test fun groupHintRequiresAllCurrentInputsWithoutConsumingPicker() {
+        var now=10L
+        val cache=FiniteArchiveMetadataReuse { now }
+        val scope=cache.scope("ua","token","entitlement")
+        val (warm,receipt)=scope.withWarmReceipt()
+        val a=FiniteArchiveMetadataReuse.FragmentKey("one",0,1,"init",0,1000,0)
+        val b=a.copy(uri="two")
+        val keys=listOf(a,b)
+        scope.rememberFragment(a,byteArrayOf(1),1000,8)
+        assertFalse(scope.hasFragments(keys,8,"wifi"))
+        assertTrue(warm.rememberPickerFragment(b,byteArrayOf(2),500,8,warm.fragmentTicket(),"wifi"))
+        val expected=scope.expectingReceipt(receipt)
+        assertFalse(scope.hasFragments(keys,8,"wifi"))
+        assertFalse(expected.hasFragments(keys,8,"mobile"))
+        assertFalse(expected.hasFragments(keys,1,"wifi"))
+        assertTrue(expected.hasFragments(keys,8,"wifi"))
+        assertEquals(0,receipt.consumedFragments())
+        now+=500
+        assertFalse(expected.hasFragments(keys,8,"wifi"))
+        cache.clear()
+        assertFalse(scope.hasFragments(listOf(a),8,null))
+    }
+
     @Test fun clearFragmentsAreExactBoundedAndGenerationScoped(){
         var now=100L
         val cache=FiniteArchiveMetadataReuse{now}

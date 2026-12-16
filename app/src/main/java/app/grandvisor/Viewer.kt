@@ -2961,6 +2961,11 @@ internal fun CampaignDiagnosticsControls(app: AppState) {
         PlayerSecondaryButton("Stop and save benchmark") { PlanRProductionBenchmark.stop() }
         return
     }
+    PlayerSecondaryButton("Run A4-01 feed switching test") {
+        PlanRProductionBenchmark.startA401(app)
+    }
+    Text(PlanRProductionBenchmark.lastA401 ?: "Enable diagnostic logging. Start one audible replay at 1× in single-decoder mode. Tests up to eight feeds. Results in Download/Pitwall/Benchmark/PlanR.",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Type.footnote)
     PlayerSecondaryButton("Run A3.1 qualification (up to 10 min)") {
         PlanRProductionBenchmark.startA22(app, context, PlanA22CampaignMode.QUALIFICATION)
     }

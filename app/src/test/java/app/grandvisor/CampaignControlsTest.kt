@@ -51,6 +51,9 @@ class CampaignControlsTest {
                     Column { CampaignDiagnosticsControls(owner) }
                 } }
             }
+            rule.onNodeWithText("Run A4-01 feed switching test").assertIsDisplayed().performClick()
+            rule.onNodeWithText("Enable diagnostic logging first").assertIsDisplayed()
+            assertFalse(PlanRBenchmarkRequest.running)
             val ids=mutableSetOf<String>()
             val cases=List(5) { Triple("Run complete Plan A2.6 benchmark (20 min)","Start a recorded replay","COMPLETE") }+
                 List(2) { Triple("Run remaining benchmark tests","No saved benchmark","REMAINING") }+

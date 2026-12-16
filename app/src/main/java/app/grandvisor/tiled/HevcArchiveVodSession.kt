@@ -926,6 +926,36 @@ internal class HevcArchiveVodSession(
         }
     }
 
+    // The cold-read runway can skip an entire 5.76 s group. When all exact
+    // inputs are already local, try the nearest safe group first. Consumption,
+    // format validation and clock checks still happen in the regular loader.
+    private fun localCameraInputs(number: Int): Boolean {
+        val reuse = finiteReuse ?: return false
+        val budget = reuseBudget()
+        if (budget <= 0) return false
+        val keys = sourceInputs.mapIndexed { i, input ->
+            val segment = sourceUnit(number, i)
+            val map = segment.initializationSegment ?: return false
+            val expected = input.initializationMap
+            if (segment.hasGapTag || segment.fullSegmentEncryptionKeyUri != null ||
+                map.fullSegmentEncryptionKeyUri != null || map.url != expected.url ||
+                map.byteRangeOffset != expected.byteRangeOffset || map.byteRangeLength != expected.byteRangeLength)
+                return false
+            val uri = UriUtil.resolveToUri(input.playlist.baseUri,segment.url)
+            fragmentKey(i, segment, uri, input.playlist.discontinuitySequence + segment.relativeDiscontinuitySequence)
+                ?: return false
+        }
+        return reuse.hasFragments(keys, budget, fragmentNetworkScope())
+    }
+
+    private fun fragmentKey(i:Int, segment:HlsMediaPlaylist.SegmentBase, uri:Uri, discontinuity:Int):
+        FiniteArchiveMetadataReuse.FragmentKey? {
+        if (!sourceInputs[i].playlist.hasEndTag || segment.drmInitData!=null ||
+            segment.initializationSegment?.drmInitData!=null) return null
+        return FiniteArchiveMetadataReuse.FragmentKey(uri.toString(),segment.byteRangeOffset,segment.byteRangeLength,
+            sourceInitDigests[i],segment.relativeStartTimeUs,segment.durationUs,discontinuity)
+    }
+
     /** The initial format proof must obey the same admissible window as the later handoff. */
     internal suspend fun prepareMovingCamera(clock: ArchiveStartupClock, observeClock: suspend () -> ArchiveStartupClock) {
         require(clock.upcomingCameraChange && adaptiveVideoEligible)
@@ -948,6 +978,7 @@ internal class HevcArchiveVodSession(
             },
             positionMs = { currentClock.positionMs },
             startupMediaPreparation = true,
+            inputsReady = ::localCameraInputs,
         ) { outcome, group, budget ->
             if (probeStartedNs > 0L) actionTrace?.recordStartupCameraGroup(group,probeStartedNs,System.nanoTime(),budget,outcome)
             android.util.Log.i("GrandVisorSingleDecoder",
@@ -2249,10 +2280,7 @@ internal class HevcArchiveVodSession(
                 }
             }
             val uri=UriUtil.resolveToUri(input.playlist.baseUri,segment.url)
-            val reuseKey=if(fragmentBudget>0L&&input.playlist.hasEndTag&&
-                segment.drmInitData==null&&map.drmInitData==null)
-                FiniteArchiveMetadataReuse.FragmentKey(uri.toString(),segment.byteRangeOffset,segment.byteRangeLength,
-                    sourceInitDigests[i],segment.relativeStartTimeUs,segment.durationUs,discontinuities[i])else null
+            val reuseKey=if(fragmentBudget>0L) fragmentKey(i,segment,uri,discontinuities[i]) else null
             val readStarted = System.nanoTime()
             val hit=reuseKey?.let{finiteReuse?.fragmentHit(it,fragmentBudget,fragmentNetworkScope())}
             val cachedSource=hit?.bytes

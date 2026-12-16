@@ -202,6 +202,18 @@ class ArchiveCameraChangeTest {
         assertEquals(listOf(Triple("BOUNDARY_MOVED", 674, 5760L), Triple("READY", 676, 6610L)), reports)
     }
 
+    @Test fun localCameraInputsAvoidSkippingOneFullGroup() = runBlocking<Unit> {
+        val position = 426 * 5_760L - 2_200L
+        val result = ArchiveCameraChange.prepare(
+            next = { minimum -> group(maxOf(426, minimum)) }, speed = 1f, current = {},
+            positionMs = { position }, startupMediaPreparation = true,
+            inputsReady = { it == 426 }, load = { true },
+        ) { _, _, _ -> }
+        assertEquals(426, result?.group)
+        assertTrue(ArchiveCameraChange.canArmAt(result!!, position, 1f))
+        assertFalse(ArchiveCameraChange.canArmAt(result, position + 2_000L, 1f))
+    }
+
     @Test fun startupSkipsABoundaryWithoutTimeForACompleteGroupRead() = runBlocking<Unit> {
         for (timeToBoundary in listOf(2_200L, 900L)) {
             val reports = mutableListOf<Triple<String, Int, Long>>()

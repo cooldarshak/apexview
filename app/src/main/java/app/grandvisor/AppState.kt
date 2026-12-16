@@ -10769,7 +10769,14 @@ class AppState(
         layoutRequest++
         // The direct SurfaceView can be created in the same composition that removes
         // the atlas. Give it the final single-camera bounds on its first measurement.
-        if (removedFeeds && tiles.size == 1 && canvasW > 0f && canvasH > 0f &&
+        // Reflow a surviving automatic layout in this same state update when every
+        // tile is still bound. Media retirement continues through the normal splice.
+        val reflowSurvivors = removedFeeds && tiles.size > 1 && !arranging && !handPlaced &&
+            !laptopActive && !browsing && focusTileId == null && activeNamedLayoutId == null &&
+            pendingNamedLayout == null && layoutMode != LayoutMode.CUSTOM &&
+            singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true &&
+            singleDecoderScenePlayer?.installedArchiveAtlas?.let(::selectionMatchesInstalledAtlas) == true
+        if (removedFeeds && (tiles.size == 1 || reflowSurvivors) && canvasW > 0f && canvasH > 0f &&
             !inPip && !castControllerOnly && !externalDisplayActive && bakedCastSession == null) {
             glideNextLayout = false
             layoutIfRequested(canvasW, canvasH)

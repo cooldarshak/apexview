@@ -426,6 +426,8 @@ internal class FiniteArchiveMetadataReuse(
             owner.directInitProof(epoch,key,inspect)
         fun rememberDirectInit(key:InitKey,bytes:ByteArray,ttl:Long,proof:DirectInitProof): Boolean =
             owner.rememberInit(epoch,key,bytes,ttl,false,proof)
+        fun hasFragments(keys:List<FragmentKey>,budget:Long,network:Any?):Boolean =
+            owner.hasFragments(epoch,keys,budget,expectedReceipt,network)
         fun fragmentTicket():Long?=owner.fragmentTicket(epoch)
         fun fragment(key:FragmentKey,budget:Long=MAX_FRAGMENT_BYTES,networkScope:Any?=null):ByteArray?=
             fragmentHit(key,budget,networkScope)?.bytes
@@ -584,6 +586,20 @@ internal class FiniteArchiveMetadataReuse(
     }
     @Synchronized private fun fragmentTicket(epoch:Long):Long?=
         mediaEpoch.takeIf{epoch==generation&&mediaAllowed}
+    // Scheduling hint only. Do not consume a picker receipt, touch LRU order,
+    // copy bytes or count hits. The normal read checks every condition again.
+    @Synchronized private fun hasFragments(epoch:Long,keys:List<FragmentKey>,budget:Long,
+                                            expected:WarmReceipt?,network:Any?):Boolean {
+        if (epoch!=generation || !mediaAllowed || keys.isEmpty() || fragmentBytes>budget) return false
+        val now=nowMs()
+        return keys.all { key ->
+            fragments.entries.any { (stored,entry) ->
+                stored==key && entry.expires>now && (entry.warmReceipt==null ||
+                    entry.warmReceipt===expected && entry.networkScope==network)
+            }
+        }
+    }
+
     @Synchronized private fun fragment(epoch:Long,key:FragmentKey,budget:Long,expected:WarmReceipt?,networkScope:Any?):FragmentHit?{
         if (epoch != generation) {
             count(Lookup.STALE_SCOPE)
