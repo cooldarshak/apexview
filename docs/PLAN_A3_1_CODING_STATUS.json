@@ -351,6 +351,28 @@
         "A3.1-12"
       ],
       "scope": "EXACT_LEGACY_DEFAULT_OFFER_INCUMBENT_PRESERVATION_AND_SAMPLED_ATLAS_EVIDENCE",
+      "signedCandidate": {
+        "source": "1a8d5b6031233bc935730bd2555f6a5d6e785bd7",
+        "run": 49791110989,
+        "artifact": 16997141073,
+        "artifactSha256": "5c6c99b08175ee0ee2dedb03d1c64cb46af4100ac05071abe13a36dd36d9945b",
+        "version": "1.0.2436",
+        "versionCode": 102436,
+        "apkSha256": "749ae23622dd310084e4e8fdb0c02821e6f8e3b252571933e5409ae24f7b71a1",
+        "testApkSha256": "52520af37c545d12fe9e960c2749974b1a3d2057569e20b7bdf03f2229951650",
+        "signerSha256": "c516e293e32336bb001975263e3f69665acf62b9fc674eb588fcd7e821089359",
+        "focusedJvmPassed": 880,
+        "emulatorPassed": 36,
+        "verifiedAbis": [
+          "arm64-v8a",
+          "armeabi-v7a",
+          "x86",
+          "x86_64"
+        ],
+        "alignmentKiB": 16,
+        "fullReleaseMatrix": "NOT_RUN",
+        "physicalAcceptance": "PENDING"
+      },
       "physicalAcceptance": "PENDING",
       "fullyClosedCheckpoints": []
     },
