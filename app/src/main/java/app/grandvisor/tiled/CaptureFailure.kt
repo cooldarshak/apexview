@@ -10,7 +10,7 @@ internal open class PermanentCaptureException(message: String) : IOException(mes
 /** An inspected master playlist declared AVC video exclusively. The source URL
  * is retained for ownership checks and is deliberately absent from the message. */
 internal class AvcOnlyHlsOffer(val source: F1DashFeedCapture.Feed) :
-    PermanentCaptureException("${source.label}: HLS offers AVC video only")
+    PermanentCaptureException("${source.label}: HLS offers no supported HEVC variant")
 
 /** No finished replay yet; retry without weakening the CMAF/DRM contract. */
 internal class ArchivePlaylistPending(message: String) : IOException(message)

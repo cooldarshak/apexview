@@ -5868,8 +5868,9 @@ class AppState(
         if (castPlaybackHandedOff) { applyVideoBudget(); return }
         playbackWork.cancelRetry()
         val selected = tiles.filter { it.contentId == contentId }
-        if (!bakedQualityReplacement && diagnosticAnchorMs == null && !singleDecoderSceneActive &&
-            protectedCompositionHost == null && matchesOrdinaryAvcArchive()) {
+        if (selected.isNotEmpty() && selected.size == tiles.size &&
+            !bakedQualityReplacement && diagnosticAnchorMs == null && !singleDecoderSceneActive &&
+            protectedCompositionHost == null && compositionReleaseGateOwner == null && matchesOrdinaryAvcArchive()) {
             if (selected.size <= MAX_FEEDS) {
                 rememberDirectPreviewGeometry(null)
                 finishMultipleDecoderMode()
@@ -6943,7 +6944,7 @@ class AppState(
                 }
                 val avcOffer = generateSequence(error as Throwable) { it.cause }.take(16)
                     .filterIsInstance<app.grandvisor.tiled.AvcOnlyHlsOffer>().firstOrNull()
-                if (avcOffer != null && rolledBack == null && !transferred && !startup.sourceDecodersTouched &&
+                if (avcOffer != null && phase == "PREFLIGHT" && rolledBack == null && !transferred && !startup.sourceDecodersTouched &&
                     !bakedQualityReplacement && diagnosticAnchorMs == null && protectedCompositionHost == null &&
                     localAvcArchiveEligible(contentId) && !inPip && !browsing &&
                     selected.all { it.feed.playerOrNull != null && (reserveAtStartup || !it.feed.deferredClearOrdinarySource) } &&

@@ -472,7 +472,7 @@
       "activeVideoDecoders": 1,
       "failedHevcPreflights": 4,
       "repairSource": "969833f06c7035dc498c229b5226ceee5d0b5a63",
-      "requiredRegressionsSource": "eb43cd3501859cce4eb8b47dd77218d0d50fbeaa",
+      "requiredRegressionsSource": "75d522fd288b50e73028c3fb7fca0a531730cc25",
       "affectedCheckpoints": ["A3.1-03", "A3.1-08", "A3.1-12"],
       "ordinaryCompatibilityLimit": 4,
       "watchdogDelayMs": 6818,

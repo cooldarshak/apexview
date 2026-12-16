@@ -2924,7 +2924,8 @@ private fun VideoQualitySheet(app: AppState) {
                         }
                     }
                 }
-                if (app.playbackDecoderPreference == DecoderMode.MULTIPLE && app.settings.decoderMode == DecoderMode.SINGLE) {
+                if (active.size > 1 && app.playbackDecoderPreference == DecoderMode.MULTIPLE &&
+                    app.settings.decoderMode == DecoderMode.SINGLE) {
                     Text("This replay uses multiple decoders for AVC compatibility.",
                         style = UiType.footnote, modifier = Modifier.padding(top = 16.dp))
                 }
