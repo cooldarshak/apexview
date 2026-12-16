@@ -84,9 +84,15 @@ def inspect_campaign(directory, attempt, prior, *, installed_apk_sha256=None):
     if action in ("COMPLETE", "QUALIFICATION") and (report.get("campaignMode")!=action or
                                                    report.get("originalRun") is not None):
         raise ValueError("A fresh test must not inherit another campaign")
-    if action in ("REMAINING", "QUALIFICATION_REMAINING") and (type(report.get("originalRun")) is not int or
-                                                                not 0 < report["originalRun"] < attempt["run"]):
-        raise ValueError("Missing or invalid parent campaign")
+    focused = report.get("focusedFollowUp") is True
+    parent = report.get("originalRun")
+    if focused and (action != "QUALIFICATION_REMAINING" or
+                    report.get("scheduledPairs") != ["A3_METADATA_PAYLOAD_4"] or
+                    report.get("plannedContinuityArms") != 2):
+        raise ValueError("Focused A3.1 case inventory differs from the requested scope")
+    if action in ("REMAINING", "QUALIFICATION_REMAINING") and not (focused and parent is None):
+        if type(parent) is not int or not 0 < parent < attempt["run"]:
+            raise ValueError("Missing or invalid parent campaign")
     receipt = campaign.read(directory/(stem+"-receipt.json"))
     if report.get("terminalAttempt") != receipt.get("terminalAttempt"):
         raise ValueError("Wrong publication attempt")

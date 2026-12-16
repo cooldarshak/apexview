@@ -9102,7 +9102,9 @@ class AppState(
         } catch (e: Exception) {
             if (waiting) trace.endStage(PlanAActionTrace.Stage.OFFER_WAIT,
                 if (e is kotlinx.coroutines.CancellationException) PlanAActionTrace.End.CANCELLED else PlanAActionTrace.End.FAILED)
-            android.util.Log.i("PitwallPlanT","OFFER_ENDED id=${trace.id} type=${e.javaClass.simpleName}")
+            val status = (e as? F1TvHttpException)?.status
+            android.util.Log.i("PitwallPlanT", "OFFER_ENDED id=${trace.id} content=$contentId " +
+                "channel=${channel.channelId} type=${e.javaClass.simpleName} httpStatus=$status")
             throw e
         }
     }
@@ -9163,10 +9165,12 @@ class AppState(
                     fetch{owner.contentPlay(contentId,channel.channelId)}
                 }
             }
+            var ordinaryOfferAttempted = false
             // G09 renders the 1920x1088 tiled multiview input incorrectly at its cropped 720p size.
             // For one TV window ask F1 for its ordinary single-channel presentation.
             if (standalone) {
                 try {
+                    ordinaryOfferAttempted = true
                     stage("STANDALONE_REQUEST")
                     val stream = traced(PlanAActionTrace.Stage.OFFER_FETCH) { fetch { owner.contentPlay(contentId, channel.channelId) } }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -9179,6 +9183,22 @@ class AppState(
                     android.util.Log.w("PitwallVideo", "Single-channel offer unavailable. Trying the shared F1 offer.")
                     if (contentId in singleSessionOnly) throw e
                 }
+            }
+            fun canRequestOrdinaryArchive() = !ordinaryOfferAttempted && tiles.isEmpty() && catalogTimingSource(
+                knownLive = contentId in knownLiveContentIds,
+                knownArchive = contentId in knownArchiveContentIds,
+                completedLive = contentId in completedLiveTimingContentIds,
+            ) == false
+            suspend fun requestOrdinaryArchive(): PlayInfo {
+                stage("ARCHIVE_SINGLE_REQUEST")
+                val offer = traced(PlanAActionTrace.Stage.OFFER_FETCH) {
+                    fetch { owner.contentPlay(contentId, channel.channelId, fallback = true) }
+                }
+                requireCurrent()
+                singleSessionOnly += contentId
+                sessions.remove(contentId)
+                stage("ARCHIVE_SINGLE_COMPLETE")
+                return offer
             }
             if (contentId !in singleSessionOnly && contentId !in sessions) {
                 val list = channelsByContent[contentId].orEmpty()
@@ -9197,6 +9217,9 @@ class AppState(
                     singleSessionOnly += contentId
                     if(ordinary.channelId==channel.channelId)return@withLock ordinary.offer
                     failures += "F1 supplied an ordinary offer; using the authorized standalone channel."
+                } catch (error: Exception) {
+                    if (!canRequestOrdinaryArchive() || !permitsOrdinaryReplayOffer(error)) throw error
+                    return@withLock requestOrdinaryArchive()
                 }
             }
             val session = sessions[contentId] ?: run {
@@ -9208,6 +9231,8 @@ class AppState(
             }
             stage("LOCAL_LOOKUP")
             requireCurrent()
+            if (channel.channelId != null && channel.channelId !in session.feeds && canRequestOrdinaryArchive())
+                return@withLock requestOrdinaryArchive()
             traced(PlanAActionTrace.Stage.LOCAL_LOOKUP) { session.channelStream(channel, contentId) }
         }
     }
@@ -13392,7 +13417,8 @@ class AppState(
             playbackWork.castRestartJob?.isActive == true || composedArchiveOriginMs != null ||
             singleDecoderScenePlayer?.isArchiveVodPlayback == true ||
             (archiveCompositionStarting && playbackWork.captureJob?.isActive == true)
-        val cachedLocalSeek=!castingActive&&!castBusy&&!castPlaybackHandedOff&&!archiveCompositionStarting&&
+        val spliceResetPending = singleDecoderScenePlayer?.archiveSpliceSeekSource(targetMs) != null
+        val cachedLocalSeek=!spliceResetPending&&!castingActive&&!castBusy&&!castPlaybackHandedOff&&!archiveCompositionStarting&&
             nativeComposedCast==null&&bakedCastSession==null&&composedArchiveOriginMs==null&&
             playbackWork.castRestartJob?.isActive!=true&&
             singleDecoderScenePlayer?.canSeekPreparedArchive(targetMs)==true
@@ -13420,8 +13446,15 @@ class AppState(
         playbackWork.coalesceSeek(scope, targetMs, canCommit = {
             val handoff = compositionHandoffOwner
             if (handoff != null && blockedHandoff == null) blockedHandoff = handoff
-            handoff == null
+            val sameClearSelection = clearHostAtIntent != null && singleDecoderScenePlayer === clearHostAtIntent &&
+                tiles.map { it.id to it.feed } == seekSelection
+            val pendingTarget = playbackWork.pendingSeek.targetMs
+            val waitingForClearSplice = sameClearSelection && pendingTarget != null && archiveCompositionStarting &&
+                (clearHostAtIntent?.archiveSpliceSeekSource(pendingTarget) != null ||
+                    clearHostAtIntent?.installedArchiveAtlas?.let(::selectionMatchesInstalledAtlas) != true)
+            handoff == null && !waitingForClearSplice
         }, onTimeout = {
+            recordPlaybackActionError("SEEK_HANDOFF_TIMEOUT", "Replay transition did not settle")
             message = "The replay transition did not finish. Retry the seek."
         }) { latest ->
             val currentOwner = currentSeekOwner()
@@ -13437,15 +13470,18 @@ class AppState(
                         installedAtlasFor(rollingHost)?.let(::selectionMatchesInstalledAtlas) == true)
             // Finite clear replay has a separate installed archive binding.
             val expectedCapture = blockedHandoff ?: captureAtIntent
-            val sameClearHandoff = expectedCapture != null && playbackWork.capture === expectedCapture &&
+            val sameClearHandoff = expectedCapture != null &&
+                (playbackWork.capture === expectedCapture || !archiveCompositionStarting && playbackWork.capture == null) &&
                 clearHostAtIntent != null && singleDecoderScenePlayer === clearHostAtIntent &&
                 tiles.map { it.id to it.feed } == seekSelection && !castingActive && !castBusy &&
                 !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested &&
                 clearHostAtIntent.installedArchiveAtlas?.let(::selectionMatchesInstalledAtlas) == true
             if ((sameOwner && (blockedHandoff == null || playbackWork.capture === blockedHandoff)) || sameClearHandoff || sameRollingHandoff)
                 seekToNow(latest)
-            else if ((blockedHandoff != null || rollingProducer != null) && tiles.map { it.id to it.feed } == seekSelection)
+            else if (tiles.map { it.id to it.feed } == seekSelection) {
+                recordPlaybackActionError("SEEK_OWNER_CHANGED", "The seek no longer owns the replay")
                 message = "The replay transition changed before the seek. Retry the seek."
+            }
         }
         showChrome()
     }
@@ -14320,23 +14356,41 @@ class AppState(
         val target = if (duration != null) targetMs.coerceIn(0L, duration) else targetMs.coerceAtLeast(0L)
         val clearOwner=singleDecoderScenePlayer
         val spliceSeekSource=clearOwner?.archiveSpliceSeekSource(target)
-        if(clearOwner!=null && spliceSeekSource!=null){
-            val programme=clearOwner.installedArchiveProgrammeLabel
-            if(programme!=null && tiles.map{it.feed.sourceStream.profileLabel}==spliceSeekSource.sourceLabels){
-                try {
-                    clearOwner.seekFromControls(target)
-                    bindInstalledClearScene(clearOwner,tiles.toList())
-                    layoutRequest++
-                    positionMs=target
-                    recordBenchmarkSeekDispatch(target)
-                    showChrome()
-                } catch(error:Exception){
-                    recordPlaybackActionError("SPLICE_SEEK_RESTORE",error.javaClass.simpleName)
-                    message="Could not seek the composed replay. Retry."
-                }
+        if (clearOwner != null && spliceSeekSource != null) {
+            val previous = clearSceneBinding
+            val projection = activeClearProjection(clearOwner.installedArchiveAtlas)
+            val selected = tiles.toList()
+            val labels = selected.map { it.feed.sourceStream.profileLabel }
+            val programme = selected.singleOrNull { it.audible }?.feed?.sourceStream?.profileLabel
+            val sameFeeds = archiveSeekMatchesSelection(labels, spliceSeekSource.sourceLabels)
+            val sameProjection = projection != null &&
+                previous != null && previous.atlas.sourceLabels == spliceSeekSource.sourceLabels &&
+                previous.tiles.matches(selected.map { it.id to it.feed.sourceStream.profileLabel })
+            if (programme == null || !clearOwner.ownsArchiveSeekProgramme(programme) ||
+                !sameFeeds && !sameProjection) {
+                recordPlaybackActionError("SPLICE_SEEK_SELECTION", "Programme or camera mapping changed")
+                message = "The replay changed before the seek could be applied."
                 return
             }
-            message="The replay changed before the seek could be applied."
+            try {
+                clearOwner.seekArchiveSplice(spliceSeekSource, target, programme)
+                if (sameFeeds) bindInstalledClearScene(clearOwner, selected)
+                else {
+                    val atlas = checkNotNull(clearOwner.installedArchiveAtlas)
+                    clearSceneBinding = checkNotNull(previous).copy(atlas = atlas)
+                    clearProjection = checkNotNull(projection).copy(generation = atlas.generation)
+                    submittedClearScene = null
+                    stableClearScene = null
+                    selectionTransitions.publishInstalled(clearSceneBinding)
+                }
+                layoutRequest++
+                positionMs = target
+                recordBenchmarkSeekDispatch(target)
+                showChrome()
+            } catch (error: Exception) {
+                recordPlaybackActionError("SPLICE_SEEK_RESTORE", error.javaClass.simpleName)
+                message = "Could not seek the composed replay. Retry."
+            }
             return
         }
         // Use the actual composed host (including layout/Cast handoff), not

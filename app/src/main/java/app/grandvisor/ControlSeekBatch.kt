@@ -41,6 +41,7 @@ internal class ControlSeekBatch {
     private var binding=0L
     private var command=0L
     private var rejectAuthority:(()->Unit)?=null
+    private val authorityTrace = PlanA31OwnerTrace.Owner()
     internal var referenceDecisions=0L
         private set
     fun setObserver(value:((Int,Long,Long,Long,Int)->Unit)?) {
@@ -75,11 +76,13 @@ internal class ControlSeekBatch {
         val owner=binding
         fun superseded()=issued!=command || owner!=binding
         val nativeAuthority=authority
+        var accepted = false
         val result=if(nativeAuthority!=null){
             val native=try{nativeAuthority(op,arg)}catch(_:Exception){null}catch(_:LinkageError){null}
             if(superseded())return NativeSeekResult(0,-1L,-1L)
             if(native!=null&&authority===nativeAuthority&&platformReceipt(op,arg,native)){
                 PlanA2ActivationEvidence.mark(PlanA2ActivationEvidence.Event.SEEK_CANDIDATE_MATCH)
+                accepted = true
                 native
             }else{
                 if(authority===nativeAuthority){
@@ -93,6 +96,9 @@ internal class ControlSeekBatch {
             }
         }else fallback()
         targetMs=result.pending.takeUnless{it==-1L}
+        authorityTrace.decision("session.seek", owner, issued, nativeAuthority != null, accepted,
+            accepted, !accepted, if (nativeAuthority == null) "PLATFORM" else "BOUND_SESSION",
+            if (accepted) "NONE" else if (nativeAuthority == null) "PLATFORM_ROUTE" else "NATIVE_REFUSED")
         observer?.let{runCatching{it(op,arg,result.returned,result.pending,result.effect)}}
         return result
     }

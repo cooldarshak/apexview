@@ -315,6 +315,8 @@ internal class SelectionPresentationTrace(
             .put("firstMovingFrameByFeed", JSONObject().also { receipt ->
                 firstAdvancingWindows.forEach { (label, frame) ->
                     receipt.put(label, JSONObject().put("tapToEglMs", fromTap(frame.elapsedNs))
+                        .put("handlerToAdvancingSubmissionMs",
+                            inputReceipt?.handlerToFrameMs(frame.elapsedNs) ?: JSONObject.NULL)
                         .put("programmePtsUs", frame.ptsUs).put("atlasGeneration", frame.atlas.generation)
                         .put("codecEpoch",frame.epoch))
                 }

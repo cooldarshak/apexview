@@ -43,6 +43,19 @@
       "protectedEvidence": "NOT_IN_EXPORT",
       "tvEvidence": "NOT_IN_EXPORT"
     },
+    "focusedFollowUp": {
+      "baselineBuild": 1210,
+      "baselineSource": "8e68032a65ba00f9fe4d59761c786f08a57cf549",
+      "baselineRuns": [610362846, 610926922, 611254662, 611569875, 611931779],
+      "baselineShortPairsVerified": 6,
+      "baselineShortPairsTotal": 7,
+      "baselineContinuityRoundsQualified": 0,
+      "scheduledPair": "A3_METADATA_PAYLOAD_4",
+      "scheduledContinuityRounds": [0, 1],
+      "earlierPairCredit": "ORIGINAL_APK_ONLY",
+      "controlledCacheFixture": "SEPARATE_FROM_PROVIDER_PAIR",
+      "deviceResult": "PENDING"
+    },
     "implementation": {
       "A3.1-01": "Shared asset lists source callers, JNI bindings, native symbols and platform owners. The verifier checks source, exact APK and runtime records independently.",
       "A3.1-02": "Selection and origin admission record correlated decisions, consumption and reference work. Map and tower record sampled native consumption alongside existing counters. Full route and per-frame exclusivity remains unverified.",

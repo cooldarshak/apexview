@@ -67,12 +67,15 @@ internal class TowerRowDrawClock(initial:Long?){
 }
 
 /** A single draw surface and one remote focus target per driver on Android TV. */
+internal fun towerStripeColor(slot: Int): Color =
+    if (slot % 2 == 0) Color(0xFF202020) else Color.Black
+
 @Composable
 internal fun TvTowerRow(
     driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
     speedUnit: String, highlight: Boolean, rowHeight: Dp,
     drawProbe: OverlayPerformanceProbe? = null, normalizedSectors: List<SectorCell?>? = null,
-    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, sampleMediaTimeMs:Long?=null, showPitInLast:Boolean=true, preparedText:TowerRowText?=null, drawClock:TowerRowDrawClock?=null, onClick: () -> Unit,
+    renderContent: Boolean = true, rowOffscreen: Boolean = true, onVisualInteraction:(()->Unit)?=null, sampleMediaTimeMs:Long?=null, showPitInLast:Boolean=true, preparedText:TowerRowText?=null, drawClock:TowerRowDrawClock?=null, stripeSlot: Int? = null, onClick: () -> Unit,
 ) {
     val visualInteraction=rememberUpdatedState(onVisualInteraction)
     val context=LocalContext.current
@@ -162,6 +165,7 @@ internal fun TvTowerRow(
         val recordSample = recordProbe.wantsSample()
         val replaySample = replayProbe.wantsSample()
         val startedNs = if (drawSample || traceActive) System.nanoTime() else 0L
+        stripeSlot?.let { drawRect(towerStripeColor(it)) }
         val destination = drawContext.canvas.nativeCanvas
         val pixelWidth = size.width.toInt().coerceAtLeast(1)
         val pixelHeight = size.height.toInt().coerceAtLeast(1)
@@ -472,13 +476,38 @@ internal class TowerSpriteCache(private val density: Density, private val direct
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val widthCache = TowerTextWidthCache()
     private val textCache = TowerVisibleTextCache(showPitInLast=showPitInLast)
+    private var stripeSize = 0 to 0
+    private val stripeAssets = mutableMapOf<Pair<Int, Int>, OverlaySpriteAsset>()
+
+    private fun appendStripe(out: MutableList<OverlaySpritePlacement>, width: Int, height: Int, top: Int, slot: Int) {
+        val size = width to height
+        if (stripeSize != size) {
+            stripeSize = size
+            stripeAssets.clear()
+        }
+        val parity = slot % 2
+        var left = 0
+        while (left < width) {
+            val slice = minOf(width - left, 1024)
+            val asset = stripeAssets.getOrPut(slice to parity) {
+                OverlaySpriteAsset(slice, height, density, direction) { drawRect(towerStripeColor(parity)) }
+                    .also { it.markTowerRegion(0) }
+            }
+            // Native and legacy renderers can treat a stripe as a translated
+            // shared asset during scrolling, just like the row text.
+            out += OverlaySpritePlacement(asset, left.toFloat(), top.toFloat())
+            left += slice
+        }
+    }
     fun beginFrame() = textCache.beginFrame()
     fun endFrame() = textCache.endFrame()
 
     fun append(out: MutableList<OverlaySpritePlacement>, width: Int, height: Int, top: Int,
         driver: DriverInfo?, number: String, state: CardState, tyre: Tyre?, kmh: Int?, gear: Int?,
-        speedUnit: String, highlight: Boolean, normalizedSectors: List<SectorCell?>?, preparedText:TowerRowText?=null) {
+        speedUnit: String, highlight: Boolean, normalizedSectors: List<SectorCell?>?, preparedText:TowerRowText?=null,
+        stripeSlot: Int? = null) {
         if (width <= 0 || height <= 0) return
+        if (stripeSlot != null && height <= 1024) appendStripe(out, width, height, top, stripeSlot)
         val unit = minOf(density.density, width / 361f)
         val towerFontScale = density.fontScale
         if (unit <= 0f) return

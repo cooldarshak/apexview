@@ -26,6 +26,24 @@ class MapRetryTest {
         assertEquals(null, archiveLookupTime(watchedUtc = null, sessionStartUtcMs = null))
     }
 
+    @Test fun staleCatalogueKeysResolveOnlyTheCircuitAtTheScheduledSessionTime() {
+        val archive = LiveTimingArchive("fixture", "test")
+        val index = org.json.JSONObject("""{"Meetings":[
+            {"Key":1231,"Name":"Australian Grand Prix","Circuit":{"Key":7},"Sessions":[
+              {"Key":9487,"Name":"Qualifying","Path":"2024/Australia/Qualifying/","Type":"Qualifying",
+               "StartDate":"2024-03-23T05:00:00","GmtOffset":"00:00:00"},
+              {"Key":9489,"Name":"Race","Path":"2024/Australia/Race/","Type":"Race",
+               "StartDate":"2024-03-24T04:00:00","GmtOffset":"00:00:00"}]}
+        ]}""")
+        val scheduled = java.time.Instant.parse("2024-03-24T04:00:00Z").toEpochMilli()
+        val ref = SessionRef(2024, 9999, 9488, 7, "Australia", "Australian GP", scheduled)
+        assertEquals("2024/Australia/Race/" to "Race",
+            archive.findSession(ref, scheduled + 52 * 60_000, index, probeUnlisted = false))
+        assertTrue(runCatching {
+            archive.findSession(ref.copy(circuitKey = 99), scheduled, index, probeUnlisted = false)
+        }.exceptionOrNull() is java.io.IOException)
+    }
+
     @Test
     fun tvDecoderCapabilityQueryTargetsHevcRatherThanAvc() {
         assertTrue(supportsF1VideoMimeType(arrayOf("video/hevc")))

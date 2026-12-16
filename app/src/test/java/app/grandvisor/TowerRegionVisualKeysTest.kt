@@ -17,6 +17,13 @@ class TowerRegionVisualKeysTest {
         ahead = "+0.670", bestLap = SectorCell("1:22.100", Pace.PURPLE)
     )
     private val tyre = Tyre("SOFT", 4)
+    @Test fun timingTowerStripeFollowsDisplaySlot() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF202020), towerStripeColor(0))
+        assertEquals(androidx.compose.ui.graphics.Color.Black, towerStripeColor(1))
+        assertEquals(towerStripeColor(0), towerStripeColor(20))
+        assertEquals(towerStripeColor(1), towerStripeColor(21))
+    }
+
     @Test fun retainedTowerReusesExactRowAndInvalidatesTelemetryPositionAndEvictedCells() {
         val cache=TowerSpriteCache(androidx.compose.ui.unit.Density(1f),androidx.compose.ui.unit.LayoutDirection.Ltr,true)
         fun frame(speed:Int,top:Int=0,who:String="44"):List<OverlaySpritePlacement> {

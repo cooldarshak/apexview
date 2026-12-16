@@ -10,7 +10,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import org.json.JSONObject
 
 /** Observe dispatch before the button handles it. Let Compose retain gesture ownership. */
-internal class PlanA31PickerInput {
+internal class PlanA31PickerInput(private val onUnaccepted: (Touch) -> Unit = {}) {
     data class Touch(val downUptimeMs:Long,val upUptimeMs:Long,val upDispatchUptimeMs:Long,val upDispatchNs:Long)
     private var touch:Touch? = null
 
@@ -28,7 +28,10 @@ internal class PlanA31PickerInput {
                     // cannot inherit a gesture the button did not accept.
                     awaitPointerEvent(PointerEventPass.Final)
                 } finally {
-                    if (touch === completed) touch = null
+                    if (touch === completed) {
+                        touch = null
+                        onUnaccepted(completed)
+                    }
                 }
             }
         }
@@ -47,6 +50,9 @@ internal class PlanA31InputReceipt(private val touch:PlanA31PickerInput.Touch?,p
     fun frameCommitted(nowNs:Long) {
         if (nowNs >= handlerNs && committedNs == null) committedNs = nowNs
     }
+    fun handlerToFrameMs(frameNs: Long): Double? =
+        frameNs.takeIf { it >= handlerNs }?.let { (it - handlerNs) / 1_000_000.0 }
+
     fun json(disposition:String):JSONObject {
         val commit = committedNs
         return JSONObject().put("source",source).put("result",disposition)

@@ -62,6 +62,74 @@ class PlanA22ResumeTest {
         check(PlanA22Resume.admit(legacy,scope(),mode,mode.pairs(123)) is PlanA22Resume.Admission.Blocked)
     }
 
+    @Test fun focusedUpgradeKeepsEarlierPairSeparateAndRunsOnlyThreeCases() {
+        val mode = PlanA22CampaignMode.QUALIFICATION
+        val pairs = mode.pairs(123)
+        val metadata = pairs.single { it.factor == PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD }
+        val selection = pairs.single { it.factor == PlanA2AutomaticSchedule.Factor.SELECTION_CANDIDATE }
+        val previous = scope().put("campaignMode", mode.name).put("run", 123)
+        previous.getJSONObject("resumeScope").put("videoProtection", "CLEAR")
+        val previousReceipts = JSONArray()
+        PlanA22Resume.seal(previousReceipts, qualifiedPair(selection), selection, 123, true, true)
+        assertEquals(1, previousReceipts.length())
+        previous.put("sealedPairReceipts", previousReceipts)
+
+        val current = scope().put("focusedFollowUp", true).put("artifactIdentityVerified", true)
+            .put("networkRouteStable", true)
+        current.getJSONObject("resumeScope").put("videoProtection", "CLEAR")
+            .put("sourceSha", "c".repeat(40)).put("apkSha256", "d".repeat(64))
+        val admitted = PlanA22Resume.admitFocused(previous, current, pairs) as PlanA22Resume.Admission.Continue
+        assertEquals(0, admitted.receipts.length())
+        val baseline = current.getJSONObject("focusedBaseline")
+        assertEquals("b".repeat(64), baseline.getString("apkSha256"))
+        assertEquals(selection.id, baseline.getJSONArray("pairIds").getString(0))
+        val qualification = PlanA31Qualification.evaluate(current, pairs)
+        assertEquals(metadata.id, qualification.getJSONArray("missingPairs").getString(0))
+        assertEquals(1, qualification.getJSONArray("missingPairs").length())
+        assertEquals(2, qualification.getJSONArray("missingContinuityRounds").length())
+        assertEquals("PARTIAL", qualification.getString("screenResult"))
+    }
+
+    @Test fun focusedResumeReusesOnlyCurrentBuildMetadataAndNeverAcrossProtection() {
+        val mode = PlanA22CampaignMode.QUALIFICATION
+        val pairs = mode.pairs(123)
+        val metadata = pairs.single { it.factor == PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD }
+        val previous = scope().put("campaignMode", mode.name).put("run", 123)
+        previous.getJSONObject("resumeScope").put("videoProtection", "CLEAR")
+        val receipts = JSONArray()
+        PlanA22Resume.seal(receipts, qualifiedPair(metadata), metadata, 123, true, true)
+        assertEquals(1, receipts.length())
+        previous.put("sealedPairReceipts", receipts)
+        val clear = scope()
+        clear.getJSONObject("resumeScope").put("videoProtection", "CLEAR")
+        val same = PlanA22Resume.admitFocused(previous, clear, pairs) as PlanA22Resume.Admission.Continue
+        assertEquals(setOf(metadata.id), PlanA22Resume.ids(same.receipts))
+        val drm = scope()
+        drm.getJSONObject("resumeScope").put("videoProtection", "DRM")
+        val protected = PlanA22Resume.admitFocused(previous, drm, pairs) as PlanA22Resume.Admission.Continue
+        assertEquals(0, protected.receipts.length())
+        assertFalse(drm.optBoolean("adaptiveCanvasPreviouslyObserved"))
+    }
+
+    private fun qualifiedPair(pair: PlanA2AutomaticSchedule.Pairing): JSONArray {
+        val renditions = JSONObject()
+        repeat(pair.count) { renditions.put("channel-$it", JSONArray().put(1920).put(1080)) }
+        val window = JSONObject().put("videoProtection", "CLEAR").put("presentationPath", "TEXTURE_VIEW")
+            .put("outputDisplayId", 0).put("sourceRenditions", renditions).put("route", "LOCAL")
+        val device = JSONObject().put("displayEvidenceScope", "ATTACHED_VIDEO_OUTPUT")
+            .put("displayId", 0).put("displayModeId", 1).put("displayRefreshHz", 60)
+        val sample = JSONObject().put("thermalStatus", 0).put("deviceEvidence", device)
+        return JSONArray(listOf(false, true).map { candidate ->
+            JSONObject().put("cell", pair.armId(candidate)).put("feeds", pair.count)
+                .put("result", "OBSERVED").put("geometryVerdict", "PASS")
+                .put("activationEvidence", if (candidate) "ACTUAL_PROCESS_EVENT_OBSERVED" else "CONTROL_REQUEST_ONLY")
+                .put("durationMs", 12_000).put("advancedMs", 12_000).put("cpuMs", 500)
+                .put("windowStartMediaMs", 4_000).put("targetMeasurementStartMs", 4_000)
+                .put("start", window).put("end", window).put("samples", JSONArray().put(window))
+                .put("systemSamples", JSONArray().put(sample))
+        })
+    }
+
     @Test fun exactScopeRequired() {
         assertTrue(PlanA22Resume.matches(scope(),scope()))
         for(key in listOf("sourceSha","apkSha256","networkKey","content","anchor")){

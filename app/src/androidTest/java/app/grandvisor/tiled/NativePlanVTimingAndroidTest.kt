@@ -127,6 +127,10 @@ class NativePlanVTimingAndroidTest {
         verifyTowerIntervalRetention()
         verifyCastPrediction()
         verifyNativeMetadataPayload()
+        val fixture = app.grandvisor.PlanA31Qualification.metadataFixture(
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext)
+        assertEquals("NATIVE_STORE_AND_READ_VERIFIED", fixture.getString("status"))
+        assertEquals(0L, fixture.getLong("retiredPayloadBytes"))
         verifyLateNativeMetadataOwner()
         val outline=floatArrayOf(0f,0f,10f,0f,10f,20f,-5f,15f)
         val packet=java.nio.ByteBuffer.allocateDirect(8+8*outline.size)

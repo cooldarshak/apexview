@@ -1800,6 +1800,17 @@ class FeedPlayer(
         }
     }
 
+    // Track callbacks can briefly report no selected group during a format
+    // switch. The installed programme intent remains the owner of the audio.
+    internal fun ownsArchiveSeekProgramme(label: String): Boolean =
+        archiveProgrammeLabel == label && archiveSelectedAudioUri != null
+
+    internal fun seekArchiveSplice(session: HevcArchiveVodSession, positionMs: Long, programme: String) {
+        check(ownsArchiveSeekProgramme(programme))
+        startArchiveVodPlayback(session, positionMs, player.playWhenReady, programme,
+            compatibleDecoderCandidate = canRetainArchiveDecoder(session, programme, adaptiveSplice = true))
+    }
+
     internal fun seekFromControls(positionMs: Long) {
         if (isDescriptorOnly) return
         val splice = archiveSpliceSeekSource(positionMs)

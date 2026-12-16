@@ -149,6 +149,12 @@ data class PlayInfo(
 /** A successful authorised shared request returned a validated ordinary offer,
  * not a transport/HTTP/parser error. Preserve the exact returned channel; do
  * not log its signed URL or label any unrelated channel as this offer. */
+internal class F1TvHttpException(val status: Int, message: String) : IOException(message)
+internal class SharedReplayFeedUnavailable : IOException("F1 returned no requested shared replay feed")
+
+internal fun permitsOrdinaryReplayOffer(error: Exception): Boolean =
+    error is SharedReplayFeedUnavailable || (error is F1TvHttpException && error.status == 404)
+
 internal class SharedPlayOrdinaryOffer(val channelId:Int?,val offer:PlayInfo):
     IOException("F1 returned an ordinary offer instead of a multiview session")
 
@@ -611,7 +617,7 @@ class F1TvApi internal constructor(
             throw SharedPlayOrdinaryOffer(defaultChannelId,
                 resolvePlayOffer(result,result,contentId,defaultChannelId,"player_tm",true))
         val feeds = result.getJSONObject("tme").getJSONArray("feeds")
-        if(feeds.length()==0)throw IOException("F1 returned empty multiview feed metadata")
+        if (feeds.length() == 0) throw SharedReplayFeedUnavailable()
         val streams = (0 until feeds.length()).associate { i ->
             val feed = feeds.getJSONObject(i)
             val id = feed.getJSONObject("metadata").getInt("channel_id")
@@ -738,7 +744,7 @@ class F1TvApi internal constructor(
             }.orEmpty()
             if (code >= 400) {
                 val path = URL(url).path.substringAfter("/ALL/", URL(url).path)
-                throw IOException("HTTP $code on $path: ${body.take(200)}")
+                throw F1TvHttpException(code, "HTTP $code on $path: ${body.take(200)}")
             }
             currentCoroutineContext().ensureActive()
             JSONObject(body)

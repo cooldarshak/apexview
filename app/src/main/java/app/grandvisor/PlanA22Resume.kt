@@ -57,6 +57,48 @@ internal object PlanA22Resume {
             else "All planned checks in the saved benchmark are already recorded. Open benchmark results.")
         return Admission.Continue(receipts)
     }
+    /** Schedule the outstanding cases without transferring measurements across APKs. */
+    fun admitFocused(saved: JSONObject?, current: JSONObject, pairs: List<PlanA2AutomaticSchedule.Pairing>): Admission {
+        val mode = PlanA22CampaignMode.QUALIFICATION
+        if (!matches(current, current)) return Admission.Blocked("Replay identity is unavailable. Existing results kept.")
+        if (saved == null) return Admission.Continue(JSONArray())
+        if (!recognizedEnvelope(saved) || saved.optString("campaignMode") != mode.name)
+            return Admission.Blocked("The saved checkpoint is not an A3.1 qualification. Existing results kept.")
+
+        val same = matches(saved, current)
+        val differences = mismatchKeys(saved, current)
+        val previousScope = differences.all { it in setOf("sourceSha", "apkSha256", "bootCount", "networkKey") } &&
+            matches(saved, saved)
+        val routeChanged = protectedVideo(saved) != protectedVideo(current) && matches(saved, saved)
+        if (!same && !previousScope && !routeChanged)
+            return Admission.Blocked("The saved A3.1 checkpoint belongs to a different replay setup. Existing results kept.")
+
+        val target = pairs.filter { it.factor == PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD }
+        val previous = saved.optJSONObject("focusedBaseline")
+        val completed = validReceipts(saved, pairs.filterNot { it in target })
+        val baseline = if (completed.length() == 0) previous else JSONObject()
+            .put("sourceSha", saved.getJSONObject("resumeScope").getString("sourceSha"))
+            .put("apkSha256", saved.getJSONObject("resumeScope").getString("apkSha256"))
+            .put("run", saved.getLong("run"))
+            .put("route", saved.getJSONObject("resumeScope").optString("videoProtection"))
+            .put("pairIds", JSONArray(ids(completed).sorted()))
+        if (baseline != null) current.put("focusedBaseline", baseline)
+
+        if (!same) return Admission.Continue(JSONArray())
+        saved.optJSONObject("metadataFixture")
+            ?.takeIf { saved.optBoolean("artifactIdentityVerified") &&
+                it.optString("scope") == "CONTROLLED_CACHEABLE_RESPONSE" &&
+                it.optString("status") == "NATIVE_STORE_AND_READ_VERIFIED" &&
+                it.optLong("retiredPayloadBytes", -1L) == 0L }
+            ?.let { current.put("metadataFixture", it) }
+        inheritPhases(saved, current, mode, false)
+        val receipts = validReceipts(saved, target)
+        if (receipts.length() == target.size &&
+            current.optJSONArray("previouslyObservedContinuity")?.length() == mode.timelineOrder().size)
+            return Admission.Blocked("The metadata pair and both continuity rounds are already recorded on this APK.")
+        return Admission.Continue(receipts)
+    }
+
     // Android JSON serializes integral Float/Double values as integers.
     // A live 1.0f speed and its persisted 1 must be the same scope,
     // while strings, nulls and genuinely different numbers stay distinct.

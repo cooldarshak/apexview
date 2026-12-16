@@ -36,3 +36,7 @@ internal class InstalledClearTileBinding(
 
     fun matches(requested: Iterable<Pair<Int, String>>): Boolean = requested.all { (id,label) -> source(id,label) != null }
 }
+
+/** Tile focus or presentation order does not change the identity of an atlas source. */
+internal fun archiveSeekMatchesSelection(selected: List<String>, sourceLabels: List<String>): Boolean =
+    selected.size == sourceLabels.size && selected.toSet() == sourceLabels.toSet()

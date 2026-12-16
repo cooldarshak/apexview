@@ -483,7 +483,7 @@ internal fun TimingTowerContents(
                                 if (item.key != item.index) continue
                                 cache.append(out, width, item.size, item.offset, timing.drivers[number], number,
                                     state, tyres[number], speeds[number]?.first, speeds[number]?.second,
-                                    speedUnit, number == onTop, normalizedSectors[number], preparedText[number])
+                                    speedUnit, number == onTop, normalizedSectors[number], preparedText[number], stripeSlot = item.index)
                             }
                             cache.endFrame()
                                 OverlaySpriteFrame(width, height, out)
@@ -504,7 +504,7 @@ internal fun TimingTowerContents(
                         // clickable driver, tyre and sectors, and one TalkBack semantics node.
                         TvTowerRow(timing.drivers[number], number, state, tyres[number], kmh, gear,
                             speedUnit, number == onTop, rowHeight, rowDrawProbe, normalizedSectors[number], renderContent = !alternate||((rawComplete||rawMarkers)&&!rawPresented), rowOffscreen = rowOffscreen, showPitInLast=timing.isRace, preparedText=preparedText[number],
-                            onVisualInteraction=if(rawComplete&&!bakedOwned&&planJ==null)({rawInteraction=true})else null, drawClock=rowDrawClock) { onDriver(number) }
+                            onVisualInteraction=if(rawComplete&&!bakedOwned&&planJ==null)({rawInteraction=true})else null, drawClock=rowDrawClock, stripeSlot=slot) { onDriver(number) }
                     }
                 }
                 }
@@ -544,7 +544,7 @@ internal fun TimingTowerContents(
                                 cache.append(rowSprites,(bounds.right-bounds.left).toInt().coerceAtLeast(1),
                                     item.size,item.offset,timing.drivers[number],number,state,tyres[number],
                                     speeds[number]?.first,speeds[number]?.second,speedUnit,number==onTop,
-                                    normalizedSectors[number],preparedText[number])
+                                    normalizedSectors[number],preparedText[number], stripeSlot = item.index)
                             }
                             cache.endFrame()
                             rowSprites.forEach{out+=it.copy(x=it.x+bounds.left,y=it.y+bounds.top,clip=bounds)}

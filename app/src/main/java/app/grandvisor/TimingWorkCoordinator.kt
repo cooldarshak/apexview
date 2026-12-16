@@ -83,8 +83,24 @@ internal class TimingWorkCoordinator {
                                 throw cancelled
                             } catch (error: Exception) {
                                 if (!owns(owner)) return@launch
-                                report("Archive failed: ${error.javaClass.simpleName}. Retrying…",
-                                    "ARCHIVE ERROR: ${error.javaClass.simpleName}")
+                                val http = error as? TimingArchiveHttpException
+                                val authRejected = http?.status in setOf(401, 403)
+                                val status = when {
+                                    authRejected -> "F1 declined access to the timing archive (HTTP ${http?.status})."
+                                    http != null -> "Timing archive request failed (HTTP ${http.status}). Retrying…"
+                                    else -> "Archive timing unavailable. Retrying…"
+                                }
+                                report(status, "ARCHIVE ERROR: type=${error.javaClass.simpleName} " +
+                                    "topic=${http?.topic} status=${http?.status}")
+                                if (authRejected) {
+                                    // Wait for updated credentials or a slower retry after a provider refusal.
+                                    var waited = 0
+                                    while (owns(owner) && target().token == token && waited < 60) {
+                                        delay(1_000L)
+                                        waited++
+                                    }
+                                    continue
+                                }
                             }
                         }
                     }

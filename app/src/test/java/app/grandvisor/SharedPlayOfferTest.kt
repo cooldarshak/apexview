@@ -79,6 +79,27 @@ class SharedPlayOfferTest {
         }
     }
 
+    @Test fun ordinaryArchiveCanRetryAnExplicitMissingSharedOfferButNotAuthorizationOrTransientErrors() = runBlocking {
+        for (status in listOf(401, 403, 404, 429, 503)) {
+            val (api, requests) = fixture { Reply(it, status, "{}") }
+            val failure = runCatching { api.multiPlay(1000003917L, 1025) }.exceptionOrNull()
+            assertTrue(failure is F1TvHttpException)
+            assertEquals(status == 404, permitsOrdinaryReplayOffer(failure as F1TvHttpException))
+            assertEquals(1, requests.size)
+        }
+        val (api, requests) = fixture { url ->
+            val isShared = url.query.contains("player=player_tm")
+            Reply(url, 200, if (isShared) """{"resultObj":{"tme":{"feeds":[]}}}"""
+                else """{"resultObj":{"url":"https://fixture.test/imola.m3u8","streamType":"HLS"}}""")
+        }
+        val sharedFailure = runCatching { api.multiPlay(1000003917L, 1025) }.exceptionOrNull()
+        assertTrue(sharedFailure is SharedReplayFeedUnavailable)
+        assertTrue(permitsOrdinaryReplayOffer(sharedFailure as SharedReplayFeedUnavailable))
+        assertEquals("channel-1025", api.contentPlay(1000003917L, 1025, fallback = true).profileLabel)
+        assertEquals(listOf("contentId=1000003917&player=player_tm&channelId=1025",
+            "contentId=1000003917&player=player_bm&channelId=1025"), requests)
+    }
+
     @Test fun ordinaryPredicateRequiresRecognizableSecureOfferAndNoMultiviewField(){
         fun eligible(body:String)=PlaybackOffers.explicitOrdinarySharedResponse(JSONObject(body),"",null,true)
         assertTrue(eligible("""{"url":"https://example.test/feed.mpd"}"""))

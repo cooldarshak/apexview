@@ -209,19 +209,26 @@ internal class FiniteArchiveMetadataReuse(
         if(indexShadow==null&&playlists.isEmpty()&&inits.isEmpty())indexShadow=indexFactory()
         return indexShadow
     }
+    private val metadataAuthorityTrace = app.grandvisor.PlanA31OwnerTrace.Owner()
+    private var mutationTicket = 0L
+
     /** Native mutation authority; Kotlin keeps only actual validated payload
      * ownership and checks exact retired payload identity and hard caps. */
     private fun ownedMutation(operation:(MetadataIndexShadow)->MetadataIndexShadow.Mutation?,
                               eligibleRetirement:(Any)->Boolean={true},requiredNextAfter:Long?=null):Boolean {
         if(indexMode()!=IndexMode.CANDIDATE)return false
         val index=indexObserver()?.takeIf{it.ownedMutations}?:return false
+        val ticket = ++mutationTicket
         val result=operation(index)
         val retired=result?.retired.orEmpty()
         val lists=retired.filterIsInstance<PlaylistKey>()
         val init=retired.filterIsInstance<InitKey>()
         fun fail():Boolean{
             index.close();if(indexShadow===index)indexShadow=null
-            count(Lookup.INDEX_CANDIDATE_FALLBACK);return false
+            count(Lookup.INDEX_CANDIDATE_FALLBACK)
+            metadataAuthorityTrace.decision("metadata.mutate", generation, ticket, true, false, false,
+                true, "BOUND_CACHE", "NATIVE_REFUSED")
+            return false
         }
         if(result==null||lists.size+init.size!=retired.size||lists.any{!playlists.containsKey(it)}||
             init.any{!inits.containsKey(it)}||retired.any{!eligibleRetirement(it)}||
@@ -234,6 +241,8 @@ internal class FiniteArchiveMetadataReuse(
         nextMetadataExpiry=result.nextExpiry
         accountMetadata()
         app.grandvisor.PlanA2ActivationEvidence.mark(app.grandvisor.PlanA2ActivationEvidence.Event.METADATA_NATIVE_MUTATION_APPLIED)
+        metadataAuthorityTrace.decision("metadata.mutate", generation, ticket, true, true, true,
+            false, "BOUND_CACHE")
         return true
     }
     private fun unusedWarm(key:Any):Boolean=when(key){

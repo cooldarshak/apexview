@@ -29,6 +29,16 @@ Correlate touch-down, handler acceptance or rejection, first presented acknowled
 
 Checkpoint valid scenarios and sealed pairs. Validate candidate, device, replay, route, protection and settings before reuse. Retain the 20-minute wall limit with an export reserve. Report Partial when required work remains. On completion or failure, persist the result, stop benchmark playback, restore settings, return to the catalogue and notify the viewer. Export status is independent of qualification.
 
+## Build 1210 focused follow-up
+
+**Run remaining A3.1 tests** schedules the four-feed cache comparison and the two continuity rounds. It saves and reuses valid whole results on the same APK and replay scope. Six matching pairs from the Build 1210 export remain reviewable under their original source and APK. They provide no current-build qualification credit. The focused run skips the standalone map geometry and HUD baseline phases. Full short qualification and the advanced 20-minute diagnostic remain available as separate actions.
+
+The Dec 16 export contained five partial short runs. Three resumed runs issued six rapid seeks and recorded zero dispatches. Record success only when the final admitted camera selection receives one seek and advancing frames at the requested clock. Prove retained motion and programme audio separately. Run the clear and protected routes as independent evidence.
+
+The metadata comparison checks the production admission rules. A bounded in-memory Media3 fixture can demonstrate native storage, retrieval and retirement with a cacheable response. Provider freshness and matched measurement remain independent gates.
+
+The same export recorded zero usable playback offers for 2021 Emilia Romagna, 2021 Bahrain, 2020 Bahrain and 2021 Portugal before player startup. Two other replays failed timing archive authorization or failed to resolve a session after downloading its index. Verify the authorized standalone offer and timing resolution on the affected catalogue entries. Preserve valid partial map or tower data and distinguish provider refusal from a missing or mismatched session. Check timing tower stripes by display slot across Compose and sprite backends, including D-pad focus and opacity.
+
 ## Why this revision is necessary
 
 * Build 1191 really used Rust stitching and shrank the coded picture on 2 → 1. It also failed all six continuity rounds and both eight-feed pairs. A queue of work can finish with missing evidence. Report completion, coverage and qualification separately.

@@ -19,6 +19,14 @@ class InstalledClearTileBindingTest {
         assertNull(binding.source(4, "had"))
     }
 
+    @Test fun spliceSeekAcceptsReorderedFinalFeedsAndRejectsSupersededMappings() {
+        val final = listOf("main", "leclerc")
+        assertTrue(archiveSeekMatchesSelection(final.reversed(), final))
+        assertFalse(archiveSeekMatchesSelection(final, listOf("main", "norris")))
+        assertFalse(archiveSeekMatchesSelection(final, final + listOf("norris", "verstappen")))
+        assertFalse(archiveSeekMatchesSelection(listOf("main", "main"), final))
+    }
+
     @Test fun removedSurvivorCanRelayoutButRetargetedTileCannotRelabelCurrentAtlas() {
         val binding = InstalledClearTileBinding(listOf("main","nor","ver"), listOf(2 to "ver",3 to "main",4 to "nor"))
         assertEquals(0,binding.source(3,"main"))

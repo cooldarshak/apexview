@@ -82,6 +82,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -182,7 +183,19 @@ fun FeedPickerSheet(app: AppState, picker: FeedPicker) {
         } else {
             val tileTest = app.layoutMode == LayoutMode.TILE_TEST
             val picked = app.pickedCount(picker)
-            val input = remember(picker) { PlanA31PickerInput() }
+            val context = LocalContext.current
+            val input = remember(picker, context) {
+                PlanA31PickerInput { touch ->
+                    if (DiagnosticLogs.recording) {
+                        DiagnosticLogs.append(context, "A31_PICKER_INPUT " + org.json.JSONObject()
+                            .put("result", "TOUCH_UP_WITHOUT_HANDLER")
+                            .put("contentId", picker.contentId)
+                            .put("touchDownUptimeMs", touch.downUptimeMs)
+                            .put("touchUpUptimeMs", touch.upUptimeMs)
+                            .put("touchUpDispatchNs", touch.upDispatchNs))
+                    }
+                }
+            }
             val applyModifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
             PrimaryButton(
                 when {

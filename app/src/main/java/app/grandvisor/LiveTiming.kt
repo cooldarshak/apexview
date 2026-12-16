@@ -37,6 +37,9 @@ data class SessionRef(
     val sessionStartUtcMs: Long? = null,
 )
 
+internal class TimingArchiveHttpException(val status: Int, val topic: String) :
+    IOException("HTTP $status for $topic")
+
 /** Prefer the video's exact clock, but never lose the catalog's session-start fallback. */
 internal fun archiveLookupTime(watchedUtc: Long?, sessionStartUtcMs: Long?): Long? =
     watchedUtc ?: sessionStartUtcMs
@@ -1108,12 +1111,13 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             (playhead() ?: ReplayPlayhead(replayPositionMs, watchedUtc, timingOffsetMs)).utcAt(startUtc)
         suspend fun archiveSession(): Pair<String, String> {
             val cachedIndex = positionScratchDir?.let { java.io.File(it, "timing-season-${ref.year}.json") }
-            if (ref.sessionKey != null && cachedIndex != null &&
-                cachedIndex.length() in 1..MAX_SEASON_INDEX_BYTES &&
+            if (cachedIndex != null && cachedIndex.length() in 1..MAX_SEASON_INDEX_BYTES &&
                 System.currentTimeMillis() - cachedIndex.lastModified() in 0..SEASON_INDEX_MAX_AGE_MS
             ) {
                 val cached = runCatching {
-                    exactArchiveSession(ref.sessionKey, JSONObject(cachedIndex.readText()))
+                    val index = JSONObject(cachedIndex.readText())
+                    ref.sessionKey?.let { exactArchiveSession(it, index) }
+                        ?: findSession(ref, watchedUtc, index, probeUnlisted = false)
                 }.getOrNull()
                 if (cached != null) {
                     progress("Timing season index hit · ${ref.year}")
@@ -1122,7 +1126,13 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             }
             val raw = fetchStage("${ref.year}/Index.json")
             val index = JSONObject(raw)
-            val session = findSession(ref, watchedUtc, index)
+            val session = try {
+                findSession(ref, watchedUtc, index)
+            } catch (error: IOException) {
+                progress("Timing session resolution failed · year=${ref.year} meeting=${ref.meetingKey} " +
+                    "session=${ref.sessionKey} circuit=${ref.circuitKey}")
+                throw error
+            }
             if (cachedIndex != null && raw.length <= MAX_SEASON_INDEX_BYTES) runCatching {
                 val temporary = java.io.File.createTempFile("timing-season-", ".tmp", positionScratchDir)
                 try {
@@ -2440,7 +2450,8 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
     }
 
     /** Finds the session's archive path by F1's session key, else by meeting and session name. */
-    private fun findSession(ref: SessionRef, watchedUtc: Long?, index: JSONObject): Pair<String, String> {
+    internal fun findSession(ref: SessionRef, watchedUtc: Long?, index: JSONObject,
+                             probeUnlisted: Boolean = true): Pair<String, String> {
         val lookupUtc = archiveLookupTime(watchedUtc, ref.sessionStartUtcMs)
         val meetings = index.getJSONArray("Meetings")
         var byName: Pair<String, String>? = null
@@ -2450,10 +2461,13 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         val meetingSessions = mutableListOf<Pair<Long, Pair<String, String>>>()
         var meetingFolder: String? = null
         var meetingOffset: String? = null
+        val circuitTimeMatches = mutableListOf<Pair<String, String>>()
+        val normalizedMeeting = timingArchiveName(ref.meetingName)
         for (i in 0 until meetings.length()) {
             val meeting = meetings.getJSONObject(i)
             val sameMeeting = meeting.optInt("Key") == ref.meetingKey ||
-                meeting.optString("Name").equals(ref.meetingName, ignoreCase = true)
+                normalizedMeeting.isNotEmpty() && timingArchiveName(meeting.optString("Name")) == normalizedMeeting
+            val sameCircuit = ref.circuitKey != null && meeting.optJSONObject("Circuit")?.optInt("Key") == ref.circuitKey
             val sessions = meeting.getJSONArray("Sessions")
             for (j in 0 until sessions.length()) {
                 val session = sessions.getJSONObject(j)
@@ -2461,8 +2475,13 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 if (path.isEmpty()) continue
                 val found = path to session.optString("Type")
                 if (ref.sessionKey != null && session.optInt("Key") == ref.sessionKey) return found
+                val start = sessionStartUtc(session)
+                // Some catalogue editions use a different meeting/session key.
+                // Require a circuit match and the scheduled start of this exact session.
+                if (sameCircuit && start != null && ref.sessionStartUtcMs?.let { abs(it - start) <= 60_000L } == true)
+                    circuitTimeMatches += found
                 if (sameMeeting) {
-                    sessionStartUtc(session)?.let { meetingSessions += it to found }
+                    start?.let { meetingSessions += it to found }
                     meetingFolder = path.split('/').take(2).joinToString("/", postfix = "/")
                     meetingOffset = session.optString("GmtOffset").ifEmpty { null }
                 }
@@ -2474,6 +2493,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
                 }
             }
         }
+        circuitTimeMatches.distinct().singleOrNull()?.let { return it }
         byName?.let { return it }
         // F1 TV's live broadcasts (and their replays straight after) are titled with just the
         // event, with no session key: take the weekend's session that had started by the time
@@ -2484,7 +2504,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
             // Just finished: the index can lag well behind. Sessions live in predictable
             // folders, so look for that day's under the weekend's folder.
             val folder = meetingFolder
-            if (folder != null) {
+            if (probeUnlisted && folder != null) {
                 val zone = parseOffset(meetingOffset ?: "00:00:00")
                 val day = java.time.Instant.ofEpochMilli(lookupUtc).atOffset(zone).toLocalDate()
                 SESSION_FOLDERS.mapNotNull { name ->
@@ -2497,6 +2517,11 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         }
         throw IOException("Couldn't find \"${ref.title}\" in F1's ${ref.year} timing archive")
     }
+
+    private fun timingArchiveName(name: String): String = java.text.Normalizer
+        .normalize(name, java.text.Normalizer.Form.NFD)
+        .lowercase(java.util.Locale.ROOT)
+        .filter(Char::isLetterOrDigit)
 
     /** A session's start in UTC: the archive gives local time plus its offset from GMT. */
     private fun sessionStartUtc(session: JSONObject): Long? = runCatching {
@@ -2865,8 +2890,7 @@ class LiveTimingArchive(private val token: String, private val userAgent: String
         conn.setRequestProperty("Authorization", "Bearer $token")
         try {
             val code = conn.responseCode
-            if (code == 401 || code == 403) throw IOException("F1's timing archive refused the login (HTTP $code)")
-            if (code >= 400) throw IOException("HTTP $code for ${path.substringAfterLast('/')}")
+            if (code >= 400) throw TimingArchiveHttpException(code, path.substringAfterLast('/'))
             val body = conn.inputStream
             return object : java.io.FilterInputStream(body) {
                 override fun close() {

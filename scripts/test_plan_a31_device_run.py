@@ -139,8 +139,9 @@ class DeviceRun(unittest.TestCase):
         self.assertNotIn("savedPairCount",read())
 
     def test_one_tap_fresh_and_resumed_paths_to_final_receipt(self):
-        for action in ("COMPLETE", "REMAINING", "QUALIFICATION", "QUALIFICATION_REMAINING"):
-            with self.subTest(action=action), TemporaryDirectory() as tmp:
+        actions = ("COMPLETE", "REMAINING", "QUALIFICATION", "QUALIFICATION_REMAINING")
+        for action, focused in [(name, False) for name in actions] + [("QUALIFICATION_REMAINING", True)]:
+            with self.subTest(action=action, focused=focused), TemporaryDirectory() as tmp:
                 directory=Path(tmp)
                 device=Device()
                 apk=device.apk()
@@ -154,8 +155,12 @@ class DeviceRun(unittest.TestCase):
                             catalogueFrameMs=250, result="PARTIAL")
                 phases=["STARTING","RUNNING","FINISHED"]
                 if action.endswith("REMAINING"):
-                    report["originalRun"]=100
+                    if not focused:
+                        report["originalRun"]=100
                     phases.insert(0,"CHECKING")
+                if focused:
+                    report.update(focusedFollowUp=True, scheduledPairs=["A3_METADATA_PAYLOAD_4"],
+                                  plannedContinuityArms=2)
                 path=directory/(stem+".zip")
                 with zipfile.ZipFile(path,"w") as archive:
                     archive.writestr("summary.json",json.dumps(report))
@@ -204,6 +209,10 @@ class DeviceRun(unittest.TestCase):
                     self.assertEqual(1, audit["receiptAudit"]["operations"]["selection.begin"]["consumed"])
                     self.assertEqual("PROCESS_COUNTERS_ONLY", audit["windowAudit"]["scope"])
                 elif action == "QUALIFICATION_REMAINING":
+                    if focused:
+                        self.assertEqual("FOCUSED_FOLLOW_UP", checked["audit"]["resume"]["mode"])
+                        self.assertEqual(["A3_METADATA_PAYLOAD_4"], checked["audit"]["openPairs"])
+                        self.assertEqual(2, len(checked["audit"]["switches"]["rounds"]))
                     audit = checked["ownershipAudit"]["receiptAudit"]
                     self.assertEqual("FAIL", audit["packageBinding"])
                     self.assertEqual("EXPORTED_APK_MISMATCH", audit["evidenceInputs"][0]["reason"])

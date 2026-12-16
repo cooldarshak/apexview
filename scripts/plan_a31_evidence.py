@@ -784,7 +784,8 @@ def switch_audit(report):
     """Keep missing actions in their own round. Only an exact global order can pass."""
     actions = [a for a in report.get("actions", []) if (a.get("action") or "").startswith(
         ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
-    schedule = [list(changes(i)) for i in range(6)]
+    focused = report.get("campaignMode") == "QUALIFICATION" and report.get("focusedFollowUp") is True
+    schedule = [list(changes(i)) for i in range(2 if focused else 6)]
     expected = [name for group in schedule for name, _ in group]
     names = [a["action"] for a in actions]
     screens, rounds = [], []
@@ -1038,7 +1039,11 @@ def audit(report, *, archive_sha256=None, prior=()):
     transitions = [r["pair"] for r in pairs if r["screen"] == "TRANSITION_ONLY"]
     switch_summary = switch_audit(report)
     screens = switch_summary["rows"]
-    resume = resume_review(report, prior, set(successful + transitions), switch_summary)
+    focused = report.get("campaignMode") == "QUALIFICATION" and report.get("focusedFollowUp") is True
+    pending_pairs = ({"A3_METADATA_PAYLOAD_4"} if focused else PAIRS) - set(successful + transitions)
+    resume = ({"mode": "FOCUSED_FOLLOW_UP", "pendingPairs": sorted(pending_pairs),
+               "earlierPairEvidence": report.get("focusedBaseline")}
+              if focused else resume_review(report, prior, set(successful + transitions), switch_summary))
     gates = {
         "fullCurrentCampaign": report.get("campaignMode") == "COMPLETE" and resume["mode"] == "FRESH",
         "allCurrentPairs": len(successful) + len(transitions) == 15 and len(report.get("cells", [])) == 30,
@@ -1088,7 +1093,7 @@ def audit(report, *, archive_sha256=None, prior=()):
             "steadyTargets": {key: {"cpuPct": cpu, "pssMiB": memory} for key, cpu, memory
                               in [(1, 110, 400), (4, 130, 475), (8, 130, 575)]},
             "transitionScreens": transitions,
-            "openPairs": sorted(PAIRS - set(successful) - set(transitions)), "physical": "REQUIRES_INDEPENDENT_WITNESS",
+            "openPairs": sorted(pending_pairs), "physical": "REQUIRES_INDEPENDENT_WITNESS",
             "promotion": "NONE", "addedWindowFirstSwapUs": intervals([
                 stamp for row in screens if not row["issues"] for stamp in row["addedFirstSwapsUs"]])}
 

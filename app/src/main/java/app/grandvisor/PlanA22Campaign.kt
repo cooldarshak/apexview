@@ -170,7 +170,7 @@ internal object PlanA22ContinuityRunner {
         indices:List<Int> = mode.timelineOrder().indices.toList(),checkpoint:suspend(Int)->Unit):String? {
         configure(null,false)
         visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-        if(!report.has("mapGeometry") && !report.optBoolean("geometryPreviouslyObserved")){
+        if(!report.optBoolean("focusedFollowUp") && !report.has("mapGeometry") && !report.optBoolean("geometryPreviouslyObserved")){
             val geometry=JSONObject()
             report.put("mapGeometry",geometry)
             app.planA22MapGeometry(geometry,guard)

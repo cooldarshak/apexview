@@ -207,9 +207,13 @@ internal object PlanRProductionBenchmark {
                     else -> startScenarios(app,false,a3=true,a22=mode,a22Prior=checkpoint.report,launch=attempt)
                 }
             }
-            PlanA22Zip.ResumeCheckpoint.Missing -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,
-                if (short) "No saved A3.1 qualification. Start a qualification run."
-                else "No saved benchmark on this installation. Start a complete benchmark.")
+            PlanA22Zip.ResumeCheckpoint.Missing -> {
+                if (short && app.tiles.toList() == selection && app.benchmarkSeekDispatch == seek)
+                    startScenarios(app,false,a3=true,a22=PlanA22CampaignMode.QUALIFICATION,launch=attempt)
+                else PlanA22Launch.record(attempt, PlanA22Launch.Phase.BLOCKED,
+                    if (short) "Playback changed while checking the saved benchmark. Try again."
+                    else "No saved benchmark on this installation. Start a complete benchmark.")
+            }
             PlanA22Zip.ResumeCheckpoint.Unreadable -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,
                 "The saved benchmark could not be read. You can start a complete benchmark.")
             null -> PlanA22Launch.record(attempt,PlanA22Launch.Phase.BLOCKED,"Checking the saved benchmark took too long. Try again after storage is idle.")
@@ -323,13 +327,15 @@ internal object PlanRProductionBenchmark {
     }
 
     private suspend fun prepareCampaignResume(context: Context,report: JSONObject,scope: JSONObject,
-        prior: JSONObject?,mode: PlanA22CampaignMode,pairs: List<PlanA2AutomaticSchedule.Pairing>): PlanA22Resume.Admission =
+        prior: JSONObject?,mode: PlanA22CampaignMode,pairs: List<PlanA2AutomaticSchedule.Pairing>,
+        focused: Boolean): PlanA22Resume.Admission =
         withContext(Dispatchers.IO) {
             val boot = runCatching { android.provider.Settings.Global.getInt(context.contentResolver,
                 android.provider.Settings.Global.BOOT_COUNT) }.getOrNull()?.takeIf { it >= 0 }
             report.put("resumeScope",scope.put("bootCount",boot?:JSONObject.NULL)).put("resumeSchema",31)
             if (scope.optString("videoProtection") !in setOf("CLEAR","DRM"))
                 PlanA22Resume.Admission.Blocked("Wait for the replay video format before starting the benchmark. Existing results kept.")
+            else if (focused) PlanA22Resume.admitFocused(prior,report,pairs)
             else if (prior != null) PlanA22Resume.admit(prior,report,mode,pairs)
             else if (!PlanA22Resume.matches(report,report)) {
                 val missing = PlanA22Resume.mismatchKeys(report,report).joinToString().ifBlank { "APK or source identity" }
@@ -340,7 +346,7 @@ internal object PlanRProductionBenchmark {
     private fun campaignRunning(launch: PlanA22Launch.Attempt,mode: PlanA22CampaignMode,resumed:Boolean) {
         PlanA22Launch.record(launch,PlanA22Launch.Phase.RUNNING,
             when {
-                mode == PlanA22CampaignMode.QUALIFICATION && resumed -> "Running remaining A3.1 tests"
+                launch.action == PlanA22Launch.Action.QUALIFICATION_REMAINING -> "Running remaining A3.1 tests"
                 mode == PlanA22CampaignMode.QUALIFICATION -> "A3.1 qualification running"
                 resumed -> "Running remaining benchmark tests"
                 else -> "Benchmark running"
@@ -1263,6 +1269,7 @@ internal object PlanRProductionBenchmark {
         val a3Count=a3TargetCount
         val a22=a22Suite
         val qualification = a22 == PlanA22CampaignMode.QUALIFICATION
+        val focused = qualification && launch?.action == PlanA22Launch.Action.QUALIFICATION_REMAINING
         val prior=a22Resume
         var resumeAdmitted=a22==null
         val budgetMs=a22?.budgetMs?:PlanA2AutomaticSchedule.TOTAL_MS
@@ -1327,6 +1334,7 @@ internal object PlanRProductionBenchmark {
                 .put("targetPairCount",if(a3Pair==null)JSONObject.NULL else a3Count)
                 .put("campaignScope",if(a22!=null)"UNIFIED_"+a22.name else if(a3Pair==null)"FULL_FOCUSED_SCREEN" else "TWO_ARM_TARGETED_SCREEN_NOT_FULL_CAMPAIGN")
                 .put("scheduledPairs",JSONArray(a2Pairs.map{it.id}))
+            if (focused) report.put("focusedFollowUp", true).put("campaignScope", "A3_1_OUTSTANDING_CASES")
             if(a3)recordA3Scope(report)
         }
         val stageSession = a22?.let { java.util.UUID.randomUUID().toString() }
@@ -1706,7 +1714,7 @@ internal object PlanRProductionBenchmark {
                 val proof=report.optJSONObject("lastRapidDispatch")
                 if (proof!=null) {
                     proof.put("seekTargetMs",target).put("seekDispatchObserved",false)
-                    val deadline=SystemClock.elapsedRealtime()+3_000L
+                    val deadline=SystemClock.elapsedRealtime()+8_000L
                     var baseline:FeedPlayer?=null
                     var serial=-1L
                     var frames=0
@@ -1715,7 +1723,7 @@ internal object PlanRProductionBenchmark {
                     while (outcome==null && proof.optBoolean("seekIssued") && SystemClock.elapsedRealtime()<deadline) {
                         guard()
                         val owner=app.benchmarkPlaybackOwner
-                        val observed=app.benchmarkSeekDispatch>beforeSeek && app.benchmarkSeekTargetMs==target
+                        val observed=app.benchmarkSeekDispatch-beforeSeek == 1L && app.benchmarkSeekTargetMs==target
                         proof.put("seekDispatchObserved",observed)
                         if (observed && owner!=null && app.tiles.map{it.channel}.toSet()==final.toSet() &&
                             app.planRScenarioPlaybackReady(final.size) && app.benchmarkVideoProtection==protection &&
@@ -2229,14 +2237,14 @@ internal object PlanRProductionBenchmark {
             if(a22!=null){
                 withContext(Dispatchers.IO){PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS"))}
                 visuals(Triple(originalVisual.first,MapMode.TRACK,true),"A22_REQUIRED_HUD")
-                if(!report.optBoolean("geometryPreviouslyObserved")) {
+                if(!focused && !report.optBoolean("geometryPreviouslyObserved")) {
                     val geometry=JSONObject()
                     report.put("mapGeometry",geometry)
                     app.planA22MapGeometry(geometry,::guard)
                 }
                 report.put("plannedContinuityArms",a22.timelineOrder().size)
                     .put("measurementLeadMs",a22.measurementLeadMs)
-                report.put("plannedBaselineWindows",if(a22==PlanA22CampaignMode.QUICK)0 else 6)
+                report.put("plannedBaselineWindows",if(focused || a22==PlanA22CampaignMode.QUICK)0 else 6)
 
             }
             if(a2)a2Pairs=PlanA2AutomaticSchedule.pairs(PlanA2AutomaticSchedule.preferred(minOf(channels.size,app.feedSelectionLimit)),run)
@@ -2259,7 +2267,7 @@ internal object PlanRProductionBenchmark {
                     PlanA22Zip.checkpoint(context,report)
                 }
             }
-            var baselineStarted=report.optBoolean("hudPreviouslyObserved")
+            var baselineStarted=focused || report.optBoolean("hudPreviouslyObserved")
             var phaseFailure:String?=null
             suspend fun continuitySlice(indices:List<Int>):Boolean {
                 val mode=a22?:return true
@@ -2290,6 +2298,16 @@ internal object PlanRProductionBenchmark {
                         PlanA2AutomaticSchedule.WINDOW_MS,!detailed,threadEndpoints=true,compactNetwork=true))})
                 saveScenarioProgress()
                 return phaseFailure==null
+            }
+            if (focused && a2Pairs.isNotEmpty() && !report.has("metadataFixture")) {
+                val fixture = withContext(Dispatchers.IO) {
+                    try { PlanA31Qualification.metadataFixture(context) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) { JSONObject().put("scope", "CONTROLLED_CACHEABLE_RESPONSE")
+                        .put("status", "UNVERIFIED").put("reason", error.javaClass.simpleName) }
+                }
+                report.put("metadataFixture", fixture)
+                saveScenarioProgress()
             }
             val finished=PlanA2AutomaticRunner.run(app,a2Pairs,channels,if(a22!=null)Triple(originalVisual.first,MapMode.TRACK,true)else originalVisual,anchor,run,rows,actions,reported,
                 ::guard,::configureA2,::selectOutcome,::visuals,::seek,::coldSingle,
@@ -2354,7 +2372,7 @@ internal object PlanRProductionBenchmark {
                 }
                 val expectedWindows=if(a22==PlanA22CampaignMode.QUICK) emptyList()
                     else PlanA22CampaignMode.hudWindows.map { it.first }
-                val baselineComplete=report.optBoolean("hudPreviouslyObserved") ||
+                val baselineComplete=focused || report.optBoolean("hudPreviouslyObserved") ||
                     (PlanA22Resume.completedHud(report,expectedWindows) &&
                         (a22!=PlanA22CampaignMode.COMPLETE && !qualification ||
                             report.optJSONArray("baselineWindows")?.optJSONObject(0)?.optInt("feeds")==4))
@@ -2367,10 +2385,13 @@ internal object PlanRProductionBenchmark {
                     !baselineComplete->"PARTIAL: HUD baseline unavailable; "+pairResult
                     a22==PlanA22CampaignMode.EXTENDED && report.optJSONObject("endurance")?.optString("result")!="OBSERVED_INTERNAL_ONLY"->
                         "PARTIAL: endurance interval unverified; "+pairResult
-                    !report.optBoolean("geometryPreviouslyObserved") && !PlanA22Resume.completedGeometry(report)->
+                    !focused && !report.optBoolean("geometryPreviouslyObserved") && !PlanA22Resume.completedGeometry(report)->
                         "PARTIAL: map geometry unavailable or failed; "+pairResult
                     !report.optBoolean("renditionPreviouslyObserved") && !PlanA22Resume.completedRendition(report) ->
                         "PARTIAL: exact rendition transition failed or unavailable; "+pairResult
+                    focused && report.optJSONArray("sealedPairReceipts")?.length() != 1 ->
+                        "PARTIAL: focused metadata pair unqualified; both continuity rounds observed"
+                    focused -> "Focused follow-up complete"
                     report.optJSONArray("historicalPairIds") != null->"Follow-up: $pairResult (earlier APK results separate)"
                     PlanA22Resume.protectedVideo(report)->"$pairResult (protected replay only, clear canvas untested)"
                     else->pairResult
@@ -2417,7 +2438,8 @@ internal object PlanRProductionBenchmark {
                 val channels=(listOf(originalChannel)+catalog).distinct()
                 report.put("availableChannels",channels.size)
                 val tail=overlay?.replayRequiredMs(initialSpeed) ?: 90_000L
-                val anchor=prior?.optLong("anchorMs",-1)?.takeIf{it in 0..(app.durationMs-tail).coerceAtLeast(0L)}
+                val anchor=prior?.takeIf{it.optJSONObject("resumeScope")?.optLong("content")==contentId}
+                    ?.optLong("anchorMs",-1)?.takeIf{it in 0..(app.durationMs-tail).coerceAtLeast(0L)}
                     ?:minOf(originalPosition,(app.durationMs-tail).coerceAtLeast(0L))
                 report.put("anchorMs",anchor)
                 if(a22!=null){
@@ -2428,11 +2450,15 @@ internal object PlanRProductionBenchmark {
                         .put("anchor",anchor).put("networkKey",startingNetwork?.resumeKey()?:JSONObject.NULL)
                         .put("channels",JSONArray(channels.map{it.channelId?.toString()?:it.title}))
                         .put("layout",originalVisual.first.name).put("speed",initialSpeed).put("qualityOverrides",resumeQualitySignature)
-                    val receipts=when(val admission=prepareCampaignResume(context,report,resumeScope,prior,a22,a2Pairs)) {
+                    val receipts=when(val admission=prepareCampaignResume(context,report,resumeScope,prior,a22,a2Pairs,focused)) {
                         is PlanA22Resume.Admission.Blocked -> { result=admission.reason;return }
                         is PlanA22Resume.Admission.Continue -> admission.receipts
                     }
                     guard()
+                    if (focused) {
+                        a2Pairs = a2Pairs.filter { it.factor == PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD }
+                        report.put("scheduledPairs", JSONArray(a2Pairs.map { it.id }))
+                    }
                     report.put("sealedPairReceipts",receipts)
                         .put("resumedPairIds",JSONArray(PlanA22Resume.ids(receipts).sorted()))
                         .put("originalRun",prior?.optLong("run")?:JSONObject.NULL)
