@@ -135,6 +135,7 @@ internal object ArchiveCameraChange {
 
     const val QUEUE_LEAD_MS = 350L
     const val MAX_PREPARATIONS = 2
+    private const val MIN_ADAPTIVE_PREPARATION_MS = 3_000L
     private const val MAX_LOOKAHEAD_PREPARATION_MS = 10_000L
     private const val ADJACENT_RETRY_RUNWAY_MS = 2_000L
 
@@ -163,7 +164,7 @@ internal object ArchiveCameraChange {
 
     fun preparationMs(durationUs: Long, speed: Float): Long {
         require(speed.isFinite() && speed > 0 && durationUs > 0)
-        return (durationUs / (speed.toDouble() * 1000)).toLong().coerceIn(3_000L, 6_000L)
+        return (durationUs / (speed.toDouble() * 1000)).toLong().coerceIn(MIN_ADAPTIVE_PREPARATION_MS, 6_000L)
     }
 
     private fun timeToBoundaryMs(spec: ArchiveVideoSplice.Spec<*>, positionMs: Long, speed: Float): Double =
@@ -179,6 +180,7 @@ internal object ArchiveCameraChange {
         discardedGroup: Int? = null,
         initialGroup: Int = 0,
         positionMs: (() -> Long)? = null,
+        startupMediaPreparation: Boolean = false,
         report: (String, Int, Long) -> Unit,
     ): ArchiveVideoSplice.Spec<T>? {
         current()
@@ -188,7 +190,23 @@ internal object ArchiveCameraChange {
             report("BOUNDARY_MOVED",target.group,0L)
             return null
         }
+        suspend fun laterBoundary(spec: ArchiveVideoSplice.Spec<T>): ArchiveVideoSplice.Spec<T>? {
+            val later = next(spec.group + 1) ?: return null
+            val position = positionMs?.invoke() ?: return null
+            return later.takeIf { it.group > spec.group &&
+                timeToBoundaryMs(it, position, speed) <= MAX_OUTPUT_MS - OUTPUT_MARGIN_MS }
+        }
         var lookedAhead = false
+        // Startup needs a complete independent group. The final handoff may
+        // use an already cached group, so it still tries the nearest boundary.
+        if (startupMediaPreparation && target.adaptive && positionMs != null &&
+            timeToBoundaryMs(target, positionMs(), speed) - QUEUE_LEAD_MS < MIN_ADAPTIVE_PREPARATION_MS) {
+            laterBoundary(target)?.let { later ->
+                target = later
+                minimum = later.group
+                lookedAhead = true
+            }
+        }
         val attempts = if (discardedGroup == null) MAX_PREPARATIONS else 1
         repeat(attempts) { attempt ->
             val spec = target
@@ -213,19 +231,22 @@ internal object ArchiveCameraChange {
             report(outcome, spec.group, budget)
             if (remaining == null) return null
             if (loaded == true && remaining.group == spec.group) return spec
-            if (attempt + 1 == attempts || !spec.adaptive || remaining.group <= spec.group || loaded == false) return null
-            target = remaining
-            if (positionMs != null) {
-                // Prefer the nearest independently decodable group. Only skip
-                // it when the current clock leaves too little time to prepare
-                // and queue it. Unconditionally skipping adds a full group to
-                // the wait after Media3 has already opened the candidate.
-                val position = positionMs()
-                val runway = timeToBoundaryMs(remaining,position,speed) - QUEUE_LEAD_MS
-                if (runway < ADJACENT_RETRY_RUNWAY_MS) {
-                    val later = next(remaining.group + 1)
-                    if (later != null && later.group > remaining.group &&
-                        timeToBoundaryMs(later, positionMs(), speed) <= MAX_OUTPUT_MS - OUTPUT_MARGIN_MS) {
+            if (attempt + 1 == attempts || !spec.adaptive || loaded == false) return null
+            if (remaining.group < spec.group) return null
+            if (remaining.group == spec.group) {
+                // The startup read timed out before the playhead reached its
+                // group. Move forward once rather than retrying the same read.
+                if (!startupMediaPreparation) return null
+                target = laterBoundary(spec) ?: return null
+                minimum = target.group
+                lookedAhead = true
+            } else {
+                target = remaining
+                if (positionMs != null) {
+                    val runway = timeToBoundaryMs(remaining, positionMs(), speed) - QUEUE_LEAD_MS
+                    val required = if (startupMediaPreparation) preparationMs(remaining.endUs - remaining.startUs, speed)
+                        else ADJACENT_RETRY_RUNWAY_MS
+                    if (runway < required) laterBoundary(remaining)?.let { later ->
                         target = later
                         minimum = later.group
                         lookedAhead = true

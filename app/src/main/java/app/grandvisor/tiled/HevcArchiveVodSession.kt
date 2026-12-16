@@ -947,6 +947,7 @@ internal class HevcArchiveVodSession(
                 tryRetainCachedHandoffAt((spec.startUs + 999L) / 1000L)
             },
             positionMs = { currentClock.positionMs },
+            startupMediaPreparation = true,
         ) { outcome, group, budget ->
             if (probeStartedNs > 0L) actionTrace?.recordStartupCameraGroup(group,probeStartedNs,System.nanoTime(),budget,outcome)
             android.util.Log.i("GrandVisorSingleDecoder",

@@ -202,6 +202,49 @@ class ArchiveCameraChangeTest {
         assertEquals(listOf(Triple("BOUNDARY_MOVED", 674, 5760L), Triple("READY", 676, 6610L)), reports)
     }
 
+    @Test fun startupSkipsABoundaryWithoutTimeForACompleteGroupRead() = runBlocking<Unit> {
+        for (timeToBoundary in listOf(2_200L, 900L)) {
+            val reports = mutableListOf<Triple<String, Int, Long>>()
+            val position = 426 * 5_760L - timeToBoundary
+            val result = ArchiveCameraChange.prepare(
+                next = { minimum -> group(maxOf(426, minimum)) }, speed = 1f, current = {},
+                positionMs = { position }, startupMediaPreparation = true,
+                load = { target -> assertEquals(427, target.group); true },
+            ) { status, number, budget -> reports.add(Triple(status, number, budget)) }
+            assertEquals(427, result?.group)
+            assertEquals(listOf(Triple("READY", 427, timeToBoundary + 5_760L - 350L)), reports)
+        }
+    }
+
+    @Test fun startupRetryKeepsMoreRunwayForTheSecondColdRead() = runBlocking<Unit> {
+        val loads = mutableListOf<Int>()
+        var earliest = 432
+        var position = earliest * 5_760L - 4_000L
+        val result = ArchiveCameraChange.prepare(
+            next = { minimum -> group(maxOf(earliest, minimum)) }, speed = 1f, current = {},
+            positionMs = { position }, startupMediaPreparation = true,
+            load = { target ->
+                loads += target.group
+                if (target.group == 432) {
+                    earliest++
+                    position = earliest * 5_760L - 5_000L
+                }
+                true
+            }, report = { _, _, _ -> },
+        )
+        assertEquals(listOf(432, 434), loads)
+        assertEquals(434, result?.group)
+    }
+
+    @Test fun startupCanUseTheLastBoundaryWhenThereIsNoLaterIndependentGroup() = runBlocking<Unit> {
+        val result = ArchiveCameraChange.prepare(
+            next = { minimum -> group(435).takeIf { minimum <= it.group } }, speed = 1f, current = {},
+            positionMs = { 435 * 5_760L - 2_200L }, startupMediaPreparation = true,
+            load = { target -> assertEquals(435, target.group); true }, report = { _, _, _ -> },
+        )
+        assertEquals(435, result?.group)
+    }
+
     @Test fun finalHandoffStartsAtTheProvedGroupButNeverReusesItAfterTheClockPasses() = runBlocking<Unit> {
         var earliest = 674
         val loads = mutableListOf<Int>()
