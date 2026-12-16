@@ -591,6 +591,10 @@ def changes(index):
             yield f"A22_RESTORE_AFTER_REPLACE_{index}", 4
 
 
+def continuity_round_count(mode):
+    return 2 if mode in ("QUALIFICATION", "QUICK") else 6
+
+
 TRANSIENT_FLAGS = {"selectionShadow","selectionCandidate","schedulerShadow","metadataIndex",
                    "nativeLane","descriptorOnly","mapPose","sourceTimeline"}
 
@@ -784,8 +788,7 @@ def switch_audit(report):
     """Keep missing actions in their own round. Only an exact global order can pass."""
     actions = [a for a in report.get("actions", []) if (a.get("action") or "").startswith(
         ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_"))]
-    short = report.get("campaignMode") in ("QUALIFICATION", "QUICK")
-    schedule = [list(changes(i)) for i in range(2 if short else 6)]
+    schedule = [list(changes(i)) for i in range(continuity_round_count(report.get("campaignMode")))]
     expected = [name for group in schedule for name, _ in group]
     names = [a["action"] for a in actions]
     screens, rounds = [], []

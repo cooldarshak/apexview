@@ -43,7 +43,7 @@ def endpoint(view):
     return all(len({r[k] for r in rows}) == len(rows) for k in ("source","tile"))
 
 
-def endpoints(action):
+def endpoints(action, expected_feeds=None):
     motion = action.get("motionEvidence") or {}
     before, after = (motion.get(k) for k in ("viewportBefore","viewportAfter"))
     start,end = (action.get(k) for k in ("intentAtElapsedMs","readinessObservedAtElapsedMs"))
@@ -59,8 +59,9 @@ def endpoints(action):
     if (not all(type(t) is int for t in prior) or len(set(prior)) != len(prior) or
             not set(prior) <= {r["tile"] for r in before["windows"]}):
         return None
-    expected = int(action["action"].rsplit("_",1)[-1]) if "_TO_" in action["action"] else 4
-    if len(after["windows"]) != expected:
+    expected = expected_feeds if expected_feeds is not None else (
+        int(action["action"].rsplit("_",1)[-1]) if "_TO_" in action["action"] else 4)
+    if type(expected) is not int or len(after["windows"]) != expected:
         return None
     return before,after
 
@@ -118,7 +119,7 @@ def inspect_windows(report, results, frames):
         if "fromPtsUs" not in row or "events" not in row:
             continue
         action=actions[row["actionId"]]
-        pair=endpoints(action)
+        pair=endpoints(action,row.get("expectedFeeds"))
         if not pair:
             row["windowEvidence"]="MISSING_OR_STALE_GEOMETRY"
             continue
@@ -237,7 +238,7 @@ def correlate_timeline(report,results,frames,binding):
         if "events" not in row or len(processes)!=1:
             continue
         a=actions[row["actionId"]]
-        pair=endpoints(a)
+        pair=endpoints(a,row.get("expectedFeeds"))
         bound=binding.get("layers",{}).get(row["actionId"],[])
         if not pair or not isinstance(bound,list) or len(bound)!=2:
             continue

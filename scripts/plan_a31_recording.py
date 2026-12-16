@@ -15,12 +15,14 @@ import threading
 
 from plan_a2_qualification import digest, require
 from plan_a31_windows import inspect_windows, timeline
-from plan_a31_evidence import read, changes
+from plan_a31_evidence import changes, continuity_round_count, read
 
 VIDEO = re.compile(r"\bn:\s*(\d+) pts:\s*(-?\d+) .*?mean:\[(\d+)] stdev:\[([0-9.]+)]")
 AUDIO = re.compile(r"\bn:\s*(\d+) pts:\s*(-?\d+) .*?rate:48000 nb_samples:(\d+)")
 EVENT = re.compile(r"(silence|freeze)_(start|end): ([-0-9.eE+]+)")
 PREFIX = ("A22_CONTINUITY_", "A22_REPLACE_", "A22_RESTORE_AFTER_REPLACE_")
+RECOVERY_PREFIX = ("A31_RECOVERY_", "A31_REPLACE_RECOVERY_")
+RECOVERY = re.compile(r"A31_(?:RECOVERY_([0-5])_([0-9]{1,2})|REPLACE_RECOVERY_([0-5]))")
 
 
 def parse(lines):
@@ -110,6 +112,34 @@ def decode(file, region=None):
         lines.close()
 
 
+def matches_recovery(report, position, label, rounds, ids):
+    """Bind a recovery window to the failed selection within its own round."""
+    match = RECOVERY.fullmatch(label)
+    if not match or position == 0:
+        return False
+    round_id, slot, replace_round_id = match.groups()
+    index = int(round_id if round_id is not None else replace_round_id)
+    if index >= rounds:
+        return False
+    arms = [arm for arm in report.get("continuity") or []
+            if isinstance(arm, dict) and type(arm.get("index")) is int and arm["index"] == index]
+    if len(arms) != 1:
+        return False
+    start, end = (arms[0].get(key) for key in ("actionStart", "actionEnd"))
+    if not (type(start) is int and type(end) is int and 0 <= start < position < end <= len(report["actions"])):
+        return False
+    prior = report["actions"][position - 1]
+    prior_id = prior.get("actionId")
+    if (prior.get("result") != "TERMINAL_COMPOSITION_FAILURE_RECOVERABLE" or
+            not isinstance(prior_id, str) or not prior_id.startswith(str(report["run"]) + ":") or ids[prior_id] != 1):
+        return False
+    if slot is None:
+        return prior.get("action") == f"A22_REPLACE_{index}"
+    prefix = f"A22_CONTINUITY_{index}_TO_"
+    selections = [name for name, _ in changes(index) if name.startswith(prefix)]
+    return int(slot) < len(selections) and prior.get("action") in selections
+
+
 def correlate(report, sync, observation):
     require(type(report.get("run")) is int and report["run"] > 0 and
             all(sync.get(k)==report.get(k) for k in ("run","sourceSha","apkSha256")) and
@@ -127,18 +157,31 @@ def correlate(report, sync, observation):
         return stamps[i]+round((t-clocks[i])*(stamps[i+1]-stamps[i])/(clocks[i+1]-clocks[i]))
     frames, audio, events = observation
     lower, upper=max(frames[0],audio[0]),min(frames[-1],audio[1])
-    actions = [a for a in report.get("actions",[]) if (a.get("action") or "").startswith(PREFIX)]
-    planned=Counter(name for i in range(6) for name,_ in changes(i))
-    ids=Counter(a.get("actionId") for a in actions)
+    actions = [(index, action) for index, action in enumerate(report.get("actions", []))
+               if (action.get("action") or "").startswith(PREFIX + RECOVERY_PREFIX)]
+    rounds = continuity_round_count(report.get("campaignMode"))
+    planned = Counter(name for i in range(rounds) for name, _ in changes(i))
+    expected = sum(planned.values())
+    ids = Counter(action["actionId"] for _, action in actions if isinstance(action.get("actionId"), str))
     results=[]
-    for a in actions:
+    for position, a in actions:
         name, key = a["action"],a.get("actionId")
         row=dict(action=name,actionId=key,appResult=a.get("result"),status="UNVERIFIED")
         results.append(row)
-        if not isinstance(key,str) or not key.startswith(str(report["run"])+":") or ids[key]!=1 or planned[name]<=0:
+        if not isinstance(key,str) or not key.startswith(str(report["run"])+":") or ids[key]!=1:
             row["reason"]="UNEXPECTED_OR_DUPLICATE_ACTION"
             continue
-        planned[name]-=1
+        if name.startswith(RECOVERY_PREFIX):
+            if not matches_recovery(report, position, name, rounds, ids):
+                row["reason"] = "UNMATCHED_RECOVERY"
+                continue
+            row.update(actionScope="RECOVERY_SELECTION", expectedFeeds=1)
+        else:
+            if planned[name] <= 0:
+                row["reason"] = "UNEXPECTED_OR_DUPLICATE_ACTION"
+                continue
+            planned[name] -= 1
+            row["actionScope"] = "PLANNED_SELECTION"
         start,end=a.get("intentAtElapsedMs"),a.get("readinessObservedAtElapsedMs")
         if (type(start) is not int or type(end) is not int or not clocks[0]<=start-125<start<=end<end+125<=clocks[-1]):
             row["reason"]="OUTSIDE_SYNC_MARKS"
@@ -152,7 +195,7 @@ def correlate(report, sync, observation):
         observed=[dict(kind=k,fromPtsUs=x,toPtsUs=y) for k,x,y in events if x<=finish and y>=begin]
         row.update(status="REVIEW" if observed else "NO_ANOMALY_DETECTED",events=observed)
     return dict(scope="EXTERNAL_RECORDING_SCREEN_ONLY",run=report["run"],frames=len(frames),
-                expected=sum(1 for i in range(6) for _ in changes(i)),missing=list(planned.elements()),actions=results,counts=Counter(r["status"] for r in results),
+                expected=expected,missing=list(planned.elements()),actions=results,counts=Counter(r["status"] for r in results),
                 physicalAcceptance="PENDING",cameraIdentity="INDEPENDENT_REVIEW_REQUIRED",
                 scanoutAndAcousticContinuity="UNVERIFIED")
 

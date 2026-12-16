@@ -66,6 +66,16 @@ class Regions(unittest.TestCase):
             self.assertIsNone(endpoints(dict(self.a,motionEvidence=dict(self.a["motionEvidence"],
                 viewportAfter=dict(snapshot(1900,1),**{k:v})))))
 
+    def test_recovery_uses_the_confirmed_single_feed_endpoint(self):
+        self.a.update(action="A31_RECOVERY_0_3",
+                      motionEvidence=dict(viewportBefore=snapshot(1500,2),viewportAfter=snapshot(1900,1)))
+        self.assertIsNone(endpoints(self.a))
+        self.assertIsNotNone(endpoints(self.a, expected_feeds=1))
+        self.assertIsNone(endpoints(self.a, expected_feeds=2))
+        self.row["expectedFeeds"] = 1
+        inspect_windows(self.report, [self.row], iter(()))
+        self.assertEqual(["COMPOSED_SURFACE_VIEW", "DIRECT_SURFACE_VIEW"], self.row["transition"])
+
     def test_stable_region_freezes_mid_change(self):
         self.a["motionEvidence"]["viewportBefore"]=snapshot(1500,2)
         frames=((t,bytes([122 if 610000<t<790000 else t//5000])*(W*H)) for t in range(380000,1021000,20000))

@@ -42,6 +42,36 @@ class Recording(unittest.TestCase):
         with self.assertRaises(ValueError):
             correlate(self.report,self.sync,self.trace)
 
+    def test_short_campaign_keeps_recovery_windows_separate_from_planned_cases(self):
+        selection = dict(self.report["actions"][0], action="A22_CONTINUITY_1_TO_4",
+                         result="TERMINAL_COMPOSITION_FAILURE_RECOVERABLE")
+        recovery = dict(selection, actionId="123:9", action="A31_RECOVERY_1_0",
+                        intentAtElapsedMs=1920, readinessObservedAtElapsedMs=2300,
+                        result="TERMINAL_COMPOSITION_FAILURE")
+        self.report.update(campaignMode="QUALIFICATION", actions=[selection, recovery],
+                           continuity=[dict(index=1, actionStart=0, actionEnd=2)])
+        self.trace = self.trace[:2] + ([("FREEZE", 1_200_000, 1_250_000)],)
+        result = correlate(self.report, self.sync, self.trace)
+        self.assertEqual((29, 28), (result["expected"], len(result["missing"])))
+        planned, restored = result["actions"]
+        self.assertEqual("PLANNED_SELECTION", planned["actionScope"])
+        self.assertEqual("RECOVERY_SELECTION", restored["actionScope"])
+        self.assertEqual(1, restored["expectedFeeds"])
+        self.assertEqual("TERMINAL_COMPOSITION_FAILURE", restored["appResult"])
+        self.assertEqual("REVIEW", restored["status"])
+        self.assertEqual(["FREEZE"], [event["kind"] for event in restored["events"]])
+        self.assertEqual("PENDING", result["physicalAcceptance"])
+        for bad in (dict(recovery, action="A31_RECOVERY_0_0"), dict(recovery, action="A31_RECOVERY_1_99")):
+            self.report["actions"][1] = bad
+            result = correlate(self.report, self.sync, self.trace)
+            self.assertEqual("UNMATCHED_RECOVERY", result["actions"][1]["reason"])
+        self.report["actions"][1] = recovery
+        selection["actionId"] = "999:8"
+        self.assertEqual("UNMATCHED_RECOVERY", correlate(self.report, self.sync, self.trace)["actions"][1]["reason"])
+        selection["actionId"] = "123:8"
+        selection["result"] = "READY"
+        self.assertEqual("UNMATCHED_RECOVERY", correlate(self.report, self.sync, self.trace)["actions"][1]["reason"])
+
     @unittest.skipUnless(shutil.which("ffmpeg"),"FFmpeg required")
     def test_real_decoder_finds_inserted_black_freeze_and_audio_dropout(self):
         with tempfile.TemporaryDirectory() as tmp:
