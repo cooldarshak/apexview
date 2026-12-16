@@ -1594,7 +1594,9 @@ seg.m4s
     }
 
     @Test fun warmedMetadataIsConsumedByActualVodPreparation() = runBlocking {
-        val net=Network(network(2).files,mapOf("Cache-Control" to listOf("max-age=30")))
+        val expiry = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).plusSeconds(90)
+            .format(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+        val net = Network(network(2).files, mapOf("Expires" to listOf(expiry)))
         val cache=FiniteArchiveMetadataReuse()
         val scope=cache.scope("fixture-agent","fixture-auth","fixture-entitlement")
         val networkScope=Any()

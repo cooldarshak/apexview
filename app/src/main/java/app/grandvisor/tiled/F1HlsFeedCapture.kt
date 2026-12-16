@@ -1250,7 +1250,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             val parsed=(if (master == null) HlsPlaylistParser() else HlsPlaylistParser(master, null))
                 .parse(response.uri, ByteArrayInputStream(response.bytes))
             if (store != null) {
-                val exact = response.uri == uri
+                val exact = response.uri == uri && response.metadataFreshness != ArchiveResponseFreshness.Outcome.URI_MISMATCH
                 val finite = parsed is HlsMultivariantPlaylist || parsed is HlsMediaPlaylist && parsed.hasEndTag
                 val admission = if (exact && finite)
                     store.remember(uri, response.bytes, expiresAt, acquisitionScope)
@@ -1260,13 +1260,12 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 }
                 if (app.grandvisor.DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
                     "ARCHIVE_PROGRAMME_PLAYLIST_STAGE store=${store.observationId} resource=${store.observationKey(uri)} result=$admission exact=$exact finite=$finite " +
-                        "kind=${if (parsed is HlsMultivariantPlaylist) "MASTER" else "MEDIA"}")
+                        "kind=${if (parsed is HlsMultivariantPlaylist) "MASTER" else "MEDIA"} freshness=${response.metadataFreshness}")
             }
-            val exactFinite = response.uri == uri &&
-                (parsed is HlsMultivariantPlaylist || parsed is HlsMediaPlaylist && parsed.hasEndTag)
-            if (finiteReuse != null && exactFinite && response.metadataTtlMs <= 0L)
-                finiteReuse.notePlaylistStoreNoFreshness()
-            if(finiteReuse!=null&&exactFinite&&response.metadataTtlMs>0){
+            val finite = parsed is HlsMultivariantPlaylist || parsed is HlsMediaPlaylist && parsed.hasEndTag
+            if (finiteReuse != null && finite && response.metadataTtlMs <= 0L)
+                finiteReuse.notePlaylistStoreNoFreshness(response.metadataFreshness)
+            if(finiteReuse!=null&&finite&&response.uri==uri&&response.metadataTtlMs>0){
                 synchronized(pendingFiniteMetadata){
                     if(pendingFiniteMetadata.size<24 && response.bytes.size<=512*1024 &&
                         pendingFiniteMetadata.values.sumOf { it.raw.size } + response.bytes.size <= 2*1024*1024)

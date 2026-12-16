@@ -8,6 +8,9 @@ import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
 import app.grandvisor.tiled.CmafHttpReader
 import app.grandvisor.tiled.FiniteArchiveMetadataReuse
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,9 +22,10 @@ internal object PlanA31Qualification {
         val responseBody = ("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n" +
             "segment.m4s\n#EXT-X-ENDLIST\n").toByteArray()
         val uri = Uri.parse("https://a31-fixture.invalid/playlist.m3u8")
+        val expires = ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(60).format(DateTimeFormatter.RFC_1123_DATE_TIME)
         val factory = DataSource.Factory {
             object : DataSource by ByteArrayDataSource(responseBody) {
-                override fun getResponseHeaders() = mapOf("Cache-Control" to listOf("private, max-age=30"))
+                override fun getResponseHeaders() = mapOf("Cache-Control" to listOf("private"), "Expires" to listOf(expires))
             }
         }
         val cache = FiniteArchiveMetadataReuse(

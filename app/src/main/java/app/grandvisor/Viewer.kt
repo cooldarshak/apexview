@@ -1333,30 +1333,11 @@ private fun BottomChrome(
     railFocus: FocusRequester? = null,
     audioFocus: FocusRequester? = null,
 ) {
-    var scrubbing by remember { mutableStateOf<Float?>(null) }
-    val duration = app.durationMs
     val playButton = remember { FocusRequester() }
     LaunchedEffect(app.wantPlayFocus) {
         if (app.wantPlayFocus) {
             playButton.requestFocus()
             app.wantPlayFocus = false
-        }
-    }
-    val remoteFocus = remember { MutableInteractionSource() }
-    val remoteFocused by remoteFocus.collectIsFocusedAsState()
-    var remotePending by remember { mutableStateOf(false) }
-    var remoteMoves by remember { mutableStateOf(0) }
-    fun finishRemoteScrub() {
-        if (!remotePending) return
-        remotePending = false
-        scrubbing?.let { app.seekTo((it * duration).toLong()) }
-        scrubbing = null
-    }
-    // Every feed seeks only once the presses stop, wherever they ended up.
-    LaunchedEffect(remoteMoves) {
-        if (remotePending) {
-            delay(REMOTE_SCRUB_SETTLE_MS)
-            finishRemoteScrub()
         }
     }
     Column(
@@ -1366,65 +1347,7 @@ private fun BottomChrome(
             .clear(cutout, 8.dp)
             .padding(top = 8.dp, bottom = 6.dp)
     ) {
-        // Live streams scrub too, across however much of the broadcast F1 keeps (its rewind
-        // window); the right end is the live edge.
-        if (duration > 0) {
-            // The flags sit on the line itself, under the thumb.
-            Box(
-                Modifier
-                    .helpAnchor(app, "scrubber")
-                    .remoteScrub(
-                        remoteFocus,
-                        onMove = { deltaMs ->
-                            val from = scrubbing ?: (app.positionMs.toFloat() / duration)
-                            scrubbing = (from + deltaMs.toFloat() / duration).coerceIn(0f, 1f)
-                            remotePending = true
-                            remoteMoves++
-                        },
-                        onDone = { finishRemoteScrub() },
-                    ),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                ScrubberFlags(app, duration)
-                AppleSlider(
-                    // The remote works the box around it: focused, the slider would keep every arrow.
-                    modifier = Modifier.focusProperties { canFocus = false },
-                    emphasised = remoteFocused,
-                    value = scrubbing ?: (app.positionMs.toFloat() / duration).coerceIn(0f, 1f),
-                    onValueChange = { scrubbing = it; app.showChrome() },
-                    onValueChangeFinished = {
-                        scrubbing?.let { app.seekTo((it * duration).toLong()) }
-                        scrubbing = null
-                    },
-                )
-            }
-        }
-        val shown = scrubbing?.let { (it * duration).toLong() } ?: app.positionMs
-        val behind = (duration - shown).coerceAtLeast(0)
-        val progress: @Composable () -> Unit = {
-            when {
-                app.isLive && (duration <= 0 || behind < LIVE_EDGE_MS) -> LiveMark()
-                app.isLive -> Text("−" + clock(behind) + " behind live",
-                    style = Type.footnote.copy(color = Ink.primary))
-                else -> Text(clock(shown), style = Type.footnote.copy(color = Ink.primary))
-            }
-        }
-        val remaining: @Composable () -> Unit = {
-            if (app.isLive) {
-                Text("Go live", style = Type.footnote.copy(color = Ink.primary),
-                    modifier = Modifier.pressable(onClick = app::goLive)
-                        .heightIn(min = 48.dp).padding(8.dp))
-            } else {
-                Text("−" + clock((duration - shown).coerceAtLeast(0)),
-                    style = Type.footnote.copy(color = Ink.primary))
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            progress()
-            Spacer(Modifier.weight(1f))
-            remaining()
-        }
+        PlaybackTimeline(app)
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             // Keep the visual pill slim while each button gets a full remote and touch target.
             Box(Modifier.horizontalScroll(rememberScrollState())) {
@@ -1463,6 +1386,90 @@ private fun BottomChrome(
                 }
             }
         }
+    }
+}
+
+// Only the timeline observes the running playback clock. Keep the floating buttons
+// and their focus state outside clock-driven composition.
+@Composable
+private fun PlaybackTimeline(app: AppState) {
+    var scrubbing by remember { mutableStateOf<Float?>(null) }
+    val duration = app.durationMs
+    val remoteFocus = remember { MutableInteractionSource() }
+    val remoteFocused by remoteFocus.collectIsFocusedAsState()
+    var remotePending by remember { mutableStateOf(false) }
+    var remoteMoves by remember { mutableStateOf(0) }
+    fun finishRemoteScrub() {
+        if (!remotePending) return
+        remotePending = false
+        scrubbing?.let { app.seekTo((it * duration).toLong()) }
+        scrubbing = null
+    }
+    // Every feed seeks only once the presses stop, wherever they ended up.
+    LaunchedEffect(remoteMoves) {
+        if (remotePending) {
+            delay(REMOTE_SCRUB_SETTLE_MS)
+            finishRemoteScrub()
+        }
+    }
+    // Live streams scrub too, across however much of the broadcast F1 keeps (its rewind
+    // window); the right end is the live edge.
+    if (duration > 0) {
+        // The flags sit on the line itself, under the thumb.
+        Box(
+            Modifier
+                .helpAnchor(app, "scrubber")
+                .remoteScrub(
+                    remoteFocus,
+                    onMove = { deltaMs ->
+                        val from = scrubbing ?: (app.positionMs.toFloat() / duration)
+                        scrubbing = (from + deltaMs.toFloat() / duration).coerceIn(0f, 1f)
+                        remotePending = true
+                        remoteMoves++
+                    },
+                    onDone = { finishRemoteScrub() },
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            ScrubberFlags(app, duration)
+            AppleSlider(
+                // The remote works the box around it: focused, the slider would keep every arrow.
+                modifier = Modifier.focusProperties { canFocus = false },
+                emphasised = remoteFocused,
+                value = scrubbing ?: (app.positionMs.toFloat() / duration).coerceIn(0f, 1f),
+                onValueChange = { scrubbing = it; app.showChrome() },
+                onValueChangeFinished = {
+                    scrubbing?.let { app.seekTo((it * duration).toLong()) }
+                    scrubbing = null
+                },
+            )
+        }
+    }
+    val shown = scrubbing?.let { (it * duration).toLong() } ?: app.positionMs
+    val behind = (duration - shown).coerceAtLeast(0)
+    val progress: @Composable () -> Unit = {
+        when {
+            app.isLive && (duration <= 0 || behind < LIVE_EDGE_MS) -> LiveMark()
+            app.isLive -> Text("−" + clock(behind) + " behind live",
+                style = Type.footnote.copy(color = Ink.primary))
+            else -> Text(clock(shown), style = Type.footnote.copy(color = Ink.primary))
+        }
+    }
+    val remaining: @Composable () -> Unit = {
+        if (app.isLive) {
+            Text("Go live", style = Type.footnote.copy(color = Ink.primary),
+                modifier = Modifier.pressable(onClick = app::goLive)
+                    .heightIn(min = 48.dp).padding(8.dp))
+        } else {
+            Text("−" + clock((duration - shown).coerceAtLeast(0)),
+                style = Type.footnote.copy(color = Ink.primary))
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        progress()
+        Spacer(Modifier.weight(1f))
+        remaining()
     }
 }
 

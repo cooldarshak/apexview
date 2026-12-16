@@ -308,13 +308,15 @@ class PlanA2AutomaticScheduleTest {
     }
 
     @Test fun missingOrUnmatchedRowsNeverYieldAnEffect() {
-        val pair=PlanA2AutomaticSchedule.Pairing(PlanA2AutomaticSchedule.Factor.MAP_POSE,1,false)
+        val pair=PlanA2AutomaticSchedule.Pairing(PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD,4,false)
         fun row(candidate:Boolean,display:Int=0,proof:String=if(candidate)"ACTUAL_PROCESS_EVENT_OBSERVED" else "CONTROL_REQUEST_ONLY"):JSONObject{
-            val state=JSONObject().put("sourceRenditions",JSONObject().put("main",JSONArray().put(1920).put(1080)))
+            val renditions = JSONObject()
+            repeat(pair.count) { renditions.put("feed-$it", JSONArray().put(1920).put(1080)) }
+            val state=JSONObject().put("sourceRenditions",renditions)
                 .put("presentationPath","LOCAL").put("outputDisplayId",display).put("route","DIRECT_REPLAY").put("map","TRACK").put("tower",false)
             val sample=JSONObject().put("thermalStatus",0).put("deviceEvidence",JSONObject()
                 .put("displayEvidenceScope","ATTACHED_VIDEO_OUTPUT").put("displayId",display).put("displayModeId",1).put("displayRefreshHz",60.0))
-            return JSONObject().put("cell",pair.armId(candidate)).put("feeds",1).put("result","OBSERVED")
+            return JSONObject().put("cell",pair.armId(candidate)).put("feeds",pair.count).put("result","OBSERVED")
                 .put("geometryVerdict","PASS").put("durationMs",12_000L).put("advancedMs",12_000L)
                 .put("windowStartMediaMs",2_000L).put("targetMeasurementStartMs",2_000L)
                 .put("cpuMs",if(candidate)6_000L else 12_000L).put("activationEvidence",proof)
@@ -331,6 +333,15 @@ class PlanA2AutomaticScheduleTest {
         assertTrue(compare(row(false),row(true),identityVerified=false).isNull("cpuPercentagePointDelta"))
         assertEquals(-50.0,compare(row(false),row(true)).getDouble("cpuPercentagePointDelta"),0.001)
         assertEquals("UNVERIFIED",compare(row(false),row(true)).getString("physicalAcceptance"))
+        val misses = row(true, proof = "NATIVE_INDEX_MISS_ONLY_WARM_REUSE_NOT_EXERCISED")
+        val refusals = JSONObject().put("PLAYLIST_STORE_NO_FRESHNESS", 4)
+            .put("PLAYLIST_STORE_NO_FRESHNESS_URI_MISMATCH", 4)
+        misses.put("metadataAdmissionDeltas", refusals)
+        assertEquals("PROVIDER_METADATA_FINAL_URI_UNVERIFIED", compare(row(false), misses).getString("qualificationReason"))
+        assertTrue(compare(row(false), misses).isNull("cpuPercentagePointDelta"))
+        refusals.put("PLAYLIST_STORE_NO_FRESHNESS_URI_MISMATCH", 0)
+        assertEquals("PROVIDER_DID_NOT_OFFER_FRESH_CACHEABLE_METADATA",
+            compare(row(false), misses).getString("qualificationReason"))
         val stableControl=row(false)
         val adaptedCandidate=row(true)
         adaptedCandidate.getJSONObject("end").put("sourceRenditions",JSONObject().put("main",JSONArray().put(1280).put(720)))

@@ -246,25 +246,30 @@ class FiniteArchiveMetadataReuseTest{
     @Test fun noFreshnessReceiptDoesNotCountStaleOwnersOrManufactureHits() {
         val cache=FiniteArchiveMetadataReuse()
         val previous=cache.scope("ua","old","entitlement")
-        previous.notePlaylistStoreNoFreshness()
+        previous.notePlaylistStoreNoFreshness(ArchiveResponseFreshness.Outcome.MISSING_LIFETIME)
         val current=cache.scope("ua","new","entitlement")
-        previous.notePlaylistStoreNoFreshness()
-        current.notePlaylistStoreNoFreshness()
+        previous.notePlaylistStoreNoFreshness(ArchiveResponseFreshness.Outcome.INVALID_HEADERS)
+        current.notePlaylistStoreNoFreshness(ArchiveResponseFreshness.Outcome.CACHE_CONTROL_DENIED)
         assertEquals(2L,cache.lookupTotals().getValue("PLAYLIST_STORE_NO_FRESHNESS"))
+        assertEquals(1L, cache.lookupTotals().getValue("PLAYLIST_STORE_NO_FRESHNESS_MISSING_LIFETIME"))
+        assertEquals(1L, cache.lookupTotals().getValue("PLAYLIST_STORE_NO_FRESHNESS_CACHE_CONTROL_DENIED"))
+        assertEquals(0L, cache.lookupTotals().getValue("PLAYLIST_STORE_NO_FRESHNESS_INVALID_HEADERS"))
         assertEquals(0L,cache.lookupTotals().getValue("PLAYLIST_HIT"))
     }
 
     @Test fun serverFreshnessIsBoundedAndNeverOverridesNoStore(){
-        fun ttl(vararg controls:String)=FiniteArchiveMetadataReuse.freshness(mapOf("Cache-Control" to controls.toList()))
+        fun ttl(vararg controls: String) = ArchiveResponseFreshness.evaluate(mapOf("Cache-Control" to controls.toList())).ttlMs
         assertEquals(0L,ttl("no-store, max-age=600"))
         assertEquals(0L,ttl("no-cache","max-age=30"))
         assertEquals(0L,ttl("private"))
         assertEquals(30_000L,ttl("max-age=100000"))
         assertEquals(0L, ttl("max-age=60", "max-age=0"))
-        assertEquals(0L, FiniteArchiveMetadataReuse.freshness(
-            mapOf("Cache-Control" to listOf("max-age=60"), "Age" to listOf("bad"))))
-        assertEquals(5000L,FiniteArchiveMetadataReuse.freshness(mapOf("cache-control" to listOf("max-age=10"),"Age" to listOf("5"))))
-        assertEquals(0L,FiniteArchiveMetadataReuse.freshness(mapOf("cache-control" to listOf("max-age=10"),"Age" to listOf("11"))))
+        assertEquals(0L, ArchiveResponseFreshness.evaluate(
+            mapOf("Cache-Control" to listOf("max-age=60"), "Age" to listOf("bad"))).ttlMs)
+        assertEquals(5000L, ArchiveResponseFreshness.evaluate(
+            mapOf("cache-control" to listOf("max-age=10"), "Age" to listOf("5"))).ttlMs)
+        assertEquals(0L, ArchiveResponseFreshness.evaluate(
+            mapOf("cache-control" to listOf("max-age=10"), "Age" to listOf("11"))).ttlMs)
     }
 
     @Test fun speculativeWarmupCountsFirstForegroundUseAndUnusedExpiryOnlyOnce() {

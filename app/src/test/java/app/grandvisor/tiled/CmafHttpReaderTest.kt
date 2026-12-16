@@ -468,8 +468,14 @@ class CmafHttpReaderTest {
             BytesSource(byteArrayOf(1,2,3), 3L, finalUri=finalUri,
                 headers=mapOf("Cache-Control" to listOf("max-age=30")))
         }).read(uri, 16, cacheMetadata=true)
-        org.junit.Assert.assertTrue(response(uri).metadataTtlMs > 0)
-        assertEquals(0L,response(Uri.parse("https://f1.example/redirected.m4s")).metadataTtlMs)
-        assertEquals(0L,response(null).metadataTtlMs)
+        val exact = response(uri)
+        org.junit.Assert.assertTrue(exact.metadataTtlMs > 0)
+        org.junit.Assert.assertTrue(exact.metadataExpiresAtMs > 0)
+        assertEquals(ArchiveResponseFreshness.Outcome.FRESH, exact.metadataFreshness)
+        for (unverified in listOf(response(Uri.parse("https://f1.example/redirected.m4s")), response(null))) {
+            assertEquals(0L, unverified.metadataTtlMs)
+            assertEquals(0L, unverified.metadataExpiresAtMs)
+            assertEquals(ArchiveResponseFreshness.Outcome.URI_MISMATCH, unverified.metadataFreshness)
+        }
     }
 }

@@ -117,6 +117,7 @@ REQUIRED_CLASSES = {
     "app.grandvisor.tiled.ArchiveDashSegmentSelectorTest",
     "app.grandvisor.tiled.ArchiveLaneCandidateTest",
     "app.grandvisor.tiled.ArchivePreparedHandoffTest",
+    "app.grandvisor.tiled.ArchiveResponseFreshnessTest",
     "app.grandvisor.tiled.ArchiveSegmentDeliveryTest",
     "app.grandvisor.tiled.CmafHttpReaderTest",
     "app.grandvisor.tiled.CodecInventoryCacheTest",
@@ -143,6 +144,7 @@ REQUIRED_METHODS = {
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "noStoreMetadataCannotReportASuccessfulWarmup"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "obsoleteWarmupStopsBeforeTheNextRequest"),
     ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "speculativelyWarmedMetadataUsesOnlyExistingClearOfferAndNeverFetchesMedia"),
+    ("app.grandvisor.tiled.F1HlsFeedCaptureTest", "warmedMetadataIsConsumedByActualVodPreparation"),
 }
 
 

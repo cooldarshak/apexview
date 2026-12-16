@@ -265,6 +265,7 @@ internal class FiniteArchiveMetadataReuse(
     }
 
     private val lookups = java.util.concurrent.atomic.AtomicLongArray(Lookup.entries.size)
+    private val freshnessRefusals = java.util.concurrent.atomic.AtomicLongArray(ArchiveResponseFreshness.Outcome.entries.size)
     private fun count(metric: Lookup) {
         lookups.incrementAndGet(metric.ordinal)
         when(metric) {
@@ -280,13 +281,17 @@ internal class FiniteArchiveMetadataReuse(
 
     /** Actual finite response was not admitted because the response did not
      * authorize a positive freshness lifetime. Never turn this into a cache hit. */
-    @Synchronized private fun notePlaylistStoreNoFreshness(epoch:Long) {
-        if (generation == epoch) count(Lookup.PLAYLIST_STORE_NO_FRESHNESS)
+    @Synchronized private fun notePlaylistStoreNoFreshness(epoch: Long, outcome: ArchiveResponseFreshness.Outcome) {
+        if (generation != epoch) return
+        count(Lookup.PLAYLIST_STORE_NO_FRESHNESS)
+        freshnessRefusals.incrementAndGet(outcome.ordinal)
     }
 
     /** Lifetime totals. Sampling does not lock the cache or identify any source URL. */
     fun lookupTotals(): Map<String, Long> =
-        Lookup.entries.associate { it.name to lookups.get(it.ordinal) }
+        Lookup.entries.associate { it.name to lookups.get(it.ordinal) } +
+            ArchiveResponseFreshness.Outcome.entries.filter { it != ArchiveResponseFreshness.Outcome.FRESH }
+                .associate { it.counterName to freshnessRefusals.get(it.ordinal) }
 
     /** Explicit diagnostic stale-input case. Preserve consumed/ordinary entries, media tickets and playback epochs. */
     @Synchronized fun discardUnusedPickerWarmups() {
@@ -386,7 +391,8 @@ internal class FiniteArchiveMetadataReuse(
         }
         fun expectingReceipt(receipt: WarmReceipt?): Scope = Scope(owner, epoch,
             expectedReceipt = receipt?.takeIf { it.owner === owner && it.epoch == epoch })
-        fun notePlaylistStoreNoFreshness() = owner.notePlaylistStoreNoFreshness(epoch)
+        fun notePlaylistStoreNoFreshness(outcome: ArchiveResponseFreshness.Outcome) =
+            owner.notePlaylistStoreNoFreshness(epoch, outcome)
         fun playlist(key:PlaylistKey,speculative:Boolean=false):HlsPlaylist?=owner.playlist(epoch,key,speculative)
         fun playlistHit(key:PlaylistKey,speculative:Boolean=false,networkScope:Any?=null,
                         requireNetworkScope:Boolean=false,includeRaw:Boolean=true):PlaylistHit?=
@@ -715,23 +721,5 @@ internal class FiniteArchiveMetadataReuse(
         private const val MAX_PLAYLIST_WEIGHT=12_000
         const val MAX_TTL=30_000L
         const val MAX_FRAGMENT_BYTES=16L*1024*1024
-        /** Only explicitly cacheable metadata; no-store/no-cache and absent
-         * freshness stay on the original network path. Respect Age. */
-        fun freshness(headers:Map<String,List<String>>):Long{
-            fun header(name:String)=headers.entries.filter{it.key.equals(name,ignoreCase=true)}.flatMap{it.value}
-            if(header("Vary").flatMap{it.split(',')}.any{it.trim().lowercase(java.util.Locale.ROOT) !in
-                setOf("accept-encoding","user-agent","ascendontoken","entitlementtoken")})return 0L
-            val directives=header("Cache-Control").flatMap{it.split(',')}.map{it.trim()}
-            if(header("Set-Cookie").isNotEmpty())return 0L
-            if(directives.any{it.substringBefore('=').equals("no-cache",true)||it.substringBefore('=').equals("no-store",true)})return 0L
-            if(header("Pragma").any{it.contains("no-cache",true)})return 0L
-            val maxAge = directives.filter { it.substringBefore('=').trim().equals("max-age", true) }
-                .singleOrNull()?.substringAfter('=', "")?.trim()?.trim('"')
-                ?.toLongOrNull()?.takeIf { it >= 0L } ?: return 0L
-            val ages = header("Age")
-            val age = if (ages.isEmpty()) 0L else ages.singleOrNull()?.trim()
-                ?.toLongOrNull()?.takeIf { it >= 0L } ?: return 0L
-            return (maxAge-age.coerceAtMost(maxAge)).coerceIn(0L,MAX_TTL/1000L)*1000L
-        }
     }
 }

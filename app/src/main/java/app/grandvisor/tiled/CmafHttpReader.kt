@@ -22,19 +22,14 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
         }
         fun close() { bytes=0; record() }
     }
-    class Response private constructor(val uri: Uri, val bytes: ByteArray, val coalescedCopyBytes: Long,
-                   val metadataTtlMs: Long, private val charge: ReadCharge?, internal val metadataExpiresAtMs:Long) {
-        constructor(uri: Uri, bytes: ByteArray, coalescedCopyBytes: Long = 0, metadataTtlMs: Long = 0):
-            this(uri,bytes,coalescedCopyBytes,metadataTtlMs,null,0L)
+    class Response internal constructor(val uri: Uri, val bytes: ByteArray, val coalescedCopyBytes: Long,
+                   val metadataTtlMs: Long, private val charge: ReadCharge?, internal val metadataExpiresAtMs: Long,
+                   val metadataFreshness: ArchiveResponseFreshness.Outcome) {
         internal fun closeCharge() { charge?.close() }
         internal fun transferCharge(owner: Any): Boolean {
             charge ?: return false
             charge.transfer(owner)
             return true
-        }
-        companion object {
-            internal fun tracked(uri: Uri, bytes: ByteArray, copied: Long, ttl: Long, charge: ReadCharge?, expiresAt:Long) =
-                Response(uri,bytes,copied,ttl,charge,expiresAt)
         }
     }
 
@@ -125,10 +120,6 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
             }
         }
         fun release(bytes:ByteArray){ check(owned.remove(bytes));free(bytes) }
-        fun response(uri:Uri, bytes:ByteArray, copied:Long=0, ttl:Long=0, expiresAt:Long=0):Response {
-            check(owned.contains(bytes))
-            return Response.tracked(uri,bytes,copied,ttl,charge,expiresAt).also { returned=bytes }
-        }
         val source = if (factory is app.grandvisor.MediaOriginRecovery.Factory)
             factory.create(speculative, optionalReceipt, recoveryPriority, programmeSegmentGroup)
             else factory.createDataSource()
@@ -153,14 +144,27 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 try{framing?.finish()}
                 catch(error:IllegalArgumentException){throw PermanentCaptureException("Truncated clear CMAF framing")}
             }
+            val requestStart = if (cacheMetadata) android.os.SystemClock.elapsedRealtime() else 0L
             val size = source.open(spec)
-            val metadataTtl = if(cacheMetadata)FiniteArchiveMetadataReuse.freshness(source.responseHeaders)else 0L
-            val freshnessStart=if(metadataTtl>0)android.os.SystemClock.elapsedRealtime()else 0L
-            // A missing/redirected final URI can be used for the current
-            // authorized read, but not promoted into a requested-URI cache.
-            fun remainingFreshness():Long=if(metadataTtl<=0 || source.uri != uri)0L else
-                (metadataTtl-(android.os.SystemClock.elapsedRealtime()-freshnessStart).coerceAtLeast(0L)).coerceAtLeast(0L)
-            fun freshnessExpiry():Long=if(metadataTtl<=0 || source.uri != uri)0L else freshnessStart+metadataTtl
+            val freshnessStart = if (cacheMetadata) android.os.SystemClock.elapsedRealtime() else 0L
+            val freshness = if (cacheMetadata) ArchiveResponseFreshness.evaluate(source.responseHeaders,
+                responseDelayMs = freshnessStart - requestStart) else null
+            fun response(bytes: ByteArray, copied: Long = 0): Response {
+                check(owned.contains(bytes))
+                val finalUri = source.uri
+                // A missing or redirected final URI is usable for this read only.
+                val exact = finalUri == uri
+                val lifetime = freshness?.ttlMs ?: 0L
+                val expiry = if (exact && lifetime > 0) freshnessStart + lifetime else 0L
+                val remaining = if (expiry > 0) (expiry - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0) else 0L
+                val outcome = when {
+                    cacheMetadata && !exact -> ArchiveResponseFreshness.Outcome.URI_MISMATCH
+                    expiry > 0 && remaining == 0L -> ArchiveResponseFreshness.Outcome.EXPIRED
+                    else -> freshness?.outcome ?: ArchiveResponseFreshness.Outcome.NOT_REQUESTED
+                }
+                return Response(finalUri ?: uri, bytes, copied, remaining, charge, expiry, outcome)
+                    .also { returned = bytes }
+            }
             if (size > limit) throw PermanentCaptureException("CMAF response exceeds its capture limit")
             if(length!=C.LENGTH_UNSET.toLong()&&size>=0L&&size!=length)
                 throw PermanentCaptureException("CMAF response does not match the requested byte range")
@@ -208,7 +212,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                                 throw PermanentCaptureException("Known-length CMAF response did not end at its declared size")
                         } finally { release(probe) }
                     }
-                    return response(source.uri ?: uri, exact, ttl = remainingFreshness(), expiresAt = freshnessExpiry())
+                    return response(exact)
                 }
             }
             // Unknown-length source: collect bounded chunks, then copy each
@@ -293,7 +297,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                             if(extra==C.RESULT_END_OF_INPUT){
                                 finishFraming()
                                 verifyDeferred(candidate,candidate.size)
-                                return response(source.uri?:uri,candidate,provisionalCopyBytes,remainingFreshness(),freshnessExpiry())
+                                return response(candidate, provisionalCopyBytes)
                             }
                             if(extra!=1||total==limit)
                                 throw PermanentCaptureException("CMAF response exceeds its capture limit or made no progress")
@@ -321,7 +325,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                 // The final retirement step excludes the exact returned owner.
                 if (chunks.size == 1 && chunks[0].size == total) {
                     verifyDeferred(chunks.single(),total)
-                    return response(source.uri ?: uri, chunks.removeFirst(), provisionalCopyBytes, remainingFreshness(),freshnessExpiry())
+                    return response(chunks.removeFirst(), provisionalCopyBytes)
                 }
                 val complete = allocate(total)
                 var copied = 0
@@ -331,7 +335,7 @@ internal class CmafHttpReader(private val factory: DataSource.Factory) {
                     copied += amount
                 }
                 verifyDeferred(complete,total)
-                return response(source.uri ?: uri, complete, provisionalCopyBytes+copied.toLong(), remainingFreshness(),freshnessExpiry())
+                return response(complete, provisionalCopyBytes + copied)
             }
         }catch(failure:Throwable){
             primary=failure

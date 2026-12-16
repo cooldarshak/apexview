@@ -247,8 +247,13 @@ internal object PlanA2AutomaticRunner {
                         for(key in listOf("INDEX_CANDIDATE_HIT","INDEX_CANDIDATE_MISS","INDEX_CANDIDATE_FALLBACK"))
                             delta.put(key,to.optLong(key)-from.optLong(key))
                         row.put("nativeMetadataDecisionDeltas",delta)
-                        row.put("metadataAdmissionDeltas",JSONObject().put("PLAYLIST_STORE_NO_FRESHNESS",
-                            to.optLong("PLAYLIST_STORE_NO_FRESHNESS")-from.optLong("PLAYLIST_STORE_NO_FRESHNESS")))
+                        val admissions = JSONObject()
+                        for (key in to.keys()) {
+                            if (key.startsWith("PLAYLIST_STORE_NO_FRESHNESS")) {
+                                admissions.put(key, to.optLong(key) - from.optLong(key))
+                            }
+                        }
+                        row.put("metadataAdmissionDeltas", admissions)
                     }
                     row.put("descriptorOwners",app.tiles.count{it.feed.isDescriptorOnly})
 
@@ -506,6 +511,12 @@ internal object PlanA2AutomaticRunner {
                 thermalStates(a).size>1||thermalStates(a)!=thermalStates(b)->"THERMAL_SCOPE_UNMATCHED"
                 aScope==null||bScope==null||aScope!=bScope->"PLAYBACK_WINDOW_SCOPE_UNMATCHED"
                 timelinePair && proof=="SOURCE_TIMELINE_FALLBACK_OBSERVED"->"SOURCE_TIMELINE_PREFLIGHT_FELL_BACK"
+                pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD &&
+                    proof=="NATIVE_INDEX_MISS_ONLY_WARM_REUSE_NOT_EXERCISED" &&
+                    b.optJSONObject("metadataAdmissionDeltas")?.let { admission ->
+                        val refused = admission.optLong("PLAYLIST_STORE_NO_FRESHNESS")
+                        refused > 0 && refused == admission.optLong("PLAYLIST_STORE_NO_FRESHNESS_URI_MISMATCH")
+                    } == true -> "PROVIDER_METADATA_FINAL_URI_UNVERIFIED"
                 pair.factor==PlanA2AutomaticSchedule.Factor.A3_METADATA_PAYLOAD &&
                     proof=="NATIVE_INDEX_MISS_ONLY_WARM_REUSE_NOT_EXERCISED" &&
                     (b.optJSONObject("metadataAdmissionDeltas")?.optLong("PLAYLIST_STORE_NO_FRESHNESS") ?: 0) > 0 ->

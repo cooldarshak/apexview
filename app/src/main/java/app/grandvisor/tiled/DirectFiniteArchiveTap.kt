@@ -83,7 +83,7 @@ internal class DirectFiniteArchiveTap(
             finally{reservation.close()}
         }
     }
-    private fun admit(source:DataSource,spec:DataSpec,size:Long):Capture?{
+    private fun admit(source: DataSource, spec: DataSpec, size: Long, startedAtMs: Long): Capture? {
         val p=playlist?:return null
         if(closed||!p.hasEndTag||source.uri!=spec.uri)return null
         if(!app.grandvisor.PlanRProduction.reuse || spec.httpMethod!=DataSpec.HTTP_METHOD_GET || spec.httpBody!=null ||
@@ -91,7 +91,9 @@ internal class DirectFiniteArchiveTap(
         val indexed=index?.takeIf{it.playlist===p}
         val known=if(indexed==null)null else indexed.resources[Resource(spec.uri.toString(),spec.position,spec.length)] ?: return null
         if(known!=null && known.segment==null && size>64*1024)return null
-        val ttl=directResponseFreshness(source.responseHeaders,spec.position,spec.length,size)
+        val receivedAtMs = now()
+        val ttl = directResponseFreshness(source.responseHeaders, spec.position, spec.length, size,
+            responseDelayMs = receivedAtMs - startedAtMs)
         if(ttl<=0||size !in 1..MAX_CAPTURE)return null
         val ticket=scope.fragmentTicket()?:return null
         val headroom=NativeStitchingDeviceBudget.sample(context)?:return null
@@ -104,7 +106,7 @@ internal class DirectFiniteArchiveTap(
         // Account both the temporary direct copy and the final cache copy.
         val reservation=SpeculativeMemoryAdmission.process.tryReserve(size*2,
             SpeculativeMemoryAdmission.limit(headroom))?:return null
-        return try{Capture(candidate,ByteArray(size.toInt()),now()+ttl,ticket,budget,reservation)}
+        return try{Capture(candidate,ByteArray(size.toInt()),receivedAtMs+ttl,ticket,budget,reservation)}
         catch(error:Throwable){reservation.close();throw error}
     }
     fun decorate(factory:DataSource.Factory):DataSource.Factory=DataSource.Factory{
@@ -113,9 +115,10 @@ internal class DirectFiniteArchiveTap(
             private var capture:Capture?=null
             override fun open(dataSpec:DataSpec):Long{
                 capture?.close();capture=null
+                val startedAtMs = now()
                 val size=source.open(dataSpec)
                 // A cache observer failure must not break ordinary playback.
-                capture=runCatching{admit(source,dataSpec,size)}.getOrNull()
+                capture=runCatching{admit(source,dataSpec,size,startedAtMs)}.getOrNull()
                 return size
             }
             override fun read(buffer:ByteArray,offset:Int,length:Int):Int{
@@ -212,7 +215,8 @@ internal class DirectFiniteArchiveTap(
         /** Direct media requests do not have the capture factory's token
          * headers. Reject any response whose Vary depends on those headers,
          * cookies, compression, or a different range/redirect. */
-        fun directResponseFreshness(headers:Map<String,List<String>>,position:Long,length:Long,size:Long):Long{
+        fun directResponseFreshness(headers: Map<String, List<String>>, position: Long, length: Long, size: Long,
+                                    responseDelayMs: Long = 0): Long {
             fun header(name:String)=headers.entries.filter{it.key.equals(name,true)}.flatMap{it.value}
             if(size<=0||position<0||header("Content-Length").singleOrNull()?.toLongOrNull()!=size||
                 header("Content-Encoding").any{!it.equals("identity",true)}||
@@ -228,7 +232,7 @@ internal class DirectFiniteArchiveTap(
                 if(!range.startsWith(prefix)||range.removePrefix(prefix).toLongOrNull()
                     ?.let{it>=position+length}!=true)return 0L
             }
-            return FiniteArchiveMetadataReuse.freshness(headers)
+            return ArchiveResponseFreshness.evaluate(headers, responseDelayMs = responseDelayMs).ttlMs
         }
     }
 }

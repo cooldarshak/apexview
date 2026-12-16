@@ -224,6 +224,14 @@ The S22 Ultra export for run `642310369` matches signed Build 1.0.2440 at source
 
 The focused benchmark remains partial because the provider metadata pair is unqualified. The passing continuity and Imola results above are scoped subchecks. Full checkpoint closure stays pending. A3.1-09 remains on hold and Media3 remains the production player.
 
+## Archive metadata follow-up
+
+The archive response policy now accepts an explicit HTTP `Expires` lifetime when `max-age` is absent. `max-age` takes precedence, and `Date`, `Age`, request time and body transfer reduce the remaining lifetime. The private cache retains its 30 s cap, exact response URI, authorization and network scope, and finite source eligibility. A response with `no-store`, `no-cache`, malformed freshness, a cookie or an unsupported `Vary` remains on the network path. Verified split-range reads carry the earliest part expiry to the fragment consumer.
+
+The focused pair reports sanitized per-arm freshness refusal counts. It distinguishes an unverified final URI from other provider refusals without storing URLs, request tokens or raw headers. The controlled native fixture exercises the explicit expiry path, and the signed workflow requires the header-policy tests and actual warm-to-VOD handoff test. The Build 2440 export shows no eligible reuse for its APK, but its aggregate counters cannot establish which expiry headers the provider supplied. `A3_METADATA_PAYLOAD_4` needs a measured pair on an eligible authorized provider response. The two completed Build 2440 rounds retain their original identity.
+
+The timeline now observes clock changes in its own Compose scope, with the floating transport controls outside that clock-driven scope. The D-pad seek and playback controls keep their behavior. Recheck the measured Imola startup delay, visible feedback and first advancing feed on the device before closing A3.1-04. Cache freshness and timeline changes leave the physical, sustained resource, protected-playback and TV gates open.
+
 ## Next-device gate
 
 Reproduce timing and lifecycle defects in targeted fixtures and isolate the measured startup stall and boundary wait before requesting another benchmark. Preserve Build 2440's two passing internal clear-phone rounds in a matching `QUALIFICATION_REMAINING` resume scope. On that scope, the one remaining pair can qualify when playback supplies eligible provider metadata. Record an ineligible response and keep the pair open while independent checks continue. When a future device test is needed, target sustained two-feed Imola, affected archive titles or a specific open performance or device-parity gate. Prior evidence retains its exact APK and route identity. Recheck changed behavior on a new candidate. Reserve the advanced 20-minute campaign for final integrated qualification, major playback changes or reproduced long-duration defects. Full active checkpoints close only when all required evidence is present.

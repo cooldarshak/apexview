@@ -80,7 +80,9 @@ internal object PlanRRangeReader {
         var buffer:ByteArray?=null
         var closed=false
         try{
+            val requestStart = if (cacheMetadata) SystemClock.elapsedRealtime() else 0L
             val opened=source.open(request)
+            val responseStart = if (cacheMetadata) SystemClock.elapsedRealtime() else 0L
             // Do not accept a fabricated Content-Range on a 200 response.
             val status=(source as? PlanRHttpStatus)?.planRResponseCode()?: (source as? HttpDataSource)?.responseCode?:-1
             if (status != 206) throw Unsupported(if (status == 200) "RANGE_IGNORED" else "STATUS_NOT_206")
@@ -94,7 +96,9 @@ internal object PlanRRangeReader {
                 encoding!=null&&!encoding.equals("identity",true)||
                 declared!=null&&declared.toLongOrNull()!=length.toLong()||
                 opened>=0&&opened!=length.toLong())throw Unsupported("ENTITY_OR_EXTENT_MISMATCH")
-            val expiry=if(cacheMetadata)SystemClock.elapsedRealtime()+FiniteArchiveMetadataReuse.freshness(headers)else 0L
+            val ttl = if (cacheMetadata) ArchiveResponseFreshness.evaluate(headers,
+                responseDelayMs = responseStart - requestStart).ttlMs else 0L
+            val expiry = if (ttl > 0) responseStart + ttl else 0L
             val bytes=ByteArray(length);buffer=bytes
             var read=0
             while(read<length){
@@ -189,11 +193,17 @@ internal object PlanRRangeReader {
             val framing=CmafStreamingFraming(limit)
             framing.accept(output,0,output.size);framing.finish()
             if(Thread.currentThread().isInterrupted)throw InterruptedIOException("Range cancelled")
-            val ttl=if(cacheMetadata)((listOf(first)+result).minOf{it.expiry}-SystemClock.elapsedRealtime()).coerceAtLeast(0L)else 0L
+            val expiry = minOf(first.expiry, result.minOf { it.expiry })
+            val ttl = if (expiry > 0) (expiry - SystemClock.elapsedRealtime()).coerceAtLeast(0) else 0L
+            val freshness = when {
+                ttl > 0 -> ArchiveResponseFreshness.Outcome.FRESH
+                cacheMetadata -> ArchiveResponseFreshness.Outcome.EXPIRED
+                else -> ArchiveResponseFreshness.Outcome.NOT_REQUESTED
+            }
             trial.ranges(true)
             android.util.Log.i("PitwallPlanR","PLAN_R_RANGE_ASSEMBLED trial=${trial.id} parallelRanges=$parts discoveryRanges=1 bytes=${output.size} exactEntity=true")
             assembled=null
-            return CmafHttpReader.Response(spec.uri,output,output.size.toLong(),ttl)
+            return CmafHttpReader.Response(spec.uri, output, output.size.toLong(), ttl, null, expiry, freshness)
         }catch(error:Exception){
             aborted.set(true);batch?.cancel()
             val causes=generateSequence(error as Throwable){it.cause}.take(16).toList()

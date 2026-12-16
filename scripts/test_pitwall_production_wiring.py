@@ -1755,7 +1755,9 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertIn("(protectedPrefix!=null||progressive!=null&&validateClearFraming)",reader)
         self.assertIn("declare(candidate,false)",reader)
         self.assertIn("progressive?.read(candidate,total,count,readAt)",reader)
-        self.assertIn("return response(source.uri?:uri,candidate,provisionalCopyBytes",reader)
+        completed = reader.split("if(extra==C.RESULT_END_OF_INPUT){", 1)[1].split("if(extra!=1", 1)[0]
+        self.assertLess(completed.index("verifyDeferred(candidate,candidate.size)"),
+                        completed.index("return response(candidate, provisionalCopyBytes)"))
         decline=reader.split("fun declineProgressive(",1)[1].split("fun free(",1)[0]
         self.assertLess(decline.index("declineAttempted=true"),decline.index("progressive.decline()"))
         self.assertLess(decline.index("progressive.decline()"),decline.index("progressiveBorrow=null"))
