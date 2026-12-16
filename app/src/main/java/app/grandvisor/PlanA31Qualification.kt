@@ -88,7 +88,23 @@ internal object PlanA31Qualification {
             PlanA22Resume.completedRendition(campaign)
         val protected = PlanA22Resume.protectedVideo(campaign)
         val covered = identified && missingRounds.isEmpty() && (canvas || protected)
-        val scheduledCasesComplete = covered && missingPairs.isEmpty() && rendition
+        val operationEvidence = campaign.optJSONObject("operationEvidence")
+            ?.takeIf { it.optString("scope") == "SAMPLED_CALLER_RECEIPTS" }
+        val operationFindings = operationEvidence?.optInt("findings", -1)
+        val reconciledOperations = operationEvidence?.takeIf {
+            identified && operationFindings == 0 && it.optInt("discarded", -1) == 0
+        }
+        val operations = reconciledOperations?.optJSONObject("operations")
+        fun consumed(operation: String, route: String): Boolean =
+            (operations?.optJSONObject(operation)?.optJSONObject(route)?.optInt("consumed") ?: 0) > 0
+        val completedSelections = reconciledOperations?.optJSONObject("completedSelectionsByRoute")
+        val ordinarySelection = (completedSelections?.optInt("ORDINARY") ?: 0) > 0
+        val selectionSampled = ordinarySelection || (completedSelections?.optInt("OTHER") ?: 0) > 0
+        val mapSampled = consumed("map.pose", "SCREEN_RENDER_SAMPLE")
+        val towerSampled = consumed("tower.rank", "SCREEN_RENDER_SAMPLE")
+        val recoverySampled = consumed("origin.admit", "PROGRAMME")
+        val scheduledCasesComplete = covered && missingPairs.isEmpty() && rendition &&
+            (operationFindings ?: 0) == 0
         val casesComplete = !focused && scheduledCasesComplete && geometry && hud
         val metadata = campaign.optJSONObject("metadataFixture")
         val cacheFixtureVerified = identified && metadata?.optString("scope") == "CONTROLLED_CACHEABLE_RESPONSE" &&
@@ -100,25 +116,42 @@ internal object PlanA31Qualification {
         val ordinaryControlsObserved = identified && (ordinaryControls?.optLong("nativeCompleted") ?: 0L) > 0 &&
             ordinaryControls?.optLong("failed",-1L) == 0L
         val rows = JSONArray()
-        fun row(number: Int, name: String, observed: Boolean, evidence: String, pending: String) {
+        fun row(number: Int, name: String, observed: Boolean, evidence: String, pending: String,
+                failed: Boolean = false) {
             rows.put(JSONObject().put("id", "A3.1-%02d".format(java.util.Locale.ROOT, number))
-                .put("name", name).put("status", if (observed) "SCREENED" else "UNVERIFIED")
-                .put("evidence", if (observed) evidence else JSONObject.NULL).put("pending", pending))
+                .put("name", name).put("status", when {
+                    failed -> "FAILED"
+                    observed -> "SCREENED"
+                    else -> "UNVERIFIED"
+                })
+                .put("evidence", if (observed || failed) evidence else JSONObject.NULL).put("pending", pending))
         }
-        row(1, "Production ownership", false, "", "Ordinary-route invocation, JNI acceptance and consumption")
-        row(2, "Duplicate execution", false, "", "Operation and generation correlation on the installed app")
+        row(1, "Production ownership", ordinarySelection, "Sampled ordinary native selection begin and accept were consumed",
+            "Full route coverage and independent owner verification")
+        val operationConflict = identified && (operationFindings ?: 0) > 0
+        row(2, "Duplicate execution", selectionSampled,
+            if (operationConflict) "$operationFindings caller receipts failed reconciliation"
+            else "Sampled native selection receipts reconciled by owner, operation, generation and ticket",
+            "Full installed-route correlation and independent log verification", failed = operationConflict)
         row(3, "Camera continuity", covered,
             if (protected) "Protected route internal continuity only" else "Clear route internal continuity and canvas",
             "Independent motion, audio and the other protection route")
         row(4, "Touch and presentation", false, "", "Physical tap-to-acknowledgement and advancing feed latency")
-        row(5, "Map", identified && geometry, "108 validated internal geometry cases",
+        row(5, "Map", mapSampled || identified && geometry,
+            if (mapSampled) "A sampled native map pose was consumed" else "108 validated internal geometry cases",
             "Device map interaction, incremental CPU and retained Rust pose")
-        row(6, "Timing tower", identified && hud, "Matched HUD windows include tower-only and both overlays",
+        row(6, "Timing tower", towerSampled || identified && hud,
+            if (towerSampled) "A sampled native tower rank was consumed" else "Matched HUD windows include tower-only and both overlays",
             "Accepted native render work and sustained matched CPU")
         row(7, "Rust session ownership", ordinaryControlsObserved,
             "Ordinary Rust control consumed by a completed Android callback",
             "Selection and seek effects per generation, physical playback and retirement")
-        row(8, "Media recovery", cacheFixtureVerified, "Controlled Media3 playlist consumed from the Rust cache and retired",
+        row(8, "Media recovery", cacheFixtureVerified || recoverySampled,
+            when {
+                cacheFixtureVerified && recoverySampled -> "Controlled cache fixture and native recovery admission observed"
+                recoverySampled -> "A sampled native recovery admission was consumed"
+                else -> "Controlled Media3 playlist consumed from the Rust cache and retired"
+            },
             "Eligible provider cache consumption and programme refill after controlled origin faults")
         rows.put(JSONObject().put("id","A3.1-09").put("name","Rust NDK player")
             .put("status","ON_HOLD").put("pending","Media3 is the production player"))
@@ -136,6 +169,8 @@ internal object PlanA31Qualification {
             .put("route", campaign.optJSONObject("resumeScope")?.optString("videoProtection") ?: JSONObject.NULL)
             .put("focusedFollowUp", focused)
             .put("sessionControlEvidence",controlEvidence ?: JSONObject.NULL)
+            .put("operationEvidence", operationEvidence ?: JSONObject.NULL)
+            .put("operationReconciliationFailed", operationConflict)
             .put("focusedBaseline", campaign.optJSONObject("focusedBaseline") ?: JSONObject.NULL)
             .put("screenResult", when {
                 casesComplete -> "SCREEN_COMPLETE"
@@ -143,6 +178,16 @@ internal object PlanA31Qualification {
                 else -> "PARTIAL"
             })
             .put("physicalAcceptance", "UNVERIFIED")
+    }
+
+    fun finalizeReport(campaign: JSONObject, pairs: List<PlanA2AutomaticSchedule.Pairing>) {
+        val qualification = evaluate(campaign, pairs)
+        campaign.put("qualification", qualification)
+        val previous = campaign.optString("result")
+        if (qualification.optBoolean("operationReconciliationFailed") && !previous.startsWith("PARTIAL")) {
+            campaign.put("resultBeforeOperationReconciliation", previous)
+                .put("result", "PARTIAL: ownership receipts did not reconcile")
+        }
     }
 
     fun summary(campaign: JSONObject): String {
@@ -164,6 +209,7 @@ internal object PlanA31Qualification {
                 val row = items.getJSONObject(index)
                 append("\n").append(row.getString("id")).append(" · ").append(row.getString("name"))
                 append(" · ").append(row.getString("status").replace('_', ' '))
+                if (!row.isNull("evidence")) append("\n").append(row.getString("evidence"))
                 append("\n").append(row.getString("pending"))
             }
         }

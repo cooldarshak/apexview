@@ -1270,6 +1270,7 @@ internal object PlanRProductionBenchmark {
         val a22=a22Suite
         val qualification = a22 == PlanA22CampaignMode.QUALIFICATION
         private var controlCapture:PlanA31OwnerTrace.ControlCapture? = null
+        private var operationCapture: PlanA31OwnerTrace.OperationCapture? = null
         val focused = qualification && launch?.action == PlanA22Launch.Action.QUALIFICATION_REMAINING
         val prior=a22Resume
         var resumeAdmitted=a22==null
@@ -1978,6 +1979,10 @@ internal object PlanRProductionBenchmark {
         // Keeping cleanup out of the enormous scenario state machine avoids
         // duplicated finally bytecode at every suspension/early return.
         suspend fun finishScenario(){
+            operationCapture?.let {
+                report.put("operationEvidence", it.finish())
+                operationCapture = null
+            }
             controlCapture?.let {
                 report.put("sessionControlEvidence",it.finish())
                 controlCapture=null
@@ -2195,8 +2200,7 @@ internal object PlanRProductionBenchmark {
                     // Preserve time for posting the toast and acknowledging it.
                     PlanA22Zip.awaitTerminalIo(timeRemainingMs()-1_000L) {
                         if (qualification) {
-                            report.put("qualification", PlanA31Qualification.evaluate(report,
-                                PlanA22CampaignMode.QUALIFICATION.pairs(run)))
+                            PlanA31Qualification.finalizeReport(report, PlanA22CampaignMode.QUALIFICATION.pairs(run))
                             val authority = runCatching {
                                 context.assets.open("plan-a31-ownership.json").bufferedReader().use { JSONObject(it.readText()) }
                             }.getOrNull()
@@ -2480,7 +2484,10 @@ internal object PlanRProductionBenchmark {
                     withContext(Dispatchers.IO) { PlanA22Zip.checkpoint(context,report.put("result","IN_PROGRESS")) }
                     resumeAdmitted=true
                     guard()
-                    if (qualification) controlCapture=PlanA31OwnerTrace.beginControls()
+                    if (qualification) {
+                        controlCapture = PlanA31OwnerTrace.beginControls()
+                        operationCapture = PlanA31OwnerTrace.beginOperations()
+                    }
                     disable();stopRequested=false
                     report.put("profile",trial.profile.name)
                     app.layoutSheetOpen=false

@@ -26,6 +26,66 @@ import java.util.zip.ZipFile
 class PlanA31PublicationTest {
     private val app:Context get() = RuntimeEnvironment.getApplication()
 
+    @Test fun oneClickScreensOnlyConsumedCallerReceiptsFromTheCurrentRun() {
+        val pairs = PlanA22CampaignMode.QUALIFICATION.pairs(41L)
+        val owner = PlanA31OwnerTrace.Owner()
+        owner.decision("selection.begin", 1, 1, true, true, true, false, "ORDINARY")
+        val capture = checkNotNull(PlanA31OwnerTrace.beginOperations())
+        val evidence = try {
+            assertNull(PlanA31OwnerTrace.beginOperations())
+            owner.decision("selection.begin", 2, 2, true, true, true, false, "OTHER")
+            owner.decision("selection.accept", 2, 2, true, true, true, false, "OTHER")
+            owner.decision("selection.begin", 4, 4, true, true, true, false, "ORDINARY")
+            owner.decision("selection.accept", 5, 5, true, true, true, false, "ORDINARY")
+            owner.decision("selection.accept", 3, 3, true, true, false, false, "ORDINARY")
+            owner.decision("map.pose", 2, 2, true, true, true, false, "SCREEN_RENDER_SAMPLE")
+            owner.decision("origin.admit", 1, 1, true, true, true, false, "PREPARATION")
+            capture.finish()
+        } finally { capture.finish() }
+        owner.decision("tower.rank", 2, 3, true, true, true, false, "SCREEN_RENDER_SAMPLE")
+        assertEquals(7, capture.finish().getInt("recorded"))
+        val report = JSONObject().put("artifactIdentityVerified", true).put("networkRouteStable", true)
+            .put("operationEvidence", evidence)
+        fun status(index: Int): String = PlanA31Qualification.evaluate(report, pairs)
+            .getJSONArray("checkpoints").getJSONObject(index).getString("status")
+        assertEquals("UNVERIFIED", status(0))
+        assertEquals("SCREENED", status(1))
+        assertEquals("SCREENED", status(4))
+        assertEquals("UNVERIFIED", status(5))
+        assertEquals("UNVERIFIED", status(7))
+        report.put("networkRouteStable", false)
+        assertEquals("UNVERIFIED", status(1))
+        assertEquals("UNVERIFIED", status(4))
+    }
+
+    @Test fun ordinaryReceiptsScreenOwnershipButDuplicateOrTruncatedReceiptsCannot() {
+        val pairs = PlanA22CampaignMode.QUALIFICATION.pairs(41L)
+        val campaign = JSONObject().put("artifactIdentityVerified", true).put("networkRouteStable", true)
+        fun status(capture: PlanA31OwnerTrace.OperationCapture, index: Int) =
+            PlanA31Qualification.evaluate(campaign.put("operationEvidence", capture.finish()), pairs)
+                .getJSONArray("checkpoints").getJSONObject(index).getString("status")
+        fun capture(limit: Int, conflicting: Boolean): PlanA31OwnerTrace.OperationCapture =
+            PlanA31OwnerTrace.OperationCapture(limit).apply {
+                record(1, "selection.begin", 4, 4, true, true, true, false, "ORDINARY", "NONE")
+                record(1, "selection.accept", 4, 4, true, true, true, false, "ORDINARY", "NONE")
+                if (conflicting)
+                    record(1, "selection.accept", 4, 4, false, false, false, true, "OTHER", "PLATFORM_ROUTE")
+            }
+        val normal = capture(4, false)
+        assertEquals("SCREENED", status(normal, 0))
+        assertEquals("SCREENED", status(normal, 1))
+        val conflicting = capture(4, true)
+        assertEquals("FAILED", status(conflicting, 1))
+        assertEquals("UNVERIFIED", status(conflicting, 0))
+        campaign.put("result", "Focused follow-up complete")
+        PlanA31Qualification.finalizeReport(campaign, pairs)
+        assertEquals("PARTIAL: ownership receipts did not reconcile", campaign.getString("result"))
+        assertEquals("Focused follow-up complete", campaign.getString("resultBeforeOperationReconciliation"))
+        val truncated = capture(2, true)
+        assertEquals(1, truncated.finish().getInt("discarded"))
+        assertEquals("UNVERIFIED", status(truncated, 1))
+    }
+
     @Test fun shortReportOnlyScreensCompletedOrdinaryEffectsWithIdentifiedScope() {
         val pairs = PlanA22CampaignMode.QUALIFICATION.pairs(41L)
         val ordinary = JSONObject().put("nativeCompleted",1).put("failed",0)
