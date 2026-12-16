@@ -1,6 +1,6 @@
 # GrandVisor A3.1 – Native Rust Architecture Completion
 
-**16 December 2026 update.** The [Build 1212 re-audit and remediation](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) governs the next implementation and candidate. Earlier completion figures describe historical local checks.
+**16 December 2026 update.** The [Build 2430 device follow-up](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md#build-2430-phone-follow-up) records the two continuity rounds, the legacy replay repair and the remaining acceptance checks. The [Build 1212 re-audit and remediation](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) retains the earlier findings and implementation scope.
 
 **Plan A3 Revision 3** • 12 December 2026 • branch `native-rust` • Build 1191 baseline `df426e5ac4008b4ee4f9bb2da14117e121da9eb3`
 

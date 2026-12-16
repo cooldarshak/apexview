@@ -130,7 +130,124 @@
       "nextPhoneEvidence": "S22_ULTRA_FOCUSED_FOLLOW_UP",
       "fullyClosedCheckpoints": []
     },
+    "continuityAndTvFocusFollowUp": {
+      "source": "20c93434cc9e1a6e2fef590925981592a0be4334",
+      "affectedCheckpoints": ["A3.1-10", "A3.1-12", "A3.1-13"],
+      "shortContinuityArms": 2,
+      "shortSwitchWindows": 29,
+      "fullContinuityArms": 6,
+      "fullSwitchWindows": 77,
+      "requiredManualExports": ["zip", "receipt.json", "completion.json"],
+      "localRegression": {
+        "jvmPassed": 2354,
+        "browseNavigationPassed": 2,
+        "pythonPassed": 832,
+        "pythonSkipped": 0,
+        "nodeSuitesPassed": 3,
+        "lintErrors": 0,
+        "lintWarnings": 233,
+        "lintHints": 10,
+        "trackedFilesScanned": 1763,
+        "textLinesScanned": 319782,
+        "build1212LogPositions": 225432,
+        "build1212DistinctLogRecords": 79369,
+        "build1212ExportsReplayed": 3,
+        "unattributedCommits": 0
+      },
+      "signedWorkflow": {
+        "run": 49777283826,
+        "artifact": 16988942208,
+        "status": "PASSED_SUPERSEDED_BY_PLAYBACK_REPAIR"
+      },
+      "physicalAcceptance": "PENDING",
+      "fullyClosedCheckpoints": []
+    },
     "latestDeviceAudit": {
+      "build": 2430,
+      "source": "afee5be63a9d8a07319f8777d04f817dd316c9d4",
+      "apkSha256": "23bfd923befb3e4a2e7c06dd05403134868cc5a298ba249aab30079da6a69758",
+      "route": "CLEAR_PHONE",
+      "runs": [
+        630571415,
+        630895186
+      ],
+      "verifiedExports": 2,
+      "partialRuns": 2,
+      "logPositions": 103006,
+      "distinctRecords": 35441,
+      "continuityRoundsAttempted": 2,
+      "currentFocusedPairsQualified": 0,
+      "currentFocusedPairsScheduled": 1,
+      "qualifiedContinuityRounds": 0,
+      "scheduledContinuityRounds": 2,
+      "verifiedSwitchWindows": [
+        15,
+        7
+      ],
+      "plannedSwitchWindows": [
+        17,
+        12
+      ],
+      "rapidSeekObservedInBothRounds": true,
+      "secondRun": "BACK_DURING_METADATA_CONTROL",
+      "openPair": "A3_METADATA_PAYLOAD_4",
+      "controlledCache": "NATIVE_STORE_READ_AND_RETIRE_VERIFIED",
+      "providerMetadata": "UNQUALIFIED_NO_REUSABLE_FRESH_RESPONSE",
+      "legacyReplayOfferFailure": "THIRTEEN_SHARED_HTTP_404_ACN_1005_ACROSS_THREE_2021_TITLES",
+      "ordinaryLegacyOfferAttempts": 0,
+      "cameraReplacementCodecRestarts": 4,
+      "retainedSubmissionGapMs": [
+        102.098,
+        115.647
+      ],
+      "ordinaryRustControlCompletions": 0,
+      "platformControlCompletions": 9,
+      "apkBoundOwnershipReceipts": 276,
+      "ownershipReceiptSummary": {
+        "nativeMapPoseConsumed": 26,
+        "nativeTowerRankConsumed": 23,
+        "nativeMetadataMutationConsumed": 1,
+        "focusRunKotlinSelectionEndpoints": 52,
+        "referenceSeekReceipts": 63
+      },
+      "physicalAcceptance": "PENDING"
+    },
+    "build2430PlaybackFollowUp": {
+      "source": "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
+      "candidateSource": "9c13ac6b42029abded138b0205d5711d32147944",
+      "repair": [
+        "Bound ordinary playback fallback to recoverable missing shared archive offers",
+        "Emit stable full coded canvases and preserve per-source crops in the scene",
+        "Capture post-epoch motion independently of continuity qualification",
+        "Close cancelled opening OkHttp responses before or after delivery"
+      ],
+      "affectedCheckpoints": [
+        "A3.1-03",
+        "A3.1-04",
+        "A3.1-08",
+        "A3.1-10",
+        "A3.1-13"
+      ],
+      "localRegression": {
+        "jvmPassed": 2359,
+        "rustPassed": 220,
+        "pythonPassed": 832,
+        "pythonSkipped": 0,
+        "lintErrors": 0,
+        "lintWarnings": 233,
+        "lintHints": 10,
+        "androidInstrumentationAndMacrobenchmarkCompiled": true,
+        "fullCanvasVisibleFramesByteExact": 50,
+        "fullCanvasWorkerInitMatchesJvm": true,
+        "trackedFilesScanned": 1763,
+        "candidateSourceLinesScanned": 320079,
+        "unattributedImplementationCommits": 0
+      },
+      "workflowRun": 49783409783,
+      "physicalAcceptance": "PENDING",
+      "fullyClosedCheckpoints": []
+    },
+    "priorBuild1212DeviceAudit": {
       "build": 1212,
       "source": "2129864fdc4318fa554060a8aec2d8ed15888f8b",
       "apkSha256": "125773e11029bf7cfbdc766f2d0871b899248e3006ea7e176a32ca7db135f538",
@@ -184,7 +301,7 @@
       "scheduledContinuityRounds": [0, 1],
       "earlierPairCredit": "ORIGINAL_APK_ONLY",
       "controlledCacheFixture": "SEPARATE_FROM_PROVIDER_PAIR",
-      "deviceResult": "BUILD_1212_PARTIAL"
+      "deviceResult": "BUILD_2430_PARTIAL"
     },
     "implementation": {
       "A3.1-01": "Shared asset lists source callers, JNI bindings, native symbols and platform owners. The verifier checks source, exact APK and runtime records independently.",
@@ -655,6 +772,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "8e68032a65ba00f9fe4d59761c786f08a57cf549",
         "e2c0dc58c57a153a1146e17d09bb056f242b2f36",
@@ -746,6 +864,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "250a3fa9f15a78a7189d41f6de435a291feb6033",
         "6d614400f81a7591afd09106c25583e50b17d51a",
@@ -997,6 +1116,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
         "2743c42e91e54e81737ccf4321123da276ca5d56",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "8e68032a65ba00f9fe4d59761c786f08a57cf549",
@@ -1137,6 +1257,9 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
+        "9c13ac6b42029abded138b0205d5711d32147944",
+        "20c93434cc9e1a6e2fef590925981592a0be4334",
         "01d251fe7ef3302fec0c86c7bcb04a7e2bd49ded",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "2129864fdc4318fa554060a8aec2d8ed15888f8b",
@@ -1299,6 +1422,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "20c93434cc9e1a6e2fef590925981592a0be4334",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "22344671b4667a1ea8562d8dc223286bd083688f",
         "250a3fa9f15a78a7189d41f6de435a291feb6033",
@@ -1356,6 +1480,9 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "2d5813f03d0dfbee9e31134ae35e5b011b956dae",
+        "9c13ac6b42029abded138b0205d5711d32147944",
+        "20c93434cc9e1a6e2fef590925981592a0be4334",
         "afee5be63a9d8a07319f8777d04f817dd316c9d4",
         "aa068009e723f1d8d9958d8839a08063e6c5e40f",
         "01d251fe7ef3302fec0c86c7bcb04a7e2bd49ded",
