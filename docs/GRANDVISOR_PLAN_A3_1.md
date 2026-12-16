@@ -21,6 +21,8 @@ Media3 remains the production player. A3.1-09 is on hold. Evaluate 12 active che
 
 The [remediation plan](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md) includes the full checkpoint matrix, new source findings, evidence gaps and acceptance tests. Complete the deterministic fixes and applicable gates before asking for another owner-run. The next device follow-up targets the remaining cases and changed behavior. The 20-minute campaign remains an advanced qualification for major changes and final integrated acceptance.
 
+For the S22 Ultra follow-up, install the verified candidate, open the same recorded race and play it at 1× with the previous benchmark settings. Use **Layout → Diagnostics → Run remaining A3.1 tests**. On a dedicated test host, the [remote device procedure](GRANDVISOR_A3_1_BUILD_1212_REMEDIATION.md#remote-device-automation) uses Artemis for navigation and the A3.1 launcher for the same focused run. Keep the APK-bound benchmark receipts as the qualification record for each target and route.
+
 ## Active scope after Build 1201
 
 This section preserves the consolidated scope and its Build 1201 evidence. The Build 1212 remediation takes precedence for implementation and verification order. Preserve all 156 inherited obligations and record coding, local verification, packaged activation, phone, TV and independent review separately.

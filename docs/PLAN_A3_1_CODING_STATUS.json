@@ -81,6 +81,55 @@
       "continuityRounds": [0, 1],
       "fullyClosedCheckpoints": []
     },
+    "controlOutcomeFollowUp": {
+      "source": "afee5be63a9d8a07319f8777d04f817dd316c9d4",
+      "scope": "CONTROL_CALLBACKS_ONLY",
+      "affectedCheckpoints": ["A3.1-02", "A3.1-07", "A3.1-10", "A3.1-13"],
+      "localRegression": {
+        "jvmPassed": 2354,
+        "lintErrors": 0,
+        "lintWarnings": 233,
+        "pythonCollected": 831,
+        "pythonSkipped": 0,
+        "pythonTraceAndWorkerLeaseFixtures": "PASSED",
+        "trackedFilesScanned": 1763,
+        "textLinesScanned": 319659,
+        "build1212LogPositions": 225432,
+        "build1212DistinctLogRecords": 79369,
+        "build1212ApkBoundOwnershipReceipts": 507,
+        "unattributedCommits": 0
+      },
+      "signedCandidate": {
+        "source": "afee5be63a9d8a07319f8777d04f817dd316c9d4",
+        "version": "1.0.2430",
+        "versionCode": 102430,
+        "apkSha256": "23bfd923befb3e4a2e7c06dd05403134868cc5a298ba249aab30079da6a69758",
+        "testApkSha256": "dce33c8bf9ba76e58de37231ca565fb2f49189600ea86c74b5ef182412659c69",
+        "signerSha256": "c516e293e32336bb001975263e3f69665acf62b9fc674eb588fcd7e821089359",
+        "run": 49770842772,
+        "artifact": 16986876365,
+        "artifactSha256": "2c5ddd5f9b7433a6e256e86c2334c6a6ccac530e9039477a88c836149375c296",
+        "focusedJvmPassed": 867,
+        "emulatorPassed": 36,
+        "verifiedAbis": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"],
+        "alignmentKiB": 16,
+        "fullReleaseMatrix": "NOT_RUN",
+        "physicalAcceptance": "PENDING"
+      },
+      "remoteDeviceAutomation": {
+        "artemisClientVersion": "0.1.0",
+        "upstreamSource": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+        "deviceHost": "PENDING",
+        "androidStreamingCliVersion": "1.1.17205650",
+        "streamingProjectAccess": "PENDING",
+        "cloudAdbPreflight": "DEFAULT_KEY_DIRECTORY_READ_ONLY",
+        "qualificationScript": "scripts/plan_a31_device_run.py",
+        "action": "QUALIFICATION_REMAINING"
+      },
+      "physicalAcceptance": "PENDING",
+      "nextPhoneEvidence": "S22_ULTRA_FOCUSED_FOLLOW_UP",
+      "fullyClosedCheckpoints": []
+    },
     "latestDeviceAudit": {
       "build": 1212,
       "source": "2129864fdc4318fa554060a8aec2d8ed15888f8b",
@@ -542,6 +591,8 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "afee5be63a9d8a07319f8777d04f817dd316c9d4",
+        "01d251fe7ef3302fec0c86c7bcb04a7e2bd49ded",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "5276c59f461d52343d8ccb2e049a34d5b9679e2b",
         "d2bf49a1fb399f3e37be05555d9ea9664371ae17",
@@ -897,6 +948,8 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "afee5be63a9d8a07319f8777d04f817dd316c9d4",
+        "01d251fe7ef3302fec0c86c7bcb04a7e2bd49ded",
         "e2c0dc58c57a153a1146e17d09bb056f242b2f36",
         "27f6f64219ac5520baa3c9b56134689fd2880aa5",
         "5f8997db73dabdaa537b37313658caa22f5ea40a",
@@ -1084,6 +1137,7 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "01d251fe7ef3302fec0c86c7bcb04a7e2bd49ded",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "2129864fdc4318fa554060a8aec2d8ed15888f8b",
         "8e68032a65ba00f9fe4d59761c786f08a57cf549",
@@ -1302,6 +1356,9 @@
       "independentReview": "PENDING",
       "promotion": "NONE",
       "commits": [
+        "afee5be63a9d8a07319f8777d04f817dd316c9d4",
+        "aa068009e723f1d8d9958d8839a08063e6c5e40f",
+        "01d251fe7ef3302fec0c86c7bcb04a7e2bd49ded",
         "2743c42e91e54e81737ccf4321123da276ca5d56",
         "19974c19e289df33f67a0bda7c7b6d988c1e0504",
         "2129864fdc4318fa554060a8aec2d8ed15888f8b",
