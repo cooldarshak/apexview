@@ -48,6 +48,63 @@ class DeviceRun(unittest.TestCase):
             runner.run(device,"COMPLETE",None,[])
         self.assertEqual(1,device.taps)
 
+    def test_tv_launch_sends_one_dpad_center_to_the_focused_action(self):
+        device = Device()
+        inputs = []
+
+        def shell(*args):
+            if args[0] == "uiautomator":
+                return (Device.shell(device, *args).replace('enabled="true"', 'enabled="true" focused="true"')
+                        .replace(runner.LABELS["REMAINING"], runner.LABELS["QUALIFICATION_REMAINING"]))
+            if args[0] == "input":
+                inputs.append(args)
+                device.taps += 1
+                return ""
+            return Device.shell(device, *args)
+
+        device.shell = shell
+        result = runner.run(device, "QUALIFICATION_REMAINING", None, [], dpad=True, expected_apk_sha256="a" * 64)
+        self.assertEqual([("input", "keyevent", "KEYCODE_DPAD_CENTER")], inputs)
+        self.assertEqual("BLOCKED", result["launch"]["state"])
+
+    def test_tv_launch_refuses_wrong_disabled_or_ambiguous_focus(self):
+        for xml in (
+            '<node package="app.grandvisor" enabled="true" focused="false" '
+            'bounds="[20,40][120,60]" text="Run remaining benchmark tests"/>',
+            '<node package="app.grandvisor" enabled="false" focused="true" '
+            'bounds="[20,40][120,60]" text="Run remaining benchmark tests"/>',
+            '<node package="app.grandvisor" enabled="true" focused="true" '
+            'bounds="[20,40][120,60]" text="Run remaining benchmark tests"/>'
+            '<node package="app.grandvisor" enabled="true" focused="true" '
+            'bounds="[20,60][120,80]" text="Run complete Plan A2.6 benchmark (20 min)"/>',
+            '<node package="app.grandvisor" enabled="true" focused="false" '
+            'bounds="[20,40][120,60]" text="Run remaining benchmark tests"/>'
+            '<node package="app.grandvisor" enabled="true" focused="true" '
+            'bounds="[20,60][120,80]" text="Run complete Plan A2.6 benchmark (20 min)"/>',
+        ):
+            with self.subTest(xml=xml):
+                device = Device()
+
+                def shell(*args):
+                    if args[0] == "uiautomator":
+                        return f"<hierarchy>{xml}</hierarchy>"
+                    return Device.shell(device, *args)
+
+                device.shell = shell
+                with self.assertRaisesRegex(ValueError, "Focus the requested"):
+                    runner.run(device, "REMAINING", None, [], dpad=True)
+                self.assertEqual(0, device.taps)
+
+    def test_unexpected_installed_apk_refuses_before_any_device_input(self):
+        device = Device()
+        with patch.object(device, "shell") as shell, patch.object(device, "journal") as journal:
+            with self.assertRaisesRegex(ValueError, "differs from the requested candidate"):
+                runner.run(device, "REMAINING", None, [], expected_apk_sha256="b" * 64)
+            with self.assertRaisesRegex(ValueError, "64 lowercase hexadecimal"):
+                runner.run(device, "REMAINING", None, [], expected_apk_sha256="not-a-digest")
+            shell.assert_not_called()
+            journal.assert_not_called()
+
     def test_player_requires_fresh_token_same_package_and_released_surface(self):
         device=Device()
         before=dict(token="previous")

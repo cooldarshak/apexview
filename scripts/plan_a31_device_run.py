@@ -1,4 +1,4 @@
-"""Tap a visible GrandVisor Diagnostics action once on a selected debug device.
+"""Activate a visible GrandVisor Diagnostics action once on a selected debug device.
 
 Use a fresh private output directory. The app stays in charge of playback,
 credentials and exit. No retries, settings changes or log clearing.
@@ -37,11 +37,15 @@ def journal_prefix(action):
     return "plan-a31" if action in SHORT_ACTIONS else "plan-a22"
 
 
-def button(xml, action):
+def button(xml, action, *, require_focus=False):
     root = ET.fromstring(xml[xml.index("<hierarchy"):xml.index("</hierarchy>")+12])
+    nodes = list(root.iter("node"))
+    if require_focus and sum(n.get("focused") == "true" for n in nodes) != 1:
+        raise ValueError("Focus the requested GrandVisor Diagnostics action with the TV remote")
     hits = set()
-    for node in root.iter("node"):
+    for node in nodes:
         if (node.get("package") != PACKAGE or node.get("enabled") != "true" or
+                (require_focus and node.get("focused") != "true") or
                 LABELS[action].casefold() not in
                 (node.get("text","").casefold(),node.get("content-desc","").casefold())):
             continue
@@ -51,6 +55,8 @@ def button(xml, action):
             if x < r and y < b:
                 hits.add(((x+r)//2,(y+b)//2))
     if len(hits)!=1:
+        if require_focus:
+            raise ValueError("Focus the requested GrandVisor Diagnostics action with the TV remote")
         raise ValueError("Open Diagnostics with exactly one enabled requested action visible")
     return hits.pop()
 
@@ -198,19 +204,26 @@ class Device:
         return path
 
 
-def run(device, action, directory, prior):
+def run(device, action, directory, prior, *, dpad=False, expected_apk_sha256=None):
+    if expected_apk_sha256 is not None and not re.fullmatch("[0-9a-f]{64}", expected_apk_sha256):
+        raise ValueError("Expected APK SHA-256 must be 64 lowercase hexadecimal characters")
     digest = device.apk()
+    if expected_apk_sha256 is not None and digest != expected_apk_sha256:
+        raise ValueError("Installed GrandVisor APK differs from the requested candidate")
     old = device.journal(action)
     previous = device.files()
-    xy = button(device.shell("uiautomator","dump","/dev/tty"),action)
+    xy = button(device.shell("uiautomator","dump","/dev/tty"), action, require_focus=dpad)
     focus = device.shell("dumpsys","window","windows")
     if not re.search(r"mCurrentFocus=.*\sapp\.grandvisor/",focus):
-        raise ValueError("GrandVisor lost foreground before tap")
+        raise ValueError("GrandVisor lost foreground before input")
     process = device.process()
     if process is None:
         raise ValueError("No single foreground GrandVisor process")
     start = time.monotonic()
-    device.shell("input","tap",*map(str,xy))
+    if dpad:
+        device.shell("input", "keyevent", "KEYCODE_DPAD_CENTER")
+    else:
+        device.shell("input","tap",*map(str,xy))
     old_ids = {e["request"] for e in old.get("events",[])}
     attempt = None
     token = None
@@ -274,9 +287,13 @@ if __name__=="__main__":
     parser.add_argument("--action",required=True,choices=LABELS)
     parser.add_argument("--output",required=True,type=Path)
     parser.add_argument("--prior",action="append",default=[])
+    parser.add_argument("--dpad", action="store_true", help="Send D-pad Center to the focused Diagnostics action")
+    parser.add_argument("--apk-sha256", help="Check the installed APK against this candidate digest before input")
     args=parser.parse_args()
     args.output.mkdir(mode=0o700,parents=True,exist_ok=False)
-    result=run(Device(args.serial),args.action,args.output,[campaign.read(path) for path in args.prior])
+    result=run(Device(args.serial),args.action,args.output,[campaign.read(path) for path in args.prior],
+               dpad=args.dpad, expected_apk_sha256=args.apk_sha256)
+    result["hostLaunchInput"] = "ADB_DPAD_CENTER" if args.dpad else "ADB_TOUCH_TAP"
     (args.output/"audit.json").write_text(json.dumps(result,indent=2,allow_nan=False))
     print("Publication and exit observed" if result["publicationAndExit"] else "Publication or exit unverified",
           "— see audit.json for coverage and verdicts")
