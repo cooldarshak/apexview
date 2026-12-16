@@ -108,7 +108,7 @@ case "$*" in
       ArchitectureGBAndroidTest) echo 'OK (15 tests)' ;;
       PlanJProductionAndroidTest) echo 'OK (7 tests)' ;;
       SingleFeedRelayoutAndroidTest|PlanA2SelectionShadowObserverAndroidTest) echo 'OK (3 tests)' ;;
-      PlanA2NativeSessionShadowAndroidTest) echo 'OK (6 tests)' ;;
+      PlanA2NativeSessionShadowAndroidTest) echo 'OK (7 tests)' ;;
       ArchitectureGAAndroidTest|OverlayRetainedRenderNodeAndroidTest|ArchiveSegmentDeliveryAndroidTest|PitwallTlsAndroidTest|SurfaceDecoderSceneInstrumentationTest|HevcSingleDecoderInstrumentationTest) echo 'OK (2 tests)' ;;
       ArchiveStartupPlaybackAndroidTest) echo 'OK (4 tests)' ;;
       HudPanelParityAndroidTest) echo 'OK (3 tests)' ;;

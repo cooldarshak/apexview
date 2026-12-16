@@ -238,7 +238,7 @@ run_g0_gate() {
   local a2_abi_report="${RUNNER_TEMP:?}/pitwall-a2-shadow-abi-api-$sdk-instrumentation.txt"
   if ! run_required_instrumentation \
     app.grandvisor.PlanA2NativeSessionShadowAndroidTest \
-    'OK (6 tests)' "$a2_abi_report"; then
+    'OK (7 tests)' "$a2_abi_report"; then
     failed_gates+=("PlanA2NativeSessionShadowAndroidTest")
   fi
   cat "$a2_abi_report" >> "$report"
