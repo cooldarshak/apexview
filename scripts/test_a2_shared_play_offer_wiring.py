@@ -10,12 +10,20 @@ class SharedPlayOfferWiringTest(unittest.TestCase):
         self.assertIn("owner.tier !in NO_VIDEO_TIERS&&!owner.hasMultiview", offer)
         direct = offer.split("if(knownSinglePlan)", 1)[1].split("// G09 renders", 1)[0]
         self.assertIn("return@withLock", direct)
-        self.assertIn('fetch("SINGLE_PLAN") { owner.contentPlay(contentId,channel.channelId) }', direct)
+        self.assertIn('ordinaryOffer("SINGLE_PLAN")', direct)
+        self.assertNotIn("multiPlay", direct)
+        ordinary_route = offer.split("suspend fun ordinaryOffer(", 1)[1].split("val knownSinglePlan", 1)[0]
+        self.assertIn("fetch(phase) { owner.contentPlay(contentId, channelId, fallback) }", ordinary_route)
+        self.assertIn("catch (error: F1TvHttpException)", ordinary_route)
+        self.assertIn("!knownReplay || channelId == null || !permitsArchiveDefaultOffer(error)", ordinary_route)
+        self.assertLess(ordinary_route.index("singleOrNull { it.isDefault }?.channelId != channelId"),
+                        ordinary_route.index("owner.archiveDefaultPlay(contentId, channelId)"))
         shared = offer.split('stage("SHARED_REQUEST")', 1)[1].split("val session = sessions[contentId]", 1)[0]
         self.assertIn("catch (ordinary: SharedPlayOrdinaryOffer)", shared)
         self.assertNotIn("catch (e: Exception)", shared)
         self.assertLess(shared.index("requireCurrent()"), shared.index("singleSessionOnly += contentId"))
         self.assertIn("if(ordinary.channelId==channel.channelId)return@withLock ordinary.offer", shared)
+        self.assertIn("!canRequestOrdinaryArchive() || !permitsOrdinaryReplayOffer(error)", shared)
         self.assertIn('stage("FALLBACK_REQUEST")', offer)
 
 
