@@ -55,7 +55,7 @@ class CampaignControlsTest {
             val cases=List(5) { Triple("Run complete Plan A2.6 benchmark (20 min)","Start a recorded replay","COMPLETE") }+
                 List(2) { Triple("Run remaining benchmark tests","No saved benchmark","REMAINING") }+
                 listOf(Triple("Run A3.1 qualification (up to 10 min)","Start a recorded replay","QUALIFICATION"),
-                    Triple("Run remaining A3.1 tests","No saved A3.1 qualification","QUALIFICATION_REMAINING"))
+                    Triple("Run remaining A3.1 tests","Start a recorded replay","QUALIFICATION_REMAINING"))
             cases.forEachIndexed { index, (label, reason, action) ->
                 rule.onNodeWithText(label).assertIsDisplayed().performClick()
                 var request=""
