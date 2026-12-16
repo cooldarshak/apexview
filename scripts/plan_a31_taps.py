@@ -157,8 +157,25 @@ def tap(row):
     queue_times(row,out)
     out["retainedMotion"]=retained_motion(row,sources)
     out["motionMs"]=motion_time(row,sources,duration)
+    out["directCodecFrameMs"] = direct_codec_frame(row, sources, duration)
     out["input"] = input_stages(row)
+    if out["directCodecFrameMs"] is not None and out["input"]["state"] in ("HANDLER_ONLY", "VIEWER_FRAME_SUBMITTED"):
+        out["input"]["handlerToDirectCodecCallbackMs"] = out["directCodecFrameMs"] + (stamp-row["input"]["handlerNs"])/1e6
     return out
+
+
+def direct_codec_frame(row, sources, duration):
+    """Report the app's single-source callback without inferring visible motion."""
+    frame = row.get("firstRequestedDirectCodecCallbackMs")
+    render = row.get("firstRequestedDirectCodecRenderElapsedMs")
+    if (len(sources) == 1 and row.get("scope") == "DIRECT_CODEC_CALLBACK_NOT_PHYSICAL"
+            and row.get("outcome") == "DIRECT_CODEC_FRAME_PIXEL_TIMING_UNVERIFIED"
+            and valid(frame) and frame <= duration and type(render) is int and render >= 0
+            and all(type(row.get(key)) is int and row[key] >= minimum for key, minimum in (
+                ("directOutputOwner", 1), ("directOutputFrameSerial", 1),
+                ("directOutputSurfaceGeneration", 1), ("directOutputSeekSerial", 0)))):
+        return frame
+    return None
 
 
 def input_stages(row):
@@ -271,6 +288,7 @@ def audit(rows):
             except (AttributeError,TypeError,KeyError,IndexError,OverflowError):
                 results.append(dict(id=row["id"],reason="INVALID_RECORD"))
     return dict(total=len(results), withCodec=sum(r.get("codecMs") is not None for r in results),
+                withDirectCodecFrame=sum(r.get("directCodecFrameMs") is not None for r in results),
                 withMotion=sum(r.get("motionMs") is not None for r in results),
                 outcomes=Counter(r.get("outcome","INVALID") for r in results), actions=results)
 
@@ -313,21 +331,27 @@ def launches(rows):
                 attempts=results, visibleFeedback="UNVERIFIED", savedResults="UNVERIFIED")
 
 
-def read(path, admission=None, rejected_input=None):
+def read(path, admission=None, rejected_input=None, *, keep_record=None):
     def parse(lines):
         for line in lines:
             if line.startswith(b"SELECTION_RESULT "):
+                if keep_record is not None and not keep_record(line):
+                    continue
                 try:
                     row = json.loads(line.split(b" ",1)[1])
                     yield row if isinstance(row, dict) else {}
                 except ValueError:
                     yield {}
             elif admission is not None and b"PLAN_A22_ADMISSION " in line:
+                if keep_record is not None and not keep_record(line):
+                    continue
                 try:
                     admission.append(json.loads(line.split(b"PLAN_A22_ADMISSION ",1)[1]))
                 except ValueError:
                     admission.append(None)
             elif rejected_input is not None and b"A31_PICKER_INPUT " in line:
+                if keep_record is not None and not keep_record(line):
+                    continue
                 try:
                     event = json.loads(line.split(b"A31_PICKER_INPUT ", 1)[1])
                     result = event.get("result") if isinstance(event, dict) else None
@@ -349,12 +373,40 @@ def read(path, admission=None, rejected_input=None):
             yield from parse(lines)
 
 
-if __name__=="__main__":
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("logs",type=Path,nargs="+")
-    events = []
-    rejected = []
-    summary = audit([row for path in parser.parse_args().logs for row in read(path, events, rejected)])
+def audit_exports(paths):
+    """Merge chronological exports, retaining repeated events within an export.
+
+    A ZIP and a loose log can copy the exact same source line. Use the most
+    occurrences seen in any one input, including all members of a ZIP. Keep
+    differing source lines so that conflicting action identities still fail.
+    """
+    seen = Counter()
+    rows, events, rejected = [], [], []
+    copied = 0
+    for path in paths:
+        occurrences = Counter()
+
+        def keep_record(line):
+            nonlocal copied
+            record = line.rstrip(b"\r\n")
+            occurrences[record] += 1
+            if occurrences[record] > seen[record]:
+                return True
+            copied += 1
+            return False
+
+        rows.extend(read(path, events, rejected, keep_record=keep_record))
+        seen |= occurrences
+
+    summary = audit(rows)
+    summary["copiedRecordsRemoved"] = copied
     summary["launches"] = launches(events)
     summary["pickerRejections"] = {"counts": Counter(row["result"] for row in rejected), "events": rejected}
+    return summary
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("logs", type=Path, nargs="+", help="Log files or ZIP exports in session order")
+    summary = audit_exports(parser.parse_args().logs)
     print(json.dumps(summary, indent=2,allow_nan=False))

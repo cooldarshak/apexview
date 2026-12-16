@@ -1,5 +1,10 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from plan_a31_taps import retained_motion, audit, tap, launches, picker_publication, picker_delivery
+from zipfile import ZipFile
+
+from plan_a31_taps import retained_motion, audit, audit_exports, tap, launches, picker_publication, picker_delivery
 
 
 class ManualActions(unittest.TestCase):
@@ -100,3 +105,61 @@ class ManualActions(unittest.TestCase):
         self.assertEqual("FINISHED",launches(rows)["attempts"][0]["state"])
         for bad in (event(0,"FINISHED",16),event(1,"RUNNING",9),event(2,"FINISHED"),event(5,"STARTING")):
             self.assertEqual(1,launches(rows+[bad])["states"]["INVALID_SEQUENCE"])
+
+    def test_overlapping_archive_copies_preserve_one_completed_admission_and_tap(self):
+        def event(phase, time):
+            return "PLAN_A22_ADMISSION " + json.dumps(dict(request="example", action="QUALIFICATION_REMAINING",
+                tapElapsedMs=10, eventElapsedMs=time, phase=phase)) + "\n"
+
+        row = dict(id=2, tapMonotonicNs=100, requestedSources=["main"], outcome="PLAYBACK_STOPPED",
+                   actionStages=dict(action=2, startMonotonicNs=100), outputCallbacksAfter=dict(monoNs=200))
+        rejection = 'A31_PICKER_INPUT {"result":"TOUCH_CANCELLED"}\n'
+        first = event("CHECKING", 10) + event("STARTING", 11) + event("RUNNING", 11)
+        second = "SELECTION_RESULT " + json.dumps(row) + "\n" + rejection + event("FINISHED", 15)
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "capture.log"
+            log.write_text(first + second)
+            archived = Path(directory) / "capture.zip"
+            with ZipFile(archived, "w") as export:
+                export.writestr("segment-0.log", first)
+                export.writestr("segment-1.log", second)
+            for paths in ([log, archived], [archived, log]):
+                summary = audit_exports(paths)
+                self.assertEqual(1, summary["total"])
+                self.assertEqual(6, summary["copiedRecordsRemoved"])
+                self.assertEqual({"FINISHED": 1}, summary["launches"]["states"])
+                self.assertEqual({"TOUCH_CANCELLED": 1}, summary["pickerRejections"]["counts"])
+
+    def test_overlap_leaves_duplicate_events_in_one_export_and_conflicting_actions(self):
+        line = 'SELECTION_RESULT {"id":1,"tapMonotonicNs":10}\n'
+        conflict = 'SELECTION_RESULT {"id":1,"tapMonotonicNs":10,"outcome":"SUPERSEDED"}\n'
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "repeated.log"
+            log.write_text(line * 2)
+            archived = Path(directory) / "capture.zip"
+            with ZipFile(archived, "w") as export:
+                export.writestr("capture.log", line + conflict)
+            summary = audit_exports([log, archived])
+            self.assertEqual(1, summary["copiedRecordsRemoved"])
+            self.assertEqual(["DUPLICATE_ACTION"] * 3, [r["reason"] for r in summary["actions"]])
+
+    def test_direct_codec_observation_keeps_handler_and_physical_evidence_distinct(self):
+        row = dict(id=1, tapMonotonicNs=2_000_000, requestedSources=["main"],
+                   actionStages=dict(action=1, startMonotonicNs=2_000_000),
+                   input=dict(source="NON_POINTER_BUTTON_ACTIVATION", result="ACCEPTED", handlerNs=1_000_000),
+                   outputCallbacksAfter=dict(monoNs=50_000_000), scope="DIRECT_CODEC_CALLBACK_NOT_PHYSICAL",
+                   outcome="DIRECT_CODEC_FRAME_PIXEL_TIMING_UNVERIFIED",
+                   firstRequestedDirectCodecCallbackMs=12.5, firstRequestedDirectCodecRenderElapsedMs=11,
+                   directOutputOwner=1, directOutputFrameSerial=2, directOutputSurfaceGeneration=1,
+                   directOutputSeekSerial=0)
+        result = tap(row)
+        self.assertEqual(12.5, result["directCodecFrameMs"])
+        self.assertEqual(13.5, result["input"]["handlerToDirectCodecCallbackMs"])
+        self.assertIsNone(result["motionMs"])
+        self.assertEqual("UNVERIFIED", result["physicalPresentation"])
+        for invalid in (dict(directOutputOwner=0), dict(directOutputFrameSerial=False),
+                        dict(firstRequestedDirectCodecCallbackMs=60), dict(firstRequestedDirectCodecRenderElapsedMs=-1),
+                        dict(scope="UNKNOWN"), dict(outcome="PLAYBACK_STOPPED"), dict(requestedSources=["main", "board"])):
+            result = tap(dict(row, **invalid))
+            self.assertIsNone(result["directCodecFrameMs"])
+            self.assertNotIn("handlerToDirectCodecCallbackMs", result["input"])
