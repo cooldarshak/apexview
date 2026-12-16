@@ -153,11 +153,15 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
         attachedCodecPlayer = null
         codecCorrelation?.atlasFence?.detach(old)
         codecCorrelation?.detach(old)
-        owner.clearVideoSurface(old)
+        // The player can finish release before this view receives its
+        // surface callback. Retire local fences in either case. Only the
+        // live player can accept a command to detach its decoder output.
+        val playerReleased = owner.isReleased
+        if (!playerReleased) owner.clearVideoSurface(old)
         Log.i("GrandVisorSingleDecoder", "SCENE_CODEC_INPUT_DETACH " +
             "renderer=SurfaceView protected=$protectedOutput reason=$reason surfaceId=${System.identityHashCode(old)} " +
             "inputEpoch=$inputGeneration outputEpoch=${surfaceLifetime.generation()} " +
-            "owner=Media3 physicalQueueDepth=NOT_MEASURED")
+            "owner=Media3 playerReleased=$playerReleased physicalQueueDepth=NOT_MEASURED")
     }
 
     private fun attachDecoderInput(surface: Surface, epoch: Long) {
@@ -165,6 +169,7 @@ internal class ProtectedDecoderSceneView(context: Context, private val protected
             !surfaceLifetime.matches(epoch) || !surface.isValid ||
             !outputReadiness.canAttachInput()) return
         val owner = player ?: return
+        if (owner.isReleased) return
         if (attachedCodecPlayer === owner && attachedCodecSurface === surface) return
         val generation = scene?.atlasGeneration ?: return
         if (generation != 0L && codecCorrelation?.atlasFence?.current(generation) != true) return

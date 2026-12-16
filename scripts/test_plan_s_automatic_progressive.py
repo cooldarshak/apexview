@@ -88,6 +88,17 @@ class TestAutomaticProgressive(unittest.TestCase):
         self.assertNotIn("notifyExactPresentation",texture)
         self.assertIn("notifyExactPresentation",src("scene/ProtectedDecoderSceneView.kt"))
 
+    def test_scene_lifecycle_retires_local_fences_without_commanding_released_player(self):
+        for renderer in ("SingleDecoderSceneView", "ProtectedDecoderSceneView"):
+            with self.subTest(renderer=renderer):
+                scene = src(f"scene/{renderer}.kt")
+                detach = scene.split("private fun detachDecoderInput", 1)[1].split("private fun attachDecoderInput", 1)[0]
+                self.assertLess(detach.index("codecCorrelation?.detach(old)"), detach.index("if (!playerReleased)"))
+                self.assertIn("val playerReleased = owner.isReleased", detach)
+                self.assertIn("if (!playerReleased) owner.clearVideoSurface(old)", detach)
+                attach = scene.split("private fun attachDecoderInput", 1)[1]
+                self.assertLess(attach.index("if (owner.isReleased) return"), attach.index("owner.setVideoSurface(surface)"))
+
     def test_parent_wait_reasons_and_first_media_read_are_distinct_from_render(self):
         session=src("tiled/HevcArchiveVodSession.kt")
         for stage in ("PARENT_WAIT_NO_EARLY_UNIT","PARENT_WAIT_MOVING_HANDOFF",
