@@ -23,6 +23,16 @@ For a cold single add, propose the same 1.5 s goal as a cold replacement. Classi
 
 ### A4-01 implementation and S22 Ultra regression · open
 
+#### S22 Ultra #1234 · dd8e57f4 · regression, still open
+
+The three reports cover 43 of 60 planned edits. Content 1000010453 passed 13/20 internal motion limits. 1000010442 stopped on the fourth feed with two slow edits, one unverified and 17 unattempted, without restoring the original selection. 1000010464 passed 12/20, down from 14/20. On that replay restoring eight improved from 5,572 to 70 ms while replacement regressed from 41 to 3,783 ms. Different start positions, buffer state and thermal conditions prevent attributing the change to one cause. The two logs include 12 internal claims among 23 total camera queue claims across all activity. An internal claim alone does not establish timely presentation.
+
+At 11:37:36.564 the player armed group 176 while the incumbent loader was busy with group 180 until 11:37:37.366. The replacement never claimed 176. Its retry of 177 lost eligibility after 1,575 ms. The existing three cameras continued advancing. Code review found two gaps. The index load was outside the queue cancellation path, and the deadline watcher required a replacement index while that index was still being produced. The logs do not identify every load subclass.
+
+* Allow a later index load to yield once for an unread queued target with its prefix intact. Keep an in-flight read eligible while a later incumbent cut remains possible. Only claim after matching replacement validation. Permit one further forward preparation within the original retry timeout when the clock advances.
+* Use available whole seconds of buffered surplus for short undo windows. Keep the four-second reserve, thermal cutoff and fixed expiration. Record CAMERA_UNDO_WINDOW for admission decisions. No changes to benchmark limits or selection.
+* Verify 176/177 recovery on a phone, all 20 actions per replay, original selection restoration, cold additions, thermal behavior and true presentation separately. Follow up the four failed picker HTTP warm-ups, late codec callbacks and queue pressure. Neither a local test nor a signed artifact closes A4-01.
+
 #### S22 Ultra #1233 · 31a821ad · two replays
 
 Both scripted F1 Live and driver-only runs restored the selection and recorded moving EGL submissions for all 20 edits. Each passed 14 timing checks. The switch to an already installed driver took 41 and 32 ms (previously 6,076 ms). The retained four-feed selection took 30 and 26 ms. All tile and batch removals reached motion in 17–51 ms. This measures the layout, not completed source retirement. Feedback submission peaked at 100.16 ms, above the 100 ms limit. Physical input, screen presentation and prepared-at-activation status remain unverified.

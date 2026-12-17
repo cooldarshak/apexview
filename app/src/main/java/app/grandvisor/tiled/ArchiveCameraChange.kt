@@ -215,7 +215,10 @@ internal object ArchiveCameraChange {
                 lookedAhead = true
             }
         }
-        val attempts = if (discardedGroup == null) MAX_PREPARATIONS else 1
+        // A live clock can advance past the retry while the candidate is still
+        // loading. Allow one forward move inside AppState's original timeout.
+        // Without a clock there is no proof of progress, so retain one attempt.
+        val attempts = if (discardedGroup == null || positionMs != null) MAX_PREPARATIONS else 1
         repeat(attempts) { attempt ->
             val spec = target
             val baseBudget = if (spec.adaptive) preparationMs(spec.endUs - spec.startUs, speed) else 2_500L
@@ -225,7 +228,13 @@ internal object ArchiveCameraChange {
             else baseBudget
             val loaded = withTimeoutOrNull(budget) {
                 if (!spec.adaptive) load(spec)
-                else loadWhileAdmissible(spec, { next(minimum) }, current, load)
+                else loadWhileAdmissible(spec, {
+                    val observed = next(minimum)
+                    // Before the replacement is indexed, next() cannot prove an
+                    // internal cut. Keep its producer alive only while the queue
+                    // has a future cut. The post-load next() must verify BOTH.
+                    if (observed?.group != spec.group && laterCutQueued(spec)) spec else observed
+                }, current, load)
             }
             current()
             val remaining = next(minimum)

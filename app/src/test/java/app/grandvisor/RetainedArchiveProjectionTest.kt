@@ -19,7 +19,12 @@ class RetainedArchiveProjectionTest {
         assertEquals(8_000L,expiry)
         for (tap in listOf(710L,1426L,7107L)) assertEquals(expiry,deadline(tap,expiry,12000L-tap))
         assertNull(deadline(8000,expiry))
-        assertNull(deadline(0,buffered=11999))
+        assertEquals(7_000L,deadline(0,buffered=11999))
+        assertNull(deadline(0,buffered=4999))
+        assertEquals(1_000L,deadline(0,buffered=5000))
+        assertNull(deadline(100,1000,buffered=4899))
+        assertEquals(1000L,deadline(100,1000,buffered=20000))
+        assertNull(deadline(0,buffered=Long.MIN_VALUE))
         assertNull(deadline(0,speed=2f))
         assertNull(deadline(0,thermal=3))
         assertNull(deadline(0,sources=9))
@@ -27,7 +32,7 @@ class RetainedArchiveProjectionTest {
         assertEquals(3_000L,large)
         assertEquals(large,deadline(2100,large,sources=8))
         assertNull(deadline(3000,large,sources=8))
-        assertNull(deadline(0,buffered=6999,sources=8))
+        assertEquals(2_000L,deadline(0,buffered=6999,sources=8))
     }
 
     @Test fun s22ReplacementRestoresHidden1016In1009SlotWithoutRelabelling() {

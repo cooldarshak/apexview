@@ -423,4 +423,56 @@ class ArchiveCameraChangeTest {
         ) { _,_,_ -> }
         assertEquals(parent.startUs+1_920_000L,ready?.startUs)
     }
+
+    @Test fun rearmDoesNotCancel177WhileReplacementIndexIsBeingBuilt() = runBlocking<Unit> {
+        val parent = group(177)
+        var position = parent.startUs / 1000 - 1900
+        var polls = 0
+        var indexed = false
+        val loads = mutableListOf<Int>()
+        val cut = parent.copy(startUs = parent.startUs + 1_920_000L, internalCut = true)
+        val result = ArchiveCameraChange.prepare(
+            next = { minimum ->
+                assertEquals(177, minimum)
+                when {
+                    indexed -> cut
+                    position < parent.startUs / 1000 - 350 -> parent
+                    else -> { polls++; group(178) }
+                }
+            }, speed = 1f, current = {}, discardedGroup = 176, positionMs = { position },
+            laterCutQueued = { it.group == 177 },
+            load = {
+                loads += it.group
+                position += 1575
+                kotlinx.coroutines.withTimeout(2000) { while (polls == 0) kotlinx.coroutines.delay(10) }
+                indexed = true
+                true
+            },
+        ) { _,_,_ -> }
+        assertEquals(listOf(177), loads)
+        assertEquals(cut,result)
+    }
+
+    @Test fun rearmMovesForwardOnceIfTheReplacementHasNoMatchingCut() = runBlocking<Unit> {
+        val loads = mutableListOf<Int>()
+        val result = ArchiveCameraChange.prepare(
+            next = { group(177 + loads.size) }, speed = 1f, current = {}, discardedGroup = 176,
+            positionMs = { 177 * 5760L - 1900L }, laterCutQueued = { true },
+            load = { loads += it.group; true },
+        ) { _,_,_ -> }
+        assertNull(result)
+        assertEquals(listOf(177,178), loads)
+    }
+
+    @Test fun indexLoadCanYieldOnceOnlyForALaterParentAndAnUnclaimedQueuedCut() {
+        val route = ArchiveVideoSplice<String>()
+        assertTrue(route.arm(group(176).copy(internalCut = true)))
+        assertFalse(route.yieldIndexLoad(176,176,true))
+        assertFalse(route.yieldIndexLoad(176,180,false))
+        assertFalse(route.yieldIndexLoad(175,180,true))
+        assertTrue(route.yieldIndexLoad(176,180,true))
+        assertFalse(route.yieldIndexLoad(176,180,true))
+        assertTrue(route.cancelBeforeRead("candidate"))
+        assertFalse(route.yieldIndexLoad(176,180,true))
+    }
 }

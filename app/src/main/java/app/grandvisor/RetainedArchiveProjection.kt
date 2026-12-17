@@ -11,7 +11,11 @@ internal object RetainedArchiveProjection {
         if (speed != 1f || thermal !in 0..2 || sources !in 2..8 || nowMs < 0) return null
         // Larger atlases are costlier. Keep just a short burst, with the same reserve.
         val window = if (sources > 5) 3_000L else UNDO_MS
-        val deadline = priorDeadline ?: (nowMs + window)
+        // Split chunks can report less than a full window immediately after a
+        // switch. Spend only the surplus, rounded down to whole seconds.
+        if (bufferedMs < 4_001L || nowMs > Long.MAX_VALUE - window) return null
+        val available = minOf(window, (bufferedMs - 4_000L) / 1000L * 1000L)
+        val deadline = priorDeadline ?: (nowMs + available)
         val remaining = deadline - nowMs
         return deadline.takeIf { remaining in 1..window && bufferedMs >= remaining + 4_000L }
     }

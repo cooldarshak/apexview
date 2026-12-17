@@ -5311,10 +5311,16 @@ class AppState(
         val previouslyRemoved = priorProjection?.removed.orEmpty()
         val deadline = if (adaptive) {
             if (additions.isNotEmpty() && priorProjection?.undoDeadlineMs == null) return null
-            RetainedArchiveProjection.undoDeadline(android.os.SystemClock.elapsedRealtime(),
-                priorProjection?.undoDeadlineMs, host.feed.player.totalBufferedDuration,
-                host.feed.player.playbackParameters.speed, playbackThermalStatus, binding.atlas.sourceLabels.size)
-                ?: return null
+            val now = android.os.SystemClock.elapsedRealtime()
+            val buffered = host.feed.player.totalBufferedDuration
+            val speed = host.feed.player.playbackParameters.speed
+            val count = binding.atlas.sourceLabels.size
+            RetainedArchiveProjection.undoDeadline(now, priorProjection?.undoDeadlineMs, buffered,
+                speed, playbackThermalStatus, count).also { expiry ->
+                if (DiagnosticLogs.recording) android.util.Log.i("PitwallPlayback",
+                    "CAMERA_UNDO_WINDOW sources=$count bufferedMs=$buffered thermal=$playbackThermalStatus " +
+                        "speed=$speed remainingMs=${expiry?.minus(now)}")
+            } ?: return null
         } else null
         // Re-show a hidden window only after receiving the same authorized offer
         // again. A new token, route, camera or licence follows normal preparation.
@@ -5921,6 +5927,11 @@ class AppState(
             discardedGroup = discardedGroup,
             initialGroup = candidate.preparedMovingCameraGroup ?: 0,
             positionMs = { host.player.currentPosition },
+            laterCutQueued = { target ->
+                val future = host.player.currentPosition * 1000L +
+                    app.grandvisor.tiled.ArchiveCameraChange.queueLeadUs(speed)
+                speed == 1f && graph.queuedCutsUs.any { it > maxOf(target.startUs, future) && it < target.endUs }
+            },
             next = { minimumGroup ->
                 graph.nextSplice(candidate, host.player.currentPosition, retained, speed, minimumGroup)
             },

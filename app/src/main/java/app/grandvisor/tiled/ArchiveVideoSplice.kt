@@ -64,6 +64,9 @@ internal class ArchiveVideoSplice<T : Any>(private val nowNs: () -> Long = Syste
         return true
     }
 
+    @Synchronized fun yieldIndexLoad(boundary: Int, index: Long, queuedWithPrefix: Boolean): Boolean =
+        queuedWithPrefix && index > boundary && yieldLaterLoad(boundary)
+
     @Synchronized fun discardTimeUs(): Long? =
         pending?.takeIf { it.adaptive && !claimed && it.internalCut }?.startUs
 

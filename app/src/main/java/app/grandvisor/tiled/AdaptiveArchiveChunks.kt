@@ -73,6 +73,13 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
                 // The preceding chunk stays queued, so getNextChunk can claim
                 // the prepared IDR without waiting for an unused download.
                 val boundary = graph.localVideoSplice.discardFrom()
+                // Index loads own no samples, but occupy the same serial loader as
+                // a video chunk. In #1234 the read of 180 blocked a cut in 176.
+                // Yield once, only for a still-future cut with its prefix present.
+                if (boundary != null && loadingChunk is ArchiveIndexLoad &&
+                    queue.lastOrNull()?.nextChunkIndex == loadingChunk.index &&
+                    graph.localVideoSplice.yieldIndexLoad(boundary, loadingChunk.index,
+                        getPreferredQueueSize(playbackPositionUs, queue) in 1 until queue.size)) return true
                 if (boundary != null && loadingChunk is MediaChunk &&
                     queue.size >= 2 && queue.last() === loadingChunk &&
                     loadingChunk.chunkIndex >= boundary.toLong() &&
@@ -200,6 +207,7 @@ internal class ArchiveGopChunk(private val parent: BaseMediaChunk, val part: Arc
 private class ArchiveIndexLoad(source: androidx.media3.datasource.DataSource, parent: BaseMediaChunk) :
     Chunk(source, parent.dataSpec, C.DATA_TYPE_MEDIA_INITIALIZATION, parent.trackFormat,
         parent.trackSelectionReason, parent.trackSelectionData, parent.startTimeUs, parent.endTimeUs, null) {
+    val index = parent.chunkIndex
     @Volatile private var cancelled = false
     override fun cancelLoad() { cancelled = true }
     override fun load() {
