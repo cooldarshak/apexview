@@ -11,6 +11,20 @@ class RetainedArchiveProjectionTest {
     private val main = RetainedArchiveProjection.Feed(1, "main", 0, 1080)
     private val one = RetainedArchiveProjection.Feed(2, "one", 0, 1080)
 
+    @Test fun s22BurstCanUndoButRepeatedTapsCannotExtendTheDeadline() {
+        fun deadline(now:Long, prior:Long?=null, buffered:Long=12_000, speed:Float=1f,
+                     thermal:Int=1, sources:Int=4) =
+            RetainedArchiveProjection.undoDeadline(now,prior,buffered,speed,thermal,sources)
+        val expiry = deadline(0)
+        assertEquals(8_000L,expiry)
+        for (tap in listOf(710L,1426L,7107L)) assertEquals(expiry,deadline(tap,expiry,12000L-tap))
+        assertNull(deadline(8000,expiry))
+        assertNull(deadline(0,buffered=11999))
+        assertNull(deadline(0,speed=2f))
+        assertNull(deadline(0,thermal=3))
+        assertNull(deadline(0,sources=6))
+    }
+
     @Test fun admitsExactMappedSubsetWithoutRenditionChange() {
         assertTrue(RetainedArchiveProjection.admitted(binding, 4, listOf(main, one), 1080, 1080))
         assertFalse(RetainedArchiveProjection.admitted(binding, 4, listOf(main, one), 540, 1080))

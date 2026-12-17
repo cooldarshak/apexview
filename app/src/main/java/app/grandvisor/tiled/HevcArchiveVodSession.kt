@@ -446,9 +446,10 @@ internal class HevcArchiveVodSession(
 
     /** Give camera preparation brief headroom only when the incumbent has
      * buffered video. A warm read already in progress can still become demand. */
-    internal fun deferOptionalForCameraChange(bufferedMs: Long): AutoCloseable? {
-        if (bufferedMs < 12_000L) return null
-        val pause = OptionalPause(android.os.SystemClock.elapsedRealtime() + 3_000L)
+    internal fun deferOptionalForCameraChange(bufferedMs: Long, durationMs: Long? = null): AutoCloseable? {
+        if (durationMs == null && bufferedMs < 12_000L) return null
+        if (durationMs != null && (durationMs !in 1L..8_000L || bufferedMs < durationMs + 4_000L)) return null
+        val pause = OptionalPause(android.os.SystemClock.elapsedRealtime() + (durationMs ?: 3_000L))
         optionalPause.set(pause)
         startupStage("CAMERA_OPTIONAL_PREFETCH_DEFERRED")
         return AutoCloseable { optionalPause.compareAndSet(pause,null) }

@@ -3,6 +3,17 @@ package app.grandvisor
 /** A layout-only clear replay removal keeps the installed Media3 source graph.
  * Bound unused source traffic and never use a larger atlas to skip a quality change. */
 internal object RetainedArchiveProjection {
+    // One non-renewing window for the whole burst, never a timer per tap.
+    // Leave four seconds of buffered programme for graph retirement.
+    const val UNDO_MS = 8_000L
+    fun undoDeadline(nowMs: Long, priorDeadline: Long?, bufferedMs: Long, speed: Float,
+                     thermal: Int, sources: Int): Long? {
+        if (speed != 1f || thermal !in 0..2 || sources !in 2..5 || nowMs < 0) return null
+        val deadline = priorDeadline ?: (nowMs + UNDO_MS)
+        val remaining = deadline - nowMs
+        return deadline.takeIf { remaining in 1..UNDO_MS && bufferedMs >= remaining + 4_000L }
+    }
+
     data class Feed(val tileId: Int, val label: String, val requestedHeight: Int, val actualHeight: Int?)
 
     fun admitted(

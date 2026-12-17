@@ -135,8 +135,10 @@ class AppState(
         val committedNs: Long,
         val removed: List<RemovedAtlasFeed>,
         val layoutOnly: Boolean = true,
+        val undoDeadlineMs: Long? = null,
     )
     private var clearProjection: ClearProjection? = null
+    private var cameraUndoJob: Job? = null
     private var submittedClearScene: app.grandvisor.scene.VideoScene? = null
     private var stableClearScene: Pair<app.grandvisor.scene.InstalledAtlasDescriptor,app.grandvisor.scene.VideoScene>? = null
     private class VideoSplicePreview(val atlas: app.grandvisor.scene.InstalledAtlasDescriptor, val slots: Set<Int>)
@@ -4878,6 +4880,10 @@ class AppState(
         if (owner.player.totalBufferedDuration < 4_000L || owner.buffering) return result("FOREGROUND_BUFFER")
         val offer = sessions[sheet.contentId] ?: return result("NO_CACHED_OFFER")
         val stream = runCatching { offer.channelStream(candidate,sheet.contentId) }.getOrNull() ?: return result("CHANNEL_NOT_OFFERED")
+        val visible = activeClearProjection(owner.installedArchiveAtlas)
+        if (visible != null && (visible.undoDeadlineMs ?: 0L) > android.os.SystemClock.elapsedRealtime() &&
+            visible.removed.any { it.channel == candidate && it.offer == stream })
+            return result("ALREADY_DECODED_UNDO")
         // Only an explicit HLS alternative in the same offer is eligible when its primary
         // stream carries a licence. The capture still validates playlist, init and freshness.
         if (stream.licenseUrl != null && stream.authorizedHlsCandidateUrl == null) return result("PROTECTED_PRIMARY")
@@ -5280,8 +5286,10 @@ class AppState(
         additions: Map<Channel, PlayInfo> = emptyMap(),
         pendingOffer: Boolean = false,
     ): List<Tile>? {
-        // Removing a camera from an adaptive graph must also retire its media.
-        if (singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true) return null
+        // Only an already buffered, locally owned adaptive replay may defer retirement.
+        val adaptive = singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true
+        if (adaptive && (controlledPlaybackExperiment || cameraPublication != null ||
+            compositionReleaseGateOwner != null || playbackWork.retryPending)) return null
         val reserved = singleDecoderScenePlayer?.archiveVideoGraph?.reservedAtlasSlots != null
         if (freed.isEmpty() == additions.isEmpty() || freed.distinct().size != freed.size ||
             freed.any { it !in tiles || it.audible } || auth != AuthState.SIGNED_IN ||
@@ -5298,6 +5306,13 @@ class AppState(
         val retained = tiles.filter { it !in freed }
         val priorProjection = activeClearProjection(binding.atlas)
         val previouslyRemoved = priorProjection?.removed.orEmpty()
+        val deadline = if (adaptive) {
+            if (additions.isNotEmpty() && priorProjection?.undoDeadlineMs == null) return null
+            RetainedArchiveProjection.undoDeadline(android.os.SystemClock.elapsedRealtime(),
+                priorProjection?.undoDeadlineMs, host.feed.player.totalBufferedDuration,
+                host.feed.player.playbackParameters.speed, playbackThermalStatus, binding.atlas.sourceLabels.size)
+                ?: return null
+        } else null
         // Re-show a hidden window only after receiving the same authorized offer
         // again. A new token, route, camera or licence follows normal preparation.
         val restored = additions.map { (channel, offer) ->
@@ -5305,7 +5320,7 @@ class AppState(
         }
         val finalOffers = retained.map { it.feed.sourceStream } + additions.values
         val retainedHeight = archive.selectedHeight.takeIf {
-            reservedSlots != null || finalOffers.size == 1 || priorProjection != null
+            adaptive || reservedSlots != null || finalOffers.size == 1 || priorProjection != null
         }
         if (host in freed || tiles.any { it.contentId != contentId } ||
             bindingFor(binding.atlas) !== binding || !isInstalledClearSceneOwner(host.feed, binding.atlas) ||
@@ -5356,7 +5371,10 @@ class AppState(
             handPlaced = false
             val hidden = (previouslyRemoved - restored.toSet()) +
                 freed.map { RemovedAtlasFeed(it.id, it.channel, it.feed.sourceStream) }
-            clearProjection = ClearProjection(binding.atlas.generation, tiles.map { it.id }.toSet(), System.nanoTime(), hidden)
+            val projection = ClearProjection(binding.atlas.generation, tiles.map { it.id }.toSet(),
+                System.nanoTime(), hidden, undoDeadlineMs = deadline?.takeIf { hidden.isNotEmpty() })
+            clearProjection = projection
+            if (adaptive) scheduleCameraRetirement(host, projection)
             submittedClearScene = null
             stableClearScene = null
             selectionTrace?.takeIf { it.contentId == contentId }?.bindWindowIdentities(
@@ -5376,6 +5394,47 @@ class AppState(
             retirePlaybackOwners(staged.filter { it !in tiles }.map { it.feed }, { it.release() }) { error ->
                 android.util.Log.w("PitwallPlayback", "PROJECTED_ADDITION_RETIRE_FAILED type=${error.javaClass.simpleName}")
             }
+        }
+    }
+
+    private fun scheduleCameraRetirement(host: Tile, projection: ClearProjection) {
+        cameraUndoJob?.cancel()
+        cameraUndoJob = null
+        val deadline = projection.undoDeadlineMs ?: return
+        val owner = host.feed
+        val atlas = owner.installedArchiveAtlas ?: return
+        val graph = owner.archiveSceneSession ?: return
+        cameraUndoJob = scope.launch {
+            val pause = graph.deferOptionalForCameraChange(owner.player.totalBufferedDuration,
+                (deadline - android.os.SystemClock.elapsedRealtime()).coerceIn(1L,RetainedArchiveProjection.UNDO_MS))
+            try {
+                while (clearProjection === projection && singleDecoderScenePlayer === owner &&
+                    owner.archiveSceneSession === graph && owner.installedArchiveAtlas === atlas &&
+                    tiles.map { it.id }.toSet() == projection.tileIds) {
+                    val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+                    if (remaining > 0 && playbackThermalStatus in 0..2 &&
+                        owner.player.playbackParameters.speed == 1f &&
+                        owner.player.totalBufferedDuration >= remaining + 4_000L) {
+                        kotlinx.coroutines.delay(minOf(remaining,250L))
+                        continue
+                    }
+                    // Never replace a newer edit, seek, transfer or route.
+                    if (!playing || !owner.player.isPlaying || !planA22SelectionSettled || cameraPublication != null || inPip ||
+                        castingActive || castBusy || castPlaybackHandedOff || externalDisplayActive ||
+                        externalDisplayRequested || replayClipRunning || replayClipRequested ||
+                        controlledPlaybackExperiment) {
+                        kotlinx.coroutines.delay(250L)
+                        continue
+                    }
+                    if (activeClearProjection(atlas) === projection && host in tiles && host.audible &&
+                        host.feed === owner && !protectedRollingSceneActive && !isLive &&
+                        decoderMode == DecoderMode.SINGLE) {
+                        android.util.Log.i("PitwallPlayback","CAMERA_UNDO_RETIRE hidden=${projection.removed.size}")
+                        startArchiveSingleDecoderComposition(host.contentId, preserveProgrammeOnSelection = true)
+                    }
+                    break
+                }
+            } finally { pause?.close() }
         }
     }
 
@@ -12926,6 +12985,8 @@ class AppState(
     fun stopAll() = stopAllInternal(cancelOffer = true)
 
     private fun stopAllInternal(cancelOffer: Boolean) {
+        cameraUndoJob?.cancel()
+        cameraUndoJob = null
         // End the seek and selection on their original handle before platform
         // effects can fail, cancel jobs or change the route under the reducer.
         try {
