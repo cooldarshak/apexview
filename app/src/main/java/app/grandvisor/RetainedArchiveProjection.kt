@@ -14,6 +14,14 @@ internal object RetainedArchiveProjection {
         return deadline.takeIf { remaining in 1..UNDO_MS && bufferedMs >= remaining + 4_000L }
     }
 
+    /** Only exchange two identities in the same complete, disjoint installed set. */
+    fun exchangeSlot(visible: List<Int>, hidden: List<Int>, outgoing: Int, incoming: Int,
+                     sourceCount: Int): Int? {
+        if (visible.size + hidden.size != sourceCount || (visible + hidden).toSet().size != sourceCount ||
+            incoming !in hidden) return null
+        return visible.indexOf(outgoing).takeIf { it >= 0 }
+    }
+
     data class Feed(val tileId: Int, val label: String, val requestedHeight: Int, val actualHeight: Int?)
 
     fun admitted(

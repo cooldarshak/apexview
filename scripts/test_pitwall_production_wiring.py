@@ -15,6 +15,19 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_single_camera_replacement_checks_existing_picture_before_composition(self):
+        app = contents("app/src/main/java/app/grandvisor/AppState.kt")
+        switch = app.split("private fun switchFeed(",1)[1].split("switchJob.invokeOnCompletion",1)[0]
+        reuse = switch.index("projectFiniteArchiveSelection(")
+        self.assertLess(switch.index("streamFor("),reuse)
+        self.assertLess(switch.index("awaitCameraPublication("),reuse)
+        self.assertLess(switch.index("rejectIncompatibleProgrammeSelection("),reuse)
+        self.assertLess(reuse,switch.index("startArchiveSingleDecoderComposition("))
+        self.assertIn("selectionTransitions.accept(transition)",switch[reuse:switch.index("val old = requestedOwner")])
+        project = app.split("private fun projectFiniteArchiveSelection(",1)[1].split("private fun scheduleCameraRetirement",1)[0]
+        self.assertLess(project.index("it.offer == offer"),project.index("exchangeSlot("))
+        self.assertLess(project.index("RetainedArchiveProjection.admitted"),project.index("tiles.remove(tile)"))
+
     def test_a401_keeps_ordinary_owner_across_replay_seek_and_atlas_rebind(self):
         runner = contents("app/src/main/java/app/grandvisor/PlanRProductionBenchmark.kt")
         launch = runner.split("private suspend fun executeScenarios(", 1)[1].split("ScenarioRun(app, view)", 1)[0]

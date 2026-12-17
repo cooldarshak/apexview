@@ -25,6 +25,28 @@ class RetainedArchiveProjectionTest {
         assertNull(deadline(0,sources=6))
     }
 
+    @Test fun s22ReplacementRestoresHidden1016In1009SlotWithoutRelabelling() {
+        val labels = listOf("1033","1009","1016","1011","1005")
+        val installed = InstalledClearTileBinding(labels,labels.mapIndexed { i,label -> i+1 to label })
+        val visible = listOf(1,2)
+        val hidden = listOf(4,3,5)
+        fun slot(ids:List<Int>,old:Int=2,next:Int=3) =
+            RetainedArchiveProjection.exchangeSlot(visible,ids,old,next,5)
+        assertEquals(1,slot(hidden))
+        assertNull(slot(hidden,old=4))
+        assertNull(slot(hidden,next=2))
+        assertNull(slot(listOf(3,3,5)))
+        assertNull(slot(listOf(3,2,5)))
+        assertNull(slot(listOf(3,5)))
+        val programme = RetainedArchiveProjection.Feed(1,"1033",1080,1080)
+        val incoming = RetainedArchiveProjection.Feed(3,"1016",540,540)
+        fun accept(feed:RetainedArchiveProjection.Feed) = RetainedArchiveProjection.admitted(
+            installed,5,listOf(programme,feed),540,540,restoring=true,maximumHidden=4)
+        assertTrue(accept(incoming))
+        assertFalse(accept(incoming.copy(tileId=2)))
+        assertFalse(accept(incoming.copy(requestedHeight=1080)))
+    }
+
     @Test fun admitsExactMappedSubsetWithoutRenditionChange() {
         assertTrue(RetainedArchiveProjection.admitted(binding, 4, listOf(main, one), 1080, 1080))
         assertFalse(RetainedArchiveProjection.admitted(binding, 4, listOf(main, one), 540, 1080))

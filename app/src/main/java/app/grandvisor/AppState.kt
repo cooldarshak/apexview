@@ -5291,7 +5291,10 @@ class AppState(
         if (adaptive && (controlledPlaybackExperiment || cameraPublication != null ||
             compositionReleaseGateOwner != null || playbackWork.retryPending)) return null
         val reserved = singleDecoderScenePlayer?.archiveVideoGraph?.reservedAtlasSlots != null
-        if (freed.isEmpty() == additions.isEmpty() || freed.distinct().size != freed.size ||
+        val exchange = freed.isNotEmpty() && additions.isNotEmpty()
+        if (exchange && (!adaptive || !pendingOffer || freed.size != 1 || additions.size != 1 ||
+            freed.single().pinned || freed.single().id == bigTileId || pendingNamedLayout != null)) return null
+        if ((freed.isEmpty() && additions.isEmpty()) || freed.distinct().size != freed.size ||
             freed.any { it !in tiles || it.audible } || auth != AuthState.SIGNED_IN ||
             protectedRollingSceneActive || isTclG09() && !reserved || isLive || browsing || inPip || arranging ||
             handPlaced || laptopActive || radioOpen || singleDecoderFailure != null || focusTileId != null || activeNamedLayoutId != null ||
@@ -5318,6 +5321,9 @@ class AppState(
         val restored = additions.map { (channel, offer) ->
             previouslyRemoved.singleOrNull { it.channel == channel && it.offer == offer } ?: return null
         }
+        val slot = if (exchange) RetainedArchiveProjection.exchangeSlot(
+            tiles.map { it.id }, previouslyRemoved.map { it.id }, freed.single().id, restored.single().id,
+            binding.atlas.sourceLabels.size) ?: return null else null
         val finalOffers = retained.map { it.feed.sourceStream } + additions.values
         val retainedHeight = archive.selectedHeight.takeIf {
             adaptive || reservedSlots != null || finalOffers.size == 1 || priorProjection != null
@@ -5365,8 +5371,23 @@ class AppState(
                 tile.layoutMotion?.cancel()
                 tiles.remove(tile)
             }
-            staged.forEach { tile -> tiles.add(tile); raise(tile) }
-            nativeArchiveTiles = nativeArchiveTiles.filter { it in retained } + staged
+            if (slot != null) {
+                // Restore the installed source identity in the outgoing window's position.
+                // Relabelling the outgoing ID would leave it bound to the wrong crop.
+                val outgoing = freed.single()
+                val incoming = staged.single()
+                incoming.x = outgoing.x
+                incoming.y = outgoing.y
+                incoming.w = outgoing.w
+                incoming.h = outgoing.h
+                incoming.z = outgoing.z
+                incoming.hasLayoutSlot = outgoing.hasLayoutSlot
+                tiles.add(slot, incoming)
+                nativeArchiveTiles = tiles.toList()
+            } else {
+                staged.forEach { tile -> tiles.add(tile); raise(tile) }
+                nativeArchiveTiles = nativeArchiveTiles.filter { it in retained } + staged
+            }
             tileMenu = null
             handPlaced = false
             val hidden = (previouslyRemoved - restored.toSet()) +
@@ -10179,6 +10200,15 @@ class AppState(
                 return@taskWithJob
             if (!tile.audible && tile !== protectedCompositionHost && rejectIncompatibleProgrammeSelection(tile.contentId,
                     tiles.map { if (it === tile) stream else it.feed.sourceStream })) return@taskWithJob
+            // A picker exchange goes through switchFeed, bypassing both addFeeds and
+            // applyPickedFeedBatch. Reuse a decoded camera only after the offer and
+            // publication checks, before creating another Media3 composition.
+            if (requestedMode == DecoderMode.SINGLE && directCandidate == null && failures.isEmpty() &&
+                currentSwitch() && projectFiniteArchiveSelection(tile.contentId, listOf(tile),
+                    mapOf(channel to stream), pendingOffer = true) != null) {
+                selectionTransitions.accept(transition)
+                return@taskWithJob
+            }
             val old = requestedOwner
             // Start where the tile was (switching the leader from the start once pulled every
             // other feed back with it), allowing for the time a feed takes to start while playing,
