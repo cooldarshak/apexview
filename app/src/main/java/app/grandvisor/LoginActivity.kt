@@ -64,14 +64,32 @@ class LoginActivity : ComponentActivity() {
         }
         setContentView(web)
 
-        web.loadUrl(LoginCookie.LOGIN_URL)
-        web.requestFocus()
-        handler.post(poll)
+        // Explicit login is separate from saved-session retry. Expire only the
+        // F1 login cookie and await all writes before navigating or polling.
+        val manager = CookieManager.getInstance()
+        val domains = listOf("", "; Domain=account.formula1.com", "; Domain=formula1.com")
+        var pending = domains.size
+        domains.forEach { domain ->
+            manager.setCookie("https://account.formula1.com/",
+                "login-session=; Max-Age=0; Path=/; Secure; HttpOnly$domain") {
+                if (--pending == 0 && !isFinishing && !isDestroyed) {
+                    residualToken = LoginCookie.readToken()
+                    web.loadUrl(LoginCookie.LOGIN_URL)
+                    web.requestFocus()
+                    handler.postDelayed(poll, 500)
+                }
+            }
+        }
     }
 
+    private var residualToken: String? = null
+
     private fun captureToken(): Boolean {
+        if (isFinishing || isDestroyed) return true
         val token = LoginCookie.readToken() ?: return false
-        TokenStore.save(this, token)
+        if (token == residualToken) return false
+        // The caller reads this app's cookie only on RESULT_OK. Never place
+        // credentials in a result Intent or overwrite a verified session here.
         setResult(RESULT_OK)
         finish()
         return true
@@ -79,6 +97,8 @@ class LoginActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(poll)
+        web.stopLoading()
+        (web.parent as? android.view.ViewGroup)?.removeView(web)
         web.destroy()
         super.onDestroy()
     }

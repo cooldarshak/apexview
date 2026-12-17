@@ -3856,19 +3856,44 @@ class AppState(
 
     fun startLogin() = openLogin()
 
+    private var loginJob: kotlinx.coroutines.Job? = null
+    private var retryToken: String? = null
+    var canRetryLogin by mutableStateOf(false)
+        private set
+
     fun onLoginFinished() {
-        TokenStore.load(context)?.let(::signIn)
+        val token = LoginCookie.readToken()
+        if (token == null) message = "F1 TV didn't return a session. Please sign in again."
+        else signIn(token)
+    }
+
+    fun retryLogin() {
+        if (!busy && canRetryLogin) retryToken?.let(::signIn)
+    }
+
+    fun cancelLogin() {
+        if (auth != AuthState.CHECKING) return
+        loginEpoch.invalidate()
+        loginJob?.cancel()
+        loginJob = null
+        auth = AuthState.SIGNED_OUT
+        canRetryLogin = retryToken != null
+        busy = runningTasks > 0
     }
 
     fun usePastedToken() {
         val token = pastedToken.trim()
         if (token.isEmpty()) return
-        TokenStore.save(context, token)
+        pastedToken = ""
         signIn(token)
     }
 
     private fun signIn(token: String) {
         loginEpoch.invalidate()
+        loginJob?.cancel()
+        retryToken = token
+        canRetryLogin = false
+        message = null
         val loginTicket = loginEpoch.ticket()
         playbackWork.cancelOffer()
         invalidatePlayOffers()
@@ -3881,11 +3906,19 @@ class AppState(
         cancelPickerWarmup()
         PlanRMediaTransport.authorizationChanged()
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { PlanRMediaTransport.refreshScope() }
-        scope.launch {
+        loginJob = scope.launch {
             busy = true
             try {
-                loginOwner.login(token)
+                val recovery = LoginRecovery(report = { stage, attempt, status, retry ->
+                    if (DiagnosticLogs.recording) android.util.Log.i("PitwallAuth",
+                        "LOGIN stage=$stage attempt=$attempt status=$status retry=$retry")
+                })
+                kotlinx.coroutines.withTimeoutOrNull(30_000L) {
+                    loginOwner.login(token, recovery)
+                } ?: throw java.net.SocketTimeoutException()
                 if (!loginEpoch.owns(loginTicket)) return@launch
+                TokenStore.save(context, token)
+                retryToken = null
                 api = loginOwner
                 invalidateCatalogue(clearPublished=true)
                 tier = api.tier
@@ -3898,7 +3931,11 @@ class AppState(
             } catch (e: Exception) {
                 if (loginEpoch.owns(loginTicket)) {
                     auth = AuthState.SIGNED_OUT
-                    message = "Couldn't sign in: ${e.message}"
+                    canRetryLogin = LoginRecovery.temporary(e) || (e is F1TvHttpException && e.status == 429)
+                    if (!canRetryLogin) retryToken = null
+                    message = LoginRecovery.message(e)
+                    if (DiagnosticLogs.recording) android.util.Log.i("PitwallAuth",
+                        "LOGIN outcome=failed type=${e.javaClass.simpleName} retryAvailable=$canRetryLogin")
                 }
             } finally {
                 if (loginEpoch.owns(loginTicket)) busy = runningTasks > 0
@@ -3936,6 +3973,11 @@ class AppState(
         // Revoke the old account before any potentially failing player/Cast
         // retirement. An obsolete login or PLAY callback cannot republish it.
         loginEpoch.invalidate()
+        loginJob?.cancel()
+        loginJob = null
+        retryToken = null
+        pastedToken = ""
+        canRetryLogin = false
         auth = AuthState.SIGNED_OUT
         val cleanup=app.grandvisor.tiled.ArchiveRetirementSteps()
         cleanup.run { invalidatePlayOffers() }

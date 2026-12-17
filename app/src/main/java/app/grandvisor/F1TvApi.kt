@@ -228,18 +228,33 @@ class F1TvApi internal constructor(
     private fun url(version: String, path: String) =
         "$BASE/$version/$loginStatus/$LANGUAGE/$platform/ALL/$path"
 
-    suspend fun login(token: String) = withContext(Dispatchers.IO) {
-        loadConfig()
-        prepared = true
+    suspend fun login(token: String) = login(token, null)
 
-        val result = get(
-            "$BASE/2.0/R/$LANGUAGE/$platform/ALL/USER/ENTITLEMENT",
-            mapOf("ascendontoken" to token),
-        ).getJSONObject("resultObj")
+    // Keep receiver authorization on its existing single-attempt deadline.
+    internal suspend fun login(token: String, recovery: LoginRecovery?) = withContext(Dispatchers.IO) {
+        suspend fun <T> stage(name: LoginRecovery.Stage, request: suspend () -> T): T =
+            if (recovery == null) request() else recovery.read(name, request)
 
-        entitlement = result.getString("entitlementToken")
+        stage(LoginRecovery.Stage.CONFIG) { loadConfig() }
+        val result = stage(LoginRecovery.Stage.ENTITLEMENT) {
+            get("$BASE/2.0/R/$LANGUAGE/$platform/ALL/USER/ENTITLEMENT",
+                mapOf("ascendontoken" to token)).getJSONObject("resultObj")
+        }
+        val verified = (result.opt("entitlementToken") as? String)
+            ?.takeIf { it.isNotBlank() && it != "null" } ?: throw IOException("Missing entitlement")
+        val location = stage(LoginRecovery.Stage.LOCATION) {
+            get("$BASE/1.0/R/$LANGUAGE/$platform/ALL/USER/LOCATION",
+                mapOf("entitlementtoken" to verified)).getJSONObject("resultObj")
+                .getJSONArray("userLocation").getJSONObject(0)
+        }
+        val verifiedTier = location.getString("entitlement")
+        val verifiedGroup = location.getInt("groupId")
+        currentCoroutineContext().ensureActive()
+        entitlement = verified
         ascendon = token
-        refreshLocation()
+        tier = verifiedTier
+        groupId = verifiedGroup
+        prepared = true
     }
 
     /** Config and location without signing in, so the catalog can be browsed before login. */

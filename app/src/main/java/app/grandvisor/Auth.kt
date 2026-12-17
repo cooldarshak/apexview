@@ -58,8 +58,8 @@ object LoginCookie {
         }
         for (candidate in listOfNotNull(raw, decoded).distinct()) {
             try {
-                val token = JSONObject(candidate).optJSONObject("data")?.optString("subscriptionToken")
-                if (!token.isNullOrEmpty()) return token
+                val token = JSONObject(candidate).optJSONObject("data")?.opt("subscriptionToken") as? String
+                if (!token.isNullOrBlank() && token != "null" && token.none { it.isISOControl() }) return token
             } catch (_: JSONException) {
                 // Try the next encoding.
             }

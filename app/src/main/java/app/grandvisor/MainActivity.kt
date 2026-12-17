@@ -109,7 +109,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (ownsController()) app.onLoginFinished()
+        if (ownsController() && it.resultCode == android.app.Activity.RESULT_OK) app.onLoginFinished()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -411,6 +411,7 @@ private fun Root(app: AppState) {
     val watching = app.tiles.isNotEmpty() && !app.browsing
     val handlesBack = handlesRootBack(app.backStack.size, app.tiles.isNotEmpty(),
         app.picker != null, app.tileMenu != null, app.mapSheetOpen)
+    BackHandler(enabled = app.auth == AuthState.CHECKING) { app.cancelLogin() }
     BackHandler(enabled = app.auth == AuthState.SIGNED_IN && handlesBack) {
         when {
             app.tileMenu != null -> app.closeTileMenu()
@@ -424,7 +425,7 @@ private fun Root(app: AppState) {
 
     Box(Modifier.fillMaxSize().background(UiInk.background)) {
         when (app.auth) {
-            AuthState.CHECKING -> Unit
+            AuthState.CHECKING -> LoginProgress(app)
             AuthState.SIGNED_OUT -> SignInScreen(app)
             AuthState.SIGNED_IN -> {
                 AnimatedContent(

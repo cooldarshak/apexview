@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -737,6 +738,16 @@ private fun duration(seconds: Int): String? {
 // Screens.
 
 @Composable
+internal fun LoginProgress(app: AppState) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Checking your F1 TV account…", style = UiType.subhead)
+            SecondaryButton("Cancel", onClick = app::cancelLogin)
+        }
+    }
+}
+
+@Composable
 fun SignInScreen(app: AppState) {
     var useToken by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(UiInk.background)) {
@@ -748,13 +759,19 @@ fun SignInScreen(app: AppState) {
         )
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 0.85f to UiInk.background)))
         Column(
-            Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(SidePadding).widthIn(max = 480.dp),
+            Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(SidePadding).widthIn(max = 480.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             GrandVisorWordmark()
             Text("Every feed of every session, arranged the way you want. Sign in with your F1 TV account.", style = UiType.subhead)
             Spacer(Modifier.height(8.dp))
-            PrimaryButton("Sign in", modifier = Modifier.fillMaxWidth(), enabled = !app.busy, onClick = app::startLogin)
+            if (app.canRetryLogin) {
+                PrimaryButton("Retry", modifier = Modifier.fillMaxWidth(), enabled = !app.busy, onClick = app::retryLogin)
+                SecondaryButton("Sign in again", Modifier.fillMaxWidth(), onClick = app::startLogin)
+            } else {
+                PrimaryButton("Sign in", modifier = Modifier.fillMaxWidth(), enabled = !app.busy, onClick = app::startLogin)
+            }
             SecondaryButton("Receive from phone", Modifier.fillMaxWidth(), onClick = app::openTvReceiver)
             if (useToken) {
                 OutlinedTextField(
