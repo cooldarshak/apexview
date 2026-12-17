@@ -51,6 +51,7 @@ internal object PlanRProductionBenchmark {
     private var deviceWindowsOnly=false
     private var overlaySuite:PlanVOverlayConfig?=null
     private var a401Suite=false
+    internal val runningPickerReplay get() = a401Suite && running
     var lastA401 by mutableStateOf<String?>(null)
         private set
     private var pickerSuite=false
@@ -263,6 +264,8 @@ internal object PlanRProductionBenchmark {
             a3&&app.playbackSpeed!=1f->"Set playback speed to 1x for the focused A3 comparison"
             !app.playing||app.durationMs<120_000L||app.isLive->"Start a recorded replay"
             app.tiles.firstOrNull()?.let{!app.planRScenarioRouteAllowed(it.contentId)}!=false->"Use local Rust single-decoder playback"
+            a401 && !PlanA401.isMain(app.tiles.singleOrNull()?.channel) ->
+                "Start with F1 Live as your only feed. This test adds driver onboards only."
             else->app.planRScenarioAdmission(a22!=null)
         }
         if(reason!=null){
@@ -1491,6 +1494,7 @@ internal object PlanRProductionBenchmark {
             val intentNs=System.nanoTime()
             val uiBefore=PlanA22UiVisibility.snapshot(start)
             val queueBefore=DiagnosticLogs.bufferQueueTotals();val logEpoch=DiagnosticLogs.benchmarkLogEpoch
+            val staleMessages=DiagnosticLogs.deadCodecMessageCount()
             val before=app.planRObservationFields()
             val beforeProgressive=diagnosticRun?.snapshot()
             val beforeOwner=app.benchmarkPlaybackOwner
@@ -1555,6 +1559,8 @@ internal object PlanRProductionBenchmark {
                     .put("actionTotalMs",end-start)
                     .put("uiVisibilityDurationMs",PlanA22UiVisibility.delta(uiBefore,PlanA22UiVisibility.snapshot(end)))
                     .put("motionEvidence",motionEvidence?:JSONObject.NULL)
+                    .put("deadCodecMessagesInLogInterval",if(logEpoch==DiagnosticLogs.benchmarkLogEpoch)
+                        DiagnosticLogs.deadCodecMessageCount()-staleMessages else JSONObject.NULL)
                     .put("bufferQueueEvidence",planA22QueueDelta(queueBefore,DiagnosticLogs.bufferQueueTotals(),logEpoch==DiagnosticLogs.benchmarkLogEpoch))
                     .put("resumePreDispatchMs",resumeDispatch?.let { it-start } ?: JSONObject.NULL)
                     .put("resumeDispatchToObservationMs",resumeDispatch?.let { end-it } ?: JSONObject.NULL)
@@ -2176,7 +2182,11 @@ internal object PlanRProductionBenchmark {
                 val summary=PlanA401.summary(switches,plannedSwitches)
                 report.put("switches",switches).put("plannedSwitches",plannedSwitches)
                     .put("timingSummary",summary).put("physicalAcceptance","UNVERIFIED")
-                if(result=="COMPLETE")result=if(restored) "EGL only · $summary" else "PARTIAL: restoration incomplete"
+                if(result=="COMPLETE"){
+                    val skipped=report.optJSONArray("skippedFeedCounts")
+                    val scope=if(skipped!=null && skipped.length()>0) " · skipped feed counts $skipped" else ""
+                    result=if(restored) "EGL only · $summary$scope" else "PARTIAL: restoration incomplete"
+                }
             }
             report.put("result",result).put("restoredOriginalSelectionAndVisualMode",restored)
                 .put("networkCumulative",trial.snapshot())
@@ -2518,33 +2528,99 @@ internal object PlanRProductionBenchmark {
             }
             return true
         }
-        private suspend fun runA401(channels:List<Channel>) {
-            val steps=PlanA401.steps(minOf(channels.size,app.feedSelectionLimit))
+        private suspend fun runA401(allChannels:List<Channel>) {
+            val catalog=PlanA401.eligible(allChannels)
+            val capacity=minOf(catalog.size,app.feedSelectionLimit)
+            report.put("feedPolicy","F1_LIVE_AND_DRIVER_ONBOARDS_ONLY")
+                .put("driverCount",(catalog.size-1).coerceAtLeast(0))
+                .put("selectionLimit",app.feedSelectionLimit)
+                .put("skippedFeedCounts",JSONArray(listOf(2,3,4,5,8).filter { it>capacity }))
+            if (capacity<2) throw Stopped("F1 Live and at least one driver onboard are required")
+            val capture=PlanA401.capturedOrder(contentId,catalog)?.takeIf {
+                capacity>=5 && app.durationMs>PlanA401.REPLAY_MS+120_000
+            }
+            val channels=if(capture==null) catalog else capture+catalog.filterNot { it in capture }
+            val ladder=PlanA401.ladder(capacity)
+            val steps=ladder+PlanA401.steps(capacity)
             plannedSwitches=steps.size
             if(steps.isEmpty())throw Stopped("A4-01 needs at least two available feeds")
+            report.put("capturedChannelOrder",capture!=null)
+                .put("qualityPolicy","CURRENT_USER_SETTINGS").put("physicalInput","NOT_INJECTED")
+            if(capture!=null)seek(PlanA401.REPLAY_MS-2_000L,"CAPTURED_REPLAY_POSITION")
             for((index,step) in steps.withIndex()){
                 guard()
+                val target=if(capture!=null) PlanA401.targetPosition(index) else null
+                // Align Apply to the original media clock, including the picker dwell.
+                // Never rewind a slow action to make its successor look faster.
+                if(target!=null && index<=4){
+                    val lead=if(step.operation=="REMOVE") 0L else step.dwellMs
+                    await("Replay clock stopped before recorded input",25_000L){
+                        app.castFramePositionMs+lead>=target
+                    }
+                }
                 val chosen=step.slots.map { channels[it] }
-                val previous=app.planVLatestSelectionTrace()?.optLong("id") ?: 0L
-                val name="A4_${step.operation}_$index"
-                pickerAction=PlanVPickerComparison.Input(step.dwellMs,step.dwellMs>0)
+                val previous=app.latestSelectionId
+                val tileRemoval=index<ladder.size && step.operation=="REMOVE"
+                val name="A4_${if(tileRemoval) "TILE" else step.operation}_$index"
+                val position=app.castFramePositionMs
+                val started=SystemClock.elapsedRealtime()
                 var ready=false
                 try {
-                    select(chosen,name)
+                    if(tileRemoval){
+                        action(name){
+                            val tile=app.tiles.single { it.channel !in chosen }
+                            val failure=app.playbackActionErrorRevision
+                            alternateSelection=chosen.toSet()
+                            app.benchmarkRemoveTile(tile)
+                            await("Tile removal did not commit",10_000L){
+                                if(app.playbackActionErrorRevision!=failure)throw StageTimeout("Tile removal failed")
+                                app.tiles.map { it.channel }.toSet()==alternateSelection
+                            }
+                            expected=chosen.toSet()
+                            alternateSelection=null
+                            // Replay inter-click delays without waiting for the old graph
+                            // to retire. Fence the final change before starting a new picker.
+                            if(step.dwellMs>0) delay((step.dwellMs-(SystemClock.elapsedRealtime()-started)).coerceAtLeast(0L))
+                            else await("Return to single did not settle"){
+                                app.planA22SelectionSettled && app.planRScenarioPlaybackReady(1)
+                            }
+                            guard()
+                            if(app.playbackActionErrorRevision!=failure)throw StageTimeout("Tile removal interrupted")
+                        }
+                    }else{
+                        pickerAction=PlanVPickerComparison.Input(step.dwellMs,step.dwellMs>0)
+                        select(chosen,name)
+                    }
                     ready=true
                     val until=SystemClock.elapsedRealtime()+4000
-                    while(SystemClock.elapsedRealtime()<until){
+                    while((!tileRemoval || step.dwellMs==0L) && SystemClock.elapsedRealtime()<until){
                         guard()
-                        val trace=app.planVLatestSelectionTrace() ?: break
-                        if(trace.optLong("id")>previous && (trace.optBoolean("hasMovingRequestedEglEdge") ||
-                            trace.optString("outcome")!="IN_PROGRESS"))break
+                        if(app.selectionMeasurementDone(previous))break
                         delay(50)
                     }
                 } finally {
                     pickerAction=null
                     val labels=app.tiles.map { it.feed.sourceStream.profileLabel }.toSet()
-                    switches.put(PlanA401.measure(step,previous,app.planVLatestSelectionTrace(),labels,
-                        ready && app.tiles.map{it.channel}.toSet()==chosen.toSet()).put("action",name))
+                    val row=PlanA401.measure(step,previous,app.planVLatestSelectionTrace(),labels,
+                        ready && app.tiles.map{it.channel}.toSet()==chosen.toSet(),tileRemoval)
+                        .put("action",name).put("positionBeforeActionMs",position)
+                        .put("recordedActivationPositionMs",target ?: JSONObject.NULL)
+                        .put("requestedChannelIds",JSONArray(chosen.map { it.channelId }))
+                        .put("driverNumbers",JSONArray(chosen.mapNotNull { it.racingNumber }))
+                        .put("renditionHeights",JSONObject().also { sizes ->
+                            labels.forEach { sizes.put(it,app.actualSourceRendition(it)?.second ?: JSONObject.NULL) }
+                        })
+                    if(tileRemoval)row.put("inputKind","SCRIPTED_TILE_CLOSE")
+                        .put("intervalTargetMs",step.dwellMs).put("dwellMs",0)
+                    if(target!=null){
+                        val actual=row.optLong("selectionPositionMs",-1)
+                        if(actual>=0)row.put("recordedPositionDeltaMs",actual-target)
+                        val heights=row.getJSONObject("renditionHeights")
+                        row.put("recordedQualityMatched",chosen.all { channel ->
+                            heights.optInt("channel-${channel.channelId}",-1)==if(channel.racingNumber==null)1080 else 540
+                        })
+                    }
+                    switches.put(row)
                 }
             }
         }

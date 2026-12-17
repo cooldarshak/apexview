@@ -191,14 +191,19 @@ class AppState(
             binding.atlas.ownsReplay(host, host.archiveSceneSession?.sourceLabels)
     }
 
+    // A4 drives user actions under the benchmark lock, without selecting the
+    // cold/experimental playback policies used by the comparative suites.
+    private val controlledPlaybackExperiment: Boolean
+        get() = PlanRBenchmarkRequest.running && !PlanRProductionBenchmark.runningPickerReplay
+
     internal val ordinaryNativeHud: Boolean
         get() = ordinaryTimingHud(settings.nativeRustStitching, tiles.isNotEmpty() && !browsing,
-            PlanRBenchmarkRequest.running || PlanJBenchmarkRequest.running || planA23ReplayProbePreparing,
+            controlledPlaybackExperiment || PlanJBenchmarkRequest.running || planA23ReplayProbePreparing,
             castingActive || castBusy || castPlaybackHandedOff || externalDisplayActive || externalDisplayRequested,
             inPip || replayClipRunning || replayClipRequested)
 
     internal val ordinaryNativeReplay: Boolean
-        get() = settings.nativeRustStitching && !PlanRBenchmarkRequest.running &&
+        get() = settings.nativeRustStitching && !controlledPlaybackExperiment &&
             !PlanJBenchmarkRequest.running && !planA23ReplayProbePreparing && !inPip && !replayClipRunning && !replayClipRequested &&
             nativeSelectionCandidateEligible()
 
@@ -531,7 +536,7 @@ class AppState(
         contentId in knownArchiveContentIds && !isLive &&
         !castingActive && !castBusy && !castPlaybackHandedOff && !externalDisplayActive &&
         !externalDisplayRequested && !replayClipRunning && !replayClipRequested &&
-        !PlanRBenchmarkRequest.running && !PlanJBenchmarkRequest.running && !planA23ReplayProbePreparing
+        !controlledPlaybackExperiment && !PlanJBenchmarkRequest.running && !planA23ReplayProbePreparing
 
     private fun matchesOrdinaryAvcArchive(): Boolean = ordinaryAvcArchive?.let { route ->
         localAvcArchiveEligible(route.contentId) && tiles.all {
@@ -4746,7 +4751,7 @@ class AppState(
         if (!eligible) { cancelPickerWarmup(); return }
         if (pickerWarmupCandidate == candidate) return
         cancelPickerWarmup()
-        if (trial?.profile != PlanRProductionProfile.DIRECT_SOURCE_PRELOAD || PlanRBenchmarkRequest.running ||
+        if (trial?.profile != PlanRProductionProfile.DIRECT_SOURCE_PRELOAD || controlledPlaybackExperiment ||
             sheet.live || isLive || isTv || !playing || tile == null || candidate == null ||
             tile.feed.player.isCurrentMediaItemLive || tile.feed.buffering || tile.feed.player.totalBufferedDuration < 4_000L ||
             singleDecoderSceneActive || protectedRollingSceneActive || archiveCompositionStarting ||
@@ -4768,7 +4773,7 @@ class AppState(
         if (!network.validated) return
         fun stillCurrent() = auth == AuthState.SIGNED_IN && api === authOwner && api.ascendon == token &&
             api.entitlement == entitlement && PlanRProduction.current === trial &&
-            !PlanRBenchmarkRequest.running && DiagnosticLogs.recording && playing &&
+            !controlledPlaybackExperiment && DiagnosticLogs.recording && playing &&
             playbackThermalStatus in 0..2 &&
             sessions[sheet.contentId] === offer && tiles.singleOrNull() === tile && tile.feed === old && tile.channel == oldChannel &&
             !singleDecoderSceneActive && !protectedRollingSceneActive && !archiveCompositionStarting &&
@@ -4857,7 +4862,7 @@ class AppState(
         }
         val decline = when {
             !(profile == PlanRProductionProfile.STANDARD || profile == PlanRProductionProfile.PROGRESSIVE_NATIVE || profile.transportTrial) -> "PROFILE"
-            PlanRBenchmarkRequest.running && !allowDiagnosticWarm -> "SCRIPTED_COLD_BASELINE"
+            controlledPlaybackExperiment && !allowDiagnosticWarm -> "SCRIPTED_COLD_BASELINE"
             !PlanRProduction.prefetch -> "PREFETCH_OFF"
             sheet.live || isTv && singleDecoderScenePlayer?.archiveVideoGraph == null ||
                 castingActive || castPlaybackHandedOff || decoderMode != DecoderMode.SINGLE -> "ROUTE"
@@ -5015,6 +5020,11 @@ class AppState(
     private var lastSelectionReport: JSONObject? = null
     internal fun planVLatestSelectionTrace():JSONObject? =
         selectionTrace?.report("IN_PROGRESS") ?: lastSelectionReport
+    internal val latestSelectionId get() = selectionTraceSerial
+    // Poll only the completion bit. Serializing the whole trace every 50 ms
+    // takes the same monitor the GL thread needs to record new frames.
+    internal fun selectionMeasurementDone(previous:Long):Boolean =
+        selectionTraceSerial>previous && selectionTrace?.observedMovement()!=false
     private var selectionCacheBaseline = emptyMap<String, Long>()
     var lastPlaybackActionError by mutableStateOf<String?>(null)
         private set
@@ -5089,7 +5099,7 @@ class AppState(
         val trace = SelectionPresentationTrace(++selectionTraceSerial, contentId, System.nanoTime(), labels,
             owner?.planSPresentation(),android.os.SystemClock.elapsedRealtime(),planA31SelectionEndpoints(),
             tiles.filter { it.contentId == contentId && it.channel in channels }
-                .associate { it.id to it.feed.sourceStream.profileLabel }, input)
+                .associate { it.id to it.feed.sourceStream.profileLabel }, input, castFramePositionMs)
         selectionTrace = trace
         selectionCacheBaseline = finiteArchiveMetadataReuse.lookupTotals()
         observeSelectionOwner(owner,trace)
@@ -5303,7 +5313,7 @@ class AppState(
                 retainedHeight ?: ComposedAutoQualityPolicy.finiteReplayBaseline(finalOffers.size), restoring = restored.isNotEmpty(),
                 allowSingle = retainedHeight != null, maximumHidden = when {
                     reservedSlots != null -> reservedSlots - 1
-                    !PlanRBenchmarkRequest.running && retainedHeight != null -> binding.atlas.sourceLabels.size - 1
+                    !controlledPlaybackExperiment && retainedHeight != null -> binding.atlas.sourceLabels.size - 1
                     else -> 2
                 })) return null
 
@@ -5860,7 +5870,7 @@ class AppState(
         suppressCompactTrial: Boolean = false,
         diagnosticAnchorMs: Long? = null,
         actionTrace:SelectionPresentationTrace? = null,
-        allowPersistentVideoSplice: Boolean = !PlanRBenchmarkRequest.running,
+        allowPersistentVideoSplice: Boolean = !controlledPlaybackExperiment,
         reservedStartupPositionMs: Long? = null,
         preserveProgrammeOnSelection: Boolean = false,
     ) {
@@ -5902,7 +5912,7 @@ class AppState(
         val runningOwner = runningClearProgramme(contentId)?.takeIf { owner -> selected.any { it.feed === owner } }
         val runningGraph = runningOwner?.archiveVideoGraph
         val preserveProgramme = preserveProgrammeOnSelection && allowPersistentVideoSplice &&
-            (runningGraph != null || PlanRBenchmarkRequest.running && singleDecoderScenePlayer?.archiveVideoGraph != null)
+            (runningGraph != null || controlledPlaybackExperiment && singleDecoderScenePlayer?.archiveVideoGraph != null)
         if (preserveProgramme && adaptiveSurvivor && diagnosticAnchorMs == null && !bakedQualityReplacement &&
             playbackWork.capture == null && compositionHandoffOwner == null &&
             compositionReleaseGateOwner == null && cameraPublication == null && observedActiveVideoDecoders == 1) {
@@ -6255,7 +6265,7 @@ class AppState(
                 if (settings.nativeRustStitching && !isLive && !inPip && !castingActive && !castBusy &&
                     !castPlaybackHandedOff && !externalDisplayActive && !externalDisplayRequested &&
                     !replayClipRunning && !replayClipRequested && !planA23ReplayProbePreparing &&
-                    !PlanRBenchmarkRequest.running && !PlanJBenchmarkRequest.running &&
+                    !controlledPlaybackExperiment && !PlanJBenchmarkRequest.running &&
                     contentId in knownArchiveContentIds && selected.all { it.feed.sourceStream.licenseUrl == null })
                     archivePreparationOwner.begin(capture)
                 startup.start(
@@ -6833,7 +6843,7 @@ class AppState(
                         }
                         // Preserve the benchmark control. Ordinary compatible playback can prepare
                         // the exact replacement source while the incumbent is still advancing.
-                        val compatibleLookAhead = !PlanRBenchmarkRequest.running && diagnosticAnchorMs == null &&
+                        val compatibleLookAhead = !controlledPlaybackExperiment && diagnosticAnchorMs == null &&
                             playing && programmeClockFeed.player.isPlaying && compatibleHostHandoff(session)
                         if (videoSplice==null && !preserveProgramme && !reservedReplacement && (timelineExperiment || compatibleLookAhead) &&
                             !retainingRollingForClear && !bakedQualityReplacement && compactTrialBaseline==null &&
@@ -7063,7 +7073,7 @@ class AppState(
                 // An unsupported rolling feed count must not first destroy
                 // a working finite host; the rolling admission reports it.
                 startRollingArchiveSingleDecoderComposition(contentId, attempt, actionTrace?.id)
-            }else if (retryableFailure && !PlanRBenchmarkRequest.running && deferredSceneFailureToken?.let(selectionTransitions::isPending)!=true &&
+            }else if (retryableFailure && !controlledPlaybackExperiment && deferredSceneFailureToken?.let(selectionTransitions::isPending)!=true &&
                 compositionDiagnosticOwner.isOwner(startupRollbackGeneration?:diagnosticGeneration) &&
                 attempt < SINGLE_DECODER_AUTO_RETRIES && settings.decoderMode == DecoderMode.SINGLE) {
                 val recoveryGeneration=startupRollbackGeneration?:diagnosticGeneration
@@ -8816,7 +8826,7 @@ class AppState(
         if (host.contentId != contentId || !singleDecoderSceneActive || protectedRollingSceneActive ||
             !playing || isLive || inPip || castingActive || castBusy || castPlaybackHandedOff ||
             externalDisplayActive || externalDisplayRequested || replayClipRunning || replayClipRequested ||
-            PlanRBenchmarkRequest.running || settings.decoderMode != DecoderMode.SINGLE) return null
+            controlledPlaybackExperiment || settings.decoderMode != DecoderMode.SINGLE) return null
         val owner = host.feed
         val programme = tiles.singleOrNull { it.audible }?.feed?.sourceStream?.profileLabel ?: return null
         return owner.takeIf { it.archiveVideoGraph != null && it.playerOrNull?.isPlaying == true &&
@@ -10776,6 +10786,13 @@ class AppState(
             pendingNamedLayout == null && layoutMode != LayoutMode.CUSTOM &&
             singleDecoderScenePlayer?.archiveVideoGraph?.adaptiveVideoEligible == true &&
             singleDecoderScenePlayer?.installedArchiveAtlas?.let(::selectionMatchesInstalledAtlas) == true
+        if (removedFeeds) {
+            // The retained atlas can submit the new crop before the next
+            // applyVideoBudget, even if the replacement graph takes seconds.
+            selectionTrace?.takeIf { trace ->
+                trace.needsWindowIdentities && tiles.all { it.contentId == trace.contentId }
+            }?.bindWindowIdentities(tiles.associate { it.id to it.feed.sourceStream.profileLabel })
+        }
         if (removedFeeds && (tiles.size == 1 || reflowSurvivors) && canvasW > 0f && canvasH > 0f &&
             !inPip && !castControllerOnly && !externalDisplayActive && bakedCastSession == null) {
             glideNextLayout = false
@@ -12741,10 +12758,21 @@ class AppState(
         }
     }
 
-    fun remove(tile: Tile) {
+    fun remove(tile: Tile) = removeTileAction(tile, false)
+
+    internal fun benchmarkRemoveTile(tile:Tile) {
+        check(PlanRProductionBenchmark.runningPickerReplay && !tile.audible && tile in tiles)
+        removeTileAction(tile,true)
+    }
+
+    private fun removeTileAction(tile:Tile, scripted:Boolean) {
         if (tile !in tiles) return
-        val actionTrace = traceSelection(tile.contentId, tiles.filter { it !== tile && it.contentId == tile.contentId }.map { it.channel }, "REMOVE_TILE")
+        val input = if (DiagnosticLogs.recording) PlanA31InputReceipt(null,System.nanoTime(),
+            if (scripted) "APP_SCRIPTED_TILE_HANDLER" else "TILE_HANDLER") else null
+        val actionTrace = traceSelection(tile.contentId, tiles.filter { it !== tile && it.contentId == tile.contentId }.map { it.channel }, "REMOVE_TILE",input)
         removeSelected(tile, actionTrace)
+        if (actionTrace != null && selectionTrace === actionTrace && tile !in tiles)
+            selectionFeedbackTrace = actionTrace
     }
 
     private fun removeSelected(tile: Tile, actionTrace:SelectionPresentationTrace? = null) {
@@ -12757,12 +12785,24 @@ class AppState(
             (protectedRollingScenePlayer ?: singleDecoderScenePlayer)?.let {
                 it.activeVideoDecoderCount != 1 || observedActiveVideoDecoders != 1
             } == true
+        // On a stable adaptive archive, removing a silent auxiliary needs no
+        // direct-player preparation. Keep the audible host and retire the old
+        // media through removeCommitted's normal adaptive composition path.
+        val retainedPair = survivor != null && survivor.audible && survivor === protectedCompositionHost &&
+            !isTclG09() && !inPip && !isLive && !busy && !archiveCompositionStarting &&
+            !benchmarkSeekPending && !arranging && !handPlaced && !laptopActive &&
+            focusTileId == null && activeNamedLayoutId == null && pendingNamedLayout == null &&
+            layoutMode in listOf(LayoutMode.GRID,LayoutMode.FEATURED,LayoutMode.TV) &&
+            survivor.feed.archiveVideoGraph?.adaptiveVideoEligible == true &&
+            survivor.feed.installedArchiveAtlas?.let(::selectionMatchesInstalledAtlas) == true &&
+            runningClearProgramme(tile.contentId) === survivor.feed &&
+            canRetainFiniteHost(tile.contentId,listOf(survivor.feed.sourceStream),tile)
         if (((cameraPublication != null || compositionHandoffOwner != null ||
                 compositionReleaseGateOwner != null || composedSourceAwaitingFrame ||
                 composedArchiveFillingBuffer || decoderChanging) && tiles.size > 1) ||
             ((tile === protectedCompositionHost || tile === protectedCompositionAudioMaster) &&
                 protectedRollingSceneActive && tiles.size >= 3 && !isLive) ||
-            (survivor != null && canStageDirectSurvivor(survivor)) ||
+            (!retainedPair && survivor != null && canStageDirectSurvivor(survivor)) ||
             (tiles.any { it !== tile && deferredSourceScopes.containsKey(it.feed) } &&
             !canRetainFiniteHost(tile.contentId,tiles.filter{it!==tile}.map{it.feed.sourceStream},tile))) {
             applyPickedFeedBatch(tile.contentId, listOf(tile), emptyList(), fromStart = false, actionTrace = actionTrace)

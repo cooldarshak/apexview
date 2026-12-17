@@ -60,6 +60,7 @@ object DiagnosticLogs {
     }
     internal fun benchmarkSegments():List<Uri> = synchronized(lock){benchmarkSegmentUris.toList()}
     internal fun bufferQueueTotals()=history.bufferQueueTotals()
+    internal fun deadCodecMessageCount()=history.deadCodecMessageCount()
     private var captureId = ""
     private var batteryCapture: PlanJBatteryCapture? = null
     private var batteryWindowId: String?

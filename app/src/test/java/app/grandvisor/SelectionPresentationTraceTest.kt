@@ -236,4 +236,36 @@ class SelectionPresentationTraceTest {
         assertEquals("DIRECT_CODEC_CALLBACK_NOT_PHYSICAL",report.getString("scope"))
         assertEquals("UNKNOWN",report.getString("physicalPictureVerdict"))
     }
+
+    @Test fun textureViewSwapsQualifyWithoutASecondBenchmarkProbeOrDisplayTimestamps() {
+        val owner=Any()
+        val surface=Any()
+        val timing=app.grandvisor.scene.SceneCodecTimestampCorrelation { 0L }
+        val trace=SelectionPresentationTrace(17,1000010464,100,setOf("main"),null)
+        val atlas=InstalledAtlasDescriptor(owner,listOf("main","removed"),128,64,128,64,
+            2,64,64,64,64,emptyList(),50.0,"grid")
+        val scene=atlas.scene(128f,64f,listOf(VideoWindow(1,0,0f,0f,128f,64f,0f)))
+        trace.bindWindowIdentities(mapOf(1 to "main"))
+        timing.atlasFence.install(atlas)
+        assertTrue(timing.atlasFence.attach(surface,atlas.generation))
+        timing.attach(surface)
+        timing.selectionTrace=trace
+        fun submit(n:Long, target:Any=surface, texture:Boolean=true) {
+            val ns=n*1_000_000L
+            timing.onCodecFrame(n*1000,ns+100_000,ns-100_000,"grid")
+            timing.onTextureLatched(surface,ns+100_000,ns+200_000)
+            timing.observeSelectionSubmission(scene,1,ns+300_000,target,ns+200_000,texture)
+        }
+        submit(1,Any())
+        submit(2,texture=false)
+        submit(3)
+        assertFalse(trace.observedMovement())
+        submit(4)
+        val row=trace.report("MOVING_REQUESTED_ATLAS")
+        assertTrue(trace.observedMovement())
+        assertEquals("TEXTURE_VIEW_SWAP_SUBMISSION",row.getString("frameEvidenceScope"))
+        assertEquals(3.2999,row.getDouble("firstMatchingLayoutMs"),0.001)
+        assertEquals("UNKNOWN",row.getString("physicalPictureVerdict"))
+        assertTrue(timing.latestPresentation()==null)
+    }
 }

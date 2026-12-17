@@ -372,4 +372,21 @@ class ArchiveCameraChangeTest {
         assertEquals(requested - "had", ArchiveCameraChange.localHeights(requested - "had", pinned))
         assertEquals(requested, ArchiveCameraChange.localHeights(requested, requested.keys))
     }
+
+    @Test fun s22PairCanUseGroup436ButNeverArmsLate() = runBlocking<Unit> {
+        suspend fun pick(pair:Boolean, late:Boolean):Int? {
+            var position=2_508_275L+355L
+            return ArchiveCameraChange.prepare(
+                next={ minimum -> group(maxOf(minimum,((position+350)/5760+1).toInt())) },
+                speed=1f,current={},positionMs={ position },startupMediaPreparation=true,
+                shortPairProbe=pair,load={
+                    position+=if (late && it.group==436) 2_500L else 771L
+                    true
+                }
+            ) { _,_,_ -> }.also { assertTrue(ArchiveCameraChange.canArmAt(it!!,position,1f)) }?.group
+        }
+        assertEquals(437,pick(false,false))
+        assertEquals(436,pick(true,false))
+        assertEquals(437,pick(true,true))
+    }
 }

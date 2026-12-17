@@ -17,6 +17,7 @@ internal class SelectionPresentationTrace(
     private val outputCallbacksBefore:JSONObject?=null,
     retainedAtTap:Map<Int,String> = emptyMap(),
     private val inputReceipt:PlanA31InputReceipt? = null,
+    private val selectionPositionMs:Long? = null,
 ) {
     private val actionStages=PlanAActionTrace(id,-1,-1,-1,startNs)
     // Keep pending metadata on the short-lived action. A retired player must
@@ -201,13 +202,17 @@ internal class SelectionPresentationTrace(
     @Synchronized fun uiFrame(nowNs: Long) { viewCallbackNs = nowNs }
     fun inputFrameCommitted(nowNs:Long) { inputReceipt?.frameCommitted(nowNs) }
 
+    private var textureEvidence: Boolean? = null
+    private var firstLayoutNs: Long? = null
     @Synchronized fun presented(
         atlas: InstalledAtlasDescriptor?, scene: VideoScene?,
-        identity: SceneCodecTimestampCorrelation.FrameIdentity, nowNs: Long,
+        identity: SceneCodecTimestampCorrelation.FrameIdentity, nowNs: Long, textureSwap:Boolean = false,
     ) {
         if (nowNs < startNs || nowNs <= (lastNs ?: 0L) || atlas == null || scene == null ||
             atlas.codecFormatId == null || atlas.codecFormatId != identity.formatId ||
             atlas.generation != scene.atlasGeneration) return
+        if (textureEvidence != null && textureEvidence != textureSwap) return
+        textureEvidence = textureSwap
         val previous = lastNs
         if (previous != null) {
             longestGapNs = maxOf(longestGapNs ?: 0L, nowNs - previous)
@@ -237,6 +242,7 @@ internal class SelectionPresentationTrace(
             windowCandidates.keys.retainAll(matchedWindows)
             checkedScene = scene
         }
+        if (requestedVisible && firstLayoutNs == null) firstLayoutNs = nowNs
         for (label in matchedWindows) {
             // An earlier partial scene can contain surviving cameras.
             // Do not let its timestamps stand in for the final atlas.
@@ -293,6 +299,7 @@ internal class SelectionPresentationTrace(
             it<=frame.callbackNs&&prepareStart!=null&&it>=prepareStart}}
         return JSONObject().put("id", id).put("contentId", contentId).put("tapMonotonicNs", startNs)
             .put("requestedSources", org.json.JSONArray(requested.toList())).put("outcome", outcome)
+            .put("selectionPositionMs",selectionPositionMs ?: JSONObject.NULL)
             .put("input",inputReceipt?.json("ACCEPTED") ?: JSONObject.NULL)
             .put("addedSources",org.json.JSONArray(requested - retained.map { it.label }.toSet()))
             .put("firstRollingPauseCommand", rollingPauseCause ?: JSONObject.NULL)
@@ -301,6 +308,12 @@ internal class SelectionPresentationTrace(
             .put("nextUiFrameCallbackMs", fromTap(viewCallbackNs))
             .put("lastOutgoingEglRelativeToTapMs", fromTap(lastOutgoingNs))
             .put("firstMovingRequestedAtlasEglMs", fromTap(firstMovingNs))
+            .put("firstMatchingLayoutMs", fromTap(firstLayoutNs))
+            .put("frameEvidenceScope",when(textureEvidence) {
+                true -> "TEXTURE_VIEW_SWAP_SUBMISSION"
+                false -> "EGL_COMPOSITOR_TIMESTAMP"
+                null -> "UNVERIFIED"
+            })
             .put("firstMovingCodecEpoch",firstMovingEpoch ?: JSONObject.NULL)
             .put("firstMovingCodecPtsUs",firstMovingPtsUs ?: JSONObject.NULL)
             .put("firstMovingAtlasGeneration",firstMovingAtlasGeneration ?: JSONObject.NULL)
@@ -350,6 +363,10 @@ internal class SelectionPresentationTrace(
             .put("verifiedPickerOutput",pickerOutput?:JSONObject.NULL)
             .put("pickerDelivery",pickerDelivery?:JSONObject.NULL)
             .put("actionStages",actionStages.receipt())
-            .put("scope",if(directFrame!=null)"DIRECT_CODEC_CALLBACK_NOT_PHYSICAL" else "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA")
+            .put("scope",when {
+                directFrame!=null -> "DIRECT_CODEC_CALLBACK_NOT_PHYSICAL"
+                textureEvidence==true -> "TEXTURE_VIEW_SWAP_SUBMISSION_NOT_PHYSICAL"
+                else -> "CLEAR_LOCAL_EGL_TIMESTAMPS_CAMERAS_BY_ATLAS_METADATA"
+            })
     }
 }

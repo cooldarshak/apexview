@@ -669,7 +669,8 @@ class FeedPlayer(
     internal var audioPositionStarts=0L
         private set
     private val memoryLoads = Media3LoadLedger()
-    private var memoryOwnerRetired = false
+    @Volatile private var memoryOwnerRetired = false
+    private var registeredVideoMetadata:VideoFrameMetadataListener? = null
     private var trimAfterSeek = false
     private val steadyFreeTrim = SteadyArchiveFreeTrimPolicy()
     internal fun observeSteadyArchiveFreePool(enabled: Boolean) {
@@ -1106,10 +1107,12 @@ class FeedPlayer(
         Media3MemoryOwners.register(playbackAllocator, "feed-$diagnosticId", sourceAllocations)
         val codecReleaseTiming = CodecReleaseTiming()
         var lastCodecReleaseLogNs = 0L
-        player.setVideoFrameMetadataListener(object : VideoFrameMetadataListener {
+        val metadataListener = object : VideoFrameMetadataListener {
             override fun onVideoFrameAboutToBeRendered(
                 presentationTimeUs: Long, releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?
             ) {
+                // A queued playback-thread callback may race main-thread teardown.
+                if (memoryOwnerRetired) return
                 val now = System.nanoTime()
                 sceneCodecCorrelation.selectionTrace?.codecFrame(this@FeedPlayer,sceneCodecCorrelation,
                     format.id,format.width,format.height,presentationTimeUs)
@@ -1136,7 +1139,9 @@ class FeedPlayer(
                     lastCodecReleaseLogNs = now
                 }
             }
-        })
+        }
+        registeredVideoMetadata = metadataListener
+        player.setVideoFrameMetadataListener(metadataListener)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             // Only the currently audible tile needs an audio decoder. Setting volume to zero
             // still makes Media3 open an AAC decoder for every muted tile, which wastes codec
@@ -3033,7 +3038,12 @@ class FeedPlayer(
         try {
             try {
                 directView = null
-                try { directLifecycle.close() } finally { directPresentation.close() }
+                try {
+                    registeredVideoMetadata?.let { player.clearVideoFrameMetadataListener(it) }
+                } finally {
+                    registeredVideoMetadata = null
+                    try { directLifecycle.close() } finally { directPresentation.close() }
+                }
             } finally {
                 player.release()
                 playerReleased = true

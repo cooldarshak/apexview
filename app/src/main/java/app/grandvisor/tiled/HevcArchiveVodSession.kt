@@ -979,6 +979,10 @@ internal class HevcArchiveVodSession(
             positionMs = { currentClock.positionMs },
             startupMediaPreparation = true,
             inputsReady = ::localCameraInputs,
+            // Two clear sources can often finish inside the nearest boundary
+            // (S22 trace 17 took 771 ms). Keep the normal live clock, queue
+            // lead and cancellation checks. Larger layouts keep full runway.
+            shortPairProbe = sourceInputs.size == 2 && clock.speed == 1f,
         ) { outcome, group, budget ->
             if (probeStartedNs > 0L) actionTrace?.recordStartupCameraGroup(group,probeStartedNs,System.nanoTime(),budget,outcome)
             android.util.Log.i("GrandVisorSingleDecoder",

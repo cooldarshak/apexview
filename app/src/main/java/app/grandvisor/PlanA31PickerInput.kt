@@ -73,7 +73,11 @@ internal class PlanA31InputReceipt(private val touch:PlanA31PickerInput.Touch?,p
             .put("touchUpDispatchUptimeMs",touch?.upDispatchUptimeMs ?: JSONObject.NULL)
             .put("gestureMs",touch?.upUptimeMs?.let { it-touch.downUptimeMs } ?: JSONObject.NULL)
             .put("handlerNs",handlerNs).put("feedbackFrameCommitNs",commit ?: JSONObject.NULL)
-            .put("feedbackScope",if (commit == null) JSONObject.NULL else "VIEWER_HWUI_FRAME_SUBMITTED_AFTER_PICKER_CLOSED")
+            .put("feedbackScope",when {
+                commit == null -> JSONObject.NULL
+                source.endsWith("TILE_HANDLER") -> "VIEWER_HWUI_FRAME_SUBMITTED_AFTER_TILE_REMOVAL"
+                else -> "VIEWER_HWUI_FRAME_SUBMITTED_AFTER_PICKER_CLOSED"
+            })
             .put("touchUpDispatchToHandlerMs",upDispatch?.let { (handlerNs-it)/1_000_000.0 } ?: JSONObject.NULL)
             .put("touchDownDispatchToHandlerMs",touch?.let { (handlerNs-it.downDispatchNs)/1_000_000.0 } ?: JSONObject.NULL)
             .put("visibleAcknowledgementNs",JSONObject.NULL)

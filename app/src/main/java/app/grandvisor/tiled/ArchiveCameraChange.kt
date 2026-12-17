@@ -185,6 +185,7 @@ internal object ArchiveCameraChange {
         positionMs: (() -> Long)? = null,
         startupMediaPreparation: Boolean = false,
         inputsReady: (Int) -> Boolean = { false },
+        shortPairProbe: Boolean = false,
         report: (String, Int, Long) -> Unit,
     ): ArchiveVideoSplice.Spec<T>? {
         current()
@@ -205,7 +206,7 @@ internal object ArchiveCameraChange {
         // use an already cached group, so it still tries the nearest boundary.
         if (startupMediaPreparation && target.adaptive && positionMs != null &&
             timeToBoundaryMs(target, positionMs(), speed) - QUEUE_LEAD_MS <
-                startupRunwayMs(target, speed, MIN_ADAPTIVE_PREPARATION_MS) &&
+                startupRunwayMs(target, speed, if (shortPairProbe) 1_500L else MIN_ADAPTIVE_PREPARATION_MS) &&
             !inputsReady(target.group)) {
             laterBoundary(target)?.let { later ->
                 target = later

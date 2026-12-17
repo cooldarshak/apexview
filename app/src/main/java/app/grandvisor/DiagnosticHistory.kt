@@ -4,6 +4,8 @@ internal class DiagnosticHistory {
     private data class Burst(val waitKind:String, var repeats: Int = 0, var last: String = "")
     private val queueTotals=java.util.concurrent.atomic.AtomicLongArray(3)
     fun bufferQueueTotals():LongArray=LongArray(3){queueTotals.get(it)}
+    private val deadCodecMessages = java.util.concurrent.atomic.AtomicLong()
+    fun deadCodecMessageCount() = deadCodecMessages.get()
     private val bursts = LinkedHashMap<String, Burst>()
     private val milestones = ArrayDeque<String>()
     private var replayStart: String? = null
@@ -11,6 +13,8 @@ internal class DiagnosticHistory {
     private var latestFrameworkRateHint: String? = null
 
     fun accept(line: String): String? {
+        if ("android.media.MediaCodec\$EventHandler" in line && "sending message to a Handler on a dead thread" in line)
+            deadCodecMessages.incrementAndGet()
         // Android 16/Compose prints this platform diagnostic at display cadence.
         // Retain the first exact record, count every following repeat, and
         // preserve the last full record in the periodic summary. This keeps

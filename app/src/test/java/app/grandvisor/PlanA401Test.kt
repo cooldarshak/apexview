@@ -78,4 +78,49 @@ class PlanA401Test {
         }
         assertEquals("UNVERIFIED",PlanA401.measure(remove,6,trace(10.0),setOf("main"),false).getString("verdict"))
     }
+
+    @Test fun s22OrderAndClosingCadenceAreScopedToTheRightReplay() {
+        val ids=listOf(1033,1009,1016,1011,1005)
+        val channels=ids.mapIndexed { index,id ->
+            if (index==0) Channel("F1 LIVE",id) else Channel("Driver",id,racingNumber=index)
+        }
+        assertNull(PlanA401.capturedOrder(42,channels))
+        assertNull(PlanA401.capturedOrder(1000010464,channels.dropLast(1)))
+        assertNull(PlanA401.capturedOrder(1000010464,channels.reversed()))
+        val ordered=PlanA401.capturedOrder(1000010464,channels.take(1)+channels.drop(1).reversed())
+        assertEquals(channels,ordered)
+        val steps=PlanA401.ladder(8)
+        assertEquals(listOf(2,3,4,5,4,3,2,1),steps.map { it.slots.size })
+        assertEquals(listOf(861L,949L,722L,0L),steps.takeLast(4).map { it.dwellMs })
+        assertEquals(listOf(1011,1016,1005,1009),steps.drop(3).zipWithNext { a,b ->
+            ids[(a.slots-b.slots.toSet()).single()]
+        })
+        for (limit in 2..4) assertTrue(PlanA401.ladder(limit).all { it.slots.max()<limit })
+    }
+
+    @Test fun tileCloseDoesNotTakeCreditForPickerFeedback() {
+        val sample=trace(52.0)
+        assertEquals("UNVERIFIED",PlanA401.measure(remove,6,sample,setOf("main"),true,true).getString("verdict"))
+        sample.getJSONObject("input").put("source","APP_SCRIPTED_TILE_HANDLER")
+        assertEquals("WITHIN_INTERNAL_LIMIT",PlanA401.measure(remove,6,sample,setOf("main"),true,true).getString("verdict"))
+        assertEquals("UNVERIFIED",PlanA401.measure(remove,6,sample,setOf("main"),true).getString("verdict"))
+    }
+
+    @Test fun everyPickerAndRapidStepIsF1LivePlusUniqueOnboardsOnly() {
+        val main=Channel("F1 Live",1033)
+        val excluded=listOf(Channel("International",1025,true),Channel("Data",1003),
+            Channel("Tracker",1004),Channel("Map",55,racingNumber=12),Channel("Other",56))
+        val drivers=(1..7).map { Channel("Driver $it",2000+it,racingNumber=it) }
+        val catalog=listOf(main)+excluded+drivers+drivers.first().copy(channelId=999)
+        val selected=PlanA401.eligible(catalog)
+        assertEquals(listOf(main)+drivers,selected)
+        for(step in PlanA401.ladder(selected.size)+PlanA401.steps(selected.size)){
+            val chosen=step.slots.map { selected[it] }
+            assertEquals(main,chosen.first())
+            assertTrue(chosen.drop(1).all { it in drivers })
+        }
+        assertTrue(PlanA401.eligible(excluded+drivers).isEmpty())
+        assertTrue(PlanA401.steps(PlanA401.eligible(listOf(main)+excluded).size).isEmpty())
+        assertNull(PlanA401.capturedOrder(1000010464,listOf(main)+excluded))
+    }
 }

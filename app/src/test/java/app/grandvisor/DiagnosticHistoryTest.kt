@@ -81,4 +81,13 @@ class DiagnosticHistoryTest {
         history.clear()
         org.junit.Assert.assertArrayEquals(longArrayOf(0,0,0),history.bufferQueueTotals())
     }
+
+    @Test fun countsOnlyDeadCodecHandlersWithoutDiscardingEvidence() {
+        val history=DiagnosticHistory()
+        val warning="LegacyMessageQueue: java.lang.IllegalStateException: Handler (android.media.MediaCodec\$EventHandler) {1d87667} sending message to a Handler on a dead thread"
+        assertEquals(warning,history.accept(warning))
+        history.accept(warning.replace("MediaCodec","Other"))
+        history.accept(warning.substringBefore("sending message"))
+        assertEquals(1L,history.deadCodecMessageCount())
+    }
 }

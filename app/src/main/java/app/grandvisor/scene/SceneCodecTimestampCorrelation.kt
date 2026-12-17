@@ -150,11 +150,21 @@ internal class SceneCodecTimestampCorrelation(private val clockNs: () -> Long = 
     // Clear and secure renderers already correlate codec timestamps and
     // latched frames. Pass only the model and timing to the selection observer.
     // No image access, presentation queries or clear-only test callbacks.
-    fun observeSelectionSubmission(scene:VideoScene, surfaceEpoch:Long, swapNs:Long, owner:Any?, latchNs:Long) {
-        val probe = selectionEvidence ?: return
+    fun observeSelectionSubmission(scene:VideoScene, surfaceEpoch:Long, swapNs:Long, owner:Any?, latchNs:Long,
+                                   textureSwap:Boolean=false) {
+        val probe = selectionEvidence
+        val trace = if (textureSwap) selectionTrace else null
+        if (probe == null && trace == null) return
         val identity = frameIdentity(owner,latchNs)
         if (identity != null && scene.codecFormatId != null && identity.formatId != scene.codecFormatId) return
-        probe.observe(scene,surfaceEpoch,swapNs,identity)
+        probe?.observe(scene,surfaceEpoch,swapNs,identity)
+        // TextureView has no compositor presentation receipt. Only a successful,
+        // owner-bound swap with an exact latched codec frame qualifies here.
+        if (trace != null && identity != null && owner != null && identity.latchNs <= swapNs) {
+            val atlas = atlasFence.installedDescriptor() ?: return
+            if (atlasFence.attachedTo(owner,atlas) && selectionTrace === trace)
+                trace.presented(atlas,scene,identity,swapNs,textureSwap=true)
+        }
     }
 
     @Synchronized fun frameIdentity(owner:Any?,latchNs:Long):FrameIdentity? {
