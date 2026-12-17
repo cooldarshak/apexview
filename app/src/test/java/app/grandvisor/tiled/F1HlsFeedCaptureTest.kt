@@ -19,6 +19,23 @@ import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 class F1HlsFeedCaptureTest {
+    @Test fun metadataJoinEndsWithoutWaitingForMediaOrClaimingACancelledRead() = runBlocking<Unit> {
+        val job = kotlinx.coroutines.Job()
+        try {
+            val progress = F1HlsFeedCapture.WarmProgress()
+            progress.matched()
+            progress.published(true)
+            kotlinx.coroutines.withTimeout(1000) { progress.awaitMetadata(job) }
+            assertTrue(job.isActive)
+            assertTrue(progress.published)
+            val interrupted = F1HlsFeedCapture.WarmProgress()
+            interrupted.matched()
+            job.cancel()
+            kotlinx.coroutines.withTimeout(1000) { interrupted.awaitMetadata(job) }
+            assertFalse(interrupted.published)
+        } finally { job.cancel() }
+    }
+
     @Test fun exactBodyParseCannotServeAnHttpHitOrCrossScopes() {
         var now=100L
         val cache=FiniteArchiveMetadataReuse { now }
@@ -1595,7 +1612,11 @@ seg.m4s
         val feed = feeds(2).first()
         val capture = F1HlsFeedCapture(net.factory,finiteReuse=scope,speculativeMetadata=true)
         try {
-            assertTrue(capture.warmMetadata(feed,100,540){true})
+            val progress = F1HlsFeedCapture.WarmProgress()
+            assertFalse(progress.published)
+            assertTrue(capture.warmMetadata(feed,100,540,progress=progress){true})
+            assertTrue(progress.offerMatched)
+            assertTrue(progress.published)
             assertTrue(net.requested.any { it.endsWith("init.mp4") })
             assertFalse(net.requested.any { it.endsWith(".m4s") })
             assertNotNull(scope.initialization(FiniteArchiveMetadataReuse.InitKey(

@@ -23,6 +23,10 @@ For a cold single add, propose the same 1.5 s goal as a cold replacement. Classi
 
 ### A4-01 implementation and S22 Ultra regression · open
 
+**Build #1229 on S22 Ultra.** All three runs stopped at the configuration guard. Two entered the first addition and one stopped during the seek. No full campaign passed. Ordinary selection was detached by the runner and rebound by the viewer. A4 now keeps that owner and compares manual selection settings. Interrupted rows retain matching timing evidence without scoring it. Unattempted steps are separate.
+
+Both F1 Live plus onboard additions missed 1.5 s. From handler to moving EGL submission they took 8,772 and 8,833 ms. A manual tile removal took 33 ms. These are internal submissions, with physical presentation still unverified. Both promotions cancelled a pending read after 200 ms. For a progressing 1× adaptive pair with the same upcoming group, allow up to 600 ms total for metadata while reserving 2 s of foreground time plus the 350 ms queue lead for any extension. Only completed media can advance the probe. Check cache consumption, group opening and actual motion together before claiming an improvement. A later random access boundary can still dominate. Keep the full F1 Live and driver-only run, latency and continuity gates open.
+
 Build #1227 recorded 12 scripted changes, five manual picker actions and seven tile closes. All 24 traces lacked correlated presentation observations. Both routes used TextureView. The automated 1→2 action replaced the source using channel 1025 at 1080p while the manual action spliced 1009 at 540p into the playing programme. The 2.86 s decoder frame and 8.79 s splice callback measured different endpoints. Neither establishes visible latency.
 
 **How to run.** Enable diagnostic logging, select an F1 Live replay of at least two minutes at 1× as the only audible feed, wait for session timing, and use local single-decoder Rust stitching with an unmodified Grid, Main + strip or TV layout. Open **Layout → Diagnostics → Run A4-01 feed switching test**. The original playback position is restored on normal completion. Stopping can leave the current selection active.

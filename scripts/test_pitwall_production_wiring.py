@@ -15,6 +15,15 @@ def contents(path):
 
 
 class ProductionWiringTests(unittest.TestCase):
+    def test_a401_keeps_ordinary_owner_across_replay_seek_and_atlas_rebind(self):
+        runner = contents("app/src/main/java/app/grandvisor/PlanRProductionBenchmark.kt")
+        launch = runner.split("private suspend fun executeScenarios(", 1)[1].split("ScenarioRun(app, view)", 1)[0]
+        self.assertIn("if (!a401Suite) app.bindOrdinaryReplay(false)", launch)
+        snapshot = runner.split("private class ScenarioRun(", 1)[1].split("var configuration=configurationNow()", 1)[0]
+        self.assertIn("val a401=a401Suite", snapshot)
+        self.assertIn("if (a401) app.manualSelectionCandidate else app.rustSelectionCandidateEnabled", snapshot)
+        self.assertIn("configurationNow()!=configuration||app.settings.clearSceneSurfaceExperiment", runner)
+
     def test_replay_rebind_follows_the_installed_scene_without_retiring_cache(self):
         viewer = contents("app/src/main/java/app/grandvisor/Viewer.kt")
         owner = viewer.split("fun OrdinaryReplayOwners(", 1)[1].split("@Composable", 1)[0]

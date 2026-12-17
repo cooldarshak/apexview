@@ -135,10 +135,24 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
 
     data class PickerMediaWindow(val positionMs: Long, val programmeStartUs: Long, val durationUs: Long)
 
+    class WarmProgress {
+        @Volatile var offerMatched = false
+            private set
+        private val metadata = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val published get() = metadata.isCompleted && stored
+        @Volatile private var stored = false
+        fun matched() { offerMatched = true }
+        fun published(value: Boolean) { stored = value; metadata.complete(value) }
+        suspend fun awaitMetadata(job: kotlinx.coroutines.Job) = kotlinx.coroutines.selects.select<Unit> {
+            metadata.onAwait { }
+            job.onJoin { }
+        }
+    }
+
     /** Use the current offer for a picked clear replay camera. Fixed graphs
      * may also prepare the exact next unopened programme group. */
     suspend fun warmMetadata(feed: F1DashFeedCapture.Feed, positionMs: Long, height: Int,
-                             upcoming: PickerMediaWindow? = null,
+                             upcoming: PickerMediaWindow? = null, progress: WarmProgress? = null,
                              stillCurrent: () -> Boolean): Boolean = withContext(Dispatchers.IO) {
         require(speculativeMetadata && finiteReuse != null && height > 0)
         fun admitted() = stillCurrent() && !Thread.currentThread().isInterrupted
@@ -148,6 +162,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         if (!admitted()) return@withContext false
         val offer = candidates.filter { it.format == null || it.format.height == height }
             .maxByOrNull { it.format?.bitrate ?: 0 } ?: return@withContext false
+        progress?.matched()
         val playlist = PickerReadCancellation.read { loadMedia(offer) }
         coroutineContext.ensureActive()
         if (!admitted() || !playlist.hasEndTag || playlist.segments.isEmpty() ||
@@ -163,6 +178,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
         if (!admitted() || init.report.tracks.none { it.handler == "vide" && it.hevcConfiguration != null } ||
             init.report.tracks.any { it.encrypted }) return@withContext false
         val stored = publishFiniteMetadata(warmup = true)
+        progress?.published(stored)
         if (!stored || upcoming == null || !playlist.hasProgramDateTime) return@withContext stored
         val sourceIndex = indexedStarts(playlist, playlist.startTimeUs).lastAtOrBefore(upcoming.programmeStartUs + 1_000L)
         val next = playlist.segments.getOrNull(sourceIndex) ?: return@withContext stored

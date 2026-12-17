@@ -12,10 +12,13 @@ internal object PickerWarmSelectionPolicy {
     /** Never spend the queue lead waiting on speculative work. The picker
      * rounded the group start up to milliseconds. Reserve that rounding
      * and a foreground preparation interval before the queue deadline. */
-    fun joinBudgetMs(groupStartMs: Long, positionMs: Long, speed: Float): Long {
+    fun joinBudgetMs(groupStartMs: Long, positionMs: Long, speed: Float, progressingPair: Boolean = false): Long {
         if (positionMs < 0L || groupStartMs <= positionMs || !speed.isFinite() || speed <= 0f) return 0L
         val wallMs = ((groupStartMs - positionMs - 1L) / speed.toDouble()).toLong()
         val queueMs = app.grandvisor.tiled.ArchiveCameraChange.QUEUE_LEAD_MS
-        return (wallMs - queueMs - 200L).coerceIn(0L, 200L)
+        val normal = (wallMs - queueMs - 200L).coerceIn(0L, 200L)
+        // Only extend a progressing 1x pair with two seconds left for foreground work.
+        if (!progressingPair || speed != 1f) return normal
+        return (wallMs - queueMs - 2_000L).coerceIn(normal, 600L)
     }
 }

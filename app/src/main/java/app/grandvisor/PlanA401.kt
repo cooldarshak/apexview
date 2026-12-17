@@ -84,7 +84,6 @@ internal object PlanA401 {
             .put("inputKind","SCRIPTED_PICKER").put("touchDownNs",JSONObject.NULL)
             .put("visibleAcknowledgementNs",JSONObject.NULL)
         fun unknown(reason:String)=row.put("verdict","UNVERIFIED").put("reason",reason)
-        if (!ready) return unknown("ACTION_FAILED")
         if (trace==null || trace.optLong("id")<=previous) return unknown("STALE_OR_MISSING_TRACE")
         val input=trace.optJSONObject("input") ?: return unknown("NO_INPUT_RECEIPT")
         val handler=input.optLong("handlerNs")
@@ -127,6 +126,8 @@ internal object PlanA401 {
             trace.optString("eglMotionEvidence")!="MATCHED_ATLAS_MOTION")
             return unknown("NO_MATCHED_ADVANCING_ATLAS")
         val elapsed=(start-handler)/1e6+moving
+        // Keep matched diagnostics even if a guard interrupted the action. Never score it.
+        if (!ready) return unknown("ACTION_FAILED").put("handlerToMovingLayoutSubmissionMs",elapsed)
         val within=if(step.operation=="REMOVE") elapsed<=goal else elapsed<goal
         return row.put("handlerToMovingLayoutSubmissionMs",elapsed)
             .put("within500ms",if(step.operation=="REMOVE") JSONObject.NULL else elapsed<=500)
@@ -136,6 +137,6 @@ internal object PlanA401 {
     fun summary(rows:JSONArray, planned:Int):String {
         val within=(0 until rows.length()).count { rows.optJSONObject(it)?.optString("verdict")=="WITHIN_INTERNAL_LIMIT" }
         val slow=(0 until rows.length()).count { rows.optJSONObject(it)?.optString("verdict")=="SLOW" }
-        return "$within/$planned within timing limits · $slow slow · ${planned-within-slow} unverified"
+        return "$within/$planned within timing limits · $slow slow · ${rows.length()-within-slow} unverified · ${planned-rows.length()} not run"
     }
 }

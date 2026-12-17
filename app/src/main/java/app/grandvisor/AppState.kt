@@ -3423,6 +3423,7 @@ class AppState(
         val receipt:app.grandvisor.tiled.FiniteArchiveMetadataReuse.WarmReceipt,
         val network:DefaultNetworkEpochReducer.Snapshot,
         val upcoming: app.grandvisor.tiled.F1HlsFeedCapture.PickerMediaWindow?,
+        val progress: app.grandvisor.tiled.F1HlsFeedCapture.WarmProgress,
     )
     private data class PickerWarmConsumption(val epoch:Long,
         val receipt:app.grandvisor.tiled.FiniteArchiveMetadataReuse.WarmReceipt,
@@ -4896,6 +4897,7 @@ class AppState(
         result("SCHEDULED height=$height positionMs=$position")
         pickerWarmupCandidate = candidate
         pickerWarmupAttempts++
+        val progress = app.grandvisor.tiled.F1HlsFeedCapture.WarmProgress()
         val outcomeReceipt = java.util.concurrent.atomic.AtomicReference(PickerWarmOutcome.PENDING)
         val job = scope.launch(kotlinx.coroutines.Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
             pickerWarmupLane.withLock {
@@ -4915,7 +4917,7 @@ class AppState(
                     val capture = app.grandvisor.tiled.F1HlsFeedCapture(factory,finiteReuse=warmScope,speculativeMetadata=true)
                     try {
                         val warmed = kotlinx.coroutines.withTimeoutOrNull(2_500L) {
-                            capture.warmMetadata(F1DashFeedCapture.Feed(stream.profileLabel,url,height),position,height,upcoming) {
+                            capture.warmMetadata(F1DashFeedCapture.Feed(stream.profileLabel,url,height),position,height,upcoming,progress) {
                                 pickerWarmStillOwned(epoch) && warmReceipt.isCurrent() && DefaultNetworkEpoch.snapshot()==networkEpoch &&
                                     PlanRProduction.current === trial && PlanSProgressiveNetwork.observe(context) == network
                             }
@@ -4942,7 +4944,7 @@ class AppState(
         }
         pickerWarmupJob=job
         pickerMetadataWarm=PickerMetadataWarm(sheet.contentId,candidate,stream.profileLabel,url,height,position,epoch,trial,job,
-            pickedCount(sheet),outcomeReceipt,warmReceipt,networkEpoch,upcoming)
+            pickedCount(sheet),outcomeReceipt,warmReceipt,networkEpoch,upcoming,progress)
         job.start()
     }
 
@@ -4991,21 +4993,30 @@ class AppState(
                 val graph = owner.archiveVideoGraph ?: return@let 0L
                 if (graph.nextPickerMediaWindow(at, speed) != window) 0L
                 else if (!player.isPlaying || !graph.adaptiveVideoEligible) 200L
-                else PickerWarmSelectionPolicy.joinBudgetMs(window.positionMs, at, speed)
+                else PickerWarmSelectionPolicy.joinBudgetMs(window.positionMs, at, speed,
+                    progressingPair = feeds.size == 2 && warm.feedCount == 2 && warm.progress.offerMatched)
             } ?: 200L
-            val ready=exact()&&(warm.job.isCompleted||kotlinx.coroutines.withTimeoutOrNull(joinMs){
-                warm.job.join();true
-            }==true)&&!warm.job.isCancelled&&exact()
+            // Preserve the original fragment join. Extra time is for metadata only.
+            if (exact() && !warm.job.isCompleted) kotlinx.coroutines.withTimeoutOrNull(joinMs) {
+                if (joinMs <= 200L) warm.job.join() else {
+                    kotlinx.coroutines.withTimeoutOrNull(200L) { warm.job.join() }
+                    if (!warm.job.isCompleted && exact()) warm.progress.awaitMetadata(warm.job)
+                }
+            }
             val receipt=warm.outcome.get()
+            val complete = warm.job.isCompleted && receipt == PickerWarmOutcome.STORED
+            val ready = exact() && !warm.job.isCancelled && (complete ||
+                (receipt == PickerWarmOutcome.PENDING && warm.progress.published))
             if(DiagnosticLogs.recording)android.util.Log.i("PitwallPlanT",
                 "PICKER_WARM epoch=${warm.epoch} result=${when {
                     !exact() -> "FOREGROUND_SCOPE_MISMATCH"
-                    !ready -> "FOREGROUND_PRIORITY_CANCEL"
-                    receipt==PickerWarmOutcome.STORED -> "FOREGROUND_JOINED_STORED"
+                    complete && ready -> "FOREGROUND_JOINED_STORED"
+                    ready -> "FOREGROUND_METADATA_ONLY"
+                    !warm.job.isCompleted -> "FOREGROUND_PRIORITY_CANCEL"
                     else -> "FOREGROUND_JOINED_NO_REUSABLE_ENTRY"
                 }} outcome=${receipt.name} joinBudgetMs=$joinMs consumption=NOT_PROVEN")
-            return if (ready && receipt == PickerWarmOutcome.STORED) PickerWarmConsumption(warm.epoch,warm.receipt,
-                warm.upcoming.takeIf { warm.receipt.hasPreparedFragment }) else null
+            return if (ready) PickerWarmConsumption(warm.epoch,warm.receipt,
+                warm.upcoming.takeIf { complete && warm.receipt.hasPreparedFragment }) else null
         }finally{
             if(promotedPickerWarm===warm)retirePromotedPickerWarm()
         }

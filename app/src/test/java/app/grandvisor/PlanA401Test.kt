@@ -19,6 +19,16 @@ class PlanA401Test {
         .put("hasMovingRequestedEglEdge", true)
         .put("eglMotionEvidence", "MATCHED_ATLAS_MOTION")
 
+    @Test fun interruptedActionRetainsMatchedTimingWithoutScoringIt() {
+        val row = PlanA401.measure(remove,6,trace(8770.0),setOf("main"),false)
+        assertEquals("UNVERIFIED",row.getString("verdict"))
+        assertEquals(8780.0,row.getDouble("handlerToMovingLayoutSubmissionMs"),0.001)
+        assertFalse(PlanA401.measure(remove,7,trace(8770.0),setOf("main"),false)
+            .has("handlerToMovingLayoutSubmissionMs"))
+        assertEquals("0/20 within timing limits · 0 slow · 0 unverified · 20 not run",
+            PlanA401.summary(JSONArray(),20))
+    }
+
     @Test fun preservesProgrammeAndRestoresItForEveryCapacity() {
         assertTrue(PlanA401.steps(1).isEmpty())
         for (capacity in 2..8) {
@@ -43,7 +53,7 @@ class PlanA401Test {
         assertEquals("UNVERIFIED",row.getString("physicalPresentation"))
         assertTrue(row.isNull("visibleAcknowledgementNs"))
         assertEquals("SLOW",measure(90.1).getString("verdict"))
-        assertEquals("1/4 within timing limits · 1 slow · 2 unverified",
+        assertEquals("1/4 within timing limits · 1 slow · 1 unverified · 1 not run",
             PlanA401.summary(JSONArray().put(row).put(measure(91.0)).put(JSONObject()),4))
     }
 

@@ -1260,7 +1260,8 @@ internal object PlanRProductionBenchmark {
         withContext(Dispatchers.Default) { Class.forName(ScenarioRun::class.java.name) }
         // A viewer effect may still be pending after the tap. Snapshot only
         // manual choices, never a transient ordinary owner as an experiment.
-        app.bindOrdinaryReplay(false)
+        // A4 follows the viewer through seeks and atlas changes. Keep its automatic owner.
+        if (!a401Suite) app.bindOrdinaryReplay(false)
         ScenarioRun(app, view).executeCampaign()
     }
 
@@ -1294,11 +1295,14 @@ internal object PlanRProductionBenchmark {
         val originalRenderer=app.settings.planJSelection
         var expectedRenderer=originalRenderer
         var expectedRendererEpoch=app.settings.planJRequestEpoch
+        val a401=a401Suite
         fun configurationNow()=listOf(if(rendererExperiment){if(a3)"A3_RENDERER_SCREEN" else "A2_RENDERER_PAIR"} else app.settings.planJSelection.canonicalized().id,app.settings.softwareDrm,
             app.settings.videoQuality,app.settings.subtitles,app.settings.captionLanguage,app.settings.commentary,
             app.settings.platform,app.settings.independentTextureLatch,app.mutedAll,
             app.settings.overlayRendererMode,app.settings.overlayPerformanceHints,app.settings.clearSceneOwnerReuseExperiment,
-            if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,app.rustSelectionCandidateEnabled,app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,app.rustArchiveLaneCandidateEnabled,
+            if(rendererExperiment)"TRANSIENT_VECTOR" else app.settings.planJSelection.canonicalized().vector,app.rustMapPoseEnabled,app.rustSelectionShadowEnabled,
+            if (a401) app.manualSelectionCandidate else app.rustSelectionCandidateEnabled,
+            app.rustArchiveSchedulerShadowEnabled,app.rustArchiveCacheCandidateEnabled,app.rustArchiveLaneCandidateEnabled,
             app.settings.descriptorOnlyClearTrial,app.settings.archiveTimelinePreflightExperiment).joinToString("|")
         var configuration=configurationNow()
         val originalA2Flags=PlanA2AutomaticRunner.Flags.read(app)
@@ -1307,7 +1311,6 @@ internal object PlanRProductionBenchmark {
         val requestedClearSurface=app.settings.clearSceneSurfaceExperiment
         val overlay=overlaySuite
         val picker=pickerSuite
-        val a401=a401Suite
         val switches=JSONArray()
         var plannedSwitches=0
         val initialSpeed=app.playbackSpeed
@@ -2181,6 +2184,7 @@ internal object PlanRProductionBenchmark {
             if(a401){
                 val summary=PlanA401.summary(switches,plannedSwitches)
                 report.put("switches",switches).put("plannedSwitches",plannedSwitches)
+                    .put("attemptedSwitches",switches.length()).put("unattemptedSwitches",plannedSwitches-switches.length())
                     .put("timingSummary",summary).put("physicalAcceptance","UNVERIFIED")
                 if(result=="COMPLETE"){
                     val skipped=report.optJSONArray("skippedFeedCounts")

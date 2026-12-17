@@ -16,6 +16,17 @@ class PickerWarmSelectionPolicyTest {
         assertFalse(matches(position=-1))
     }
 
+    @Test fun progressingPairKeepsForegroundRunwayAndNeverExtendsOtherSpeeds() {
+        fun budget(delta:Long, speed:Float=1f) =
+            PickerWarmSelectionPolicy.joinBudgetMs(1000L+delta,1000L,speed,true)
+        assertEquals(0L,budget(551))
+        assertEquals(200L,budget(2500))
+        assertEquals(400L,budget(2751))
+        assertEquals(600L,budget(3100))
+        assertEquals(200L,budget(9000,2f))
+        assertEquals(200L,PickerWarmSelectionPolicy.joinBudgetMs(9000,1000,1f))
+    }
+
     @Test fun speculativeJoinCannotUseTheAdaptiveQueueLead() {
         fun budget(delta:Long,speed:Float=1f) =
             PickerWarmSelectionPolicy.joinBudgetMs(1000L+delta,1000L,speed)
