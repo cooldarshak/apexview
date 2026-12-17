@@ -12758,7 +12758,9 @@ class AppState(
         }
     }
 
-    fun remove(tile: Tile) = removeTileAction(tile, false)
+    fun remove(tile: Tile) {
+        removeTileAction(tile, false)
+    }
 
     internal fun benchmarkRemoveTile(tile:Tile) {
         check(PlanRProductionBenchmark.runningPickerReplay && !tile.audible && tile in tiles)
