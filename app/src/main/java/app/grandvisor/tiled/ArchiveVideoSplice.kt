@@ -11,7 +11,7 @@ internal class ArchiveVideoSplice<T : Any>(private val nowNs: () -> Long = Syste
     private var claimNs = 0L
     private var submissionNs = 0L
     data class Spec<T>(val source: T, val group: Int, val startUs: Long, val endUs: Long,
-                       val retainedSlots: Set<Int>, val adaptive: Boolean = false)
+                       val retainedSlots: Set<Int>, val adaptive: Boolean = false, val internalCut: Boolean = false)
     data class Publication<T>(val retiredSource: T?)
 
     private var highestOpened = -1
@@ -64,9 +64,13 @@ internal class ArchiveVideoSplice<T : Any>(private val nowNs: () -> Long = Syste
         return true
     }
 
-    @Synchronized fun claimBoundary(group: Int): T? {
+    @Synchronized fun discardTimeUs(): Long? =
+        pending?.takeIf { it.adaptive && !claimed && it.internalCut }?.startUs
+
+    @Synchronized fun claimBoundary(group: Int, continuationUs: Long? = null): T? {
         val change = pending ?: return null
         if (retired || !change.adaptive || claimed || change.group != group) return null
+        if (continuationUs != change.startUs.takeIf { change.internalCut }) return null
         claimNs = nowNs()
         claimed = true
         adaptiveReader = change

@@ -186,6 +186,7 @@ internal object ArchiveCameraChange {
         startupMediaPreparation: Boolean = false,
         inputsReady: (Int) -> Boolean = { false },
         shortPairProbe: Boolean = false,
+        laterCutQueued: (ArchiveVideoSplice.Spec<T>) -> Boolean = { false },
         report: (String, Int, Long) -> Unit,
     ): ArchiveVideoSplice.Spec<T>? {
         current()
@@ -204,10 +205,10 @@ internal object ArchiveCameraChange {
         var lookedAhead = false
         // Startup needs a complete independent group. The final handoff may
         // use an already cached group, so it still tries the nearest boundary.
-        if (startupMediaPreparation && target.adaptive && positionMs != null &&
+        if (startupMediaPreparation && target.adaptive && !target.internalCut && positionMs != null &&
             timeToBoundaryMs(target, positionMs(), speed) - QUEUE_LEAD_MS <
                 startupRunwayMs(target, speed, if (shortPairProbe) 1_500L else MIN_ADAPTIVE_PREPARATION_MS) &&
-            !inputsReady(target.group)) {
+            !laterCutQueued(target) && !inputsReady(target.group)) {
             laterBoundary(target)?.let { later ->
                 target = later
                 minimum = later.group
@@ -237,7 +238,7 @@ internal object ArchiveCameraChange {
             }
             report(outcome, spec.group, budget)
             if (remaining == null) return null
-            if (loaded == true && remaining.group == spec.group) return spec
+            if (loaded == true && remaining.group == spec.group) return remaining
             if (attempt + 1 == attempts || !spec.adaptive || loaded == false) return null
             if (remaining.group < spec.group) return null
             if (remaining.group == spec.group) {
@@ -254,7 +255,7 @@ internal object ArchiveCameraChange {
                     val required = if (startupMediaPreparation)
                         startupRunwayMs(remaining, speed, preparationMs(remaining.endUs - remaining.startUs, speed))
                     else ADJACENT_RETRY_RUNWAY_MS.toDouble()
-                    if (runway < required) laterBoundary(remaining)?.let { later ->
+                    if (!remaining.internalCut && runway < required && !laterCutQueued(remaining)) laterBoundary(remaining)?.let { later ->
                         target = later
                         minimum = later.group
                         lookedAhead = true

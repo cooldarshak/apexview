@@ -806,7 +806,10 @@ class ProductionWiringTests(unittest.TestCase):
         self.assertLess(reader.index("route.acceptsReader(graph, session, number)"),reader.index("source.completeLocalDelivery("))
         chunks = contents("app/src/main/java/app/grandvisor/tiled/AdaptiveArchiveChunks.kt")
         self.assertIn("session.videoChunkDataSource(graph)", chunks)
-        self.assertIn("graph.localVideoSplice.claimBoundary(index.toInt())", chunks)
+        self.assertIn("graph.localVideoSplice.claimBoundary(index.toInt(), continuation)", chunks)
+        self.assertIn("graph.localVideoSplice.discardTimeUs()", chunks)
+        self.assertIn("it.startTimeUs == cut", chunks)
+        self.assertIn("session.pieces(requireNotNull(deliveryNumber),body)", reader)
         self.assertIn("queue.lastOrNull()?.nextChunkIndex", chunks)
         self.assertIn("graph.localVideoSplice.discardFrom()", chunks)
         self.assertIn("val production = source.productionEpoch", session)
@@ -820,6 +823,8 @@ class ProductionWiringTests(unittest.TestCase):
             "override fun close()", 1)[1].split("companion object", 1)[0]
         self.assertIn("val body = resource", close)
         self.assertIn("delivered == body.size.toLong() && cursor == end && end == body.size", close)
+        self.assertIn("pieceDelivery.complete(body.storageIdentity, epoch,", close)
+        self.assertIn("delivered == part.size.toLong() && end == part.size", close)
         self.assertIn("val source = deliverySession ?: session", close)
         self.assertIn("source.completeLocalDelivery(number, body, epoch)", close)
         self.assertLess(close.index("source.completeLocalDelivery("), close.index("} finally {"))
@@ -2351,7 +2356,9 @@ class ProductionWiringTests(unittest.TestCase):
     def test_batch12_archive_datasource_rejects_malformed_ranges_without_overflow(self):
         source = contents("app/src/main/java/app/grandvisor/tiled/HevcArchiveVodSession.kt")
         self.assertIn("spec.length < 0L && spec.length != C.LENGTH_UNSET.toLong()", source)
-        self.assertIn("val available = body.size.toLong() - spec.position", source)
+        self.assertIn("val extent = piece?.size ?: body.size", source)
+        self.assertIn("spec.position !in 0..extent.toLong()", source)
+        self.assertIn("val available = extent.toLong() - spec.position", source)
         self.assertIn("offset > buffer.size - length", source)
         self.assertIn("if (cursor >= end) return C.RESULT_END_OF_INPUT", source)
 

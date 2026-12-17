@@ -22,7 +22,12 @@ class RetainedArchiveProjectionTest {
         assertNull(deadline(0,buffered=11999))
         assertNull(deadline(0,speed=2f))
         assertNull(deadline(0,thermal=3))
-        assertNull(deadline(0,sources=6))
+        assertNull(deadline(0,sources=9))
+        val large = deadline(0,sources=8)
+        assertEquals(3_000L,large)
+        assertEquals(large,deadline(2100,large,sources=8))
+        assertNull(deadline(3000,large,sources=8))
+        assertNull(deadline(0,buffered=6999,sources=8))
     }
 
     @Test fun s22ReplacementRestoresHidden1016In1009SlotWithoutRelabelling() {

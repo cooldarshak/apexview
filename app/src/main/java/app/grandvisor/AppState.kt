@@ -5334,10 +5334,18 @@ class AppState(
             !host.feed.player.isPlaying || !host.feed.hasCameraProgramme(mutedAll) ||
             !canRetainFiniteHost(contentId, finalOffers, allowSingleProjection = retainedHeight != null) ||
             finalOffers.size > feedSelectionLimit) return null
+        // The installed large atlas may have capped inherited heights. Recompute
+        // its original policy over ALL sources. Never relax a per-camera override.
+        val atlasLabels = binding.atlas.sourceLabels
+        val installedTargets = if (adaptive && atlasLabels.size > 5) {
+            val pinned = atlasLabels.filterTo(mutableSetOf(), settings::hasQualityOverride)
+            if (pinned.isEmpty()) emptyMap() else app.grandvisor.tiled.ArchiveCameraChange.localHeights(
+                atlasLabels.associateWith { settings.videoQualityForFeed(it).targetHeight }, pinned)
+        } else emptyMap()
         val requestedFeeds = (retained.map { it.id to it.feed.sourceStream } + restored.map { it.id to it.offer })
             .map { (id, offer) ->
                 val label = offer.profileLabel
-                RetainedArchiveProjection.Feed(id, label, settings.videoQualityForFeed(label).targetHeight,
+                RetainedArchiveProjection.Feed(id, label, installedTargets[label] ?: settings.videoQualityForFeed(label).targetHeight,
                     archive.actualSourceDimensions[label]?.second)
             }
         if (!RetainedArchiveProjection.admitted(binding.tiles, binding.atlas.sourceLabels.size, requestedFeeds,
@@ -6424,7 +6432,8 @@ class AppState(
                                                 renderedPreview?.feed?.player?.isPlaying == true) &&
                                                 programmeClockFeed.player.isPlaying && playing,
                                             upcomingCameraChange = preserveProgramme &&
-                                                previousVideoGraph?.adaptiveVideoEligible == true)
+                                                previousVideoGraph?.adaptiveVideoEligible == true,
+                                            queuedCutsUs = previousVideoGraph?.queuedCutsUs.orEmpty())
                                     }
                                 }) else null)
                         } finally {

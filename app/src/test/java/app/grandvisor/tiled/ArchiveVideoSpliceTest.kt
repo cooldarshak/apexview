@@ -152,3 +152,82 @@ class ArchiveVideoSpliceTest {
         assertSame(candidate, route.active())
     }
 }
+
+class ArchiveVideoSpliceTestGop {
+    private fun parent(): ByteArray {
+        val b = java.nio.ByteBuffer.allocate(100+6*28)
+        b.putInt(0,188).putInt(4,0x6d6f6f66).putInt(8,16).putInt(12,0x6d666864).putInt(20,1)
+        b.putInt(24,164).putInt(28,0x74726166).putInt(32,20).putInt(36,0x74666864)
+        b.putInt(40,0x20002).putInt(44,1).putInt(48,1).putInt(52,20).putInt(56,0x74666474)
+        b.putInt(60,0x1000000).putLong(64,7000).putInt(72,116).putInt(76,0x7472756e)
+        b.putInt(80,0x1000f01).putInt(84,6).putInt(88,196)
+        b.position(92)
+        repeat(6) { b.putInt(960).putInt(12).putInt(if (it%2==0) 0 else 65536).putInt(0) }
+        b.putInt(80).putInt(0x6d646174)
+        repeat(6) { i -> repeat(2) { b.putInt(2).put(if (i%2==0) 38 else 2).put((i+1).toByte()) } }
+        return b.array()
+    }
+    private fun cuts(bytes:ByteArray) = ArchiveGop.inspect(bytes.size,1000,0,5760000,4) { offset,n ->
+        bytes.copyOfRange(offset,offset+n)
+    }
+
+    @Test fun threeIndependentIdrsRetainEveryPayloadByteAndDecodeClockOnRangeRetries() {
+        val bytes = parent()
+        val parts = cuts(bytes)
+        assertEquals(listOf(0L,1920000L,3840000L),parts.map { it.startUs })
+        ArchiveFragmentLease(bytes) {}.use { lease ->
+            parts.forEachIndexed { i,p ->
+                assertEquals(i==2,p.last)
+                assertEquals((i+1)*1920000L,p.endUs)
+                val out = ByteArray(p.size)
+                for (at in out.indices step 7) p.read(lease,out,at,at,minOf(7,out.size-at))
+                val h = java.nio.ByteBuffer.wrap(out)
+                assertEquals(7000L+i*1920,h.getLong(64))
+                assertEquals(132,h.getInt(88))
+                assertEquals(2,h.getInt(84))
+                assertEquals(32,h.getInt(124))
+                assertArrayEquals(bytes.copyOfRange(196+i*24,220+i*24),out.copyOfRange(132,out.size))
+            }
+        }
+    }
+
+    @Test fun mixedTileCraTruncationAndOverlappingPresentationKeepWholeParent() {
+        assertTrue(cuts(parent().also { it[196+24+6+4]=42 }).isEmpty())
+        assertTrue(cuts(parent().dropLast(1).toByteArray()).isEmpty())
+        assertTrue(cuts(parent().also { java.nio.ByteBuffer.wrap(it).putInt(92+16+12,1) }).isEmpty())
+        assertTrue(cuts(parent().also { java.nio.ByteBuffer.wrap(it).putInt(88,1) }).isEmpty())
+    }
+
+    @Test fun internalClaimRequiresExactPrefixAndRejectsStaleCallback() {
+        val route = ArchiveVideoSplice<Any>()
+        val target = Any()
+        assertTrue(route.arm(ArchiveVideoSplice.Spec(target,173,1920000,5760000,setOf(1),true,true)))
+        assertNull(route.claimBoundary(173))
+        assertNull(route.claimBoundary(173,3840000))
+        assertSame(target,route.claimBoundary(173,1920000))
+        route.opened(target,173,1)
+        assertFalse(route.submitted(1919999,2))
+        assertTrue(route.submitted(1920000,3))
+        assertNotNull(route.publish(target))
+    }
+
+    @Test fun onlyContinuousDeliveryOfTheSameParentCanRetireCacheEntries() {
+        val delivery = ArchiveGopDelivery()
+        val storage = Any()
+        val pieces = cuts(parent())
+        fun consume(i:Int, epoch:Long=1, id:Any=storage) = delivery.complete(id,epoch,i==0,pieces[i])
+        assertFalse(consume(2))
+        assertFalse(consume(0))
+        assertFalse(consume(2))
+        assertFalse(consume(0))
+        assertFalse(consume(1))
+        assertFalse(consume(2,2))
+        assertFalse(consume(0))
+        assertFalse(consume(1))
+        assertFalse(consume(2,id=Any()))
+        assertFalse(consume(0))
+        assertFalse(consume(1))
+        assertTrue(consume(2))
+        assertFalse(consume(2))
+    }
+}

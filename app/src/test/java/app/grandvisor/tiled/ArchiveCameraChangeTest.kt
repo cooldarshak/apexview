@@ -389,4 +389,38 @@ class ArchiveCameraChangeTest {
         assertEquals(436,pick(true,false))
         assertEquals(437,pick(true,true))
     }
+
+    @Test fun latePreparationUsesTheNextVerifiedCutOfTheSameParentWithoutRefetch() = runBlocking<Unit> {
+        val parent = group(173)
+        var position = parent.startUs / 1000 + 800
+        var calls = 0
+        val ready = ArchiveCameraChange.prepare(
+            next = { minimum ->
+                assertTrue(minimum <= 173)
+                val offset = if (calls == 0) 1_920_000L else 3_840_000L
+                parent.copy(startUs = parent.startUs + offset, internalCut = true)
+            },
+            speed = 1f, current = {}, positionMs = { position }, startupMediaPreparation = true,
+            load = { calls++; position += 1300; true },
+        ) { _,_,_ -> }
+        assertEquals(1,calls)
+        assertEquals(parent.startUs + 3_840_000L,ready?.startUs)
+        assertTrue(ArchiveCameraChange.canArmAt(requireNotNull(ready),position,1f))
+    }
+
+    @Test fun queuedBackupAvoidsSkippingAnEntireParentJustBeforeItsStart() = runBlocking<Unit> {
+        val parent = group(174)
+        var position = parent.startUs / 1000 - 600
+        var loaded = false
+        val ready = ArchiveCameraChange.prepare(
+            next = { minimum ->
+                if (minimum > 174) group(minimum)
+                else if (loaded) parent.copy(startUs = parent.startUs + 1_920_000L,internalCut = true)
+                else parent
+            }, speed = 1f, current = {}, positionMs = { position }, startupMediaPreparation = true,
+            laterCutQueued = { it.group == 174 },
+            load = { assertEquals(174,it.group); position += 900; loaded = true; true },
+        ) { _,_,_ -> }
+        assertEquals(parent.startUs+1_920_000L,ready?.startUs)
+    }
 }

@@ -967,7 +967,7 @@ internal class HevcArchiveVodSession(
                 currentClock = observeClock()
                 if (!currentClock.upcomingCameraChange || currentClock.speed != clock.speed)
                     throw CancellationException("Camera probe clock changed")
-                nextSplice(this, currentClock.positionMs, emptySet(), clock.speed, minimumGroup)
+                nextSplice(this, currentClock.positionMs, emptySet(), clock.speed, minimumGroup, currentClock.queuedCutsUs)
             },
             speed = clock.speed,
             current = { checkOpen() },
@@ -980,6 +980,11 @@ internal class HevcArchiveVodSession(
             positionMs = { currentClock.positionMs },
             startupMediaPreparation = true,
             inputsReady = ::localCameraInputs,
+            // Even if the start passes, this exact download can still serve
+            // a later queued cut. The final claim checks both stream clocks.
+            laterCutQueued = { target -> clock.speed == 1f && currentClock.queuedCutsUs.any {
+                it > target.startUs && it < target.endUs
+            } },
             // Two clear sources can often finish inside the nearest boundary
             // (S22 trace 17 took 771 ms). Keep the normal live clock, queue
             // lead and cancellation checks. Larger layouts keep full runway.
@@ -1224,10 +1229,36 @@ internal class HevcArchiveVodSession(
             clock.startTimeUs + group.startUs, group.durationUs)
     }
 
+    // No media retained here. Only advertise boundaries that the active Media3
+    // queue actually received as separate chunks, never extrapolate a GOP rate.
+    @Volatile internal var queuedCutsUs: List<Long> = emptyList()
+    private val gopIndex = linkedMapOf<Int, Pair<java.lang.ref.WeakReference<Any>, List<ArchiveGop>>>()
+    internal fun pieces(number: Int, lease: ArchiveFragmentLease? = null) = synchronized(cacheLock) {
+        val entry = gopIndex[number]
+        if (entry == null || lease != null && entry.first.get() !== lease.storageIdentity) emptyList()
+        else entry.second
+    }
+
     internal fun nextSplice(
         next: HevcArchiveVodSession, positionMs: Long, retainedSlots: Set<Int>, speed: Float = 1f,
-        minimumGroup: Int = 0,
+        minimumGroup: Int = 0, startupCuts: List<Long>? = null,
     ): ArchiveVideoSplice.Spec<HevcArchiveVodSession>? {
+        if (adaptiveVideoEligible && speed == 1f) {
+            val earliest = ArchiveTimelineSearch.msToUs(positionMs) + ArchiveCameraChange.queueLeadUs(speed)
+            val current = segmentAt(earliest)
+            if (current >= minimumGroup && current in groups.indices) {
+                val group = groups[current]
+                val end = group.startUs + group.durationUs
+                val options = startupCuts ?: queuedCutsUs
+                // During startup the incumbent is only a hint. At handoff the
+                // replacement must independently prove the exact same IDR.
+                val cut = options.firstOrNull { time ->
+                    time > earliest && time > group.startUs && time < end &&
+                        (startupCuts != null || next.pieces(current).any { it.startUs == time })
+                }
+                if (cut != null) return ArchiveVideoSplice.Spec(next,current,cut,end,retainedSlots,true,true)
+            }
+        }
         val first = unopenedVideoGroup(positionMs, speed) ?: return null
         if (!adaptiveVideoEligible && first < minimumGroup) return null
         val number = maxOf(first, minimumGroup)
@@ -1975,6 +2006,14 @@ internal class HevcArchiveVodSession(
                             number, lane, input.bytes.size, outputSize, produced.nativeEpoch != null)
                     }
                 }
+                val pieces = if (adaptiveVideoEligible && !outputTrack.encrypted &&
+                    !last.sampleEncryptionBoxPresent && !last.sampleGroupEncryptionPresent &&
+                    !last.sampleAuxiliarySizesPresent && !last.sampleAuxiliaryOffsetsPresent)
+                    ArchiveGop.inspect(outputSize,trackScale,groups[number].startUs,groups[number].durationUs,
+                        config.nalLengthSize,::readHeader) else emptyList()
+                if (app.grandvisor.DiagnosticLogs.recording && cameraGroupBeingPrepared == number)
+                    android.util.Log.i("GrandVisorSingleDecoder",
+                        "CAMERA_GOP_INDEX group=$number pieces=${pieces.size} starts=${pieces.map { it.startUs }}")
                 var atlasDiagnostic: (() -> String)? = null
                 // Protect only state ownership/publication. Debug/ART counters and logcat
                 // writes can block on JVM/system locks and must not delay a foreground
@@ -2091,6 +2130,12 @@ internal class HevcArchiveVodSession(
                         val output = requireNotNull(outputBytes)
                         cache.put(number, output)
                         publishedFragment = output
+                    }
+                    gopIndex.remove(number)
+                    if (pieces.isNotEmpty()) {
+                        if (gopIndex.size >= 12) gopIndex.remove(gopIndex.keys.first())
+                        val identity = nativeFragment?.storageIdentity ?: requireNotNull(outputBytes)
+                        gopIndex[number] = java.lang.ref.WeakReference<Any>(identity) to pieces
                     }
                     if (picker != null) cache.markPickerPublication(picker)
                     cache.size to cache.bytesRetained
@@ -2592,6 +2637,8 @@ internal class HevcArchiveVodSession(
         private var delivered = 0L
         private var diagnosticRead: (() -> Unit)? = null
         private var pickerReader: PickerReadProof.Reader? = null
+        private val pieceDelivery = ArchiveGopDelivery()
+        private var piece: ArchiveGop? = null
         private var deliveryNumber: Int? = null
         private var deliveryEpoch: Long? = null
         private var deliverySession: HevcArchiveVodSession? = null
@@ -2655,7 +2702,16 @@ internal class HevcArchiveVodSession(
                     }
                 }
             }
-            if (spec.position !in 0..body.size.toLong()) { body.close(); throw IOException("Archive range is out of bounds") }
+            val cut = ArchiveGopChunk.loading.get()
+            if (cut != null && deliveryNumber != null) {
+                piece = session.pieces(requireNotNull(deliveryNumber),body).singleOrNull {
+                    it.startUs == cut.startUs && it.endUs == cut.endUs && it.size == cut.size
+                }
+                if (piece == null) { body.close(); throw IOException("Archive GOP changed before read") }
+                pickerReader = null
+            }
+            val extent = piece?.size ?: body.size
+            if (spec.position !in 0..extent.toLong()) { body.close(); throw IOException("Archive range is out of bounds") }
             if (spec.length < 0L && spec.length != C.LENGTH_UNSET.toLong()) {
                 body.close()
                 throw IOException("Invalid archive resource range length")
@@ -2664,12 +2720,12 @@ internal class HevcArchiveVodSession(
             cursor = spec.position.toInt()
             // Avoid position+length overflow on a malformed DataSpec. Do not
             // over-read or silently publish a negative length to Media3.
-            val available = body.size.toLong() - spec.position
+            val available = extent.toLong() - spec.position
             end = (spec.position + if (spec.length == C.LENGTH_UNSET.toLong())
                 available else minOf(available, spec.length)).toInt()
             val source = deliverySession
             val number = deliveryNumber
-            if (source != null && source !== (graph ?: session) && number != null && cursor == 0 && end == body.size)
+            if (source != null && source !== (graph ?: session) && number != null && cursor == 0 && end == extent)
                 (graph ?: session).localVideoSplice.opened(source, number, System.nanoTime())
             return (end - cursor).toLong()
         }
@@ -2700,7 +2756,7 @@ internal class HevcArchiveVodSession(
             val body = resource ?: throw IOException("Archive resource is closed")
             if (cursor >= end) return C.RESULT_END_OF_INPUT
             val count = minOf(length, end - cursor)
-            body.readInto(buffer, offset, cursor, count)
+            piece?.read(body,buffer,offset,cursor,count) ?: body.readInto(buffer, offset, cursor, count)
             diagnosticRead?.invoke(); diagnosticRead = null
             if(delivered==0L)deliverySession?.startupMediaStageOnce(StartupMediaStage.MEDIA3_FIRST_FRAGMENT_READ)
             delivered += count
@@ -2718,7 +2774,11 @@ internal class HevcArchiveVodSession(
             if (delivered > 0) source.media3DeliveredBytes.addAndGet(delivered)
             try {
                 if (body != null && number != null && epoch != null && route.acceptsReader(graph, session, number) &&
-                    delivered == body.size.toLong() && cursor == end && end == body.size) {
+                    (piece?.let { part ->
+                        cursor == end && delivered == part.size.toLong() && end == part.size &&
+                            pieceDelivery.complete(body.storageIdentity, epoch,
+                                part.startUs == source.groups[number].startUs, part)
+                    } ?: (delivered == body.size.toLong() && cursor == end && end == body.size))) {
                     val published = source.completeLocalDelivery(number, body, epoch)
                     val reader = pickerReader
                     if (reader != null && reader.belongsTo(published))
@@ -2728,7 +2788,7 @@ internal class HevcArchiveVodSession(
                 delivered = 0
                 pickerReader = null
                 deliveryNumber = null; deliveryEpoch = null; deliverySession = null
-                resource = null; uri = null; cursor = 0; end = 0
+                piece = null; resource = null; uri = null; cursor = 0; end = 0
                 body?.close()
             }
         }

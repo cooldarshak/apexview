@@ -23,6 +23,29 @@ For a cold single add, propose the same 1.5 s goal as a cold replacement. Classi
 
 ### A4-01 implementation and S22 Ultra regression · open
 
+#### S22 Ultra #1233 · 31a821ad · two replays
+
+Both scripted F1 Live and driver-only runs restored the selection and recorded moving EGL submissions for all 20 edits. Each passed 14 timing checks. The switch to an already installed driver took 41 and 32 ms (previously 6,076 ms). The retained four-feed selection took 30 and 26 ms. All tile and batch removals reached motion in 17–51 ms. This measures the layout, not completed source retirement. Feedback submission peaked at 100.16 ms, above the 100 ms limit. Physical input, screen presentation and prepared-at-activation status remain unverified.
+
+| Slow action | 1000010464 ms | 1000010442 ms |
+|---|---:|---:|
+| ADD 0 | 3113 | 3812 |
+| ADD 1 | 6288 | 5098 |
+| ADD 2 | 5658 | 5104 |
+| ADD 3 | 4678 | 5099 |
+| ADD 14 | 4662 | 7374 |
+| ADD 18 | 5572 | 5584 |
+
+The six slow edits per run spent 0.84–2.64 s reaching arm and another 2.04–5.28 s waiting for the codec callback. The final prepared lease was cached. A cache hit at handoff cannot eliminate earlier preparation or make the decoder switch inside a queued chunk. The sampled sources showed two internal IDR candidates per parent. That observation alone cannot authorize a cut.
+
+#### Next phone candidate · qualification pending
+
+* Split eligible clear archive video into independently queued Media3 chunks using the existing decoder, static manifest and parent cache. Inspect the actual emitted sample table, IDRs across tiles, timestamps and extents. Keep the original path for unsupported formats and clipped seeks. No extra preview stream or new provider range requests.
+* Prepare against queued entry points at 1×. A later valid cut in the same parent can reuse preparation. Require the corresponding replacement timestamp and the exact surviving queue prefix before claim. Media3 checks renderer read position before discard. Require contiguous complete delivery by identity and epoch for cache retirement. A suffix cannot count as a complete read.
+* Allow 6–8 installed cameras to use a three-second nonrenewable undo window with four seconds of buffer reserve and the existing thermal, playback, authorization and rendition checks. Reapply the installed atlas policy to inherited heights only. Hidden cameras still cost resources and do not count as actual single-source retirement.
+* Inspect CAMERA_GOP_INDEX, CAMERA_QUEUE_CLAIM and CAMERA_UNDO_RETIRE against the action trace. An internal claim must have a matching moving replacement. Compare all six misses above, include cold starts, retained cases, audio gaps, decoder ownership, queue warnings and post-burst retirement. Keep the original limits, F1 Live and onboard-only selection. No claim of faster phone playback from host tests. Verify physical touch, TV remote, continuity and the sample counts in the release criteria before closure.
+
+
 **Build #1232 on S22 Ultra.** The F1 Live plus driver-only campaign completed all 20 actions and restored the original selection. All ten removals met 100 ms to moving EGL submission (27–62 ms). Both decoded camera re-adds succeeded (21 and 59 ms, restored=1, one decoder). These were scripted actions. The earlier manual 7.1 s undo interval, physical presentation and idle expiry remain unverified. Eight changes missed their limits (3.15–6.29 s). The 8→4 and 8→1 removals showed surviving motion within 53 ms but the full actions took 5.74 and 5.68 s. Keep retirement latency open. Feedback submission was within 100 ms on 16 actions, late on three and missing on one. No action reported an audio underrun. There were 113 nonblocking queue refusals in action intervals, plus 122 detach and three cancel ownership warnings near teardown. No timed dequeues in those intervals.
 
 A4_REPLACE_9 requested 1016 in place of 1009 while the five-source picture still contained both. The one-for-one switch path skipped the existing projection and waited for group 445. Attempt exact reuse after the authorization and publication checks, preserving the outgoing slot and incoming source identity. Verify restored=1 without another camera handoff. All eight slow changes reached motion within 55 ms of their chosen video boundary. Continue investigating earlier aligned random access for new cameras. The four speculative warm-ups returned no reusable entry. The cache reused 65 verified parses but recorded 125 playlist misses with missing lifetime. Keep A4-01 open.

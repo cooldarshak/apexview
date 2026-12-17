@@ -8,10 +8,12 @@ internal object RetainedArchiveProjection {
     const val UNDO_MS = 8_000L
     fun undoDeadline(nowMs: Long, priorDeadline: Long?, bufferedMs: Long, speed: Float,
                      thermal: Int, sources: Int): Long? {
-        if (speed != 1f || thermal !in 0..2 || sources !in 2..5 || nowMs < 0) return null
-        val deadline = priorDeadline ?: (nowMs + UNDO_MS)
+        if (speed != 1f || thermal !in 0..2 || sources !in 2..8 || nowMs < 0) return null
+        // Larger atlases are costlier. Keep just a short burst, with the same reserve.
+        val window = if (sources > 5) 3_000L else UNDO_MS
+        val deadline = priorDeadline ?: (nowMs + window)
         val remaining = deadline - nowMs
-        return deadline.takeIf { remaining in 1..UNDO_MS && bufferedMs >= remaining + 4_000L }
+        return deadline.takeIf { remaining in 1..window && bufferedMs >= remaining + 4_000L }
     }
 
     /** Only exchange two identities in the same complete, disjoint installed set. */

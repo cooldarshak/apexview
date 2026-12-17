@@ -13,6 +13,7 @@ import androidx.media3.exoplayer.dash.DashChunkSource
 import androidx.media3.exoplayer.dash.DefaultDashChunkSource
 import androidx.media3.exoplayer.dash.PlayerEmsgHandler
 import androidx.media3.exoplayer.dash.manifest.DashManifest
+import androidx.media3.exoplayer.source.chunk.BaseMediaChunk
 import androidx.media3.exoplayer.source.chunk.Chunk
 import androidx.media3.exoplayer.source.chunk.ChunkHolder
 import androidx.media3.exoplayer.source.chunk.MediaChunk
@@ -45,7 +46,14 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
         }
         val initial = graph.localVideoSplice.active() ?: graph
         return object : DashChunkSource {
+            private var probedIndex = -1L
+            private var active = initial
             private var current = chunks(initial)
+            private fun refreshCuts(queue: List<MediaChunk>) {
+                graph.queuedCutsUs = queue.takeLast(24).mapNotNull {
+                    (it as? ArchiveGopChunk)?.takeIf { part -> part.internal && part.isLoadCompleted }?.startTimeUs
+                }
+            }
 
             override fun updateManifest(newManifest: DashManifest, newPeriodIndex: Int) {
                 check(!newManifest.dynamic && newPeriodIndex == period)
@@ -70,7 +78,9 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
                     loadingChunk.chunkIndex >= boundary.toLong() &&
                     queue[queue.lastIndex-1].nextChunkIndex == loadingChunk.chunkIndex &&
                     loadingChunk.startTimeUs > playbackPositionUs && !loadingChunk.isLoadCompleted) {
-                    if (loadingChunk.chunkIndex == boundary.toLong()) return true
+                    if (loadingChunk.chunkIndex == boundary.toLong() &&
+                        (graph.localVideoSplice.discardTimeUs() ?: loadingChunk.startTimeUs) == loadingChunk.startTimeUs)
+                        return true
                     // The target may already be queued while a later group is
                     // loading. Yield only if the full obsolete tail is present,
                     // still ahead of playback and preceded by retained media.
@@ -84,7 +94,9 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
 
             override fun getPreferredQueueSize(positionUs: Long, queue: List<MediaChunk>): Int {
                 val number = graph.localVideoSplice.discardFrom() ?: return queue.size
-                val first = queue.indexOfFirst { it.chunkIndex == number.toLong() }
+                val cut = graph.localVideoSplice.discardTimeUs()
+                val first = queue.indexOfFirst { it.chunkIndex == number.toLong() &&
+                    if (cut == null) (it as? ArchiveGopChunk)?.internal != true else it.startTimeUs == cut }
                 // A renderer can read ahead. ChunkSampleStream checks its actual
                 // read index again before discarding anything.
                 return if (first > 0 && queue[first].startTimeUs > positionUs) first else queue.size
@@ -95,30 +107,103 @@ internal class AdaptiveArchiveChunks(private val graph: HevcArchiveVodSession) :
                     out.clear()
                     return
                 }
+                refreshCuts(queue)
+                val continuation = (queue.lastOrNull() as? ArchiveGopChunk)?.takeUnless { it.part.last }?.endTimeUs
                 val index = queue.lastOrNull()?.nextChunkIndex ?: graph.segmentAt(loadUs).toLong()
                 if (index in 0L until graph.segmentCount.toLong()) {
-                    val candidate = graph.localVideoSplice.claimBoundary(index.toInt())
+                    val candidate = graph.localVideoSplice.claimBoundary(index.toInt(), continuation)
                     if (candidate != null) {
                         val replacement = chunks(candidate)
                         current.release()
+                        probedIndex = -1L
+                        if (app.grandvisor.DiagnosticLogs.recording) android.util.Log.i("GrandVisorSingleDecoder",
+                            "CAMERA_QUEUE_CLAIM group=$index internalUs=$continuation")
+                        active = candidate
                         current = replacement
                     }
                 }
                 current.getNextChunk(info, loadUs, queue, out)
-                if (!graph.localVideoSplice.allowsLoad()) out.clear()
+                if (!graph.localVideoSplice.allowsLoad()) { out.clear(); return }
+                val media = out.chunk as? BaseMediaChunk ?: return
+                if (media.nextChunkIndex != media.chunkIndex + 1) return
+                // A clipped seek can start anywhere inside the parent. Preserve
+                // DASH's normal seek and extraction semantics in that case.
+                if (media.clippedStartTimeUs > media.startTimeUs || media.clippedEndTimeUs != C.TIME_UNSET) return
+                val parts = active.pieces(media.chunkIndex.toInt())
+                // A demanded parent may not have been composed by lookahead.
+                // Use the same loader to open it once before choosing chunk sizes.
+                // Do this only after this stream has demonstrated split support.
+                // No retry loop for an unsplittable parent or a cache eviction.
+                if (parts.isEmpty() && continuation == null && probedIndex != media.chunkIndex &&
+                    queue.lastOrNull() is ArchiveGopChunk && graph.localVideoSplice.discardFrom() == null) {
+                    probedIndex = media.chunkIndex
+                    out.chunk = ArchiveIndexLoad(active.videoChunkDataSource(graph).createDataSource(),media)
+                    return
+                }
+                val part = parts.firstOrNull { it.startUs == (continuation ?: media.startTimeUs) }
+                if (part != null && parts.last().endUs == media.endTimeUs)
+                    out.chunk = ArchiveGopChunk(media,part)
+                else if (continuation != null) {
+                    // Never append a parent from its beginning after a prefix.
+                    out.clear()
+                    invalidContinuation = true
+                }
             }
 
-            override fun onChunkLoadCompleted(chunk: Chunk) = current.onChunkLoadCompleted(chunk)
+            override fun onChunkLoadCompleted(chunk: Chunk) {
+                if (chunk !is ArchiveIndexLoad) current.onChunkLoadCompleted(chunk)
+            }
 
+            private var invalidContinuation = false
             override fun maybeThrowError() {
+                if (invalidContinuation) throw java.io.IOException("Lost archive GOP continuation")
                 if (!graph.localVideoSplice.allowsLoad()) throw java.io.IOException("Archive video graph retired")
                 current.maybeThrowError()
             }
             override fun onChunkLoadError(chunk: Chunk, cancelable: Boolean,
                 error: LoadErrorHandlingPolicy.LoadErrorInfo, policy: LoadErrorHandlingPolicy) =
-                current.onChunkLoadError(chunk, cancelable, error, policy)
+                chunk !is ArchiveIndexLoad && current.onChunkLoadError(chunk, cancelable, error, policy)
 
-            override fun release() = current.release()
+            override fun release() {
+                graph.queuedCutsUs = emptyList()
+                current.release()
+            }
         }
+    }
+}
+
+/** Keep DASH numbering, extractor state, format and retry offset. A nonfinal
+ * piece asks the delegate for the same parent on the next load. Each piece
+ * gets its own SampleQueue write index so only an unread tail can be removed. */
+@UnstableApi
+internal class ArchiveGopChunk(private val parent: BaseMediaChunk, val part: ArchiveGop) :
+    BaseMediaChunk(androidx.media3.datasource.ByteArrayDataSource(byteArrayOf(0)), parent.dataSpec,
+        requireNotNull(parent.trackFormat), parent.trackSelectionReason, parent.trackSelectionData,
+        part.startUs, part.endUs, parent.clippedStartTimeUs, parent.clippedEndTimeUs, parent.chunkIndex) {
+    val internal get() = part.startUs != parent.startTimeUs
+    override fun getNextChunkIndex() = if (part.last) parent.nextChunkIndex else parent.chunkIndex
+    override fun isLoadCompleted() = parent.isLoadCompleted
+    override fun cancelLoad() = parent.cancelLoad()
+    override fun load() {
+        parent.init(output)
+        // ContainerMediaChunk performs synchronous DataSource reads on the loader thread.
+        loading.set(part)
+        try { parent.load() } finally { loading.remove() }
+    }
+    companion object { val loading = ThreadLocal<ArchiveGop>() }
+}
+
+/** No sample queue or renderer ownership. ResourceDataSource.open obtains the
+ * same immutable cached parent the media load will read. Zero bytes consumed
+ * means this cannot record delivery or free that parent as already played. */
+@UnstableApi
+private class ArchiveIndexLoad(source: androidx.media3.datasource.DataSource, parent: BaseMediaChunk) :
+    Chunk(source, parent.dataSpec, C.DATA_TYPE_MEDIA_INITIALIZATION, parent.trackFormat,
+        parent.trackSelectionReason, parent.trackSelectionData, parent.startTimeUs, parent.endTimeUs, null) {
+    @Volatile private var cancelled = false
+    override fun cancelLoad() { cancelled = true }
+    override fun load() {
+        if (cancelled) return
+        try { dataSource.open(dataSpec) } finally { dataSource.close() }
     }
 }
