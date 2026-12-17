@@ -763,7 +763,7 @@ fun SignInScreen(app: AppState) {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            GrandVisorWordmark()
+            GrandVisorWordmark(fullLogo = true, height = 64.dp)
             Text("Every feed of every session, arranged the way you want. Sign in with your F1 TV account.", style = UiType.subhead)
             Spacer(Modifier.height(8.dp))
             if (app.canRetryLogin) {
@@ -1077,7 +1077,7 @@ private fun HomeHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f).padding(end = 8.dp)) {
-            GrandVisorWordmark(wordmarkMotion, height = 24.dp, maxWidth = 164.dp, monochrome = true)
+            GrandVisorWordmark(wordmarkMotion, height = 24.dp, maxWidth = 164.dp)
         }
         GlyphButton(Icons.Rounded.Search, "Search catalogue", Modifier.focusRequester(searchFocus)) {
             app.open(Screen.Search)

@@ -6,6 +6,8 @@
         <item name="colorPrimaryDark">#101017</item>
         <item name="colorAccent">#E10600</item>
         <item name="android:colorBackground">#101017</item>
+        <item name="android:windowSplashScreenBackground">@color/ic_launcher_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

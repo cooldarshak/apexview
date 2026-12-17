@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
@@ -22,14 +21,20 @@ internal fun GrandVisorWordmark(
     height: Dp = 38.dp,
     maxWidth: Dp = 285.dp,
     alignment: Alignment = Alignment.CenterStart,
-    monochrome: Boolean = false,
+    fullLogo: Boolean = false,
 ) {
+    val light = LocalAppearance.current == AppAppearance.LIGHT
+    val artwork = when {
+        fullLogo && light -> R.drawable.grandvisor_logo_light
+        fullLogo -> R.drawable.grandvisor_logo
+        light -> R.drawable.grandvisor_wordmark_light
+        else -> R.drawable.grandvisor_wordmark
+    }
     Image(
-        painter = painterResource(R.drawable.grandvisor_wordmark),
-        contentDescription = "GrandVisor",
+        painter = painterResource(artwork),
+        contentDescription = if (fullLogo) "GrandVisor Multiview" else "GrandVisor",
         modifier = modifier.widthIn(max = maxWidth).fillMaxWidth().height(height),
         contentScale = ContentScale.Fit,
-        colorFilter = if (monochrome) ColorFilter.tint(UiInk.primary) else null,
         alignment = alignment,
     )
 }

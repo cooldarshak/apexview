@@ -8,6 +8,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
@@ -23,11 +24,25 @@ import org.robolectric.annotation.Config
 class GrandVisorWordmarkTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h800dp-port")
+    fun lightPhoneShowsFullBrand() {
+        rule.setContent { AppTheme(AppAppearance.LIGHT) { GrandVisorWordmark(fullLogo = true) } }
+        rule.onNodeWithContentDescription("GrandVisor Multiview").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w960dp-h540dp-land-television")
+    fun darkTelevisionShowsFullBrand() {
+        rule.setContent { AppTheme(AppAppearance.DARK) { GrandVisorWordmark(fullLogo = true) } }
+        rule.onNodeWithContentDescription("GrandVisor Multiview").assertIsDisplayed()
+    }
+
     @Test fun wordmarkRemainsReadableAndSeparateFromActionsOnNarrowHomeHeader() {
         rule.setContent {
             AppTheme {
                 Box(Modifier.width(320.dp)) {
-                    TopBar(title = "GrandVisor TV", fill = { 0f }, titleIn = { 0f },
+                    TopBar(title = "GrandVisor Multiview", fill = { 0f }, titleIn = { 0f },
                         brandTitle = true, trailing = {
                             Row {
                                 GlyphButton(Icons.Rounded.CalendarMonth, "Calendar") {}

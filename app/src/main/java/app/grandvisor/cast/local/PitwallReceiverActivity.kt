@@ -1440,7 +1440,7 @@ class PitwallReceiverActivity : ComponentActivity() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                GrandVisorWordmark(alignment = Alignment.Center)
+                GrandVisorWordmark(alignment = Alignment.Center, fullLogo = true, height = 64.dp)
                 Text(receiverName, style = Type.title2)
                 Text(status, style = Type.body, color = Ink.secondary)
                 Text("On your phone, choose Cast and select this TV. Keep the receiver open. Protected and live F1 feeds use the authorized F1 TV account signed in here.",
