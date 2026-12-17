@@ -61,6 +61,23 @@ class F1HlsFeedCaptureTest {
         cache.clear()
     }
 
+    @Test fun pickerCanSaveParsingButNeverSkipAReadWithoutFreshness() = runBlocking<Unit> {
+        val net = Network(network(2).files,emptyMap())
+        val cache = FiniteArchiveMetadataReuse()
+        val scope = cache.scope("ua","auth","entitlement")
+        val warm = F1HlsFeedCapture(net.factory,finiteReuse=scope.withWarmReceipt().first,
+            speculativeMetadata=true,metadataScope={"wifi"})
+        val foreground = F1HlsFeedCapture(net.factory,finiteReuse=scope,metadataScope={"wifi"})
+        try {
+            assertFalse(warm.warmMetadata(feeds(2).first(),100,540){true})
+            assertTrue(cache.lookupTotals().getValue("PARSE_BODY_STORED")>0)
+            foreground.prepareVod(feeds(2),100,"channel-0").close()
+            assertEquals(2,net.requested.count { it=="https://media.test/f0/master.m3u8" })
+            assertTrue(cache.lookupTotals().getValue("PARSE_BODY_REUSED")>0)
+            assertEquals(0L,cache.lookupTotals().getValue("PLAYLIST_HIT"))
+        } finally { foreground.reset(); warm.reset(); cache.clear() }
+    }
+
     @Test fun missingLifetimeRefetchesAndReusesOnlyIdenticalFiniteParses() = runBlocking {
         for (policy in listOf("", "no-store", "no-cache", "max-age=0")) {
             val net=Network(network(4).files,if(policy.isEmpty()) emptyMap() else mapOf("Cache-Control" to listOf(policy)))

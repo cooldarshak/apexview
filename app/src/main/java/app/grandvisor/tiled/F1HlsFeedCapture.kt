@@ -82,7 +82,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
                 try {
                     if (key.verifiedBody != null) {
                         // This never populates the programme HTTP store or a picker warm receipt.
-                        if (!warmup && pending.rawScope != null && pending.rawScope == metadataScope())
+                        if (pending.rawScope != null && pending.rawScope == metadataScope())
                             reuse.rememberParse(key,pending.playlist,pending.raw,pending.rawScope)
                     } else if (reuse.rememberPlaylistUntil(key,pending.playlist,pending.expires,warmup,pending.raw,pending.rawScope)) stored = true
                 } finally { pending.raw.fill(0) }
@@ -1269,7 +1269,7 @@ internal class F1HlsFeedCapture(factory: DataSource.Factory, private val maximum
             if (ManifestProtocol.fromBody(response.bytes) != ManifestProtocol.HLS) throw PermanentCaptureException("Expected a real HLS playlist response")
             // Without an advertised lifetime, validate a new response on every
             // request. Memoize parsing only for exact, bounded, finite sources.
-            val parseKey = if (finiteReuse != null && !speculativeMetadata &&
+            val parseKey = if (finiteReuse != null &&
                 response.metadataFreshness == ArchiveResponseFreshness.Outcome.MISSING_LIFETIME &&
                 response.uri == uri && acquisitionScope != null && acquisitionScope == metadataScope() &&
                 response.bytes.size in 1..512*1024) key.forBody(response.bytes) else null

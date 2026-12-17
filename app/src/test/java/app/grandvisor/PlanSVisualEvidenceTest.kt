@@ -17,6 +17,22 @@ class PlanSVisualEvidenceTest {
         VideoWindow(it.id, atlas.sourceLabels.indexOf(it.label), it.x, it.y, it.width, it.height, 0f)
     }
 
+    @Test fun retainedCloseNeedsExactSurvivorAndSubmittedScene() {
+        val before = PlanSVisualEvidence.Removal(atlas,expected.associate { it.id to it.label })
+        val survivors = expected.take(1)
+        val scene = atlas.scene(1920f,1080f,windows.take(1))
+        assertFalse(before.matches(atlas,survivors,scene,null))
+        assertFalse(before.matches(atlas,survivors,scene,atlas.scene(1920f,1080f,windows)))
+        assertFalse(before.matches(atlas,listOf(expected.first().copy(id=2)),scene,scene))
+        assertFalse(before.matches(atlas,expected,scene,scene))
+        assertTrue(before.matches(atlas,survivors,scene,scene))
+        fun check(projected:Boolean, generation:Long?=atlas.generation) =
+            PlanSVisualEvidence.check(1920f,1080f,survivors,atlas,scene,generation,true,projected)
+        assertEquals("ATLAS_IDENTITY_MISMATCH",check(false).reason)
+        assertEquals(PlanSVisualEvidence.Verdict.PASS,check(true).verdict)
+        assertEquals(PlanSVisualEvidence.Verdict.UNVERIFIED,check(true,null).verdict)
+    }
+
     @Test fun correctReorderedAtlasAndIntentionalOverlapPassMetadataOnly() {
         val scene = atlas.scene(1920f,1080f,windows)
         assertEquals(PlanSVisualEvidence.Verdict.PASS,

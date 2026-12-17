@@ -14382,7 +14382,14 @@ class AppState(
 
     internal val planRScenarioLayoutReady get()=layoutDone==layoutRequest&&tiles.all{it.hasLayoutSlot}
     /** Called at action boundaries, not every sample or rendered frame. */
-    internal fun planSVisualEvidence(): PlanSVisualEvidence.Result {
+    internal fun captureClearRemoval(): PlanSVisualEvidence.Removal? {
+        val host = singleDecoderScenePlayer ?: return null
+        val atlas = host.installedArchiveAtlas ?: return null
+        if (!isInstalledClearSceneOwner(host,atlas) || !selectionMatchesInstalledAtlas(atlas)) return null
+        return PlanSVisualEvidence.Removal(atlas, tiles.associate { it.id to it.feed.sourceStream.profileLabel })
+    }
+
+    internal fun planSVisualEvidence(removal: PlanSVisualEvidence.Removal? = null): PlanSVisualEvidence.Result {
         if (!planRScenarioLayoutReady || tiles.any { it.layoutMotion?.isActive == true })
             return PlanSVisualEvidence.Result(PlanSVisualEvidence.Verdict.UNVERIFIED, "LAYOUT_NOT_SETTLED")
         val composed = singleDecoderSceneActive || protectedRollingSceneActive
@@ -14392,10 +14399,15 @@ class AppState(
         catch (_: IllegalArgumentException) {
             return PlanSVisualEvidence.Result(PlanSVisualEvidence.Verdict.FAIL, "INVALID_SCENE_MAPPING")
         }
-        val projected = activeClearProjection(atlas) != null
-        return PlanSVisualEvidence.check(canvasW, canvasH, tiles.map {
+        val windows = tiles.map {
             PlanSVisualEvidence.ExpectedWindow(it.id, it.feed.sourceStream.profileLabel, it.x, it.y, it.w, it.h)
-        }, atlas, scene, owner?.sceneCodecCorrelation?.atlasFence?.submittedGeneration(), composed, projected)
+        }
+        val retainedClose = removal != null && owner != null && atlas != null &&
+            isInstalledClearSceneOwner(owner,atlas) && selectionMatchesInstalledAtlas(atlas) &&
+            removal.matches(atlas,windows,scene,submittedClearScene)
+        return PlanSVisualEvidence.check(canvasW, canvasH, windows, atlas, scene,
+            owner?.sceneCodecCorrelation?.atlasFence?.submittedGeneration(), composed,
+            activeClearProjection(atlas) != null || retainedClose)
     }
 
     internal fun planRScenarioPlaybackReady(expectedCount:Int,allowRetainedDiagnosticFailure:Boolean=false):Boolean {

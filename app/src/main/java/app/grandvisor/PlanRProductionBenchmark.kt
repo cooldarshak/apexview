@@ -1502,6 +1502,7 @@ internal object PlanRProductionBenchmark {
             val beforeProgressive=diagnosticRun?.snapshot()
             val beforeOwner=app.benchmarkPlaybackOwner
             val beforeProgramme=app.captionSourceFeed
+            val removal = if (a401 && name.startsWith("A4_TILE_")) app.captureClearRemoval() else null
             val traceCookie=++actionTraceCookie
             val traceName="PitwallPlanS:$name"
             android.os.Trace.beginAsyncSection(traceName,traceCookie)
@@ -1538,7 +1539,7 @@ internal object PlanRProductionBenchmark {
                     (beforeOwner !== app.benchmarkPlaybackOwner ||
                         after.optLong("presentationGeneration",-1L)!=before.optLong("presentationGeneration",-1L) ||
                         after.optLong("presentationSequence",-1L)>before.optLong("presentationSequence",-1L))
-                val visualEvidence = if (outcome == "READY") app.planSVisualEvidence() else null
+                val visualEvidence = if (outcome == "READY") app.planSVisualEvidence(removal) else null
                 val programmeVerdict=if(outcome=="READY") PlanSProgrammeEvidence.transition(
                     before.optJSONObject("programmeEvidence"),after.optJSONObject("programmeEvidence")) else null
                 val audioBefore=before.optJSONObject("decoderLifecycle")?.optLong("audioUnderruns",-1)?:-1
@@ -1582,6 +1583,8 @@ internal object PlanRProductionBenchmark {
                     .put("before",before).put("after",after)
                     .put("progressiveBefore",beforeProgressive?:JSONObject.NULL)
                     .put("progressiveAfter",diagnosticRun?.snapshot()?:JSONObject.NULL))
+                if (a401 && visualEvidence?.verdict == PlanSVisualEvidence.Verdict.FAIL)
+                    throw StageTimeout("$name geometry failed (${visualEvidence.reason})")
                 check(visualEvidence?.verdict != PlanSVisualEvidence.Verdict.FAIL) {
                     "Action failed geometry qualification: ${visualEvidence?.reason}"
                 }

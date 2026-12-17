@@ -12,6 +12,17 @@ internal object PlanSVisualEvidence {
     data class ExpectedWindow(val id: Int, val label: String, val x: Float, val y: Float,
                               val width: Float, val height: Float)
 
+    // During an adaptive close the layout changes before the decoder can replace its graph.
+    // Prove a single removal from this exact atlas, including the renderer's submitted model.
+    class Removal(val atlas: InstalledAtlasDescriptor, val before: Map<Int,String>) {
+        fun matches(current: InstalledAtlasDescriptor, expected: List<ExpectedWindow>,
+                    scene: VideoScene?, submitted: VideoScene?): Boolean =
+            atlas === current && scene != null && submitted == scene &&
+                before.size == expected.size + 1 && before.values.toSet().size == before.size &&
+                atlas.sourceLabels.containsAll(before.values) &&
+                expected.all { before[it.id] == it.label }
+    }
+
     fun check(width: Float, height: Float, expected: List<ExpectedWindow>,
               atlas: InstalledAtlasDescriptor?, scene: VideoScene?, submittedGeneration: Long?,
               composed: Boolean, projectedClearSubset: Boolean = false): Result {
